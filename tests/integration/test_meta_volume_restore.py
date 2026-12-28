@@ -121,8 +121,6 @@ class _TestXorrisoRunner:
 # ── Rustic stub ──────────────────────────────────────────────────
 
 class _NoOpRustic:
-    def init_repo(self, *a, **kw): pass
-    def backup(self, *a, **kw): pass
     def snapshots(self, *a, **kw): return []
     def restore(self, *a, **kw): pass
 

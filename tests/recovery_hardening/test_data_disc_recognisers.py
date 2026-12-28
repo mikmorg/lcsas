@@ -64,16 +64,14 @@ def test_the_list_holds_what_each_recogniser_keys_on() -> None:
 def test_the_check_names_what_is_missing_and_meta_only_files(
         tmp_path: Path) -> None:
     disc = data_disc(tmp_path / "disc", NEWER, ["s1"])
-    assert missing_data_disc_contents(disc, ["s1"], test_media=True) == []
-    # Production media carry the LCSAS source too.
-    assert missing_data_disc_contents(disc, ["s1"]) == ["missing lcsas_src/"]
+    assert missing_data_disc_contents(disc, ["s1"]) == []
     (disc / "catalog.db").unlink()
     (disc / "metadata" / "s1" / "keys").rmdir()
     (disc / "metadata" / "s1" / "LCSAS_PACKS.txt").unlink()  # #1231
     sentinel = disc / META_ONLY[0]
     sentinel.parent.mkdir(parents=True)
     sentinel.write_text("#!/bin/sh\n")
-    got = missing_data_disc_contents(disc, ["s1", "s2"], test_media=True)
+    got = missing_data_disc_contents(disc, ["s1", "s2"])
     assert "missing catalog.db" in got
     assert "missing metadata/s1/keys/" in got
     assert "missing metadata/s2/config" in got

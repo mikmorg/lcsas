@@ -108,27 +108,3 @@ def generate_session_id() -> str:
     ts = datetime.now(UTC).isoformat(timespec="microseconds")
     short_uuid = uuid.uuid4().hex[:8]
     return f"{ts}-{short_uuid}"
-
-
-def next_seq_num(existing_labels: list[str], prefix: str = "LCSAS") -> int:
-    """Determine the next sequence number based on existing volume labels.
-
-    Parses labels matching the format PREFIX_*_YYYY_SEQ and returns max + 1.
-    Returns 1 if no matching labels exist.  A prefix may itself hold
-    ``_`` (``MY_ARCH``, #1094), so the prefix is matched as a whole.
-
-    The catalog numbers labels across every prefix instead
-    (:func:`lcsas.db.label_mark.next_label_seq`).
-    """
-    max_seq = 0
-    for label in existing_labels:
-        if not label.startswith(prefix + "_"):
-            continue
-        parts = label[len(prefix) + 1:].split("_")
-        if len(parts) >= 3:
-            try:
-                seq = int(parts[-1])
-                max_seq = max(max_seq, seq)
-            except ValueError:
-                continue
-    return max_seq + 1

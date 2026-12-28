@@ -233,7 +233,7 @@ grep -n "EDIT ME" ~/.config/lcsas/lcsas.toml
 It must print nothing. LCSAS itself refuses an `EDIT ME` left in any of
 them: `lcsas config check` reports it, and `lcsas stage` and `lcsas estate
 card` stop until it is replaced. To leave `archive_owner` or
-`technical_contact` off the discs, remove the line.
+`technical_contact` off the discs and the cards, remove the line.
 
 To use other discs, change `media_type`. The media types are:
 
@@ -347,8 +347,8 @@ the paper is right; `MISMATCH` means a writing or typing mistake.
 ### B. Split the password into share cards
 
 A split password is safer against loss and against one card being found:
-any 2 of the 5 cards rebuild the password, and one card alone tells nothing.
-(2 and 5 are what `lcsas password split` makes unless told otherwise. For
+any 2 of the 5 cards rebuild the password, and one card alone does not
+reveal it. (2 and 5 are what `lcsas password split` makes unless told otherwise. For
 other numbers add `--threshold K --shares N` to the command, and put the
 same numbers in `split_threshold` and `split_shares` in the config.)
 

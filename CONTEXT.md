@@ -436,8 +436,9 @@ _Avoid_: key share card
 **Owner text**:
 What the owner writes in `[survivability]` for LCSAS to print on discs and
 cards: `archive_owner`, `archive_description`, `technical_contact` and the
-password hint. It is printed exactly as written, or left out; it is never
-printed as a placeholder. One module decides what each page may print and
+password hint. It is printed exactly as written (on a share card and a
+password card the owner and the description are cut to one line), or left out;
+it is never printed as a placeholder. One module decides what each page may print and
 which owner text refuses it (`config/owner_text.py`).
 _Avoid_: survivability fields, survivability text
 

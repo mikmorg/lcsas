@@ -64,6 +64,7 @@ class TestRestorePlanner:
         pick = planner.generate_pick_list([])
         assert pick.volumes == {}
         assert pick.missing_packs == []
+        assert pick.total_packs == 0
 
     def test_deprecated_volumes_excluded(self, memory_db):
         vol = create_volume(
@@ -80,8 +81,8 @@ class TestRestorePlanner:
         assert pick.total_packs == 0
 
 
-class TestPickListV2:
-    """Tests for PickListV2 with alternate volume information."""
+class TestAlternateVolumes:
+    """Which volume a pack is taken from, and which others hold it."""
 
     def test_single_volume_no_alternates(self, memory_db):
         vol = create_volume(
@@ -92,7 +93,7 @@ class TestPickListV2:
         bulk_link_packs(memory_db, vol.volume_id, [p.pack_id])
 
         planner = RestorePlanner(memory_db)
-        pick = planner.generate_pick_list_v2(["solo_pack"])
+        pick = planner.generate_pick_list(["solo_pack"])
 
         assert "V1" in pick.volumes
         assert len(pick.volumes["V1"]) == 1
@@ -115,7 +116,7 @@ class TestPickListV2:
         bulk_link_packs(memory_db, v2.volume_id, [p.pack_id])
 
         planner = RestorePlanner(memory_db)
-        pick = planner.generate_pick_list_v2(["dup_pack"])
+        pick = planner.generate_pick_list(["dup_pack"])
 
         # Pack should be assigned to VA (alphabetical), with VB as alternate
         assert pick.total_packs == 1
@@ -151,7 +152,7 @@ class TestPickListV2:
         bulk_link_packs(memory_db, v2.volume_id, [p.pack_id])
 
         planner = RestorePlanner(memory_db)
-        pick = planner.generate_pick_list_v2(["loc_pack"])
+        pick = planner.generate_pick_list(["loc_pack"])
 
         all_sources = [s for sl in pick.volumes.values() for s in sl]
         src = all_sources[0]
@@ -172,15 +173,8 @@ class TestPickListV2:
         bulk_link_packs(memory_db, v2.volume_id, [p.pack_id])
 
         planner = RestorePlanner(memory_db)
-        pick = planner.generate_pick_list_v2(["pref_pack"])
+        pick = planner.generate_pick_list(["pref_pack"])
 
         all_sources = [s for sl in pick.volumes.values() for s in sl]
         src = all_sources[0]
         assert src.volume_label == "VB"  # VERIFIED beats BURNED
-
-    def test_empty_pick_list_v2(self, memory_db):
-        planner = RestorePlanner(memory_db)
-        pick = planner.generate_pick_list_v2([])
-        assert pick.volumes == {}
-        assert pick.missing_packs == []
-        assert pick.total_packs == 0

@@ -110,6 +110,36 @@ def _share_word_rows(mnemonic: str) -> list[str]:
     ]
 
 
+def _owner_line(label: str, text: str) -> list[str]:
+    """A card line of owner text (#1220), or no line when it is empty.
+
+    One line, cut to the card width, never wrapped: the share combiners
+    read a run of lines that are nearly all share words as a share, and
+    the owner's text may be such words.  A line they would read as a share
+    by itself is cut further, to fewer words than a share has.  Keep two
+    such lines apart on a share card: together they could be one.
+    """
+    from lcsas.keyshare import is_share_line
+
+    text = " ".join(text.split())
+    if not text:
+        return []
+    room = _CARD_WIDTH - len(label) - 1
+    if len(text) > room:
+        text = text[:room - 3].rstrip() + "..."
+    while is_share_line(f"{label} {text}") or len(text) > room:
+        text = text.removesuffix("...").rsplit(" ", 1)[0] + "..."
+    return [f"{label} {text}"]
+
+
+def _card_files(threshold: int) -> str:
+    """The card files a by-hand combiner command takes, for a split any
+    *threshold* cards of which rebuild the password (#1220)."""
+    if threshold <= 3:
+        return " ".join(f"<card{i}>" for i in range(1, threshold + 1))
+    return f"<card1> ... <card{threshold}>"
+
+
 def _share_card_text(
     repo: str,
     index: int,
@@ -118,6 +148,9 @@ def _share_card_text(
     mnemonic: str,
     split_date: str,
     split_id: int,
+    *,
+    owner: str = "",
+    archive: str = "",
 ) -> str:
     """Build a plain-language printable 'share card' for one share.
 
@@ -134,14 +167,21 @@ def _share_card_text(
     the card names no card number ("when it asks for share card 1" was
     printed on card 3 too), and it points at the META disc's
     START_HERE.txt, the one that says how to start.
+
+    #1220: *owner* and *archive* (``archive_owner`` and
+    ``archive_description``, "" for none) say whose card it is.
     """
     words = mnemonic.split()
+    files = _card_files(threshold)
     lines = [
         "=============== LCSAS SHARE CARD ===============",
+        *_owner_line("Owner      :", owner),
         f"Backup set : {repo}",
         f"Share      : {index} of {count}",
         f"Split on   : {split_date}",
         f"Split ID   : {split_id:05d}",
+        # Not next to the Owner line: see _owner_line.
+        *_owner_line("Archive    :", archive),
         "",
         "WHAT THIS IS",
         "  This card holds ONE share of the password that unlocks the",
@@ -149,9 +189,14 @@ def _share_card_text(
         f"  The password was split into {count} shares using Shamir",
         "  Secret Sharing (SLIP-0039).",
         "",
+        "KEEPING THIS CARD",
+        "  Keep it private, and never with the backup discs.  Give it",
+        "  only to the person who restores this archive.  If it is",
+        "  lost, tell the owner of the archive.",
+        "",
         "HOW TO USE IT",
         f"  You need ANY {threshold} of the {count} shares to rebuild the",
-        "  password.  Fewer than that reveal NOTHING about it.",
+        "  password.  Fewer than that do not reveal it.",
         "",
         "  Start the restore as the estate card says (or as START_HERE.txt",
         "  on the META disc says).  When it asks for a share card, type",
@@ -163,16 +208,22 @@ def _share_card_text(
         "  If the restore does not ask for the share cards, rebuild the",
         "  password by hand: put each card's words in a text file, then",
         "  on the LCSAS_META disc run",
-        "      recovery/bin/<machine>/lcsas-shares <card1> <card2>",
+        f"      recovery/bin/<machine>/lcsas-shares {files}",
         "  or, if that will not run,",
-        "      python3 combine_shares.py <card1> <card2>",
+        f"      python3 combine_shares.py {files}",
         "  RESTORE.txt (RESTORE_WINDOWS.txt on Windows), \"SHARE CARDS\",",
         "  names the <machine> folder for your computer.  Type the",
         "  password it prints when the restore asks for the password.",
+        "  If it asks for a share card instead, type P and then the",
+        "  password.",
         "",
         "  Other people each hold one of the remaining shares.  Losing",
-        f"  more than {count - threshold} of the {count} shares means the password",
-        "  can never be rebuilt.",
+        # #1220: not "more than 0 of the 3", for a split with no spare.
+        *(["  ANY one card means the password can never be rebuilt."]
+          if count == threshold else [
+              f"  more than {count - threshold} of the {count} shares means "
+              "the password",
+              "  can never be rebuilt."]),
         "",
         f"THE SHARE WORDS ({len(words)} words; keep every word, in order)",
         *_share_word_rows(mnemonic),
@@ -189,7 +240,7 @@ def _check_code(password: bytes) -> str:
     Lets an owner (and later an heir) confirm a hand-copied password was
     transcribed correctly without printing the password itself.  Discloses
     ~16 bits of an oracle on the password — negligible against a
-    high-entropy password but stated honestly on the card.
+    high-entropy password, and said in ``lcsas password card --help``.
     """
     import hashlib
 
@@ -203,6 +254,9 @@ def _recovery_card_text(
     card_date: str,
     label_prefix: str,
     check_code: str | None,
+    *,
+    owner: str = "",
+    archive: str = "",
 ) -> str:
     """Build a paper password card for a DEFAULT archive (password not split).
 
@@ -211,14 +265,17 @@ def _recovery_card_text(
     The heir types it when the restore asks for it.  The password file's
     name and the transcription check (``lcsas password card --check
     <typed-file> --code <code>``) are the owner's, under FOR THE OWNER
-    (#955: the heir has neither the file nor ``lcsas``).
+    (#955: the heir has neither the file nor ``lcsas``).  *owner* and
+    *archive* are as on the share card (#1220).
     """
     hints = storage_hints if storage_hints else "(fill in where copies are kept)"
     lines = [
         "=============== LCSAS PASSWORD CARD ===============",
+        *_owner_line("Owner         :", owner),
         f"Backup set    : {repo}",
         f"Made on       : {card_date}",
         f"Data discs    : labeled {label_prefix}_*",
+        *_owner_line("Archive       :", archive),
         "",
         "WHAT THIS IS",
         "  This card records the password that unlocks the backup set",
@@ -230,8 +287,8 @@ def _recovery_card_text(
         "THE PASSWORD (write it here by hand — do NOT type it into a",
         "computer to print this card)",
         "  ┌────────────────────────────────────────────────────┐",
-        "  │                                                      │",
-        "  │                                                      │",
+        "  │                                                    │",
+        "  │                                                    │",
         "  └────────────────────────────────────────────────────┘",
         "",
         "WHERE COPIES ARE KEPT",
@@ -249,12 +306,11 @@ def _recovery_card_text(
     if check_code is not None:
         lines += [
             f"  Check code         : {check_code}",
-            "  After writing the password, save it to a file and run:",
+            "  To check what you wrote, type it into a new file, run",
             "      lcsas password card --check <file> --code "
             f"{check_code}",
+            "  then delete the file.",
             "  MATCH means you copied it correctly; MISMATCH means a typo.",
-            "  (The code is the first 4 hex of SHA-256(password). It leaks",
-            "  ~16 bits of an oracle — negligible for a strong password.)",
         ]
     lines.append("===================================================")
     return "\n".join(lines) + "\n"
@@ -491,16 +547,24 @@ def _estate_card_text(
         "  lists them): the newest data disc, the backup set, the folder",
         "  to restore into, then the password.",
     ]
+    # #1220: with several split sets, each may need another number.
+    if split_repos and len(split_repos) > 1:
+        files = "<one file for each card>"
+    elif split_repos:
+        files = _card_files(next(iter(split_repos.values()))[0])
+    else:
+        files = _card_files(key_threshold)
     by_hand = [
         "  If the restore does not ask for the cards, rebuild the",
         "  password by hand: put each card's words in a text file,",
         "  then on the LCSAS_META disc run",
-        "      recovery/bin/<machine>/lcsas-shares <card1> <card2>",
+        f"      recovery/bin/<machine>/lcsas-shares {files}",
         "  or, if that will not run,",
-        "      python3 combine_shares.py <card1> <card2>",
+        f"      python3 combine_shares.py {files}",
         "  (RESTORE.txt or RESTORE_WINDOWS.txt names <machine>).",
-        "  If you rebuilt the password by hand, type P at the",
-        "  share-card question and then the password.",
+        "  Type the password it prints when the restore asks for the",
+        "  password.  If it asks for a share card instead, type P and",
+        "  then the password.",
     ]
     # One line for each share card (#1010 pre-tag): five lines whatever
     # the number of cards left a 3-of-5 and a 2-of-3 split three short.
@@ -529,7 +593,7 @@ def _estate_card_text(
                 for line in _card_lines(
                     f"{name}: an ordinary password (not split)", "  ", "    ")
             ],
-            "  Fewer cards reveal nothing.  Share holders (and backup set):",
+            "  Fewer cards do not reveal it.  Share holders (and backup set):",
             *holders,
             "  For a split backup set, when the restore gets to the",
             "  password it asks for the share cards instead: type the words",
@@ -540,8 +604,8 @@ def _estate_card_text(
         lines += [
             "",
             "THE PASSWORD IS SPLIT INTO SHARE CARDS",
-            f"  Any {key_threshold} of {key_shares} share cards reconstruct the",
-            "  password; fewer reveal nothing.  Share holders:",
+            f"  Any {key_threshold} of {key_shares} share cards rebuild the",
+            "  password; fewer do not reveal it.  Share holders:",
             *holders,
             "  When the restore gets to the password, it asks for the share",
             "  cards instead: type the words of one card at each question",

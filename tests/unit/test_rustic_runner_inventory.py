@@ -5,8 +5,7 @@
 public methods is called on a ``SubprocessRusticRunner`` by a test in
 ``tests/integration/test_rustic_runner_real.py``, which runs the real
 ``rustic`` (``requires_rustic``).  A method added to the adapter without
-such a test fails here.  The first run of that file found ``backup``
-unable to read rustic 0.11's output.
+such a test fails here.
 """
 
 from __future__ import annotations
@@ -22,8 +21,8 @@ _REAL = (Path(__file__).resolve().parents[1] / "integration"
 
 
 def _adapter_methods() -> set[str]:
-    """The rustic operations the adapter defines itself (its base class
-    adds helpers such as ``check_binary``)."""
+    """The rustic operations the adapter defines itself, not what its
+    base class adds."""
     return {
         name for name, value in vars(SubprocessRusticRunner).items()
         if not name.startswith("_") and inspect.isfunction(value)
@@ -50,7 +49,7 @@ def _module_marked(tree: ast.Module) -> bool:
 
 def _called_in_tests(tree: ast.Module) -> dict[str, set[str]]:
     """Method name -> the test functions that call it, directly or through
-    a module helper (``_repo`` calls ``init_repo``)."""
+    a module helper."""
     funcs = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
 
     def calls(fn: ast.FunctionDef, seen: set[str]) -> set[str]:
@@ -83,7 +82,7 @@ def test_real_binary_file_runs_rustic() -> None:
 
 def test_every_adapter_method_has_a_real_binary_test() -> None:
     methods = _adapter_methods()
-    assert methods >= {"init_repo", "backup", "snapshots", "restore"}, (
+    assert methods >= {"snapshots", "restore"}, (
         f"the scan found {sorted(methods)}: it is broken")
     called = _called_in_tests(ast.parse(_REAL.read_text(encoding="utf-8")))
     untested = sorted(m for m in methods if m not in called)

@@ -596,14 +596,36 @@ def estate_card_reminder(args: argparse.Namespace, tail: str) -> str:
 
     ``repo add``, ``password split`` and ``repo retire`` print it last, on
     stdout, after they succeed.  The lead is the same for all three; *tail*
-    says what the new card shows ("so it names set photos").  The command
-    repeats the ``--config``/``--catalog`` the owner typed, so it reads the
-    same archive.
+    says what the new card shows ("so it names repository photos").  The
+    command repeats the ``--config``/``--catalog`` the owner typed, so it
+    reads the same archive, and writes to the file the last card went to
+    (#1227).
     """
+    import shlex
+
+    last = _last_estate_card(args)
+    output = (shlex.quote(str(last)) if last is not None
+              else f"{_CARDS_FOLDER}/estate-card.txt")
     return (
         f"Next: print the estate card again (lcsas{_typed_globals(args)} "
-        f"estate card --output estate-card.txt) {tail}."
+        f"estate card --output {output}) {tail}."
     )
+
+
+#: For the owner to fill in when no card was written to a file yet
+#: (#1227): never the folder the command happens to be typed in.
+_CARDS_FOLDER = "<your cards folder>"
+
+
+def _last_estate_card(args: argparse.Namespace) -> Path | None:
+    """The file the owner's last estate card was written to, or None."""
+    from lcsas.cli.commands.estate import printed_card_path
+
+    try:
+        db_path = _resolve_db_path(args)
+    except Exception:  # noqa: BLE001 - advisory only, as _config_if_loadable
+        return None
+    return printed_card_path(db_path)
 
 
 def password_card_reminder(
@@ -622,10 +644,14 @@ def password_card_reminder(
             f"{_typed_globals(args)} password split --repo {repo}): "
             f"lcsas.toml says it is split."
         )
+    # Beside the estate card, when that was written to a file (#1227).
+    file = f"password-card-{name}.txt"
+    last = _last_estate_card(args)
+    output = (shlex.quote(str(last.with_name(file))) if last is not None
+              else f"{_CARDS_FOLDER}/{shlex.quote(file)}")
     return (
         f"Next: make its password card (lcsas{_typed_globals(args)} password "
-        f"card --repo {repo} --output "
-        f"{shlex.quote(f'password-card-{name}.txt')}) and write "
+        f"card --repo {repo} --output {output}) and write "
         f"the password on it by hand."
     )
 

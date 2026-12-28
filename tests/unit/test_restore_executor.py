@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import errno
 import hashlib
+import os
 from unittest.mock import MagicMock
 
 import pytest
@@ -61,16 +62,90 @@ class TestPrepareCache:
         assert (cache / "index" / "data.json").read_text() == '{"test": true}'
         assert (cache / "config").read_text() == '{"version": 2}'
 
-    def test_idempotent_does_not_overwrite(self, executor, metadata_source, tmp_path):
-        """Calling prepare_cache twice doesn't overwrite existing dirs."""
+    def test_a_kept_cache_gets_the_newer_metadata(self, executor, metadata_source, tmp_path):
+        """#1226: a cache reused after a new backup kept the index and the
+        snapshot list of its first run, and rustic did not find the new
+        snapshot.  The packs stay."""
         cache = tmp_path / "cache"
         executor.prepare_cache(cache, metadata_source)
+        (cache / "data" / "ab").mkdir()
+        (cache / "data" / "ab" / "pack").write_bytes(b"ingested")
 
-        # Modify a file to prove it's not overwritten
-        (cache / "index" / "data.json").write_text("MODIFIED")
-
+        (metadata_source / "index" / "data.json").unlink()
+        (metadata_source / "index" / "newer").write_text("newer index")
+        (metadata_source / "snapshots" / "newer").write_text("newer snapshot")
+        (metadata_source / "config").write_text('{"version": 2, "n": 2}')
         executor.prepare_cache(cache, metadata_source)
-        assert (cache / "index" / "data.json").read_text() == "MODIFIED"
+
+        assert [p.name for p in (cache / "index").iterdir()] == ["newer"]
+        assert (cache / "snapshots" / "newer").read_text() == "newer snapshot"
+        assert (cache / "config").read_text() == '{"version": 2, "n": 2}'
+        assert (cache / "data" / "ab" / "pack").read_bytes() == b"ingested"
+        assert sorted(p.name for p in cache.iterdir()) == [
+            "config", "data", "index", "keys", "snapshots"]
+
+    def test_a_half_filled_folder_is_filled(self, executor, metadata_source, tmp_path):
+        """#1226: an index/ left empty by a copy that was stopped was
+        never filled again."""
+        cache = tmp_path / "cache"
+        (cache / "index").mkdir(parents=True)
+        (cache / ".index.new").mkdir()  # left by a run that was killed
+        executor.prepare_cache(cache, metadata_source)
+        assert (cache / "index" / "data.json").is_file()
+        assert not (cache / ".index.new").exists()
+
+    def test_a_read_only_source_can_be_taken_twice(self, executor, metadata_source, tmp_path):
+        """A disc's folders and files are read-only, and so are their
+        copies."""
+        cache = tmp_path / "cache"
+        folders = [metadata_source / d for d in ("index", "snapshots", "keys")]
+        for d in folders:
+            (d / "data.json").chmod(0o444)
+            d.chmod(0o555)
+        try:
+            executor.prepare_cache(cache, metadata_source)
+            executor.prepare_cache(cache, metadata_source)
+            assert (cache / "keys" / "data.json").is_file()
+        finally:
+            for d in (*folders, *(cache / d.name for d in folders)):
+                if d.is_dir():
+                    d.chmod(0o755)
+
+    @pytest.mark.parametrize("fails", ["copy", "swap"])
+    def test_a_failed_refresh_leaves_the_old_metadata(
+        self, executor, metadata_source, tmp_path, monkeypatch, fails,
+    ):
+        cache = tmp_path / "cache"
+        executor.prepare_cache(cache, metadata_source)
+        for d in ("index", "snapshots", "keys"):
+            (metadata_source / d / "data.json").write_text("newer")
+        if fails == "copy":  # the last thing copied
+            def no_space(_src, _dst):
+                raise OSError(errno.ENOSPC, "No space left on device")
+            monkeypatch.setattr("lcsas.restore.executor.copy_file", no_space)
+        else:  # the last thing put in place
+            real = os.rename
+
+            def refuses(src, dst):
+                if str(src).endswith(".config.new"):
+                    raise OSError(errno.EIO, "Input/output error")
+                real(src, dst)
+            monkeypatch.setattr("lcsas.restore.executor.os.rename", refuses)
+
+        with pytest.raises(OSError):
+            executor.prepare_cache(cache, metadata_source)
+
+        for d in ("index", "snapshots", "keys"):
+            assert (cache / d / "data.json").read_text() == '{"test": true}', d
+        assert (cache / "config").read_text() == '{"version": 2}'
+        assert sorted(p.name for p in cache.iterdir()) == [
+            "config", "data", "index", "keys", "snapshots"]
+
+    def test_the_cache_as_its_own_source_is_left_alone(self, executor, metadata_source):
+        before = (metadata_source / "index").stat().st_ino
+        executor.prepare_cache(metadata_source, metadata_source)
+        assert (metadata_source / "index").stat().st_ino == before
+        assert (metadata_source / "index" / "data.json").is_file()
 
     def test_missing_subdir_raises(self, executor, tmp_path):
         """Missing source subdirectories raise FileNotFoundError with a clear message."""

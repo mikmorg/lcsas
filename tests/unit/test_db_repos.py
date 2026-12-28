@@ -18,9 +18,9 @@ from lcsas.db.repos import (
 from lcsas.db.snapshots import (
     delete_blank_snapshots,
     delete_snapshots_for_repo,
-    get_snapshot,
-    upsert_snapshot,
+    list_snapshots,
 )
+from tests.unit.snapshot_rows import add_snapshot
 
 
 class TestRegisterRepo:
@@ -125,10 +125,10 @@ class TestDeleteRepo:
 class TestDeleteSnapshotsForRepo:
     def test_deletes_matching_snapshots(self, memory_db):
         register_repo(memory_db, "snap_repo", "Snap Repo", "/snap")
-        upsert_snapshot(memory_db, snapshot_id="s1", repo_id="snap_repo",
+        add_snapshot(memory_db, snapshot_id="s1", repo_id="snap_repo",
                         hostname="h", timestamp="2026-01-01T00:00:00Z",
                         paths="/data", tags="", description="")
-        upsert_snapshot(memory_db, snapshot_id="s2", repo_id="snap_repo",
+        add_snapshot(memory_db, snapshot_id="s2", repo_id="snap_repo",
                         hostname="h", timestamp="2026-01-02T00:00:00Z",
                         paths="/data", tags="", description="")
         count = delete_snapshots_for_repo(memory_db, "snap_repo")
@@ -137,15 +137,15 @@ class TestDeleteSnapshotsForRepo:
     def test_does_not_delete_other_repos(self, memory_db):
         register_repo(memory_db, "r_a", "A", "/a")
         register_repo(memory_db, "r_b", "B", "/b")
-        upsert_snapshot(memory_db, snapshot_id="sa", repo_id="r_a",
+        add_snapshot(memory_db, snapshot_id="sa", repo_id="r_a",
                         hostname="h", timestamp="2026-01-01T00:00:00Z",
                         paths="/a", tags="", description="")
-        upsert_snapshot(memory_db, snapshot_id="sb", repo_id="r_b",
+        add_snapshot(memory_db, snapshot_id="sb", repo_id="r_b",
                         hostname="h", timestamp="2026-01-01T00:00:00Z",
                         paths="/b", tags="", description="")
         count = delete_snapshots_for_repo(memory_db, "r_a")
         assert count == 1
-        assert get_snapshot(memory_db, "sb") is not None
+        assert [s.snapshot_id for s in list_snapshots(memory_db)] == ["sb"]
 
 
 class TestDeleteBlankSnapshots:
@@ -154,12 +154,11 @@ class TestDeleteBlankSnapshots:
     def test_removes_only_the_empty_id_row(self, memory_db):
         register_repo(memory_db, "r", "R", "/r")
         for sid in ("", "real"):
-            upsert_snapshot(memory_db, snapshot_id=sid, repo_id="r",
+            add_snapshot(memory_db, snapshot_id=sid, repo_id="r",
                             hostname="h", timestamp="2026-01-01T00:00:00Z",
                             paths="[]", tags="[]", description="")
         assert delete_blank_snapshots(memory_db) == 1
-        assert get_snapshot(memory_db, "") is None
-        assert get_snapshot(memory_db, "real") is not None
+        assert [s.snapshot_id for s in list_snapshots(memory_db)] == ["real"]
 
     def test_nothing_to_remove(self, memory_db):
         assert delete_blank_snapshots(memory_db) == 0

@@ -280,23 +280,26 @@ def _without_needless(
     return {sha: where[sha] for sha in assigned}
 
 
-def get_pick_list(
+def get_pick_list_with_alternates(
     conn: sqlite3.Connection,
     pack_sha256_list: list[str],
-) -> dict[str, list[Pack]]:
-    """Generate a restore 'pick list': map volume labels to needed packs.
+) -> dict[str, dict[str, Any]]:
+    """Generate a restore pick list: the volume to take each pack from,
+    and the other volumes that hold it.
 
-    Given a list of required pack IDs (from a restore dry-run),
-    returns a dict of {volume_label: [Pack, ...]} saying which discs to
-    fetch.
+    Returns a dict keyed by pack ID:
+        {sha256: {"pack": Pack, "primary_label": str,
+                  "primary_volume_id": int, "alternates": [str, ...]}}
 
-    Prefers non-DEPRECATED/DESTROYED volumes. If a pack exists on multiple
-    volumes, prefers durable (BURNED/VERIFIED/CONSOLIDATING) volumes over
-    never-burned STAGING/BURNING ones, then alphabetical order, unless
-    fewer discs do (:func:`_assign_volumes`).
+    The primary volume is chosen by: durable (BURNED/VERIFIED/
+    CONSOLIDATING) before never-burned STAGING/BURNING, then VERIFIED
+    before BURNED, then alphabetical label, unless fewer discs do
+    (:func:`_assign_volumes`).
+    Alternates are the remaining volumes that also hold the pack.
+    DEPRECATED and DESTROYED volumes are left out.
 
-    STAGING/BURNING volumes are deliberately NOT excluded: every disc
-    catalog lists its own volume as STAGING (the catalog is
+    STAGING/BURNING volumes are deliberately NOT excluded, only last:
+    every disc catalog lists its own volume as STAGING (the catalog is
     copied at staging time), so excluding them would break every restore
     that runs against a disc-rebuilt catalog (FMA-01/FMA-10).  Use
     :func:`get_unconfirmed_volume_labels` to warn about selected volumes
@@ -317,64 +320,8 @@ def get_pick_list(
         batch = pack_sha256_list[batch_start : batch_start + _SQLITE_BATCH]
         placeholders = ",".join("?" for _ in batch)
 
-        # Order by: durable volumes first (a disc that exists always beats
-        # a never-burned STAGING claim), then alphabetically.
-        rows = conn.execute(
-            f"""SELECT p.*, v.volume_id, v.label as vol_label,
-                       v.status as vol_status
-                FROM packs p
-                JOIN volume_packs vp ON p.pack_id = vp.pack_id
-                JOIN volumes v ON vp.volume_id = v.volume_id
-                WHERE p.sha256 IN ({placeholders})
-                  AND v.status NOT IN ('DEPRECATED', 'DESTROYED')
-                ORDER BY (CASE WHEN v.status IN {DURABLE_SQL}
-                               THEN 0 ELSE 1 END),
-                         v.label""",
-            batch,
-        ).fetchall()
-
-        for row in rows:
-            pack = _row_to_pack(row)
-            packs.setdefault(pack.sha256, pack)
-            holders.setdefault(pack.sha256, []).append(_holder(row))
-
-    # Each pack is assigned to one volume only.
-    result: dict[str, list[Pack]] = {}
-    for sha, holder in _assign_volumes(holders).items():
-        result.setdefault(holder.label, []).append(packs[sha])
-    return result
-
-
-def get_pick_list_with_alternates(
-    conn: sqlite3.Connection,
-    pack_sha256_list: list[str],
-) -> dict[str, dict[str, Any]]:
-    """Generate a pick list with alternate volumes for each pack.
-
-    Returns a dict keyed by pack ID:
-        {sha256: {"pack": Pack, "primary_label": str,
-                  "primary_volume_id": int, "alternates": [str, ...]}}
-
-    The primary volume is chosen by: durable (BURNED/VERIFIED/
-    CONSOLIDATING) before never-burned STAGING/BURNING, then VERIFIED
-    before BURNED, then alphabetical label, unless fewer discs do
-    (:func:`_assign_volumes`).
-    Alternates are the remaining volumes that also hold the pack.
-
-    STAGING volumes are kept as last-resort candidates rather than
-    excluded — see :func:`get_pick_list` for why (FMA-01/FMA-10).
-    """
-    if not pack_sha256_list:
-        return {}
-
-    # Process in batches to avoid SQLite variable limit.
-    packs: dict[str, Pack] = {}
-    holders: dict[str, list[_Holder]] = {}
-
-    for batch_start in range(0, len(pack_sha256_list), _SQLITE_BATCH):
-        batch = pack_sha256_list[batch_start : batch_start + _SQLITE_BATCH]
-        placeholders = ",".join("?" for _ in batch)
-
+        # Durable volumes first: a disc that exists always beats a
+        # never-burned STAGING claim.
         rows = conn.execute(
             f"""SELECT p.*, v.volume_id, v.label AS vol_label,
                        v.status AS vol_status

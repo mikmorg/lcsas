@@ -614,9 +614,10 @@ def build_parser() -> argparse.ArgumentParser:
         "clean",
         help="Delete folders in the staging area that no burn session in "
              "the catalog owns (left by a crash, or by a catalog rebuilt "
-             "from discs). A session's own ISO images: 'lcsas stage "
-             "--clean' after its burn, 'lcsas session abort' if it was "
-             "never burned.",
+             "from discs). One that holds ISO images of a session the "
+             "catalog does not know is listed, not deleted. A session's own "
+             "ISO images: 'lcsas stage --clean' after its burn, 'lcsas "
+             "session abort' if it was never burned.",
     )
     staging_clean_p.set_defaults(func=cmd_staging_clean)
     staging_clean_p.add_argument(

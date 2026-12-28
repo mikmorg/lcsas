@@ -18,7 +18,7 @@ _TESTS = Path(__file__).resolve().parents[1]
 
 #: The runner's operations: a class defining two or more of these is
 #: taken for a rustic double.
-_RUNNER_OPS = {"init_repo", "backup", "snapshots", "restore"}
+_RUNNER_OPS = {"snapshots", "restore"}
 
 
 def _public_methods(cls: type) -> set[str]:
@@ -64,7 +64,7 @@ def test_doubles_define_only_what_the_adapter_has() -> None:
 
 def test_protocol_matches_the_adapter() -> None:
     """The Protocol lists exactly the rustic operations the adapter
-    defines (its base class adds helpers such as ``check_binary``)."""
+    defines itself, not what its base class adds."""
 
     def own(cls: type) -> set[str]:
         return {

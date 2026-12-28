@@ -324,11 +324,12 @@ def case_single_drive_meta_exclusion() -> int:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def _eject_hint_case(name: str, meta_live: bool) -> int:
+def _eject_hint_case(name: str, meta_live: bool, image: bool = False) -> int:
     """Run one swap prompt with --meta-disc set.  The box tells the
     one-drive user to eject the META disc only while that disc is still
     in (its recovery/scripts/restore.sh is readable); once it is gone
-    the line would only confuse (#604)."""
+    the line would only confuse (#604).  Nor with *image*: the META disc
+    is mounted from an image file, so it is in no drive (#1303)."""
     tmp = Path(tempfile.mkdtemp(prefix="lcsas_mdisc_eject_"))
     try:
         repo, pwfile, disc_a, disc_b, files = _build_fixture(tmp)
@@ -358,6 +359,7 @@ def _eject_hint_case(name: str, meta_live: bool) -> int:
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            env={**os.environ, "LCSAS_META_IMAGE": "1" if image else "0"},
         )
         saw_eject_hint = threading.Event()
         prompted = threading.Event()
@@ -395,13 +397,14 @@ def _eject_hint_case(name: str, meta_live: bool) -> int:
             print(f"FAIL ({name}): never saw the swap prompt",
                   file=sys.stderr)
             return 1
-        if meta_live and not saw_eject_hint.is_set():
+        want_hint = meta_live and not image
+        if want_hint and not saw_eject_hint.is_set():
             print(f"FAIL ({name}): prompt did not mention 'eject the META disc'",
                   file=sys.stderr)
             return 1
-        if not meta_live and saw_eject_hint.is_set():
+        if not want_hint and saw_eject_hint.is_set():
             print(f"FAIL ({name}): prompt said 'eject the META disc' "
-                  "with no META disc in", file=sys.stderr)
+                  "with no META disc in a drive", file=sys.stderr)
             return 1
         if rc != 0:
             print(f"FAIL ({name}): exit {rc}", file=sys.stderr)
@@ -424,6 +427,13 @@ def case_single_drive_prompt_no_eject_once_meta_gone() -> int:
     eject it."""
     return _eject_hint_case(
         "case_single_drive_prompt_no_eject_once_meta_gone", False)
+
+
+def case_single_drive_prompt_no_eject_of_an_image() -> int:
+    """With the META disc mounted from an image file, the swap box does
+    not say to eject it: only the data disc could come out (#1303)."""
+    return _eject_hint_case(
+        "case_single_drive_prompt_no_eject_of_an_image", True, image=True)
 
 
 # ──────────────────────────────────────────────────────────────────
@@ -681,14 +691,10 @@ def case_single_drive_script_relocation() -> int:
         rec_bin = rec / "bin"
         rec_bin.mkdir()
 
-        # detect_arch.sh + the host arch's bin dir.
+        # restore.sh + the host arch's bin dir.
         real_script = RECOVERY / "scripts" / "restore.sh"
-        real_detect = RECOVERY / "scripts" / "detect_arch.sh"
         shutil.copy(real_script, rec_scripts / "restore.sh")
         (rec_scripts / "restore.sh").chmod(0o755)
-        if real_detect.exists():
-            shutil.copy(real_detect, rec_scripts / "detect_arch.sh")
-            (rec_scripts / "detect_arch.sh").chmod(0o755)
 
         import platform
         arch = platform.machine()
@@ -759,7 +765,7 @@ def case_single_drive_script_relocation() -> int:
             print("FAIL (script-relocation): no 'copied recovery binaries' "
                   "message in log", file=sys.stderr)
             return 1
-        if "you may eject the META disc" not in log:
+        if "you may take\n                the META disc out." not in log:
             print("FAIL (script-relocation): no eject-hint in log",
                   file=sys.stderr)
             return 1
@@ -790,6 +796,7 @@ CASES = (
     case_single_drive_meta_exclusion,
     case_single_drive_prompt_mentions_eject,
     case_single_drive_prompt_no_eject_once_meta_gone,
+    case_single_drive_prompt_no_eject_of_an_image,
     case_catalog_freshest_pick,
     case_catalog_prompt_label,
     case_single_drive_script_relocation,

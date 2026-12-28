@@ -11,7 +11,6 @@ from lcsas.db.packs import register_pack
 from lcsas.db.volume_packs import (
     bulk_link_packs,
     get_pack_ids_for_volume,
-    get_volume_ids_for_pack,
 )
 from lcsas.db.volumes import create_volume
 from lcsas.utils.labels import generate_uuid
@@ -99,23 +98,6 @@ class TestGetPackIdsForVolume:
 
         ids = get_pack_ids_for_volume(memory_db, vol.volume_id)
         assert set(ids) == {p1.pack_id, p2.pack_id}
-
-
-class TestGetVolumeIdsForPack:
-    def test_pack_on_no_volumes(self, memory_db):
-        pack = _make_pack(memory_db)
-        ids = get_volume_ids_for_pack(memory_db, pack.pack_id)
-        assert ids == []
-
-    def test_pack_on_multiple_volumes(self, memory_db):
-        v1 = _make_vol(memory_db, label="V1")
-        v2 = _make_vol(memory_db, label="V2")
-        pack = _make_pack(memory_db)
-        bulk_link_packs(memory_db, v1.volume_id, [pack.pack_id])
-        bulk_link_packs(memory_db, v2.volume_id, [pack.pack_id])
-
-        ids = get_volume_ids_for_pack(memory_db, pack.pack_id)
-        assert set(ids) == {v1.volume_id, v2.volume_id}
 
 
 class TestBulkLinkPacks:

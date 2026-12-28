@@ -104,7 +104,7 @@ copied and `rustic` is not run.
    [`src/lcsas/packs/snapshot_coverage.py`](../../src/lcsas/packs/snapshot_coverage.py)).
    A wrong password, an unknown snapshot or a tree that cannot be read
    stops the command with a sentence saying which.
-4. `RestorePlanner.generate_pick_list_v2()` joins those pack IDs against
+4. `RestorePlanner.generate_pick_list()` joins those pack IDs against
    the `volume_packs` table to build `{volume_label -> [PackSource, ...]}`
    (each pack carrying its alternate volumes, RST-07) and flags missing
    or deprecated-only packs
@@ -136,10 +136,9 @@ copied and `rustic` is not run.
   siblings).
 - *Optical drive count*: irrelevant; `plan` doesn't touch discs.
 - *Multi-copy*: both `plan` and `exec` use the alternates-aware
-  `RestorePlanner.generate_pick_list_v2()`
+  `RestorePlanner.generate_pick_list()`
   ([`src/lcsas/restore/planner.py`](../../src/lcsas/restore/planner.py));
   the printed pick list shows each volume's alternates.
-  (`generate_pick_list()` remains as the single-choice variant.)
 - *ECC*: irrelevant for planning (ECC is checked at ingest time).
 - *Storage stage*: the mirror (the easiest case — host alive, catalog
   alive); no disc is read.
@@ -163,7 +162,7 @@ copied and `rustic` is not run.
   [`src/lcsas/restore/orchestrator.py`](../../src/lcsas/restore/orchestrator.py)
 - Parser: the `restore plan` subparser in `build_parser()`
   ([`src/lcsas/cli/parser.py`](../../src/lcsas/cli/parser.py))
-- Planner: `RestorePlanner.generate_pick_list_v2()` in
+- Planner: `RestorePlanner.generate_pick_list()` in
   [`src/lcsas/restore/planner.py`](../../src/lcsas/restore/planner.py)
 - Packs of a snapshot: `packs_for_snapshot()` in
   [`src/lcsas/packs/snapshot_coverage.py`](../../src/lcsas/packs/snapshot_coverage.py)
@@ -206,7 +205,7 @@ assembling required packs into a local cache and running
 3. `packs_for_snapshot()` enumerates required packs from the mirror,
    as for `restore plan`, and resolves `latest` or a prefix to the full
    snapshot ID that step 12 restores (`prepare_restore()`).
-4. `RestorePlanner.generate_pick_list_v2()` builds a pick list **with
+4. `RestorePlanner.generate_pick_list()` builds a pick list **with
    alternates** so corrupted packs can be retried from another volume
    ([`src/lcsas/restore/planner.py`](../../src/lcsas/restore/planner.py)).
 5. If any required pack is missing from *every* volume, exit `1` —
@@ -216,8 +215,9 @@ assembling required packs into a local cache and running
    tempdir under `config.staging_path` registered with the
    `ShutdownManager` for clean exit
    (cache setup in `run_restore()`).
-7. `RestoreExecutor.prepare_cache()` seeds the cache with `index/`,
-   `snapshots/`, `keys/`, and `config` from the live mirror — the
+7. `RestoreExecutor.prepare_cache()` gives the cache the `index/`,
+   `snapshots/`, `keys/`, and `config` of the live mirror, on every run
+   (a kept `--cache-dir` keeps only its packs, #1226) — the
    repository metadata on the discs is *not* used here because the
    mirror is online
    ([`src/lcsas/restore/executor.py`](../../src/lcsas/restore/executor.py),
@@ -267,7 +267,7 @@ assembling required packs into a local cache and running
 - *Optical drive count*: a single drive works (interactive prompt lets
   you swap discs); multiple drives shrink wall-clock but aren't
   required.
-- *Multi-copy*: alternates are pulled via `generate_pick_list_v2()` and
+- *Multi-copy*: alternates are pulled via `generate_pick_list()` and
   retried automatically when a pack fails its check or the disc gives a
   read error
   (alternates map + retry calls in `run_restore()`).
@@ -318,7 +318,7 @@ assembling required packs into a local cache and running
 - Parser: the `restore exec` subparser in `build_parser()`
   ([`src/lcsas/cli/parser.py`](../../src/lcsas/cli/parser.py))
 - Executor: [`src/lcsas/restore/executor.py`](../../src/lcsas/restore/executor.py)
-- Planner v2 + alternates: `RestorePlanner.generate_pick_list_v2()` in
+- Planner + alternates: `RestorePlanner.generate_pick_list()` in
   [`src/lcsas/restore/planner.py`](../../src/lcsas/restore/planner.py)
 - Rustic restore: `SubprocessRusticRunner.restore()` in
   [`src/lcsas/rustic/wrapper.py`](../../src/lcsas/rustic/wrapper.py)
@@ -432,15 +432,15 @@ the rustic `--password-file` contract).
    ([`src/lcsas/rustic/wrapper.py`](../../src/lcsas/rustic/wrapper.py),
    `SubprocessRunnerBase._env()` in
    [`src/lcsas/utils/subprocess.py`](../../src/lcsas/utils/subprocess.py)).
-4. *Log scrubbing*: on a rustic error, the wrapper masks the password
-   path in both argv and stderr before re-raising — credentials never
-   land in tracebacks
+4. *Errors*: on a rustic error, the wrapper logs rustic's messages and
+   raises the error as it is
    (the `CalledProcessError` handler in
-   `SubprocessRusticRunner._run()`).
+   `SubprocessRusticRunner._run()`). The password itself is never on
+   the command line, so it cannot be in either.
 
-**Expected outcome:** Rustic authenticates against the repository; the
-password path appears as `***` in any LCSAS log line that quotes a
-failing rustic invocation.
+**Expected outcome:** Rustic authenticates against the repository; an
+error names the password file it was given (its path is no secret,
+#1220), so the owner sees which file was wrong.
 
 **Variant axes that apply:**
 - *Multi-repository*: each repository carries its own `password_file`
@@ -459,9 +459,9 @@ failing rustic invocation.
   file and rely on the existence check.
 
   **Gaps:**
-  - The wrapper-level masking is covered:
-    `tests/unit/test_rustic_wrapper.py::TestPasswordPathMasking::test_exception_masks_password_path_in_stderr`
-    asserts the password path is masked in the raised exception. No
+  - That the error names the password file is covered:
+    `tests/unit/test_rustic_wrapper.py::TestPasswordPathInErrors::test_the_error_names_the_password_file`
+    asserts that the raised exception names the password file. No
     CLI-level test asserts it end to end through `restore exec`.
   - No test covers a `LCSAS_PASSWORD` env var because the feature does
     not exist — if added it would need both a wrapper change and a
@@ -478,7 +478,7 @@ failing rustic invocation.
   [`src/lcsas/config/settings.py`](../../src/lcsas/config/settings.py)
 - Rustic argv: `SubprocessRusticRunner._run()` in
   [`src/lcsas/rustic/wrapper.py`](../../src/lcsas/rustic/wrapper.py)
-- Log masking: the `CalledProcessError` handler in
+- Error handling: the `CalledProcessError` handler in
   `SubprocessRusticRunner._run()`
 
 ## Workflow: partial restore (single file / subtree)
@@ -570,14 +570,14 @@ must still be readable.
    (missing-packs error block in `_log_pick_list()`
    ([`src/lcsas/cli/commands/restore.py`](../../src/lcsas/cli/commands/restore.py));
    detection via `get_missing_packs()` inside
-   `RestorePlanner.generate_pick_list_v2()`).
+   `RestorePlanner.generate_pick_list()`).
 2. If `deprecated_disc_labels` lists volumes, the catalog believes
    those discs were taken out of service — but if you can physically
    locate and read them, the executor will accept them as `--volume-dir`
    sources or via the interactive prompt
    (deprecated-discs warning block in `_log_pick_list()`;
    detection via `get_deprecated_only_packs()` inside
-   `generate_pick_list_v2()`).
+   `generate_pick_list()`).
 3. Run `lcsas restore exec`. Pack-level fallback to alternates is
    automatic when a primary volume is corrupt *and* an alternate is
    indexed in the catalog
@@ -649,7 +649,7 @@ must still be readable.
 
 **Source refs:**
 - Planner missing/deprecated detection:
-  `RestorePlanner.generate_pick_list_v2()` in
+  `RestorePlanner.generate_pick_list()` in
   [`src/lcsas/restore/planner.py`](../../src/lcsas/restore/planner.py)
 - Catalog queries: `get_missing_packs()`, `get_deprecated_only_packs()`,
   `get_pick_list_with_alternates()` in

@@ -31,16 +31,13 @@ that pack is invisible to the burn pipeline.
 
 **Purpose:** Produce new pack files in the mirror so LCSAS has
 something to scan and eventually burn. LCSAS does not wrap `rustic backup` from
-the CLI; it expects the owner to run Rustic directly. (Code and tests can
-call `RusticRunner.backup` in `src/lcsas/rustic/wrapper.py`.)
+the CLI; it expects the owner to run Rustic directly.
 
 **Prerequisites:**
 - A registered repository in the catalog (`lcsas repo add <name> <mirror_path>`)
   (`cmd_repo_add` in `src/lcsas/cli/commands/repo.py`).
 - An initialized Rustic repository at `mirror_path` with a `data/`,
   `index/`, `keys/`, `snapshots/`, and `config` layout.
-  `SubprocessRusticRunner.init_repo` can do this programmatically
-  (`src/lcsas/rustic/wrapper.py`).
 - A `password_file` setting naming the file that holds the repository's
   password
   (referenced by `scan` for snapshot listing — see the snapshot block in
@@ -51,12 +48,9 @@ call `RusticRunner.backup` in `src/lcsas/rustic/wrapper.py`.)
 
 **Steps:**
 1. `rustic -r <mirror_path> --password-file <pwfile> init` — one-time, only
-   if the repository does not exist (`SubprocessRusticRunner.init_repo`,
-   `src/lcsas/rustic/wrapper.py`).
-2. `rustic -r <mirror_path> --password-file <pwfile> backup --json <src...>` —
-   produce a new snapshot and the pack files that back it. The expected
-   `--json` envelope is what `SubprocessRusticRunner.backup` issues
-   (`src/lcsas/rustic/wrapper.py`).
+   if the repository does not exist.
+2. `rustic -r <mirror_path> --password-file <pwfile> backup <src...>` —
+   produce a new snapshot and the pack files that back it.
 3. (Optional) `rustic -r <mirror_path> --password-file <pwfile> prune` — drops
    unreferenced packs from the local mirror; `scan` will reconcile them
    (see workflow §5).
@@ -82,16 +76,14 @@ ECC, and burn.
 **Test coverage:**
 - `tests/unit/test_rustic_wrapper.py` exercises the Protocol wrapper with a
   fake subprocess runner.
-- `tests/unit/test_rustic_parser.py` covers the JSON envelope parsing.
-- Integration: no end-to-end test currently drives a real `rustic backup`
-  against a temp repository as part of the unit suite (integration tests are gated
-  on `rustic` being on PATH).
+- `tests/unit/test_rustic_parser.py` covers the parsing of the snapshot list.
+- `tests/integration/test_rustic_runner_real.py` lists and restores real
+  `rustic backup` snapshots (it needs `rustic` on PATH).
 
 **Source refs:**
 - `src/lcsas/rustic/wrapper.py`: `RusticRunner` (Protocol) ·
-  `SubprocessRusticRunner` (impl) · `init_repo` · `backup` · `snapshots` ·
-  `restore`.
-- `src/lcsas/rustic/types.py`: `BackupResult` · `SnapshotInfo`.
+  `SubprocessRusticRunner` (impl) · `snapshots` · `restore`.
+- `src/lcsas/rustic/types.py`: `SnapshotInfo`.
 - `src/lcsas/packs/scanner.py`: `_PACK_NAME_RE` (pack-name regex).
 
 ### One snapshot per backup
@@ -435,7 +427,10 @@ mark them as pruned" step.
   repository (`rustic init` after the old one was lost). `scan` skips that
   table and exits 1, also with `--yes-prune`; `stage` refuses, whichever
   repositories it was asked for, since every disc carries every
-  repository's metadata. The message names both ways out: put the old
+  repository's metadata. `password split` (and `--record-existing`)
+  refuses before any share or record exists (#1302): the record names the
+  key file, and would make the new repository pass for the old one. The
+  message names both ways out: put the old
   mirror back, or give the new repository its own folder and name. A
   password change, a prune, a moved mirror, a mirror put together from the
   discs and a first scan are not refused
@@ -542,8 +537,8 @@ This is the `.packs` field of the `MirrorScanResult` returned by
   SQLite-variable-batching path with more than 900 packs, at the boundaries
   (899, 900, 901) and over several batches (1800, 1801, 2500) for
   `DeltaAnalyzer.register_new_packs`, `bulk_register`, `bulk_mark_pruned`,
-  `get_missing_packs` and `get_pick_list`, and end to end through
-  `lcsas scan` (1000 packs registered, then 950 pruned with `--yes-prune`).
+  `get_missing_packs` and `get_pick_list_with_alternates`, and end to end
+  through `lcsas scan` (1000 packs registered, then 950 pruned with `--yes-prune`).
   The `sqlite_999_vars` fixture lowers each connection's variable limit to
   the classic 999 and proves the cap is live, because a modern SQLite
   accepts 32 766 variables and an unbatched query would otherwise pass.

@@ -11,7 +11,6 @@ import shutil
 import signal
 import stat
 import time
-from collections.abc import Callable
 from pathlib import Path
 
 _logger = logging.getLogger(__name__)
@@ -69,38 +68,6 @@ def dir_size_bytes(path: Path) -> int:
             with contextlib.suppress(OSError):
                 total += os.path.getsize(fp)
     return total
-
-
-def copy_tree(
-    src: Path, dst: Path,
-    ignore: Callable[[str, list[str]], set[str]] | None = None,
-) -> None:
-    """Copy an entire directory tree. Overwrites dst if it exists.
-
-    *ignore* is passed to ``shutil.copytree``: given a folder and the
-    names in it, it returns the names to leave out.
-
-    Uses a three-step sequence (copy to temp → move old to backup → move temp
-    to dst → delete backup). A crash between the move steps can leave dst absent
-    and backup (.copy_old) present; callers should detect and handle
-    leftover .copy_old directories at startup.
-
-    Handles read-only source files/dirs (e.g. from rustic repositories).
-    """
-    tmp_dst = dst.with_name(dst.name + ".copy_tmp")
-    old_dst = dst.with_name(dst.name + ".copy_old")
-    if tmp_dst.exists():
-        _make_writable(tmp_dst)
-        shutil.rmtree(tmp_dst)
-    shutil.copytree(str(src), str(tmp_dst), ignore=ignore)
-    # Swap: rename dst → .copy_old, then tmp → dst, then delete .copy_old.
-    # Crash window: dst is absent between the first and second rename.
-    if dst.exists():
-        _make_writable(dst)
-        dst.rename(old_dst)
-    tmp_dst.rename(dst)
-    if old_dst.exists():
-        shutil.rmtree(old_dst)
 
 
 def _make_writable(path: Path) -> None:
@@ -173,6 +140,12 @@ def read_repo_key_ids(repo_path: Path) -> list[str]:
         return []
     names = sorted(f.name for f in keys_dir.iterdir() if f.is_file())
     return [n for n in names if _KEY_ID.fullmatch(n)] or names
+
+
+def real_key_ids(repo_path: Path) -> list[str]:
+    """:func:`read_repo_key_ids` with only the names a key file has (64
+    hex digits), so empty when ``keys/`` holds nothing but other files."""
+    return [n for n in read_repo_key_ids(repo_path) if _KEY_ID.fullmatch(n)]
 
 
 #: Seconds a mirror probe waits before it reports the mirror unknown

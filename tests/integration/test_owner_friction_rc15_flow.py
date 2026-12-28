@@ -37,7 +37,7 @@ def test_owner_friction_flow(
     assert inst.lcsas("repo", "add", "alpha", str(inst.mirror("alpha"))) == 0
     assert ("Next: make its password card (lcsas --config "
             f"{inst.config} password card --repo alpha --output "
-            "password-card-alpha.txt)") in _out(capsys)
+            "<your cards folder>/password-card-alpha.txt)") in _out(capsys)
     assert inst.lcsas("repo", "add", "beta", str(inst.mirror("beta"))) == 0
     for name in inst.repos:
         inst.backup(name, "f1.bin")

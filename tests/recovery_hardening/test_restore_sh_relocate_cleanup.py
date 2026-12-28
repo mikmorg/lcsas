@@ -296,3 +296,31 @@ def test_run_from_recovery_scripts_copies_the_docs_and_root_metadata(
     assert (tools / "metadata" / "alpha" / "keys").is_dir(), res.stderr
     # With no data disc mounted, the set comes from the copy.
     assert f"using backup set folder {tools}/metadata/alpha" in res.stderr, res.stderr
+
+
+@pytest.mark.parametrize("on_disc", [True, False], ids=["reader-on-disc", "no-reader"])
+def test_a_file_beside_the_mount_point_is_not_the_discs(
+    tmp_path: Path, shm_dir: Path, on_disc: bool,
+) -> None:
+    """#1228: the copy looked first in the folder that holds the disc's
+    mount point (``../python_reader.py``, ``../catalog.db`` from the
+    disc's root), so a file of that name there was run as the disc's
+    Python reader, or was taken for its catalog."""
+    meta = _stick(tmp_path)
+    (meta.parent / "python_reader.py").write_text("# a stray one\n")
+    (meta.parent / "catalog.db").write_text("a stray one\n")
+    if on_disc:
+        (meta / "python_reader.py").write_text("# the disc's own\n")
+
+    res = _run(meta, tmp_path, shm_dir, stub_rc=1)
+
+    assert res.returncode == 1, res.stderr
+    tools = shm_dir / "tools"
+    assert (tools / "recovery" / "scripts" / "restore.sh").is_file(), res.stderr
+    reader = tools / "python_reader.py"
+    assert reader.exists() == on_disc
+    if on_disc:
+        assert reader.read_text() == "# the disc's own\n"
+    assert not (tools / "recovery" / "catalog.db").exists()
+    assert not (tools / "catalog.db").exists()
+    assert "using catalog" not in res.stderr, res.stderr

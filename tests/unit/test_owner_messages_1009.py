@@ -21,7 +21,7 @@ import pytest
 
 from lcsas.cli.commands.restore import _disc_checking_prompt, _log_pick_list
 from lcsas.cli.main import main
-from lcsas.restore.planner import PickListV2
+from lcsas.restore.planner import PickList
 from lcsas.rustic.types import RestorePlan
 
 
@@ -36,8 +36,8 @@ def _planned(mirror: Path, missing: list[str],
     planned = MagicMock()
     planned.plan = RestorePlan(snapshot_id="snap1",
                                required_pack_hashes=list(missing))
-    planned.pick_list = PickListV2(volumes={}, missing_packs=list(missing),
-                                   deprecated_disc_labels=deprecated)
+    planned.pick_list = PickList(volumes={}, missing_packs=list(missing),
+                                 deprecated_disc_labels=deprecated)
     planned.mirror_path = mirror
     return planned
 

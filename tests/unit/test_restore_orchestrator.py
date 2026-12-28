@@ -24,7 +24,7 @@ from lcsas.restore.orchestrator import (
     restore_from_disc,
     run_restore,
 )
-from lcsas.restore.planner import PackSource, PickListV2
+from lcsas.restore.planner import PackSource, PickList
 from lcsas.rustic.types import RestorePlan
 
 _SHA = "ab" * 32
@@ -35,7 +35,7 @@ def _planned(tmp_path: Path, *, total_bytes: int = 1) -> PlannedRestore:
         pack_id=1, sha256=_SHA, size_bytes=1, repo_id="r",
         is_pruned=False, created_at="2026-11-16",
     )
-    pick_list = PickListV2(
+    pick_list = PickList(
         volumes={"VOL_A": [PackSource(pack, "VOL_A", 1, alternates=[])]},
         missing_packs=[],
         total_packs=1,

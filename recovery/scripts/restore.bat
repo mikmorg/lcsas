@@ -994,17 +994,22 @@ if %NCAND% equ 1 (
 )
 echo.
 echo This archive contains more than one backup set:
+REM PICK_DEF = what ENTER takes: the first set not restored in this run
+REM (:menu_line).  It was 1 always, so after set 1 was restored the menu
+REM offered that same set again (#476).
+set "PICK_DEF="
 for /l %%I in (1,1,%NCAND%) do call :menu_line %%I
+if not defined PICK_DEF set "PICK_DEF=1"
 echo.
 echo Type the number of the one to restore, or Q then ENTER to quit.
 :pick_repo
 set "REPO_PICK="
-set /p "REPO_PICK=Which one do you want to restore? [1]: "
+set /p "REPO_PICK=Which one do you want to restore? [%PICK_DEF%]: "
 REM Spaces around the number, and "1)" or "1.", are taken (#966).
 if defined REPO_PICK set "REPO_PICK=!REPO_PICK: =!"
 if defined REPO_PICK if "!REPO_PICK:~-1!"==")" set "REPO_PICK=!REPO_PICK:~0,-1!"
 if defined REPO_PICK if "!REPO_PICK:~-1!"=="." set "REPO_PICK=!REPO_PICK:~0,-1!"
-if "!REPO_PICK!"=="" set "REPO_PICK=1"
+if "!REPO_PICK!"=="" set "REPO_PICK=%PICK_DEF%"
 if /i "!REPO_PICK!"=="q" goto :menu_quit
 set "SEL="
 for /l %%I in (1,1,%NCAND%) do (
@@ -1028,11 +1033,13 @@ exit /b 65
 :menu_line
 REM %~1 = a candidate's number.  Delayed expansion prints the text as it
 REM is: nothing in it is run.  A set restored in this run is marked
-REM (#1008), as restore.sh marks it: RESTORED_LIST holds its id.
+REM (#1008), as restore.sh marks it: RESTORED_LIST holds its id.  The
+REM first one not marked is PICK_DEF, the menu's default.
 set "ML_ID=!CAND_NAME_%~1!"
 set "ML_MARK="
 set "_T=!RESTORED_LIST: %ML_ID% =!"
 if not "!_T!"=="!RESTORED_LIST!" set "ML_MARK= (already restored)"
+if not defined ML_MARK if not defined PICK_DEF set "PICK_DEF=%~1"
 echo    [%~1] !CAND_LABEL_%~1!!ML_MARK!
 goto :eof
 

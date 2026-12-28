@@ -141,9 +141,9 @@ is registered (step 6) and before the first `lcsas stage`:
   a check code that shows a copied password is right
   (`lcsas password card --check FILE --code CODE`).
 - **Share cards** — `lcsas password split --repo family` splits the password
-  into five cards, any two of which rebuild it; one card alone tells
-  nothing. Give each card to a different person, and set `split = true` for
-  the repository in the config.
+  into five cards, any two of which rebuild it; one card alone
+  does not reveal it. Give each card to a different person, and set
+  `split = true` for the repository in the config.
 
 Check either one with `lcsas password verify --repo family`
 (`--password-file FILE`, or `--share-file CARD` twice), and print the estate
@@ -592,7 +592,7 @@ The **meta disc** solves this by bundling *everything* needed for a restore onto
 | `recovery/docs/` | On-disc recovery manual (`RESTORE.txt`, `TIERS.txt`, `ENV_VARS.txt`, …) |
 | `restore.sh` | Interactive restore script — start here |
 | `restore.bat` | Windows entry point |
-| `recovery/scripts/restore_auto.sh` | Automation only: runs `restore.sh` for every backup set with no questions (off the disc root, so heirs see one restore script) |
+| `recovery/scripts/restore_auto.sh` | Automation only: runs `restore.sh` for every backup set with one password file; it asks nothing while that file opens every set (off the disc root, so heirs see one restore script) |
 | `python_reader.py` | Tier-3 Python reader (requires only Python 3.10+) |
 | `source/` | The developer files: this `README.md`, `pyproject.toml` and the project documentation (`docs/`) |
 | `VOLUME_INFO.txt` | Plain-text note: this is the meta disc, when it was built, the LCSAS version |

@@ -141,14 +141,14 @@ password_file = "{pw}"
 class TestVolumeImpactSnapshots:
     def _seed_snapshots(self, db):
         from lcsas.db.connection import get_connection
-        from lcsas.db.snapshots import upsert_snapshot
+        from tests.unit.snapshot_rows import add_snapshot
 
         conn = get_connection(str(db))
         try:
-            upsert_snapshot(conn, "snapS", "repo-photos",
+            add_snapshot(conn, "snapS", "repo-photos",
                             hostname="nas", timestamp="2026-01-01T00:00:00Z",
                             paths='["/home/pics"]')
-            upsert_snapshot(conn, "snapT", "repo-photos",
+            add_snapshot(conn, "snapT", "repo-photos",
                             hostname="nas", timestamp="2026-02-01T00:00:00Z",
                             paths='["/home/other"]')
         finally:

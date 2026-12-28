@@ -623,8 +623,8 @@ SHARE CARDS (SPLIT PASSWORDS)
 ────────────────────────────────────────────────────────────────────
 
 Some archives split a backup set's password into N shares, one per
-share card: any K of them rebuild it, and fewer than K reveal
-nothing.  An archive may split some sets' passwords and not others.
+share card: any K of them rebuild it, and fewer than K do not reveal
+it.  An archive may split some sets' passwords and not others.
 PASSWORD_INFO.txt on your highest-numbered data disc states, for
 each set, whether its password was split, and the K and N.
 
@@ -766,7 +766,9 @@ When a set has been restored, the script asks:
      Restore another backup set from these discs? [y/N]:
 
 Type Y and press Enter to choose the next set from the same list,
-where a set restored already is marked "(already restored)".
+where a set restored already is marked "(already restored)".  The
+number in brackets, which Enter alone takes, is then the first set
+not restored yet.
 The copy on this computer is kept, and so are the copies of the
 discs read so far, so those discs are not asked for again.  The next
 set goes into a folder of its own by default: the first set's

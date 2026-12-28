@@ -314,29 +314,6 @@ def get_events_for_volume(
     return [_row_to_event(r) for r in rows]
 
 
-def get_latest_event(
-    conn: sqlite3.Connection,
-    volume_id: int,
-    event_type: str | None = None,
-) -> VolumeEvent | None:
-    """Return the most recent event for a volume (optionally by type)."""
-    if event_type:
-        row = conn.execute(
-            """SELECT * FROM volume_events
-               WHERE volume_id = ? AND event_type = ?
-               ORDER BY julianday(event_date) DESC, event_id DESC LIMIT 1""",
-            (volume_id, event_type),
-        ).fetchone()
-    else:
-        row = conn.execute(
-            """SELECT * FROM volume_events
-               WHERE volume_id = ?
-               ORDER BY julianday(event_date) DESC, event_id DESC LIMIT 1""",
-            (volume_id,),
-        ).fetchone()
-    return _row_to_event(row) if row else None
-
-
 # #758: the NOTE a catalog rebuild writes on a volume it brought in as
 # STAGING/BURNING with no disc record and no burn evidence.  The prefix
 # is what lcsas.db.lifecycle.VolumeLifecycle.burn_unknown() looks for.

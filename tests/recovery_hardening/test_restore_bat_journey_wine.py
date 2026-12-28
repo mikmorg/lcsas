@@ -1104,8 +1104,12 @@ def test_another_set_then_the_tools_folder_goes(fresh: _Wine, tmp_path: Path) ->
         between_done = (tools / ".done").exists()
         between_cache = (tools / "pack-cache").is_dir()
         run.send("y")
-        second = run.expect("Which one do you want to restore? [1]: ")
-        run.send(str(_menu_lines(second).index(photos.name) + 1))
+        # #476: the menu's default is the set not restored yet; it was
+        # set 1 always.
+        second = run.expect("Which one do you want to restore? [")
+        photos_n = _menu_lines(second).index(photos.name) + 1
+        run.expect(f"{photos_n}]: ")
+        run.send("")  # the default
         folder = run.expect("Restore to which folder?")
         folder += run.expect("]: ")
         run.send("")  # the default: a folder of its own
@@ -2258,8 +2262,10 @@ def test_a_resumed_second_set_then_another_set_keeps_the_first_folder(
     try:
         run.answer("Password: ", photos.password)
         run.answer("Restore another backup set from these discs? [y/N]: ", "y")
-        menu = run.expect("Which one do you want to restore? [1]: ")
-        run.send(str(_menu_lines(menu).index(docs.name) + 1))
+        menu = run.expect("Which one do you want to restore? [")
+        docs_n = _menu_lines(menu).index(docs.name) + 1
+        run.expect(f"{docs_n}]: ")  # #476: the set not restored yet
+        run.send(str(docs_n))
         folder = run.expect("Restore to which folder?")
         folder += run.expect("]: ")
         run.send("q")

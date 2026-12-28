@@ -72,6 +72,31 @@ def test_committed_binary_accepts_card_stdin(tmp_path: Path) -> None:
     assert proc.stdout == _PASSWORD
 
 
+def test_committed_binary_skips_owner_text_of_share_words(
+    tmp_path: Path,
+) -> None:
+    """#1220: a card names the owner and the archive.  Text made of share
+    words, long enough to fill the line, is not read as part of the share,
+    from card files or run together on standard input."""
+    from lcsas.cli.main import _share_card_text
+    from lcsas.keyshare import encode_master_secret, split_secret
+    from lcsas.keyshare.wordlist import WORDLIST
+
+    short = [w for w in WORDLIST if len(w) == 4]
+    shares = split_secret(encode_master_secret(_PASSWORD), 2, 3)
+    cards = []
+    for i, words in enumerate(shares, start=1):
+        card = tmp_path / f"card{i}.txt"
+        card.write_text(_share_card_text(
+            "alpha", i, 2, 3, words, "2026-12-28", 1,
+            owner=" ".join(short[:40]), archive=" ".join(short[40:90])))
+        cards.append(card)
+    files = _run([str(cards[0]), str(cards[2])])
+    assert (files.returncode, files.stdout) == (0, _PASSWORD), files.stderr
+    piped = _run([], stdin=cards[0].read_bytes() + cards[1].read_bytes())
+    assert (piped.returncode, piped.stdout) == (0, _PASSWORD), piped.stderr
+
+
 def test_committed_binary_rejects_truncated_card(tmp_path: Path) -> None:
     cards = _split_cards(tmp_path)
     # Strip the share-words line so only the header survives.

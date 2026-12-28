@@ -178,7 +178,7 @@ def archive(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[_Archiv
     orch = BurnOrchestrator(config, conn, xorriso, MagicMock(),
                             prompt=NullOperatorPrompt())
     reserve = _GROWTH + max(
-        orch._measure(media)(_MOST_PACKS, _MOST_VOLUMES).reserve
+        orch._measure()(_MOST_PACKS, _MOST_VOLUMES).reserve
         for media in (TINY, SMALL))
     made = _Archive(orch, conn, config, tiny=TINY.usable_bytes - reserve,
                     small=SMALL.usable_bytes - reserve)

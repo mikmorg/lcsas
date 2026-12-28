@@ -4,64 +4,7 @@ from __future__ import annotations
 
 import json
 
-from lcsas.rustic.parser import (
-    parse_backup_output,
-    parse_snapshots_output,
-)
-
-
-class TestParseBackup:
-    def test_parse_summary(self):
-        output = json.dumps({
-            "snapshot_id": "abc123def",
-            "files_new": 10,
-            "files_changed": 2,
-            "files_unmodified": 100,
-            "data_added": 5000,
-            "total_duration": 1.5,
-        })
-        result = parse_backup_output(output)
-        assert result.snapshot_id == "abc123def"
-        assert result.files_new == 10
-        assert result.data_added_bytes == 5000
-
-    def test_parse_multiline(self):
-        """Rustic may emit progress lines before the summary."""
-        lines = [
-            json.dumps({"message_type": "status", "percent_done": 0.5}),
-            json.dumps({"snapshot_id": "final_snap", "files_new": 5}),
-        ]
-        output = "\n".join(lines)
-        result = parse_backup_output(output)
-        assert result.snapshot_id == "final_snap"
-
-    def test_parse_rustic_0_11_pretty_printed_snapshot(self):
-        """#969: rustic 0.11.2 prints the new snapshot as one object over
-        many lines, its counts under "summary"; read one line at a time
-        it held no id at all.  Its shape, trimmed."""
-        output = json.dumps({
-            "time": "2026-12-10T14:40:40+00:00",
-            "program_version": "rustic v0.11.2",
-            "paths": ["src"],
-            "summary": {"files_new": 1, "files_changed": 0,
-                        "files_unmodified": 0, "data_added": 648,
-                        "total_duration": 0.03},
-            "id": "c5bbc012" + "0" * 56,
-        }, indent=2)
-        result = parse_backup_output(output)
-        assert result.snapshot_id == "c5bbc012" + "0" * 56
-        assert (result.files_new, result.data_added_bytes) == (1, 648)
-        assert result.total_duration_secs == 0.03
-
-    def test_parse_unparseable(self):
-        import pytest
-        with pytest.raises(ValueError, match="Could not extract snapshot_id"):
-            parse_backup_output("not json at all")
-
-    def test_parse_backup_empty(self):
-        import pytest
-        with pytest.raises(ValueError, match="Could not extract snapshot_id"):
-            parse_backup_output("")
+from lcsas.rustic.parser import parse_snapshots_output
 
 
 class TestParseSnapshots:

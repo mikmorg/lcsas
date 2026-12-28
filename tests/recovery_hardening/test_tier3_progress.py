@@ -44,6 +44,9 @@ from lcsas.restore import restic_fallback  # noqa: E402
 from lcsas.restore.restic_fallback import PurePythonRestorer  # noqa: E402
 from lcsas.restore.standalone_builder import build_standalone  # noqa: E402
 
+#: What rustic writes in the snapshot of _build_test_repo's two files.
+_SUMMARY = {"total_files_processed": 2, "total_bytes_processed": 35}
+
 # Pattern the operator sees in the wild — banner prefix, "N/M", and
 # a megabyte counter.  Pinned permissively (\.\d) on MB so a future
 # formatter change doesn't break the test unnecessarily, but the
@@ -61,7 +64,7 @@ def test_progress_line_emitted_during_restore(tmp_path, capsys, monkeypatch):
     # Keep progress enabled regardless of host env.
     monkeypatch.setenv("LCSAS_PROGRESS", "1")
 
-    repo = _build_test_repo(tmp_path)
+    repo = _build_test_repo(tmp_path, _SUMMARY)
     restorer = PurePythonRestorer(repo, password=PASSWORD)
     restorer.restore(target=tmp_path / "restored")
 
@@ -90,7 +93,7 @@ def test_progress_silenced_by_env_var(tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(restic_fallback, "_PROGRESS_SECONDS", 0.0)
     monkeypatch.setenv("LCSAS_PROGRESS", "0")
 
-    repo = _build_test_repo(tmp_path)
+    repo = _build_test_repo(tmp_path, _SUMMARY)
     restorer = PurePythonRestorer(repo, password=PASSWORD)
     restorer.restore(target=tmp_path / "restored")
 
@@ -107,7 +110,7 @@ def test_progress_final_line_at_completion(tmp_path, capsys, monkeypatch):
     # final line must show all files done, not e.g. 1/2.
     monkeypatch.setenv("LCSAS_PROGRESS", "1")
 
-    repo = _build_test_repo(tmp_path)
+    repo = _build_test_repo(tmp_path, _SUMMARY)
     restorer = PurePythonRestorer(repo, password=PASSWORD)
     restorer.restore(target=tmp_path / "restored")
 
@@ -152,7 +155,7 @@ def test_a_slow_restore_says_progress_by_time_with_the_time_left(
     monkeypatch.setenv("LCSAS_PROGRESS", "1")
     _clock(monkeypatch, 10.0)
 
-    repo = _build_test_repo(tmp_path)
+    repo = _build_test_repo(tmp_path, _SUMMARY)
     restorer = PurePythonRestorer(repo, password=PASSWORD)
     restorer.restore(target=tmp_path / "restored")
 
@@ -173,7 +176,13 @@ def test_a_fast_restore_is_not_chattier(tmp_path, capsys, monkeypatch):
     monkeypatch.setenv("LCSAS_PROGRESS", "1")
     _clock(monkeypatch, 0.001)
 
-    repo = build_repo(tmp_path, {f"f{i:03d}": b"x%d" % i for i in range(120)})
+    tree = {f"f{i:03d}": b"x%d" % i for i in range(120)}
+    repo = build_repo(tmp_path, tree, snapshots=[{
+        "time": "2026-01-15T10:30:00Z", "paths": ["/home/test"],
+        "hostname": "testhost",
+        "summary": {"total_files_processed": 120,
+                    "total_bytes_processed": sum(map(len, tree.values()))},
+    }])
     restorer = PurePythonRestorer(repo, password=PASSWORD)
     restorer.restore(target=tmp_path / "restored")
 
@@ -219,7 +228,7 @@ def test_standalone_bundle_includes_progress_code():
         "_PROGRESS_FIRST_SECONDS",
         "_PROGRESS_SECONDS",
         "_emit_progress",
-        "_count_files",
+        "_say_size",
         "LCSAS_PROGRESS",
     ):
         assert sentinel in bundle, (
@@ -256,7 +265,7 @@ def test_progress_default_on_for_truthy_envs(env_value, tmp_path, capsys, monkey
     else:
         monkeypatch.setenv("LCSAS_PROGRESS", env_value)
 
-    repo = _build_test_repo(tmp_path)
+    repo = _build_test_repo(tmp_path, _SUMMARY)
     restorer = PurePythonRestorer(repo, password=PASSWORD)
     restorer.restore(target=tmp_path / "restored")
 

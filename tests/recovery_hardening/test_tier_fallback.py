@@ -29,6 +29,8 @@ import subprocess
 import textwrap
 from pathlib import Path
 
+import pytest
+
 from tests.recovery_hardening._diff_helpers import non_marker_files
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -113,6 +115,73 @@ def test_default_no_fallback_on_tier1_crash(tmp_path: Path) -> None:
         "without LCSAS_TIER_FALLBACK, tier 2 must NOT run after "
         "tier 1 — that would change default semantics."
     )
+
+
+def test_a_failed_tier1_names_the_way_to_the_other_tiers(tmp_path: Path) -> None:
+    """#1224: a tier 1 that failed the same way at every resume ended the
+    run each time, and nothing said that LCSAS_TIER_FALLBACK=1 tries the
+    other programs.  The command it names, run, goes on to tier 2."""
+    recovery = tmp_path / "recovery"
+    recovery.mkdir()
+    _make_repo(recovery)
+    _install_failing_binary(recovery, "lcsas-restore", exit_code=1)
+    _install_succeeding_binary(recovery, "rustic-static")
+    tools = tmp_path / "tools"
+
+    res = _run(recovery, tmp_path / "restored", {"LCSAS_TOOLS_DIR": str(tools)})
+    assert res.returncode == 1, res.stderr
+    resume = tools / "resume.sh"
+    # The plain command first: the default stays "no silent fallback".
+    plain = f"\n    sh {resume}\n"
+    named = (f"If it stops the same way again, run:\n    LCSAS_TIER_FALLBACK=1 sh {resume}\n"
+             "That tries the other restore programs on the disc.\n")
+    assert plain in res.stderr and named in res.stderr, res.stderr
+    assert res.stderr.index(plain) < res.stderr.index(named)
+    assert "falling through" not in res.stderr, res.stderr
+
+    again = subprocess.run(
+        ["sh", "-c", named.splitlines()[1].strip()],
+        input="stub-password\n", capture_output=True, text=True, timeout=15,
+        env={**os.environ, "LCSAS_MOUNT_DIRS": "", "LCSAS_ALLOW_NO_PACK_SEARCH": "1"},
+    )
+    assert "[tier 1] exited 1, falling through to tier 2" in again.stderr, again.stderr
+
+
+def test_a_failed_tier1_with_no_resume_names_restore_sh(tmp_path: Path) -> None:
+    """#1224: with no tools folder there is no resume.sh to name."""
+    recovery = tmp_path / "recovery"
+    recovery.mkdir()
+    _make_repo(recovery)
+    _install_failing_binary(recovery, "lcsas-restore", exit_code=1)
+    res = _run(recovery, tmp_path / "restored", {"HOME": "", "LCSAS_TOOLS_DIR": ""})
+    assert res.returncode == 1, res.stderr
+    assert "resume.sh" not in res.stderr, res.stderr
+    assert ("If it stops the same way again, put\nLCSAS_TIER_FALLBACK=1 in front"
+            in res.stderr), res.stderr
+    assert "\n    LCSAS_TIER_FALLBACK=1 sh " in res.stderr, res.stderr
+
+
+@pytest.mark.parametrize("code", [4, 74, 75, 77, 130, 143])
+def test_no_other_tier_is_named_where_it_does_not_help(tmp_path: Path, code: int) -> None:
+    """#1224: some items not restored, a full disk, q, a wrong password
+    and Ctrl-C or TERM are no failure of the program."""
+    recovery = tmp_path / "recovery"
+    recovery.mkdir()
+    _make_repo(recovery)
+    # Only the restore itself fails: a --help of 128 or more fails the
+    # pre-flight, and tier 1 would not be started at all.
+    stub = _install_failing_binary(recovery, "lcsas-restore", exit_code=code)
+    stub.write_text(stub.read_text().replace("#!/bin/sh\n", textwrap.dedent("""\
+        #!/bin/sh
+        for a in "$@"; do
+            case "$a" in --help|--list-*) exit 0 ;; esac
+        done
+    """)))
+    res = _run(recovery, tmp_path / "restored",
+               {"LCSAS_TOOLS_DIR": str(tmp_path / "tools")})
+    assert res.returncode == code, res.stderr
+    assert "FAKE lcsas-restore: simulated crash" in res.stderr, res.stderr
+    assert "LCSAS_TIER_FALLBACK" not in res.stderr, res.stderr
 
 
 def test_fallback_to_tier2_on_tier1_crash(tmp_path: Path) -> None:

@@ -716,10 +716,10 @@ under `recovery/src/`.
 ### JSON Compatibility
 
 Both tools produce structurally compatible JSON output. The `rustic/parser.py`
-module handles minor field-name differences (e.g., `files_new` vs
-`files_changed`) and normalizes into shared `BackupResult` / `SnapshotInfo`
-dataclasses.  Which packs a snapshot needs is not asked of either tool: the
-snapshot's trees are walked with the Python reader (`packs_for_snapshot()` in
+module reads the snapshot list in each form they print (rustic groups the
+snapshots, restic does not) into `SnapshotInfo` dataclasses.  Which packs a
+snapshot needs is not asked of either tool: the snapshot's trees are walked
+with the Python reader (`packs_for_snapshot()` in
 `src/lcsas/packs/snapshot_coverage.py`, #948).
 
 ### Python Reader on Every Data Disc

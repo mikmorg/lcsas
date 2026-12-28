@@ -12,8 +12,9 @@ run through a pipe, as ``make shell-coverage`` traces it:
   restores nothing;
 - ``--snapshot`` naming no snapshot of the set says so, and leaves no
   resume.sh (it carried the same id and failed again);
-- the password's temporary file is not left in $TMPDIR, and one a
-  killed run left there is removed.
+- the password's temporary file is not left behind, one a killed run
+  left in the tools folder is removed, and the reader's own password
+  file is not (#1219).
 
 The questions themselves (another set, the set menu) are journeys in
 ``tests/contract/journeys.py``, through both scripts.
@@ -143,10 +144,32 @@ def test_snapshot_of_no_snapshot_leaves_no_resume(archive: Archive, tmp_path: Pa
     assert "resume.sh" not in res.stderr
 
 
-def test_the_password_file_is_not_left_in_tmpdir(archive: Archive, tmp_path: Path) -> None:
-    stale = tmp_path / "tmp" / "lcsas-pw.Stale1"
-    stale.parent.mkdir(parents=True)
-    stale.write_text("an old password\n")
+def test_no_password_file_is_left_behind(archive: Archive, tmp_path: Path) -> None:
+    """This run's own goes, from $TMPDIR and the tools folder, and so
+    does one that a killed run left in the tools folder."""
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    (tools / ".lcsas-tools").write_text("")
+    (tools / "lcsas-pw.Stale1").write_text("an old password\n")
     res = _run(archive, tmp_path, "--restore-folder", str(tmp_path / "out"))
     assert res.returncode == 0, res.stderr[-3000:]
     assert not list((tmp_path / "tmp").glob("lcsas-pw.*"))
+    assert not list(tools.glob("lcsas-pw.*"))
+
+
+@pytest.mark.parametrize("where", ["tmp/lcsas-pw.txt", "tools/lcsas-pw.x"])
+def test_the_readers_own_password_file_is_not_deleted(
+        archive: Archive, tmp_path: Path, where: str) -> None:
+    """#1219: the sweep for a killed run's password file took every
+    lcsas-pw.* in $TMPDIR and /tmp, and deleted a --password-file with
+    such a name before it was read."""
+    mine = tmp_path / where
+    mine.parent.mkdir()
+    if where.startswith("tools/"):
+        (mine.parent / ".lcsas-tools").write_text("")
+    mine.write_text(archive.sets[DOC].password + "\n")
+    res = _run(archive, tmp_path, "--password-file", str(mine),
+               "--restore-folder", str(tmp_path / "out"), env={"LCSAS_PASSWORD": ""})
+    assert res.returncode == 0, res.stderr[-3000:]
+    assert mine.read_text() == archive.sets[DOC].password + "\n"
+    assert set(archive.sets[DOC].manifest.values()) <= _shas(tmp_path / "out")

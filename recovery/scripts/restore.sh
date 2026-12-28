@@ -550,12 +550,16 @@ relocate_to_ram() {
     fi
     _bin_kb=""
     [ -n "$src_bin" ] && _bin_kb="$(du -sk "$_copy_from" 2>/dev/null | awk '{print $1}')"
-    # The meta disc's own metadata/ (each backup set's keys, index and
-    # snapshots) is at the disc ROOT, not under recovery/.
+    # The disc's root, for what is there and not under recovery/: its
+    # metadata/ (each backup set's keys, index and snapshots), the
+    # Python reader and tools/.  Nothing beside the disc is looked at: a
+    # python_reader.py or a catalog.db in the folder that holds the
+    # mount point is not this disc's (#1228).
     case "$SCRIPT_DIR" in
-        */recovery/scripts) _meta_md="${SCRIPT_DIR%/recovery/scripts}/metadata" ;;
-        *)                  _meta_md="$SCRIPT_DIR/metadata" ;;
+        */recovery/scripts) _meta_root="${SCRIPT_DIR%/recovery/scripts}" ;;
+        *)                  _meta_root="$SCRIPT_DIR" ;;
     esac
+    _meta_md="$_meta_root/metadata"
     # Where the copy goes (#609).  First the fixed tools folder, so a
     # stopped restore can carry on from it and a re-run reuses it: when
     # it already holds a copy made by this same restore.sh, nothing is
@@ -664,34 +668,15 @@ relocate_to_ram() {
         fi
         cp -f "$SCRIPT" "$ramdir/recovery/scripts/restore.sh"
         chmod +x "$ramdir/recovery/scripts/restore.sh"
-        if [ -f "$SCRIPT_DIR/detect_arch.sh" ]; then
-            cp -f "$SCRIPT_DIR/detect_arch.sh" "$ramdir/recovery/scripts/detect_arch.sh"
-            chmod +x "$ramdir/recovery/scripts/detect_arch.sh"
-        fi
-        # Catalog sidecar for prompt hints (small enough to copy).
-        for cat_cand in \
-            "$SCRIPT_DIR/../catalog.db" \
-            "$SCRIPT_DIR/catalog.db" \
-            "$SCRIPT_DIR/../../catalog.db"
-        do
-            [ -f "$cat_cand" ] || continue
-            cp -f "$cat_cand" "$ramdir/recovery/catalog.db" 2>/dev/null || true
-            break
-        done
         # Issue #234 — copy python_reader.py for tier 3 too.  Without
         # this, post-relocation the tier-3 fall-through can't find the
         # script (the orig location was under the now-ejected meta disc).
         # The tier-3 search looks at $RECOVERY/../python_reader.py
         # (which resolves to $ramdir/python_reader.py post-reloc).
-        for pyrest_cand in \
-            "$SCRIPT_DIR/../python_reader.py" \
-            "$SCRIPT_DIR/python_reader.py" \
-            "$SCRIPT_DIR/../../python_reader.py"
-        do
-            [ -f "$pyrest_cand" ] || continue
-            cp -f "$pyrest_cand" "$ramdir/python_reader.py" 2>/dev/null || true
-            break
-        done
+        if [ -f "$_meta_root/python_reader.py" ]; then
+            cp -f "$_meta_root/python_reader.py" "$ramdir/python_reader.py" \
+                2>/dev/null || true
+        fi
 
         # Issue #284 — copy the bundled zstandard package so tier-3 PYTHONPATH
         # resolution works post-relocation.  PR #239 wired PYTHONPATH to
@@ -699,10 +684,7 @@ relocate_to_ram() {
         # when the meta disc is ejected.  Mirror the directory into the RAM
         # dir so the existing PYTHONPATH search finds it at
         # $ramdir/tools/lib/python*/zstandard/.
-        for _zstd_src in \
-            "$SCRIPT_DIR/../../tools/lib/python"*/zstandard \
-            "$SCRIPT_DIR/tools/lib/python"*/zstandard
-        do
+        for _zstd_src in "$_meta_root/tools/lib/python"*/zstandard; do
             [ -d "$_zstd_src" ] || continue
             _zstd_pyver="$(basename "$(dirname "$_zstd_src")")"
             mkdir -p "$ramdir/tools/lib/$_zstd_pyver"
@@ -755,7 +737,7 @@ relocate_to_ram() {
             printf '                copy is used for this run, and copied again next time.\n' >&2
         fi
     fi
-    unset _bin_kb _meta_md _meta_kb _meta_set _reuse _copy_ok
+    unset _bin_kb _meta_root _meta_md _meta_kb _meta_set _reuse _copy_ok
 
     # A live USB stick keeps $HOME (and /tmp) in RAM.
     if [ -n "$(ram_fstype "$ramdir")" ]; then
@@ -1474,11 +1456,7 @@ fi
 # Picks one of the six targets the meta disc carries (host_triple, at
 # the top).  Override with $LCSAS_PLATFORM if auto-detection misfires.
 
-if [ -x "$RECOVERY/scripts/detect_arch.sh" ]; then
-    MACHINE="$(sh "$RECOVERY/scripts/detect_arch.sh" 2>/dev/null || uname -m)"
-else
-    MACHINE="$(uname -m)"
-fi
+MACHINE="$(uname -m)"
 OS="$(uname -s 2>/dev/null || printf 'Linux\n')"
 
 # $TARGET so far is the folder to restore into (empty until the set is
@@ -1659,6 +1637,15 @@ To carry on later (the META disc is not needed), run:
 It asks for the $_eh_asks again.  When everything is restored you may
 delete the tools folder $TOOLS (not your restored files).
 EOF
+            # A tier that failed with another one after it (#1224,
+            # say_failed).
+            if [ "${TIER_FAILED:-0}" = 1 ]; then
+                cat >&2 <<EOF
+If it stops the same way again, run:
+    LCSAS_TIER_FALLBACK=1 sh $(sh_word "$TOOLS/resume.sh")
+That tries the other restore programs on the disc.
+EOF
+            fi
         elif [ -d "$TOOLS/recovery" ] || [ -d "$TOOLS/pack-cache" ]; then
             printf '[restore.sh] the tools copied from the disc stay in %s for the next run\n' \
                    "$TOOLS" >&2
@@ -1748,12 +1735,23 @@ fi
 STATE_DIR="${TOOLS:-$RUN_TMP}"
 unset _tools_want
 # A password file a run left when it was killed (kill -9, a power cut):
-# in the tools folder, or in the temporary folder older builds used
-# (#966).  One restore at a time on a computer, as restore.bat says.
-for _pw_old in ${TOOLS:+"$TOOLS"/lcsas-pw.*} "${TMPDIR:-/tmp}"/lcsas-pw.* /tmp/lcsas-pw.*; do
-    if [ -f "$_pw_old" ] && [ -O "$_pw_old" ]; then rm -f "$_pw_old"; fi
-done
-unset _pw_old
+# in the tools folder only (#966), and never the file the person named
+# (#1219: a --password-file called lcsas-pw.txt in the temporary folder
+# was deleted before it was read).
+if [ -n "$TOOLS" ]; then
+    _pw_named=""
+    if [ -n "${LCSAS_PASSWORD_FILE:-}" ]; then
+        _pw_named="$(cd "$(dirname "$LCSAS_PASSWORD_FILE")" 2>/dev/null && pwd -P)" \
+            || _pw_named=""
+        _pw_named="$_pw_named/$(basename "$LCSAS_PASSWORD_FILE")"
+    fi
+    for _pw_old in "$TOOLS"/lcsas-pw.*; do
+        if [ -f "$_pw_old" ] && [ -O "$_pw_old" ] && [ "$_pw_old" != "$_pw_named" ]; then
+            rm -f "$_pw_old"
+        fi
+    done
+    unset _pw_old _pw_named
+fi
 
 # tmp_file NAME: make a new private file NAME.XXXXXX and print its path:
 # in $TMPDIR (else /tmp), else /tmp, else this run's own folder.  1 when
@@ -2010,6 +2008,35 @@ file_mtime() {
     printf '%s\n' "$_fm"
 }
 
+# each_mount_dir: every folder a disc may be mounted at, one a line: each
+# folder of LCSAS_MOUNT_DIRS that is there (sudo mount /dev/sr0 /mnt mounts
+# a disc AT /mnt, #412), then the folders in it.  Which of them is a disc,
+# and of what kind, is for the caller to say (#1228: this walk was written
+# out for each of them, and one had a list of folders of its own).
+each_mount_dir() {
+    _em_ifs="$IFS"; IFS=":"
+    for _em_parent in $LCSAS_MOUNT_DIRS_EFFECTIVE; do
+        IFS="$_em_ifs"
+        if [ -n "$_em_parent" ] && [ -d "$_em_parent" ]; then
+            for _em_dir in "$_em_parent" "$_em_parent"/*; do
+                if [ -d "$_em_dir" ]; then printf '%s\n' "$_em_dir"; fi
+            done
+        fi
+        IFS=":"
+    done
+    IFS="$_em_ifs"
+    return 0
+}
+
+# find_reader_script: the path of tier 3's python_reader.py; 1 when there
+# is none.  At the root of the META disc and of the tools folder.
+find_reader_script() {
+    for _fr in "$RECOVERY/../python_reader.py" "$RECOVERY/python_reader.py"; do
+        if [ -f "$_fr" ]; then printf '%s\n' "$_fr"; return 0; fi
+    done
+    return 1
+}
+
 # is_meta_root DIR: 0 when DIR is the root of a META disc (or a copy).
 is_meta_root() {
     [ -e "$1/recovery/scripts/restore.sh" ] && return 0
@@ -2208,19 +2235,14 @@ disc_foreign() {
 # foreign_discs: the folders under the mount directories that hold a
 # disc of another archive, one a line.
 foreign_discs() {
-    _fd_ifs="$IFS"; IFS=":"
-    for _fd_parent in $LCSAS_MOUNT_DIRS_EFFECTIVE; do
-        IFS="$_fd_ifs"
-        if [ -z "$_fd_parent" ] || [ ! -d "$_fd_parent" ]; then IFS=":"; continue; fi
-        for _fd_mnt in "$_fd_parent" "$_fd_parent"/*; do
-            [ -d "$_fd_mnt/metadata" ] || continue
-            is_meta_mount "$_fd_mnt" && continue
-            is_meta_root "$_fd_mnt" && continue
-            if disc_foreign "$_fd_mnt"; then printf '%s\n' "$_fd_mnt"; fi
-        done
-        IFS=":"
-    done
-    IFS="$_fd_ifs"
+    while IFS= read -r _fd_mnt; do
+        if [ -z "$_fd_mnt" ] || [ ! -d "$_fd_mnt/metadata" ]; then continue; fi
+        is_meta_mount "$_fd_mnt" && continue
+        is_meta_root "$_fd_mnt" && continue
+        if disc_foreign "$_fd_mnt"; then printf '%s\n' "$_fd_mnt"; fi
+    done <<EOF
+$(each_mount_dir)
+EOF
     return 0
 }
 
@@ -2228,19 +2250,14 @@ foreign_discs() {
 # data disc whose sets are all retired (#992), one a line.
 retired_discs() {
     [ -n "$RETIRED_IDS" ] || return 0
-    _rd_ifs="$IFS"; IFS=":"
-    for _rd_parent in $LCSAS_MOUNT_DIRS_EFFECTIVE; do
-        IFS="$_rd_ifs"
-        if [ -z "$_rd_parent" ] || [ ! -d "$_rd_parent" ]; then IFS=":"; continue; fi
-        for _rd_mnt in "$_rd_parent" "$_rd_parent"/*; do
-            [ -d "$_rd_mnt/metadata" ] || continue
-            is_meta_mount "$_rd_mnt" && continue
-            is_meta_root "$_rd_mnt" && continue
-            if disc_all_retired "$_rd_mnt"; then printf '%s\n' "$_rd_mnt"; fi
-        done
-        IFS=":"
-    done
-    IFS="$_rd_ifs"
+    while IFS= read -r _rd_mnt; do
+        if [ -z "$_rd_mnt" ] || [ ! -d "$_rd_mnt/metadata" ]; then continue; fi
+        is_meta_mount "$_rd_mnt" && continue
+        is_meta_root "$_rd_mnt" && continue
+        if disc_all_retired "$_rd_mnt"; then printf '%s\n' "$_rd_mnt"; fi
+    done <<EOF
+$(each_mount_dir)
+EOF
     return 0
 }
 
@@ -2272,27 +2289,22 @@ disc_copies() {
 }
 _disc_copies_scan() {
     _dc_i=0
-    _dc_ifs="$IFS"; IFS=":"
-    for _dc_parent in $LCSAS_MOUNT_DIRS_EFFECTIVE; do
-        IFS="$_dc_ifs"
-        if [ -z "$_dc_parent" ] || [ ! -d "$_dc_parent" ]; then IFS=":"; continue; fi
-        for _dc_mnt in "$_dc_parent" "$_dc_parent"/*; do
-            [ -d "$_dc_mnt/metadata" ] || continue
-            is_meta_mount "$_dc_mnt" && continue
-            _dc_i=$((_dc_i + 1))
-            if is_meta_root "$_dc_mnt"; then
-                _dc_key="1$(label_key '')000000000000"
-            elif disc_foreign "$_dc_mnt"; then
-                continue
-            else
-                _dc_key="2$(label_key "$(disc_label "$_dc_mnt")")"
-                _dc_key="$_dc_key$(printf '%012d' "$(file_mtime "$_dc_mnt/catalog.db")")"
-            fi
-            printf '%s%06d%s%s\n' "$_dc_key" $((999999 - _dc_i)) "$TAB" "$_dc_mnt"
-        done
-        IFS=":"
-    done
-    IFS="$_dc_ifs"
+    while IFS= read -r _dc_mnt; do
+        if [ -z "$_dc_mnt" ] || [ ! -d "$_dc_mnt/metadata" ]; then continue; fi
+        is_meta_mount "$_dc_mnt" && continue
+        _dc_i=$((_dc_i + 1))
+        if is_meta_root "$_dc_mnt"; then
+            _dc_key="1$(label_key '')000000000000"
+        elif disc_foreign "$_dc_mnt"; then
+            continue
+        else
+            _dc_key="2$(label_key "$(disc_label "$_dc_mnt")")"
+            _dc_key="$_dc_key$(printf '%012d' "$(file_mtime "$_dc_mnt/catalog.db")")"
+        fi
+        printf '%s%06d%s%s\n' "$_dc_key" $((999999 - _dc_i)) "$TAB" "$_dc_mnt"
+    done <<EOF
+$(each_mount_dir)
+EOF
     return 0
 }
 
@@ -2504,9 +2516,7 @@ a_tier_is_here() {
         fi
     fi
     [ "${LCSAS_ALLOW_PYTHON_TIER:-1}" = 1 ] || return 1
-    [ -f "$RECOVERY/../python_reader.py" ] \
-        || [ -f "$RECOVERY/python_reader.py" ] \
-        || [ -f "$SCRIPT_DIR/../python_reader.py" ] || return 1
+    find_reader_script >/dev/null || return 1
     if [ -z "$OLD_ARM" ]; then
         if [ -x "$_at_bin/python/bin/python3" ] || [ -x "$_at_bin/python/python.exe" ] \
            || [ -x "$_at_bin/python/bin/python" ]; then
@@ -2524,6 +2534,46 @@ top_disc() {
     TOP_LABEL=""
     [ -z "$_tl_top" ] || TOP_LABEL="$(disc_label "$TOP_DIR")"
 }
+# mount_hint [INDENT]: how a disc that is in the drive comes to be open,
+# on this kind of computer (#1227: a Mac was told to mount /dev/sr0,
+# which it does not have).
+mount_hint() {
+    if [ "$OS" = Darwin ]; then
+        printf '%sOn a Mac the disc opens by itself: wait until it shows in Finder\n' "${1:-}"
+        printf '%s(it is a folder under /Volumes).\n' "${1:-}"
+    else
+        printf '%sIf the disc does not open by itself, mount it:\n' "${1:-}"
+        printf '%s    sudo mount /dev/sr0 /mnt\n' "${1:-}"
+    fi
+}
+# META_DEV: the device the META disc is mounted from, while it is in;
+# META_IMAGE: 1 when that is an image file (a loop device), which is in
+# no drive (#1303: the box then said to take it out with
+# "eject /dev/sr0", which took the DATA disc out).
+META_DEV=""
+META_IMAGE=0
+if meta_disc_is_live; then
+    META_DEV="$(target_mount_col "$META_DISC" SOURCE)"
+    case "$META_DEV" in /dev/loop*) META_IMAGE=1 ;; esac
+fi
+# say_eject: how to take the META disc out.  A drive is named only when
+# the META disc is in it.  A Mac ejects by the folder, so that is right
+# for a disc and an image alike.
+say_eject() {
+    if [ "$OS" = Darwin ]; then
+        printf '  To take the META disc out, eject it in Finder, or type this in\n' >&2
+        printf '  another terminal window:\n' >&2
+        printf '      diskutil eject %s\n' "$(sh_word "$META_DISC")" >&2
+        return 0
+    fi
+    case "$META_DEV" in
+        /dev/sr[0-9]*|/dev/scd[0-9]*|/dev/cdrom*|/dev/dvd*)
+            printf "  To take the META disc out, eject it: use your file manager's Eject,\n" >&2
+            printf '  or type  sudo eject %s  in another terminal.\n' "$META_DEV" >&2 ;;
+        *)
+            printf "  To take the META disc out, use your file manager's Eject.\n" >&2 ;;
+    esac
+}
 # say_no_data_disc [META]: why no labelled data disc was found just now.
 # With META, the question that asks to take the META disc out: there a
 # META disc still in is said.
@@ -2535,13 +2585,12 @@ say_no_data_disc() {
     elif [ -n "$(foreign_discs)" ]; then
         # #952: a disc of another archive is refused.
         say_foreign "$(foreign_discs | sed -n 1p)" always
-    elif [ "${1:-}" = meta ] && meta_disc_is_live; then
+    elif [ "${1:-}" = meta ] && [ "$META_IMAGE" = 0 ] && meta_disc_is_live; then
         printf 'The META disc is still in the drive (%s).\n' "$META_DISC" >&2
         printf 'Take it out first, then put in the highest-numbered data disc.\n' >&2
     else
         printf 'No data disc found yet in %s.\n' "$LCSAS_MOUNT_DIRS_EFFECTIVE" >&2
-        printf 'If it does not open by itself, mount it, for example:\n' >&2
-        printf '    sudo mount /dev/sr0 /mnt\n' >&2
+        mount_hint >&2
     fi
 }
 # highest_disc_wanted: the question with a data disc in (rc14 Q10),
@@ -2738,7 +2787,7 @@ if [ "$_nd_want" = none ]; then
 elif [ "$_nd_want" = 1 ]; then
     _nd_asked=1
     printf '\n========================================================================\n' >&2
-    if [ -n "${META_DISC:-}" ]; then
+    if [ -n "${META_DISC:-}" ] && [ "$META_IMAGE" = 0 ]; then
         cat >&2 <<'EOF'
   Take the META disc out and put in your NEWEST data disc: the
   highest-numbered one you have.  It knows every backup set.  The
@@ -2760,19 +2809,8 @@ EOF
 
 EOF
     fi
-    if [ -n "${META_DISC:-}" ]; then
-        cat >&2 <<'EOF'
-  To take the META disc out, eject it: use your file manager's Eject,
-  or type  sudo eject /dev/sr0  in another terminal (on a Mac:
-  drutil eject).  If the data disc does not open by itself, mount it:
-  sudo mount /dev/sr0 /mnt
-EOF
-    else
-        cat >&2 <<'EOF'
-  If the data disc does not open by itself, mount it:
-  sudo mount /dev/sr0 /mnt
-EOF
-    fi
+    if [ -n "${META_DISC:-}" ] && [ "$META_IMAGE" = 0 ]; then say_eject; fi
+    mount_hint '  ' >&2
     cat >&2 <<'EOF'
 
   Press ENTER when it is in; S then ENTER to skip (use the copies on
@@ -2816,10 +2854,13 @@ fi
 
 # Relocated off the META disc and not asked for the newest data disc
 # (that question says to take the META disc out): say it may come out.
-# Said once (#966: it was said twice, one line apart).
-if [ -n "${META_DISC:-}" ] && [ "$_nd_asked" = 0 ] && [ "${LCSAS_ANOTHER_PASS:-0}" != 1 ]; then
-    printf '[lcsas-restore] you may eject the META disc when the ' >&2
-    printf 'binary prompts for a data disc.\n' >&2
+# Said once (#966: it was said twice, one line apart), and only while the
+# META disc is in a drive and no data disc is in (#1303: it was said with
+# the data disc in the drive already).
+if [ "$_nd_asked" = 0 ] && [ "${LCSAS_ANOTHER_PASS:-0}" != 1 ] \
+   && [ "$META_IMAGE" = 0 ] && meta_disc_is_live && [ -z "$(data_discs)" ]; then
+    printf '[lcsas-restore] when the restore asks for a data disc, you may take\n' >&2
+    printf '                the META disc out.\n' >&2
 fi
 
 # A META disc with no backup sets (#952): the first data disc accepted
@@ -3468,8 +3509,8 @@ subdirs under:
   - $RECOVERY/metadata/*/    (the layout LCSAS uses)
   - /mnt/metadata/*/         and any other currently-mounted disc
 
-If you have a data disc, insert it and mount it (typically:
-sudo mount /dev/sr0 /mnt), then re-run this script.
+If you have a data disc, insert it, then re-run this script.
+$(mount_hint)
 EOF
         exit 1
         ;;
@@ -4501,7 +4542,7 @@ t2_ask() {
         IFS="$_tq_ifs"
         [ -n "$_tq_any" ] || t2_row "(no disc found)"
         printf '|                                                          |\n'
-        if meta_disc_is_live; then
+        if [ "$META_IMAGE" = 0 ] && meta_disc_is_live; then
             printf '| Single-drive restore: if your machine has only ONE       |\n'
             printf '| optical drive, eject the META disc first, then           |\n'
             printf '| insert the disc named above into the SAME drive.         |\n'
@@ -4675,7 +4716,7 @@ tier3_none_why() {
 # Probe tier 3 (CPython + python_reader.py) availability using
 # the same search rules as the tier-3 dispatch block far below (the
 # interpreter through find_tier3_python, after the tier-2b probe; the
-# script list is repeated there, keep the two in lock-step).
+# script through find_reader_script).
 _have_tier3_python=0
 _have_tier3_script=0
 _tier3_pybin_probe=""
@@ -4684,13 +4725,7 @@ TIER3_PY_SKIPPED=""
 TIER3_PY_WHY=""
 TIER3_HOST_OLD=""
 if [ "${LCSAS_ALLOW_PYTHON_TIER:-1}" = "1" ]; then
-    for cand in "$RECOVERY/../python_reader.py" \
-                "$RECOVERY/python_reader.py" \
-                "$SCRIPT_DIR/../python_reader.py"; do
-        if [ -f "$cand" ]; then
-            _tier3_script_probe="$cand"; _have_tier3_script=1; break
-        fi
-    done
+    if _tier3_script_probe="$(find_reader_script)"; then _have_tier3_script=1; fi
 fi
 
 # Probe tier 2b (stock restic / rustic) availability -- the per-target
@@ -4859,10 +4894,8 @@ catalog_consider() {
     # Note the explicit `return 0` -- under `set -e` an implicit
     # return after a failed test would propagate as a non-zero exit.
     [ -f "$1" ] || return 0
-    mt="$(stat -c '%Y' "$1" 2>/dev/null \
-        || stat -f '%m' "$1" 2>/dev/null \
-        || echo 0)"
-    if [ "$mt" -gt "$catalog_pick_mtime" ] 2>/dev/null; then
+    mt="$(file_mtime "$1")"
+    if [ "$mt" -gt "$catalog_pick_mtime" ]; then
         catalog_pick="$1"
         catalog_pick_mtime="$mt"
     fi
@@ -4875,25 +4908,18 @@ for cand in ${STATE_DIR:+"$STATE_DIR/catalog.db"} "$RECOVERY/catalog.db" \
             "$REPO/catalog.db" "$RECOVERY/../catalog.db"; do
     catalog_consider "$cand"
 done
-# Mounted discs: the same LCSAS_MOUNT_DIRS walk as repo discovery and
-# the pack search, the mount dir itself included (a disc mounted AT
-# /mnt, as `sudo mount /dev/sr0 /mnt` does, #412).  This used its own
-# fixed list (/Volumes/* /media/$USER/* /media/* /mnt/*), so it missed
+# Mounted discs: the walk repo discovery does.  This used its own fixed
+# list (/Volumes/* /media/$USER/* /media/* /mnt/*), so it missed
 # /run/media/$USER/* (udisks2 automounts on Fedora, Arch, ...) and a
-# disc at /mnt itself: no catalog, so no disc-swap hints and no size
-# for the free-space preflight.
-OLD_IFS="$IFS"; IFS=":"
-for parent in $LCSAS_MOUNT_DIRS_EFFECTIVE; do
-    IFS="$OLD_IFS"
-    if [ -z "$parent" ] || [ ! -d "$parent" ]; then IFS=":"; continue; fi
-    for mnt in "$parent" "$parent"/*; do
-        [ -d "$mnt" ] || continue
-        disc_foreign "$mnt" && continue
-        catalog_consider "$mnt/catalog.db"
-    done
-    IFS=":"
-done
-IFS="$OLD_IFS"
+# disc at /mnt itself (#412): no catalog, so no disc-swap hints and no
+# size for the free-space preflight.
+while IFS= read -r mnt; do
+    [ -n "$mnt" ] || continue
+    disc_foreign "$mnt" && continue
+    catalog_consider "$mnt/catalog.db"
+done <<EOF
+$(each_mount_dir)
+EOF
 # #610: tier 1 keeps its --catalog file open for the whole run, so a
 # catalog.db on a disc held that disc in the drive.  Tier 1 gets a COPY
 # in the tools folder instead, never a path on a disc.  cp -p keeps the
@@ -4927,10 +4953,7 @@ fi
 if [ -n "${LCSAS_PACK_CACHE_DIR:-}" ] && [ -n "$catalog_pick" ]; then
     _loc_cache="$LCSAS_PACK_CACHE_DIR/.locator-catalog.db"
     if [ -f "$_loc_cache" ]; then
-        _loc_mt="$(stat -c '%Y' "$_loc_cache" 2>/dev/null \
-            || stat -f '%m' "$_loc_cache" 2>/dev/null \
-            || echo 0)"
-        if [ "$catalog_pick_mtime" -gt "$_loc_mt" ] 2>/dev/null; then
+        if [ "$catalog_pick_mtime" -gt "$(file_mtime "$_loc_cache")" ]; then
             printf '[lcsas-restore] catalog advanced; discarding stale locator cache\n' >&2
             rm -f "$_loc_cache"
         fi
@@ -4959,15 +4982,33 @@ RAM_OK_DIR=""
 
 # ── The restore folder (#926) ─────────────────────────────────────
 #
+# typed_path ANSWER: the path an answer means (#1227).  A folder dragged
+# into the terminal window comes in quotes, or with a backslash before
+# each space and sign, and with a space after it.
+typed_path() {
+    _tp="$(printf '%s\n' "$1" | LC_ALL=C sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+    case "$_tp" in
+        "'"*"'"|'"'*'"')
+            _tp="${_tp#?}"
+            _tp="${_tp%?}"
+            # Inside single quotes a terminal types a ' as '\''.
+            printf '%s\n' "$_tp" | LC_ALL=C sed "s/'\\\\''/'/g" ;;
+        *)
+            printf '%s\n' "$_tp" | LC_ALL=C sed 's/\\\(.\)/\1/g' ;;
+    esac
+}
+
 # ask_folder QUESTION DEFAULT QUIT: ask for a folder until the answer is
 # a full path outside the tools folder.  ENTER is DEFAULT; ~ and ~/...
-# are the home folder.  Sets ASK_DIR; returns 1 on Q or the end of the
-# input (QUIT says what Q does).
+# are the home folder; quotes and backslashes of a dragged folder go
+# (typed_path).  Sets ASK_DIR; returns 1 on Q or the end of the input
+# (QUIT says what Q does).
 ask_folder() {
     while :; do
         printf '%s (ENTER: %s; Q then ENTER: %s): ' "$1" "$2" "$3" >&2
         ASK_DIR=""
         IFS= read -r ASK_DIR || return 1
+        ASK_DIR="$(typed_path "$ASK_DIR")"
         # shellcheck disable=SC2088  # a typed "~/": the text, not a path
         case "$ASK_DIR" in
             q|Q)  return 1 ;;
@@ -5008,7 +5049,7 @@ ask_folder() {
             _af_ans=""
             IFS= read -r _af_ans || _af_ans=""
             case "$_af_ans" in
-                y|Y) RAM_OK_DIR="$ASK_DIR" ;;
+                y|Y|yes|YES|Yes) RAM_OK_DIR="$ASK_DIR" ;;
                 *)
                     printf 'Choose another folder.\n' >&2
                     continue ;;
@@ -5397,7 +5438,7 @@ if [ -n "$_tgt_fstype" ]; then
     fi
     if [ "${LCSAS_ALLOW_TMPFS_RESTORE_FOLDER:-0}" != "1" ]; then
         case "$_tmpfs_ans" in
-            y|Y) ;;
+            y|Y|yes|YES|Yes) ;;
             *)
                 # The reader said no: a quit at a question (C5).
                 printf 'aborted: pick a directory on a real disk and re-run.\n' >&2
@@ -5708,6 +5749,15 @@ password_ok() {
     return 0
 }
 
+# say_password_card: where the set's password is (#1227), for a set
+# whose password is not split.  (PASSWORD_INFO.txt prints the owner's
+# note of where the password is kept.)
+say_password_card() {
+    [ -z "$_pw_split" ] || return 0
+    printf 'It is written on the password card for %s.  PASSWORD_INFO.txt on a\n' "$SET_NAME" >&2
+    printf 'data disc says where that password is kept.\n' >&2
+}
+
 # ask_password [cards]: the password prompt, until a password is
 # accepted.  With "cards" (the set's password is split, and the person
 # typed P at the share cards): C goes back to the cards, and returns 1
@@ -5715,6 +5765,7 @@ password_ok() {
 ask_password() {
     printf 'Type the password for %s, then ENTER (Q then ENTER to quit).\n' \
            "$SET_NAME" >&2
+    say_password_card
     # #1002: nothing said that the typing is invisible.  Only on a
     # terminal, where read_hidden turns the echo off.
     if stty -g >/dev/null 2>&1; then
@@ -5733,6 +5784,7 @@ ask_password() {
         printf '%s\n' "$_ap_pw" > "$PWFILE"
         password_ok && return 0
         printf 'That password was not accepted for %s.\n' "$SET_NAME" >&2
+        say_password_card
         if [ "${1:-}" = cards ]; then
             printf 'Type it again (check the letters and the caps lock), C then ENTER to type the share cards instead, or Q then ENTER to quit.\n' >&2
         else
@@ -6133,19 +6185,16 @@ add_pack_search() {
     fi
     # Not a disc of another archive (#952).
     disc_foreign "$1" && return
-    # Add it if data/ exists, or if the path itself contains pack files.
+    # A data disc holds its packs in data/.
     if [ -d "$1/data" ]; then
         PACK_SEARCH_ARGS="$PACK_SEARCH_ARGS${PACK_SEARCH_ARGS:+$NL}--pack-search$NL$1"
-        return
-    fi
-    if [ -d "$1/repo/data" ]; then
-        PACK_SEARCH_ARGS="$PACK_SEARCH_ARGS${PACK_SEARCH_ARGS:+$NL}--pack-search$NL$1/repo"
-        return
     fi
 }
 
 # Walk LCSAS_MOUNT_DIRS_EFFECTIVE (same list the repo-discovery loop
 # above honours) so tests and unusual setups can constrain the scan.
+# Not each_mount_dir: the tiers search in the order given, and here the
+# folders in a mount directory come before it.
 OLD_IFS="$IFS"; IFS=":"
 for parent in $LCSAS_MOUNT_DIRS_EFFECTIVE; do
     IFS="$OLD_IFS"
@@ -6188,9 +6237,8 @@ if [ -z "$PACK_SEARCH_ARGS" ] && [ ! -d "$REPO/data" ] \
 ERROR: no data discs detected at any of: $LCSAS_MOUNT_DIRS_EFFECTIVE
        The recovery binary will be unable to find any packs.
 
-       Insert a data disc, mount it (typically:
-         sudo mount /dev/sr0 /mnt
-       ) and re-run this script.
+       Insert a data disc and re-run this script.
+$(mount_hint '       ')
 
        To suppress this check (advanced / scripted environments)
        set LCSAS_ALLOW_NO_PACK_SEARCH=1.
@@ -6204,6 +6252,10 @@ META_DISC_ARG=""
 if [ -n "${META_DISC:-}" ]; then
     META_DISC_ARG="--meta-disc$NL$META_DISC"
 fi
+# 1: the META disc is an image file, in no drive, so tier 1's disc box
+# does not say to eject it (#1303).
+LCSAS_META_IMAGE="$META_IMAGE"
+export LCSAS_META_IMAGE
 
 # LCSAS_INTERACTIVE=on|off|auto is passed to tier 1 as --interactive, as
 # restore.bat does (#617).  auto, tier 1's own default, asks at the disc
@@ -6642,6 +6694,24 @@ say_crashed() {
     fi
 }
 
+# say_failed: the tier failed in another way, and with
+# LCSAS_TIER_FALLBACK=0 the run ends with other tiers untried.  Nothing
+# named that switch, so the reader ran the same tier again and again
+# (#1224).  The exit handler says it, after the resume.sh command
+# (TIER_FAILED); with no resume.sh it is said here.  Not after a crash
+# (say_crashed), nor for a code of 128 and up: a signal stopped it.  The
+# codes tier_ended reports itself (4, 74, 75, 77) do not come here.
+say_failed() {
+    [ "$TIER_RC" -lt 128 ] || return 0
+    TIER_FAILED=1
+    if [ -z "${TOOLS:-}" ] || [ ! -f "$TOOLS/resume.sh" ]; then
+        printf '\nRun the same command again.  If it stops the same way again, put\n' >&2
+        printf 'LCSAS_TIER_FALLBACK=1 in front, for example\n' >&2
+        printf '    LCSAS_TIER_FALLBACK=1 sh %s\n' "$(sh_word "$SCRIPT")" >&2
+        printf 'That tries the other restore programs on the disc.\n' >&2
+    fi
+}
+
 # tier_exit: end the run after a failed last tier, with its exit code,
 # unless that code means something else here: 4 (not all restored) and
 # 2 (this script's usage error; a tier's 2 is its own usage error, owner
@@ -6916,7 +6986,10 @@ try_tier() {
         printf '[tier %s] exited %d, falling through to tier %s\n' \
                "$_tt_tier" "$TIER_RC" "$_tt_next" >&2
     else
-        if [ -n "$_tt_next" ]; then say_crashed "$_tt_tier" "$(basename "$1")"; fi
+        if [ -n "$_tt_next" ]; then
+            say_crashed "$_tt_tier" "$(basename "$1")"
+            say_failed
+        fi
         tier_exit
     fi
 }
@@ -7103,12 +7176,7 @@ if [ "${LCSAS_ALLOW_PYTHON_TIER:-1}" = "1" ]; then
     # actually runs counts (#714): see find_tier3_python.
     find_tier3_python
     PYBIN="$TIER3_PYBIN"
-    PYREST=""
-    for cand in "$RECOVERY/../python_reader.py" \
-                "$RECOVERY/python_reader.py" \
-                "$SCRIPT_DIR/../python_reader.py"; do
-        if [ -f "$cand" ]; then PYREST="$cand"; break; fi
-    done
+    PYREST="$(find_reader_script || true)"
     if [ -n "$PYBIN" ] && [ -n "$PYREST" ]; then
         if [ -n "$TIER3_PYLOADER" ]; then
             printf '[tier 3] the bundled Python cannot start on its own here (no musl loader on this host); running it through the bundled loader %s\n' \

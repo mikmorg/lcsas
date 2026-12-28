@@ -935,8 +935,6 @@ class BurnOrchestrator:
             # #1001: the share combiner, on every disc (test media too:
             # the disc's pages name it).
             injector.write_share_combiner()
-            if not media_type.is_test:
-                injector.write_lcsas_source()
             # #1184, #1185: the backup sets these pages list are the
             # config join's (a table placed on an active catalog
             # repository), never the raw lcsas.toml tables: a table never
@@ -952,8 +950,7 @@ class BurnOrchestrator:
             injector.write_disc_care(media_type=media_type)
             # #969: the staged tree is checked against the stated list
             # of what a data disc carries before it is mastered.
-            incomplete = missing_data_disc_contents(
-                staging_root, required_repos, test_media=media_type.is_test)
+            incomplete = missing_data_disc_contents(staging_root, required_repos)
             if incomplete:
                 raise StagingError(
                     f"The staged tree of {vol_label} is not a whole data "
@@ -1346,6 +1343,40 @@ class BurnOrchestrator:
             check_repo_recoverable(
                 mirror, password_file,
                 [p.sha256 for p in last_first if p.repo_id == repo_id])
+
+    def _warn_of_passwords(self) -> None:
+        """#1220: before the discs carry the key files for good, say when
+        the password of a repository is easy to guess, and when other
+        passwords open it too.  Every active repository, packs in the plan
+        or not: each disc carries the key files of them all.  One with no
+        known mirror or password_file is passed over; it never stops a
+        stage."""
+        from lcsas.burn.format_preflight import other_keys_note
+        from lcsas.config.mirrors import MirrorPathError, mirror_path
+        from lcsas.config.settings import weak_password_warning
+        from lcsas.db.repos import get_repo
+        from lcsas.restore.restic_fallback import read_password_file
+
+        join = self._join()
+        for repo_id in sorted(self._active_repo_ids()):
+            repo = get_repo(self._conn, repo_id)
+            repo_cfg = join.table(repo_id)
+            password_file = repo_cfg.password_file if repo_cfg else None
+            if password_file is None:
+                continue
+            try:
+                mirror = mirror_path(join, repo)
+                password = read_password_file(password_file)
+            except (MirrorPathError, OSError):
+                continue
+            if mirror is None:
+                continue
+            weak = weak_password_warning(password)
+            if weak is not None:
+                _logger.warning("Repository '%s': %s", repo.name, weak)
+            note = other_keys_note(mirror, repo.name, password_file)
+            if note is not None:
+                _logger.warning("%s", note)
 
     def _join(self, *, name_key_files: bool = False) -> TableJoin:
         """The config join of this config and catalog, as they are now
@@ -1780,7 +1811,7 @@ class BurnOrchestrator:
         reserve, measured = planning.metadata_reserve(
             packs_to_stage, mt,
             configured_bytes=self._config.metadata_reserve_bytes,
-            measure=self._measure(mt),
+            measure=self._measure(),
         )
         # #1302: it grows with every stage; said once it takes real space.
         share = measured.total / mt.usable_bytes
@@ -1806,7 +1837,7 @@ class BurnOrchestrator:
             MediaSpace(other, planning.metadata_reserve(
                 packs_to_stage, other,
                 configured_bytes=self._config.metadata_reserve_bytes,
-                measure=self._measure(other),
+                measure=self._measure(),
             )[0])
             for other in smaller_types
         ]
@@ -1981,6 +2012,7 @@ class BurnOrchestrator:
         self._format_preflight(
             sorted(participating_repos),
             [p for packs, _b in volume_plans for p in packs])
+        self._warn_of_passwords()
         # #1322: a set with only extra copies on the disc is held to the
         # same proof, but never fails the stage.
         if chooser is not None:
@@ -4409,23 +4441,21 @@ class BurnOrchestrator:
         reserve, measured = planning.metadata_reserve(
             packs, media_type,
             configured_bytes=self._config.metadata_reserve_bytes,
-            measure=self._measure(media_type),
+            measure=self._measure(),
         )
         return planning.plan_volumes(
             packs, media_type, reserve=reserve, measured=measured,
             configured_bytes=self._config.metadata_reserve_bytes,
         ).volumes
 
-    def _measure(self, media_type: MediaType) -> planning.Measure:
-        """Measures the disc metadata of a stage on *media_type* (#811):
+    def _measure(self) -> planning.Measure:
+        """Measures the disc metadata of a stage (#811):
         :func:`~lcsas.staging.metadata.measure_disc_metadata` on this
-        catalog and its mirrors, the LCSAS source only on production
-        media."""
+        catalog and its mirrors."""
         def measure(pack_count: int, volume_count: int) -> DiscMetadataSize:
             return measure_disc_metadata(
                 self._conn, self._get_mirror_paths(),
                 pack_count=pack_count, volume_count=volume_count,
-                with_source=not media_type.is_test,
             )
         return measure
 

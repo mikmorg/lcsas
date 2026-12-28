@@ -1190,7 +1190,7 @@ function Invoke-SetMenu {
         $Choose = $null
     )
     if (-not $Choose) { $Choose = $Sets.restore }
-    $prompt = 'Which one do you want to restore\? \[1\]: '
+    $prompt = 'Which one do you want to restore\? \[\d+\]: '
     $text = Wait-ForOutput -Path $OutFile -Pattern $prompt -Proc $Proc -Seconds 120
     if ($text -cnotmatch $prompt) { throw "no set menu; output so far:`n$text" }
     $start = $text.LastIndexOf('This archive contains more than one backup set:')

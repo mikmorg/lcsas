@@ -225,42 +225,6 @@ def test_restore_instructions_follow_the_rc6_journey(tmp_path: Path) -> None:
     assert "~/lcsas-tools/resume.sh" in text
 
 
-def test_lcsas_source_on_disc_has_no_bytecode(tmp_path: Path, monkeypatch) -> None:
-    """#815: the LCSAS source copied to a data disc must leave out
-    __pycache__, .pyc and .pyo.  A .pyc file records the full path of
-    the machine that compiled it (a user name, a folder layout)."""
-    import lcsas.staging.metadata as metadata_mod
-
-    pkg = tmp_path / "pkg" / "lcsas"
-    for sub in ("restore", "utils", "db"):
-        (pkg / sub / "__pycache__").mkdir(parents=True)
-        (pkg / sub / "__init__.py").write_text("")
-        (pkg / sub / "__pycache__" / "__init__.cpython-312.pyc").write_bytes(
-            b"/home/someone/src/lcsas"
-        )
-        (pkg / sub / "stale.pyc").write_bytes(b"pyc")
-        (pkg / sub / "old.pyo").write_bytes(b"pyo")
-    (pkg / "staging").mkdir()
-    # write_lcsas_source finds the package from this module's own path.
-    monkeypatch.setattr(
-        metadata_mod, "__file__", str(pkg / "staging" / "metadata.py")
-    )
-
-    root = tmp_path / "disc"
-    root.mkdir()
-    HolographicInjector(root).write_lcsas_source()
-
-    src = root / "lcsas_src"
-    for sub in ("restore", "utils", "db"):
-        assert (src / sub / "__init__.py").is_file(), sub
-    bytecode = [
-        p.relative_to(src).as_posix()
-        for p in src.rglob("*")
-        if p.name == "__pycache__" or p.suffix in (".pyc", ".pyo")
-    ]
-    assert bytecode == []
-
-
 def _share_section(text: str, heading: str) -> list[str]:
     """The share-card section under *heading*, dedented, heading dropped."""
     lines = text.splitlines()

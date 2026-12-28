@@ -10,7 +10,7 @@ from pathlib import Path
 
 from lcsas.log import get_logger
 from lcsas.rustic.wrapper import RusticRunner
-from lcsas.utils.fs import copy_file, ensure_dir
+from lcsas.utils.fs import copy_file, ensure_dir, safe_remove_tree
 from lcsas.utils.hashing import sha256_file
 from lcsas.utils.pack_layout import METADATA_SUBDIRS, find_pack_file, pack_dest_path
 
@@ -65,6 +65,32 @@ def _copy_pack(data_dir: Path, sha256: str, dst: Path) -> bool:
     return True
 
 
+def _remove(path: Path) -> None:
+    """Remove the file or folder *path*, if there is one."""
+    if path.is_dir() and not path.is_symlink():
+        safe_remove_tree(path)
+    else:
+        path.unlink(missing_ok=True)
+
+
+def _swap_in(folder: Path, new: dict[str, Path], old: dict[str, Path]) -> None:
+    """Rename each of *new* to its name in *folder*, and what was there to
+    its path in *old*; when a rename fails, put everything back."""
+    done: list[str] = []
+    try:
+        for name, path in new.items():
+            done.append(name)
+            if os.path.lexists(folder / name):
+                os.rename(folder / name, old[name])
+            os.rename(path, folder / name)
+    except OSError:
+        for name in done:
+            if os.path.lexists(old[name]):
+                _remove(folder / name)
+                os.rename(old[name], folder / name)
+        raise
+
+
 @dataclass
 class IngestionResult:
     """Result of a single-volume pack ingestion."""
@@ -84,28 +110,26 @@ class RestoreExecutor:
         cache_dir: Path,
         metadata_source: Path,
     ) -> None:
-        """Set up a restore cache directory with metadata from a source.
+        """Give a restore cache the metadata of a source.
 
         Copies index/, snapshots/, keys/, and config from the metadata
-        source (a disc mount point or local mirror) into the cache.
+        source (a disc mount point or local mirror) into the cache, on
+        every run: a cache kept from an earlier run (``--cache-dir``) had
+        the index and the snapshot list of that run, and rustic then did
+        not find a newer snapshot, after all the disc work (#1226).  The
+        packs in data/ stay.
+
+        All of it is copied beside the old metadata first and put in place
+        only when every file was copied: when the copy fails, the cache
+        is as it was.
 
         Args:
             cache_dir: The local restore cache directory.
             metadata_source: Path containing repository metadata
                 (e.g., from a mounted disc's metadata/<repo_id>/ dir).
         """
-        ensure_dir(cache_dir)
-        ensure_dir(cache_dir / "data")
-
-        missing_dirs: list[str] = []
-        for subdir in METADATA_SUBDIRS:
-            src = metadata_source / subdir
-            dst = cache_dir / subdir
-            if src.is_dir() and not dst.exists():
-                shutil.copytree(str(src), str(dst))
-            elif not src.is_dir() and not dst.exists():
-                missing_dirs.append(subdir)
-
+        missing_dirs = [d for d in METADATA_SUBDIRS
+                        if not (metadata_source / d).is_dir()]
         if missing_dirs:
             raise FileNotFoundError(
                 f"Required metadata missing from source '{metadata_source}': "
@@ -114,17 +138,34 @@ class RestoreExecutor:
                 "Try another disc — every disc in this archive contains a full "
                 "copy of the repository metadata."
             )
-
         config_src = metadata_source / "config"
-        config_dst = cache_dir / "config"
-        if config_src.is_file() and not config_dst.exists():
-            copy_file(config_src, config_dst)
-        elif not config_src.is_file() and not config_dst.exists():
+        if not config_src.is_file():
             raise FileNotFoundError(
                 f"Repository config file missing from metadata source "
                 f"(expected at {config_src}). "
                 "Try another disc — every disc contains a copy of the config."
             )
+
+        ensure_dir(cache_dir)
+        ensure_dir(cache_dir / "data")
+        if os.path.samefile(cache_dir, metadata_source):
+            return
+
+        names = [*METADATA_SUBDIRS, "config"]
+        # Beside the old ones, not in a folder of their own: a read-only
+        # folder (a disc's are) can be renamed, not moved to another one.
+        new = {n: cache_dir / f".{n}.new" for n in names}
+        old = {n: cache_dir / f".{n}.old" for n in names}
+        for leftover in (*new.values(), *old.values()):
+            _remove(leftover)
+        try:
+            for name in METADATA_SUBDIRS:
+                shutil.copytree(str(metadata_source / name), str(new[name]))
+            copy_file(config_src, new["config"])
+            _swap_in(cache_dir, new, old)
+        finally:
+            for leftover in (*new.values(), *old.values()):
+                _remove(leftover)
 
     def ingest_volume(
         self,

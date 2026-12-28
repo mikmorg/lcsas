@@ -154,12 +154,17 @@ def _repository(repo: Path) -> Repository:
         encrypt=MASTER_ENCRYPT, mac_k=MASTER_MAC_K, mac_r=MASTER_MAC_R))
 
 
-def _build_test_repo(tmp_path: Path) -> Path:
+def _build_test_repo(
+    tmp_path: Path, summary: dict[str, object] | None = None,
+) -> Path:
     """Build a complete synthetic restic repository.
 
     Creates a repo containing one snapshot with:
         /hello.txt           → "Hello, World!\\n"
         /subdir/nested.txt   → "Nested file content.\\n"
+
+    *summary*: the snapshot's summary, which rustic writes (none: a
+    snapshot without one).
     """
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -266,6 +271,7 @@ def _build_test_repo(tmp_path: Path) -> Path:
         "username": "test",
         "tags": ["unit-test"],
         "program_version": "lcsas-test 0.1",
+        **({} if summary is None else {"summary": summary}),
     }).encode()
 
     snap_dir = repo / "snapshots"
@@ -1356,9 +1362,6 @@ class TestUnsupportedNodeType:
         )
 
         restorer = PurePythonRestorer(repo, password=PASSWORD)
-        (snap,) = [s for s in restorer.list_snapshots()
-                   if s.snapshot_id == snap_id]
-        assert restorer._count_files(snap.tree) == 1
         target = tmp_path / "restored_untyped"
         restorer.restore(target=target, snapshot_id=snap_id)
         assert (target / "typed.txt").read_bytes() == file_content
@@ -2438,82 +2441,9 @@ class TestHardlinkOSErrorFallback:
         assert "Hardlink" in captured.err
 
 
-# ── _count_files Edge Cases ──────────────────────────────────────
-
-class TestCountFilesEdgeCases:
-    """Cover _count_files edge cases (lines 768, 773-776)."""
-
-    def test_count_files_dedup_visited(self, tmp_path):
-        """Line 768: shared subtree blob counted only once."""
-        repo = _build_test_repo(tmp_path)
-        file_content = b"shared subtree\n"
-        file_id = hashlib.sha256(file_content).hexdigest()
-
-        # Build a shared subtree
-        subtree = json.dumps({
-            "nodes": [{"name": "file.txt", "type": "file", "content": [file_id]}]
-        }).encode()
-        subtree_id = hashlib.sha256(subtree).hexdigest()
-
-        # Root tree has two dirs pointing at the SAME subtree
-        root_tree = json.dumps({
-            "nodes": [
-                {"name": "dir_a", "type": "dir", "subtree": subtree_id},
-                {"name": "dir_b", "type": "dir", "subtree": subtree_id},
-            ]
-        }).encode()
-        root_tree_id = hashlib.sha256(root_tree).hexdigest()
-
-        pack_data = bytearray()
-        blobs_info = []
-        for content, bid, btype in [
-            (file_content, file_id, "data"),
-            (subtree, subtree_id, "tree"),
-            (root_tree, root_tree_id, "tree"),
-        ]:
-            enc = _encrypt_with_master(content)
-            blobs_info.append({"id": bid, "type": btype,
-                                "offset": len(pack_data), "length": len(enc)})
-            pack_data.extend(enc)
-
-        pack_id = hashlib.sha256(bytes(pack_data)).hexdigest()
-        pack_dir = repo / "data" / pack_id[:2]
-        pack_dir.mkdir(parents=True, exist_ok=True)
-        (pack_dir / pack_id).write_bytes(bytes(pack_data))
-
-        idx_doc = json.dumps({"packs": [{"id": pack_id, "blobs": blobs_info}]}).encode()
-        idx_id = hashlib.sha256(idx_doc).hexdigest()
-        (repo / "index" / idx_id).write_bytes(_encrypt_with_master(idx_doc))
-
-        snap_doc = json.dumps({
-            "time": "2026-06-01T00:00:00Z",
-            "tree": root_tree_id,
-            "paths": ["/test"],
-            "hostname": "testhost",
-        }).encode()
-        snap_id = hashlib.sha256(snap_doc).hexdigest()
-        (repo / "snapshots" / snap_id).write_bytes(_encrypt_with_master(snap_doc))
-
-        restorer = PurePythonRestorer(repo, password=PASSWORD)
-        restorer.list_snapshots()
-        # Should count 1 (not 2) because subtree is visited only once
-        count = restorer._count_files(root_tree_id)
-        assert count == 1
-
-    def test_count_files_missing_tree_returns_partial(self, tmp_path):
-        """Lines 773-776: missing/corrupt tree blob causes early return."""
-        repo = _build_test_repo(tmp_path)
-        restorer = PurePythonRestorer(repo, password=PASSWORD)
-        restorer.list_snapshots()
-        # Request count for a tree blob that doesn't exist — should return 0
-        count = restorer._count_files("f" * 64)
-        assert count == 0
-
-
-class TestProgressPrePassReadError:
+class TestUnreadableTreeWithProgress:
     """#481: an unreadable tree blob (EIO from a scratched disc) must not
-    abort the restore in the progress pre-pass, which runs by default,
-    before _restore_tree's tolerant handling ever sees it."""
+    abort the restore with progress on, the default."""
 
     @staticmethod
     def _eio_on_subdir_tree(restorer, monkeypatch):
@@ -2527,13 +2457,6 @@ class TestProgressPrePassReadError:
             return data
 
         monkeypatch.setattr(restorer, "_read_blob", read_blob)
-
-    def test_count_files_stops_at_the_unreadable_tree(self, tmp_path, monkeypatch):
-        repo = _build_test_repo(tmp_path)
-        restorer = PurePythonRestorer(repo, password=PASSWORD)
-        root = restorer.list_snapshots()[-1].tree
-        self._eio_on_subdir_tree(restorer, monkeypatch)
-        assert restorer._count_files(root) == 1
 
     def test_restore_with_progress_on_restores_the_rest(self, tmp_path, monkeypatch):
         monkeypatch.setenv("LCSAS_PROGRESS", "1")

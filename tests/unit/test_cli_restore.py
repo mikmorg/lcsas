@@ -174,8 +174,6 @@ class TestCmdRestorePlan:
         mock_plan = RestorePlan(
             snapshot_id="snap1",
             required_pack_hashes=hashes,
-            total_size_bytes=3072,
-            file_count=10,
         )
 
         mock_config = MagicMock()
@@ -926,7 +924,7 @@ class TestReportMissingByLabel:
 
         from lcsas.db.models import Pack
         from lcsas.restore.orchestrator import report_missing_by_label
-        from lcsas.restore.planner import PackSource, PickListV2
+        from lcsas.restore.planner import PackSource, PickList
 
         sha_a = "aa" * 32
         sha_b = "bb" * 32
@@ -938,7 +936,7 @@ class TestReportMissingByLabel:
             pack_id=2, sha256=sha_b, size_bytes=1, repo_id="r",
             is_pruned=False, created_at="2026-06-13",
         )
-        pick = PickListV2(
+        pick = PickList(
             volumes={
                 "VOL_A": [
                     PackSource(pack_a, "VOL_A", 1, alternates=["VOL_B"]),

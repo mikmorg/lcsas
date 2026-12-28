@@ -86,11 +86,6 @@ def _collect_disc_pack_paths(data_dir: Path) -> dict[str, Path]:
     return found
 
 
-def _collect_disc_packs(data_dir: Path) -> set[str]:
-    """Walk the data/ directory and collect all pack IDs."""
-    return set(_collect_disc_pack_paths(data_dir))
-
-
 def _read_volume_info(disc_path: Path) -> dict[str, object]:
     """The disc's ``volume_info.json``; ValueError (worded) when missing or
     unreadable: without it the disc cannot say which volume it holds."""

@@ -65,6 +65,9 @@ LATE_ID = "c0ffee00-1234-4abc-9def-0123456789ab"
 DOCS = "documents"
 PHOTOS = "family photos"
 GOOD_PW = "not-a-real-password-2718"
+#: What a run off the META disc says when it asks for no disc now.
+MAY_EJECT = ("[lcsas-restore] when the restore asks for a data disc, you may take\n"
+             "                the META disc out.\n")
 
 needs_keyshare = pytest.mark.skipif(
     not (sys.platform.startswith("linux") and platform.machine() == "x86_64"
@@ -546,6 +549,80 @@ def _single_drive(tmp_path: Path) -> tuple[Path, Path]:
     return meta, recovery
 
 
+@pytest.mark.parametrize(("device", "eject"), [
+    ("/dev/sr1", "or type  sudo eject /dev/sr1  in another terminal."),
+    ("/dev/loop3", None),
+    ("/dev/sda1", "To take the META disc out, use your file manager's Eject."),
+])
+def test_the_box_names_the_drive_the_meta_disc_is_in(
+    tmp_path: Path, device: str, eject: str | None,
+) -> None:
+    """#1303: the box named /dev/sr0 always.  With the META disc mounted
+    from an image file (a loop device), that command took the DATA disc
+    out; with two drives it could too.  An image is in no drive: nothing
+    says to take it out, in the box or after an ENTER with no disc in."""
+    meta, recovery = _single_drive(tmp_path)
+    table = tmp_path / "mounts"
+    table.write_text("/dev/vda1 / ext4 rw 0 0\n"
+                     f"{device} {os.path.realpath(meta)} iso9660 ro 0 0\n")
+    res = _run(recovery, tmp_path / "out",
+               _env(tmp_path, LCSAS_INTERACTIVE="on", LCSAS_RELOCATED=str(meta),
+                    LCSAS_PROC_MOUNTS=str(table), LCSAS_BACKUP_SET=DOCS_ID),
+               stdin="\nq\n")
+    assert res.returncode == 65, res.stderr
+    assert "sudo eject /dev/sr0" not in res.stderr, res.stderr
+    if eject is None:
+        assert "Put your NEWEST data disc in the drive" in res.stderr, res.stderr
+        assert "eject" not in res.stderr.lower(), res.stderr
+        assert "META disc out" not in res.stderr, res.stderr
+        assert "The META disc is still in the drive" not in res.stderr, res.stderr
+        assert "No data disc found yet" in res.stderr, res.stderr
+    else:
+        assert "Take the META disc out and put in your NEWEST data disc" in res.stderr
+        assert eject in res.stderr, res.stderr
+        assert "The META disc is still in the drive" in res.stderr, res.stderr
+
+
+@pytest.mark.parametrize(("device", "image"), [("/dev/sr0", "0"), ("/dev/loop3", "1")])
+def test_tier1_is_told_when_the_meta_disc_is_an_image(
+    tmp_path: Path, device: str, image: str,
+) -> None:
+    """#1303: tier 1's own disc box said to eject the META disc also when
+    it is an image file.  LCSAS_META_IMAGE tells it (what the box then
+    says: recovery/tests/test_multidisc.py).  An inherited value does not
+    count."""
+    meta, recovery = _single_drive(tmp_path)
+    tier1 = recovery / "bin" / HOST_TARGET / "lcsas-restore"
+    tier1.write_text(STUB.replace(
+        "printf 'CACHE ", "printf 'IMAGE %s\\n' \"${LCSAS_META_IMAGE-}\" >> \"$STUB_LOG\"\n"
+        "printf 'CACHE "))
+    table = tmp_path / "mounts"
+    table.write_text("/dev/vda1 / ext4 rw 0 0\n"
+                     f"{device} {os.path.realpath(meta)} iso9660 ro 0 0\n")
+    res = _run(recovery, tmp_path / "out",
+               _env(tmp_path, LCSAS_RELOCATED=str(meta), LCSAS_PASSWORD=GOOD_PW,
+                    LCSAS_PROC_MOUNTS=str(table), LCSAS_BACKUP_SET=DOCS_ID,
+                    LCSAS_NEWEST_DISC_PROMPT="0", LCSAS_META_IMAGE="stale"))
+    assert res.returncode == 0, res.stderr
+    assert f"IMAGE {image}" in _log(tmp_path), _log(tmp_path)
+
+
+@pytest.mark.parametrize("data_disc_in", [False, True])
+def test_the_meta_disc_may_come_out_is_said_only_with_no_data_disc_in(
+    tmp_path: Path, data_disc_in: bool,
+) -> None:
+    """#1303: "you may eject the META disc when the binary prompts for a
+    data disc" showed with the data disc in the drive already."""
+    meta, recovery = _single_drive(tmp_path)
+    if data_disc_in:
+        _put_in(tmp_path, _shelf_discs(tmp_path, "0002")["0002"])
+    res = _run(recovery, tmp_path / "out",
+               _env(tmp_path, LCSAS_RELOCATED=str(meta), LCSAS_PASSWORD=GOOD_PW,
+                    LCSAS_BACKUP_SET=DOCS_ID, LCSAS_NEWEST_DISC_PROMPT="0"))
+    assert res.returncode == 0, res.stderr
+    assert (MAY_EJECT in res.stderr) is not data_disc_in, res.stderr
+
+
 def test_the_newest_disc_step_waits_for_a_labelled_data_disc(tmp_path: Path) -> None:
     """C7: the box, then ENTER rescans: the META disc still in, nothing
     mounted, a disc with no label, and at last the newest data disc,
@@ -767,7 +844,7 @@ def test_with_no_restore_program_the_newest_disc_is_not_asked_for(
     assert "ENTER, S or Q" not in res.stderr
     assert "highest-numbered data disc" not in res.stderr
     assert "has no label" not in res.stderr
-    assert "you may eject the META disc" not in res.stderr
+    assert MAY_EJECT not in res.stderr
     assert not _runs(tmp_path)
 
 
@@ -824,7 +901,7 @@ def test_list_snapshots_asks_for_the_newest_disc_only_with_a_lister(
     assert _NO_BIN not in res.stderr, res.stderr
     assert "newest data disc" not in res.stderr.lower(), res.stderr
     assert "ENTER, S or Q" not in res.stderr
-    assert "you may eject the META disc" not in res.stderr
+    assert MAY_EJECT not in res.stderr
     assert not _runs(tmp_path)
 
 
@@ -1034,7 +1111,7 @@ def test_with_no_restore_program_the_data_disc_in_is_not_asked_about(
     assert "highest-numbered data disc" not in res.stderr, res.stderr
     assert "has no label" not in res.stderr
     assert "NEWEST data disc" not in res.stderr
-    assert "you may eject the META disc" not in res.stderr
+    assert MAY_EJECT not in res.stderr
     assert not _runs(tmp_path)
 
 
@@ -1267,6 +1344,26 @@ def test_the_newest_disc_step_from_a_meta_copy_run_in_place(
         assert not _runs(tmp_path)
 
 
+def test_on_a_mac_nothing_says_mount_dev_sr0(tmp_path: Path) -> None:
+    """#1227: a Mac has no /dev/sr0 and opens a disc by itself, under
+    /Volumes.  The box and "No data disc found yet" said to mount it."""
+    recovery = _meta(tmp_path / "meta")
+    _set(tmp_path / "meta", DOCS_ID, DOCS)
+    stubs = tmp_path / "stubs"
+    stubs.mkdir()
+    (stubs / "uname").write_text(
+        '#!/bin/sh\ncase "${1:-}" in -m) echo x86_64 ;; *) echo Darwin ;; esac\n')
+    (stubs / "uname").chmod(0o755)
+    res = _run(recovery, tmp_path / "out",
+               _env(tmp_path, LCSAS_INTERACTIVE="on", LCSAS_NEWEST_DISC_PROMPT="1",
+                    LCSAS_PLATFORM=HOST_TARGET, PATH=f"{stubs}:{os.environ['PATH']}"),
+               stdin="\nq\n")
+    assert res.returncode == 65, res.stderr
+    assert "No data disc found yet" in res.stderr, res.stderr
+    assert res.stderr.count("(it is a folder under /Volumes).") == 2, res.stderr
+    assert "/dev/sr0" not in res.stderr, res.stderr
+
+
 def test_a_meta_copy_run_in_place_merges_the_newest_disc(tmp_path: Path) -> None:
     """#627 item 6, the other half: with the newest data disc in, a run
     where it is from a META copy brings the tools folder's copy of each
@@ -1410,6 +1507,10 @@ def test_an_empty_or_wrong_password_is_asked_again(tmp_path: Path) -> None:
     assert f"Type the password for {DOCS}" in res.stderr
     assert "No password typed." in res.stderr
     assert f"That password was not accepted for {DOCS}." in res.stderr
+    # #1227: where the password is, at the prompt and after a wrong one.
+    card = (f"It is written on the password card for {DOCS}.  PASSWORD_INFO.txt on a\n"
+            "data disc says where that password is kept.\n")
+    assert res.stderr.count(card) == 2, res.stderr
     assert len(_checks(tmp_path)) == 2
     assert _runs(tmp_path) == [
         f"RUN repo={tmp_path}/meta/metadata/{DOCS_ID} target={tmp_path}/out pw={GOOD_PW}",
@@ -2002,6 +2103,13 @@ def _run_asking(recovery: Path, env: dict[str, str], stdin: str = "",
 
 @pytest.mark.parametrize(("answer", "folder"), [
     ("", "restored"), ("~/elsewhere", "elsewhere"), ("~", ""),
+    # #1227: a folder dragged into the terminal window comes in quotes,
+    # or with backslashes, and with a space after it.
+    ("  ~/elsewhere ", "elsewhere"),
+    ("'{home}/My Files (2)' ", "My Files (2)"),
+    (r"'{home}/Mum'\''s files' ", "Mum's files"),
+    ('"{home}/My Files"', "My Files"),
+    (r"{home}/My\ Files\ \(2\) ", "My Files (2)"),
 ])
 def test_no_restore_folder_asks_after_the_set_enter_is_home_restored(
     tmp_path: Path, answer: str, folder: str,
@@ -2015,7 +2123,7 @@ def test_no_restore_folder_asks_after_the_set_enter_is_home_restored(
     home.mkdir()
     res = _run_asking(recovery,
                       _env(tmp_path, LCSAS_INTERACTIVE="on", HOME=str(home)),
-                      stdin=f"1\n{answer}\n{GOOD_PW}\nn\n")
+                      stdin=f"1\n{answer.replace('{home}', str(home))}\n{GOOD_PW}\nn\n")
     assert res.returncode == 0, res.stderr
     question = (f"Restore to which folder? (ENTER: {home}/restored; "
                 "Q then ENTER: stop): ")

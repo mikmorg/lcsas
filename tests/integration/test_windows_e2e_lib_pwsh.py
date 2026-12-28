@@ -409,7 +409,7 @@ def test_restore_bat_still_prints_the_texts_the_legs_wait_for() -> None:
     bat = BAT.read_text(encoding="utf-8", errors="replace")
     assert "echo Backup set:    !SET_NAME!" in bat
     assert "echo This archive contains more than one backup set:" in bat
-    assert 'set /p "REPO_PICK=Which one do you want to restore? [1]: "' in bat
+    assert 'set /p "REPO_PICK=Which one do you want to restore? [%PICK_DEF%]: "' in bat
     assert "echo    [%~1] !CAND_LABEL_%~1!" in bat
 
 

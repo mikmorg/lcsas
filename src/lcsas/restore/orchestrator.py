@@ -22,7 +22,7 @@ if TYPE_CHECKING:
     import sqlite3
 
     from lcsas.config.settings import LCSASConfig
-    from lcsas.restore.planner import PickListV2
+    from lcsas.restore.planner import PickList
     from lcsas.rustic.types import RestorePlan
     from lcsas.rustic.wrapper import RusticRunner
 
@@ -61,7 +61,7 @@ class PlannedRestore:
     """
 
     plan: RestorePlan
-    pick_list: PickListV2
+    pick_list: PickList
     runner: RusticRunner
     mirror_path: Path
 
@@ -112,7 +112,7 @@ def plan_restore(
 
     # Generate pick list with alternate-volume info (RST-07).
     planner = RestorePlanner(conn)
-    pick_list = planner.generate_pick_list_v2(plan.required_pack_hashes)
+    pick_list = planner.generate_pick_list(plan.required_pack_hashes)
     runner = SubprocessRusticRunner(tmpdir=config.staging_path)
     return PlannedRestore(plan, pick_list, runner, repo_cfg.mirror_path)
 
@@ -175,7 +175,7 @@ def prepare_restore(
 
     # Generate pick list with alternates for resilient restore
     planner = RestorePlanner(conn)
-    pick_list = planner.generate_pick_list_v2(plan.required_pack_hashes)
+    pick_list = planner.generate_pick_list(plan.required_pack_hashes)
 
     return PlannedRestore(plan, pick_list, runner, repo_cfg.mirror_path)
 
@@ -792,7 +792,7 @@ def prune_recovered(cache_dir: Path, failed: list[str]) -> list[str]:
 
 
 def _alternates_for(
-    pick_list: PickListV2,
+    pick_list: PickList,
 ) -> tuple[dict[str, list[str]], dict[str, str]]:
     """Map each picked pack to its alternate discs and to its primary disc.
 
@@ -811,7 +811,7 @@ def _alternates_for(
 
 
 def _raise_if_unrecovered(
-    cache_dir: Path, pick_list: PickListV2, still_failed: list[str],
+    cache_dir: Path, pick_list: PickList, still_failed: list[str],
 ) -> None:
     """Raise when packs that failed every disc are still not in the cache.
 
@@ -830,7 +830,7 @@ def _raise_if_unrecovered(
         )
 
 
-def disc_summary_for_packs(pick_list: Any, packs: list[str]) -> str:
+def disc_summary_for_packs(pick_list: PickList, packs: list[str]) -> str:
     """Human sentence naming primary disc(s) and alternate(s) for packs.
 
     Used in the raised-error path so a genuine failure names both the disc
@@ -852,11 +852,11 @@ def disc_summary_for_packs(pick_list: Any, packs: list[str]) -> str:
 
 
 def labels_for_packs(
-    pick_list: Any, hashes: list[str]
+    pick_list: PickList, hashes: list[str]
 ) -> dict[str, list[str]]:
     """Map each pack ID to ``[primary_label, *alternates]``.
 
-    Works on a ``PickListV2`` (``volumes`` holds ``PackSource`` entries
+    Works on a ``PickList`` (``volumes`` holds ``PackSource`` entries
     carrying ``.alternates``).  Packs not in any source come back absent
     from the result — the caller treats those as truly missing.  [RST-07]
     """
@@ -867,16 +867,12 @@ def labels_for_packs(
             sha = src.pack.sha256
             if sha not in wanted:
                 continue
-            labels = [label]
-            labels.extend(
-                alt for alt in getattr(src, "alternates", [])
-                if alt != label
-            )
-            out[sha] = labels
+            out[sha] = [
+                label, *(alt for alt in src.alternates if alt != label)]
     return out
 
 
-def report_missing_by_label(pick_list: Any, missing: list[str]) -> None:
+def report_missing_by_label(pick_list: PickList, missing: list[str]) -> None:
     """Log a completeness failure grouped by disc label, not by pack ID.
 
     Names the disc each missing pack lives on plus its alternates and any

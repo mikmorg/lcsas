@@ -10,7 +10,6 @@ from lcsas.db.queries import (
     get_missing_packs,
     get_packs_for_volume,
     get_packs_on_volumes,
-    get_pick_list,
     get_redundancy_report,
     get_total_unarchived_bytes,
     get_unarchived_packs,
@@ -19,6 +18,7 @@ from lcsas.db.queries import (
 from lcsas.db.repos import register_repo
 from lcsas.db.volumes import create_volume, get_volume_by_id, update_used_bytes
 from lcsas.utils.labels import generate_uuid
+from tests.unit.pick_lists import packs_by_disc
 from tests.unit.volume_status import force_status, update_status
 
 
@@ -72,7 +72,7 @@ class TestPickList:
     def test_basic_pick_list(self, populated_db):
         """Should map packs to their volumes."""
         needed = ["pack_0001_hash", "pack_0006_hash", "pack_0011_hash"]
-        pick = get_pick_list(populated_db, needed)
+        pick = packs_by_disc(populated_db, needed)
         # Should have entries for at least some volumes
         all_packs = [p for packs in pick.values() for p in packs]
         found_hashes = {p.sha256 for p in all_packs}
@@ -81,7 +81,7 @@ class TestPickList:
         assert needed[2] in found_hashes
 
     def test_empty_pick_list(self, populated_db):
-        pick = get_pick_list(populated_db, [])
+        pick = packs_by_disc(populated_db, [])
         assert pick == {}
 
     def test_missing_packs(self, populated_db):
@@ -97,7 +97,7 @@ class TestPickList:
         disc is kept, so it was removed.  Packs 1-3 are on vol1
         (LCSAS_BD_2026_001) and vol4 (LCSAS_MD_2026_001), both VERIFIED.
         """
-        pick = get_pick_list(
+        pick = packs_by_disc(
             populated_db,
             ["pack_0001_hash", "pack_0002_hash", "pack_0003_hash"],
         )
@@ -291,22 +291,21 @@ class TestDurableArchivedSemantics:
         bulk_link_packs(conn, ghost.volume_id,
                         [p_both.pack_id, p_ghost_only.pack_id])
 
-        pick = get_pick_list(conn, ["on_both", "ghost_only"])
+        planner = RestorePlanner(conn)
+        plan = planner.generate_pick_list(["on_both", "ghost_only"])
+        pick = {label: [s.pack.sha256 for s in sources]
+                for label, sources in plan.volumes.items()}
         # Pack on both volumes → assigned to the durable one.
-        assert {p.sha256 for p in pick["B_VERIFIED"]} == {"on_both"}
+        assert pick["B_VERIFIED"] == ["on_both"]
+        # The ghost is still named as another volume that holds it.
+        assert plan.volumes["B_VERIFIED"][0].alternates == ["A_GHOST_STAGING"]
         # Pack only on the ghost → still offered (on-disc holographic
         # catalogs list their own volume as STAGING; excluding it would
         # break disc-rebuilt-catalog restores).
-        assert {p.sha256 for p in pick["A_GHOST_STAGING"]} == {"ghost_only"}
+        assert pick["A_GHOST_STAGING"] == ["ghost_only"]
 
         # The planner flags the ghost (zero copies) as unconfirmed.
-        planner = RestorePlanner(conn)
-        plan = planner.generate_pick_list(["on_both", "ghost_only"])
         assert plan.unconfirmed_volume_labels == {
-            "A_GHOST_STAGING": ["ghost_only"],
-        }
-        plan_v2 = planner.generate_pick_list_v2(["on_both", "ghost_only"])
-        assert plan_v2.unconfirmed_volume_labels == {
             "A_GHOST_STAGING": ["ghost_only"],
         }
 
@@ -390,7 +389,7 @@ class TestBatchBoundary:
     """Test batch processing with >900 items to exercise multiple loop iterations."""
 
     def test_pick_list_large_batch(self, memory_db):
-        """Test get_pick_list with >900 pack SHAs (crosses batch boundary)."""
+        """Test the pick list with >900 pack SHAs (crosses batch boundary)."""
         from lcsas.db.packs import register_pack
         from lcsas.db.repos import register_repo
         from lcsas.db.volume_packs import bulk_link_packs
@@ -421,7 +420,7 @@ class TestBatchBoundary:
         bulk_link_packs(memory_db, vol.volume_id, pack_ids)
 
         # Query should handle >900 SHAs correctly across batch boundaries
-        pick_list = get_pick_list(memory_db, pack_shas)
+        pick_list = packs_by_disc(memory_db, pack_shas)
         all_packs = [p for packs in pick_list.values() for p in packs]
         assert len(all_packs) == num_packs
 
@@ -531,7 +530,7 @@ class TestDbEdgeCases:
     def test_pick_list_dedup_prefers_first_volume(self, populated_db):
         """Packs on multiple volumes: pick_list groups by volume."""
         needed = ["pack_0001_hash"]  # on vol1 and vol4
-        pick = get_pick_list(populated_db, needed)
+        pick = packs_by_disc(populated_db, needed)
         # Should appear on at least one volume
         all_packs = [p for packs in pick.values() for p in packs]
         assert len(all_packs) == 1

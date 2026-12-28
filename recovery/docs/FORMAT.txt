@@ -123,8 +123,8 @@ LCSAS CATALOG
     volume_packs, snapshots, locations, volume_copies, burn_sessions,
     session_volumes, volume_events, key_escrow, meta_discs (since
     v11; a v10 catalog has the first twelve).  The full schema is
-    in the LCSAS source, db/schema.py: on the META disc under
-    lcsas/src/lcsas/, on a production data disc under lcsas_src/.
+    in every catalog.db itself, in its sqlite_master table, and in
+    the LCSAS source, lcsas/src/lcsas/db/schema.py on the META disc.
   - The frozen surface.  This is all the readers on a META disc
     (tier 1 and tier 3) read, and later versions only add to it:
     they never rename, drop or retype what is listed here.
@@ -291,8 +291,10 @@ VOLUME LAYOUT (LCSAS data disc)
   /START_HERE.txt, /RESTORE_INSTRUCTIONS.txt, /PASSWORD_INFO.txt,
   /VOLUME_INFO.txt, /CONFIG_SUMMARY.txt, /DISC_CARE.txt
                              notes for a person, in plain text
-  /lcsas_src/                LCSAS Python source: restore/, utils/
-                             and db/ (not on test media)
+  /lcsas_src/                only on discs made before rc18: a part
+                             of the LCSAS Python source.  No program
+                             reads it; the whole source is on the
+                             META disc, in lcsas/src/lcsas/
 
   To read one backup set as a restic repository: take
   metadata/<repo_id>/ (config, keys/, index/, snapshots/) from any

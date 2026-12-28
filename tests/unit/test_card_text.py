@@ -146,8 +146,9 @@ def test_estate_card_starts_the_restore_first_and_says_p() -> None:
         first = flat.find("FIRST STEP")
         shares = flat.lower().find("it asks for the share cards")
         assert 0 <= first < shares, card
-        assert ("if you rebuilt the password by hand, type p at the share-card "
-                "question and then the password") in flat.lower()
+        assert ("type the password it prints when the restore asks for the "
+                "password. if it asks for a share card instead, type p and "
+                "then the password.") in flat.lower()
     # Not split: nothing about share cards.
     plain = _estate(key_split=False)
     assert "share card" not in plain.lower()
@@ -243,3 +244,223 @@ def test_password_card_template_names_the_meta_disc_s_start_here() -> None:
             "on the META disc says), choose the backup set named above, and "
             "type this password when the restore asks for it.") in flat
     assert "any disc" not in flat
+
+
+# ── #1220 security-8: what fewer cards than K tell a finder ──────────
+
+
+def test_no_heir_page_says_that_too_few_cards_reveal_nothing() -> None:
+    """The number of words on one card gives the password's length, so
+    "reveal nothing" was not true.  The technical pages, which say what
+    a card does give away, say "nothing about it except"."""
+    import glob
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2]
+    pages = dict(_all_cards())
+    for path in ("recovery/docs/RESTORE.txt", "recovery/docs/RESTORE_WINDOWS.txt",
+                 "src/lcsas/cli/main.py", "src/lcsas/cli/commands/key.py",
+                 "src/lcsas/staging/metadata.py", "src/lcsas/meta/builder.py",
+                 "docs/guides/getting-started.md",
+                 *glob.glob("tests/unit/golden/password_state/*.txt",
+                            root_dir=root)):
+        pages[path] = (root / path).read_text(encoding="utf-8")
+    for name, text in pages.items():
+        flat = " ".join(text.split()).lower()
+        assert "reveal nothing" not in flat, name
+        assert "tells nothing" not in flat, name
+    for path in ("docs/SHARE_FORMAT.md", "docs/ESTATE_PLANNING.md",
+                 "docs/DISC_CONFIDENTIALITY.md"):
+        flat = " ".join((root / path).read_text(encoding="utf-8").split())
+        assert "except roughly how long it is" in flat, path
+
+
+# ── #1220 cli-keys-estate-cmds-10: the password card's box and check ─
+
+
+def _template() -> str:
+    from pathlib import Path
+
+    return (Path(__file__).resolve().parents[2] / "docs"
+            / "PASSWORD_CARD.txt").read_text(encoding="utf-8")
+
+
+def test_the_password_box_has_straight_sides() -> None:
+    """The side lines were two columns wider than the top and bottom."""
+    for name, text in (("card", _password_card()), ("template", _template())):
+        box = [ln for ln in text.splitlines() if ln.strip()[:1] in "┌│└"
+               and ln.strip()]
+        assert len(box) == 4, (name, box)
+        assert len({len(ln) for ln in box}) == 1, (name, [len(ln) for ln in box])
+
+
+def test_the_password_card_says_how_to_check_and_nothing_of_leaks() -> None:
+    card = _password_card()
+    flat = " ".join(card.split())
+    assert ("To check what you wrote, type it into a new file, run lcsas "
+            "password card --check <file> --code fdcc then delete the "
+            "file.") in flat
+    assert "leak" not in card.lower() and "oracle" not in card.lower()
+
+
+@pytest.mark.parametrize("data", [
+    b"correct horse battery staple", b"correct horse battery staple\n",
+    b"correct horse battery staple\r\n", b"first line\nsecond line\n",
+    b"two\r\r\n", b"trailing blank \n\n"])
+def test_the_template_one_liner_gives_the_code_of_the_card(
+    data: bytes, tmp_path,
+) -> None:
+    """It stripped line ends from the whole file, so a file saved on
+    Windows, or one of two lines, got another code than ``password card
+    --check`` computes."""
+    import shlex
+    import subprocess
+    import sys
+
+    from lcsas.cli.main import _check_code
+    from lcsas.restore.restic_fallback import password_from_file_bytes
+
+    (line,) = [ln.strip() for ln in _template().splitlines()
+               if ln.strip().startswith("python3 -c")]
+    argv = shlex.split(line)
+    assert argv[0] == "python3" and argv[-1] == "PASSWORD_FILE"
+    typed = tmp_path / "typed.pw"
+    typed.write_bytes(data)
+    out = subprocess.run([sys.executable, *argv[1:-1], str(typed)],
+                         capture_output=True, text=True, check=True).stdout
+    assert out.strip() == _check_code(password_from_file_bytes(data))
+
+
+# ── #1220 cli-keys-estate-cmds-11: what the by-hand steps say ────────
+
+
+@pytest.mark.parametrize("k,n,files", [
+    (2, 3, "<card1> <card2>"), (2, 2, "<card1> <card2>"),
+    (3, 5, "<card1> <card2> <card3>"), (4, 5, "<card1> ... <card4>"),
+    (9, 16, "<card1> ... <card9>")])
+def test_the_combiner_commands_take_as_many_cards_as_needed(
+    k: int, n: int, files: str,
+) -> None:
+    """They named two card files whatever the split needed."""
+    one_set = _estate(key_threshold=k, key_shares=n)
+    mixed = _estate(key_split=False, split_repos={"Family documents": (k, n)},
+                    unsplit_repos=("Holiday photos",))
+    for card in (_share_card(k=k, n=n)[0], one_set, mixed):
+        lines = [ln.strip() for ln in card.splitlines()]
+        assert f"recovery/bin/<machine>/lcsas-shares {files}" in lines, card
+        assert f"python3 combine_shares.py {files}" in lines, card
+        assert max(map(len, card.splitlines())) <= WIDTH
+
+
+def test_an_estate_card_with_several_splits_names_no_number_of_files() -> None:
+    card = _estate(key_split=False, split_repos={
+        "Family documents": (2, 5), "Holiday photos": (3, 5)})
+    assert "lcsas-shares <one file for each card>" in card
+    assert "combine_shares.py <one file for each card>" in card
+    assert "<card1>" not in card
+
+
+def test_the_share_card_says_p_too() -> None:
+    flat = " ".join(_share_card()[0].split())
+    assert ("Type the password it prints when the restore asks for the "
+            "password. If it asks for a share card instead, type P and then "
+            "the password.") in flat
+
+
+@pytest.mark.parametrize("k,n", [(2, 2), (3, 3)])
+def test_a_split_with_no_spare_card_says_so(k: int, n: int) -> None:
+    """It said "Losing more than 0 of the 3 shares"."""
+    card = " ".join(_share_card(k=k, n=n)[0].split())
+    assert ("Losing ANY one card means the password can never be "
+            "rebuilt.") in card
+    assert "more than 0" not in card
+    spare = " ".join(_share_card(k=2, n=5)[0].split())
+    assert ("Losing more than 3 of the 5 shares means the password can never "
+            "be rebuilt.") in spare
+
+
+# ── #1220 cli-keys-estate-cmds-6: whose archive a card belongs to ────
+
+
+def _words_of_four(n: int, skip: int = 0) -> str:
+    """*n* of the shortest share words: the most that fit on a line."""
+    from lcsas.keyshare.wordlist import WORDLIST
+
+    words = [w for w in WORDLIST if len(w) == 4][skip:skip + n]
+    assert len(words) == n
+    return " ".join(words)
+
+
+OWNERS = [
+    ("Jane Smith", "Family photos 2000-2025"),
+    # The worst text: nothing but share words, far too long for a line.
+    (_words_of_four(40), _words_of_four(50, skip=40)),
+    (_words_of_four(9), _words_of_four(9, skip=9)),
+    ("owner", "academic acid"),
+    # 14 tokens with the label, few of them no share words: fits the width,
+    # and read alone it is a share with bad words.
+    (_words_of_four(10) + " a b", _words_of_four(10, skip=10) + " a b"),
+    ("Jane\nSmith", "Family photographs and home videos from 1998 on,\n"
+                    "scanned letters and papers"),
+]
+
+
+@pytest.mark.parametrize("owner,archive", OWNERS)
+def test_owner_text_never_becomes_part_of_the_share(
+    owner: str, archive: str,
+) -> None:
+    """A wrapped line of the archive's description made of share words
+    would be read as part of the share."""
+    from lcsas.keyshare import KeyShareError, split_shares
+
+    shares = _shares(30, 2, 3)
+    cards = [_share_card_text("photos", i, 2, 3, m, "2026-12-28", 1234,
+                              owner=owner, archive=archive)
+             for i, m in enumerate(shares, start=1)]
+    for card, share in zip(cards, shares, strict=True):
+        assert extract_mnemonic(card) == share
+        assert max(map(len, card.splitlines())) <= WIDTH
+    # Run together, as standard input of a combiner.
+    assert [m for _line, m in split_shares("".join(cards))[0]] == shares
+    # A mistyped word is still named by its place in the share.
+    head, words = cards[0].split("THE SHARE WORDS")
+    word = shares[0].split()[6]
+    assert f"  7 {word}" in words
+    with pytest.raises(KeyShareError, match="word 7 'qqqq' is not a share word"):
+        extract_mnemonic(head + "THE SHARE WORDS"
+                         + words.replace(f"  7 {word}", "  7 qqqq", 1))
+
+
+@pytest.mark.parametrize("owner,archive", OWNERS)
+def test_cards_name_the_owner_and_the_archive_on_one_line_each(
+    owner: str, archive: str,
+) -> None:
+    password = _recovery_card_text(
+        repo="photos", key_file_name="photos.pw", storage_hints="",
+        card_date="2026-12-28", label_prefix="LCSAS", check_code="fdcc",
+        owner=owner, archive=archive)
+    share = _share_card_text("photos", 1, 2, 3, _shares(30, 2, 3)[0],
+                             "2026-12-28", 1234, owner=owner, archive=archive)
+    for card in (share, password):
+        assert max(map(len, card.splitlines())) <= WIDTH
+        for label, text in (("Owner", owner), ("Archive", archive)):
+            (line,) = [ln for ln in card.splitlines()
+                       if re.match(rf"{label}\s*: ", ln)]
+            shown = line.split(": ", 1)[1]
+            whole = " ".join(text.split())
+            assert shown == whole or (
+                shown.endswith("...") and whole.startswith(shown[:-3]))
+
+
+def test_no_owner_text_leaves_no_line() -> None:
+    for card in (_share_card()[0], _password_card(),
+                 _share_card_text("photos", 1, 2, 3, _shares(30, 2, 3)[0],
+                                  "2026-12-28", 1234, owner="  ", archive="\n")):
+        assert not re.search(r"^(Owner|Archive)\s*:", card, re.MULTILINE)
+
+
+def test_the_share_card_says_how_to_keep_it() -> None:
+    flat = " ".join(_share_card()[0].split())
+    assert ("KEEPING THIS CARD Keep it private, and never with the backup "
+            "discs. Give it only to the person who restores this archive. If "
+            "it is lost, tell the owner of the archive.") in flat

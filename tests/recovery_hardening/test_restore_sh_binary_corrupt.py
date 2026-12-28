@@ -251,6 +251,8 @@ def test_tier1_crash_on_the_restore_names_the_fallback(tmp_path: Path) -> None:
     assert ("[tier 1] lcsas-restore stopped with exit code 139 "
             "(it crashed: a memory fault).") in res.stderr, res.stderr
     assert "tried only with LCSAS_TIER_FALLBACK=1" in res.stderr
+    # #1224: that is for a tier that failed without a crash.
+    assert "If it stops the same way again" not in res.stderr, res.stderr
     resume = tools / "resume.sh"
     assert f"    LCSAS_TIER_FALLBACK=1 sh {resume}\n" in res.stderr, res.stderr
     assert "SUCCESS_rustic-static" not in res.stdout
