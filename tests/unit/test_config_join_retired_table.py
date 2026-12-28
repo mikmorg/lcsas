@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import sqlite3
 import textwrap
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -99,9 +100,9 @@ def test_the_retired_advice_says_the_table_and_its_ways_out(
     join = TableJoin.of(conn, config, reads=reads)
     old = get_repo(conn, "id-old")
     assert retired_table_step(join, old) == (
-        "first settle [repos.photos], as 'lcsas config check' says, then "
-        "give this repository a table with that mirror_path and its "
-        "password_file")
+        "first settle [repos.photos], as 'lcsas config check' says (if that "
+        "table is not this repository, also give this repository a table "
+        "with that mirror_path and its password_file)")
     assert retired_mirror_line(join, old) == (
         f"The [repos.photos] table has its name, with the mirror {mirror}, "
         "but is not joined to it: a retired repository is joined to a "
@@ -131,11 +132,33 @@ def test_the_advice_while_the_recorded_mirror_is_there_too(
         "retired repository is joined to a table only by its mirror path, "
         "its catalog ID or its key files. To give a location a disc of it "
         f"from {own}, first settle [repos.photos], as 'lcsas config check' "
-        "says, then give this repository a table with that mirror_path and "
-        "its password_file, run 'lcsas repo activate id-old', run 'lcsas "
+        "says (if that table is not this repository, also give this "
+        "repository a table with that mirror_path and its password_file), "
+        "run 'lcsas repo activate id-old', run 'lcsas "
         "stage' and burn it, then run 'lcsas repo retire id-old' and remove "
         "the table. To keep it retired, remove the [repos.photos] table; "
         "while it is there, 'lcsas stage' refuses.")
+
+
+def test_settling_the_refused_table_is_enough_when_it_is_the_set(
+    tmp_path: Path,
+) -> None:
+    """#1217: the mirror was copied to a new disk, so the refused table
+    is the retired set: once activated it joins.  A second table at the
+    old mirror, which the advice asked for in every case, is a clash."""
+    conn, config, _mirror = _state_s(tmp_path)
+    own = tmp_path / "own"
+    own.mkdir()
+    conn.execute("UPDATE repositories SET mirror_path = ?", (str(own),))
+    set_repo_status(conn, "id-old", "active")
+    join = TableJoin.of(conn, config, reads=Reads.PATHS)
+    assert join.config_names() == {"id-old": "photos"}
+    assert join.refused == {}
+    both = replace(config, repositories={
+        **config.repositories,
+        "photos-old": RepositoryConfig(name="photos-old", mirror_path=own)})
+    assert list(TableJoin.of(conn, both, reads=Reads.PATHS).refused) == [
+        "photos"]
 
 
 def test_the_retired_advice_once_the_mirror_is_gone(tmp_path: Path) -> None:

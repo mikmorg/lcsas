@@ -173,7 +173,9 @@ def retired_table_step(join: TableJoin, repo: Repository) -> str:
     of its catalog name; when a refused table has its name (decision
     13), settle that one first, as ``lcsas config check`` says (which
     repository it is is never guessed, and its own refusal has the ways
-    out, #1217), then a table with that mirror; or, when another
+    out, #1217), and add a table with that mirror only when the refused
+    one is not this repository: two tables of one repository are refused
+    too; or, when another
     repository's table has that name (#1156), add one under a name no
     other table uses."""
     cfg = join.table(repo.repo_id)
@@ -182,8 +184,9 @@ def retired_table_step(join: TableJoin, repo: Repository) -> str:
     named = join.named_table(repo.repo_id)
     if named is not None:
         return (f"first settle [repos.{named.name}], as 'lcsas config "
-                f"check' says, then give this repository a table with that "
-                f"mirror_path and its password_file")
+                f"check' says (if that table is not this repository, also "
+                f"give this repository a table with that mirror_path and its "
+                f"password_file)")
     if join.ref(repo.repo_id) != repo.name:
         return ("add a [repos.<name>] table for it under a name no other "
                 "table uses (with that mirror_path and its password_file)")
