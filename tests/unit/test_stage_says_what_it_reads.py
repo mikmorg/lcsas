@@ -30,7 +30,7 @@ def test_each_repository_is_named_before_it_is_read(
     def _walk(mirror, password_file, held):
         said_before.append(
             f"snapshots of repository '{mirror.name.title()}' are fully on "
-            "discs: 4 to read" in caplog.messages[-1])
+            "discs: 5 to read" in caplog.messages[-1])
         return walk(mirror, password_file, held)
 
     monkeypatch.setattr(module, "snapshot_coverage", _walk)

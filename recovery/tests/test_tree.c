@@ -375,6 +375,14 @@ static void test_inode_collision_not_linked(void)
                 "device_id were restored as one inode\n");
         fails++;
     }
+    /* A device_id that is a number but not a whole one: the same. */
+    if (restored_as_one_inode(",\"links\":2,\"device_id\":1.5",
+                              ",\"links\":2,\"device_id\":1.5",
+                              "inode_part_device") == 1) {
+        fprintf(stderr, "FAIL inode_part_device: nodes whose device_id is "
+                "not a whole number were restored as one inode\n");
+        fails++;
+    }
     /* links that is not a number: not a hardlink candidate. */
     if (restored_as_one_inode(",\"links\":\"2\"", ",\"links\":\"2\"",
                               "inode_bad_links") == 1) {
