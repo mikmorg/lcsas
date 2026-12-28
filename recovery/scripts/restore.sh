@@ -2501,6 +2501,18 @@ top_disc() {
     TOP_LABEL=""
     [ -z "$_tl_top" ] || TOP_LABEL="$(disc_label "$TOP_DIR")"
 }
+# mount_hint [INDENT]: how a disc that is in the drive comes to be open,
+# on this kind of computer (#1227: a Mac was told to mount /dev/sr0,
+# which it does not have).
+mount_hint() {
+    if [ "$OS" = Darwin ]; then
+        printf '%sOn a Mac the disc opens by itself: wait until it shows in Finder\n' "${1:-}"
+        printf '%s(it is a folder under /Volumes).\n' "${1:-}"
+    else
+        printf '%sIf the disc does not open by itself, mount it:\n' "${1:-}"
+        printf '%s    sudo mount /dev/sr0 /mnt\n' "${1:-}"
+    fi
+}
 # say_no_data_disc [META]: why no labelled data disc was found just now.
 # With META, the question that asks to take the META disc out: there a
 # META disc still in is said.
@@ -2517,8 +2529,7 @@ say_no_data_disc() {
         printf 'Take it out first, then put in the highest-numbered data disc.\n' >&2
     else
         printf 'No data disc found yet in %s.\n' "$LCSAS_MOUNT_DIRS_EFFECTIVE" >&2
-        printf 'If it does not open by itself, mount it, for example:\n' >&2
-        printf '    sudo mount /dev/sr0 /mnt\n' >&2
+        mount_hint >&2
     fi
 }
 # highest_disc_wanted: the question with a data disc in (rc14 Q10),
@@ -2741,15 +2752,10 @@ EOF
         cat >&2 <<'EOF'
   To take the META disc out, eject it: use your file manager's Eject,
   or type  sudo eject /dev/sr0  in another terminal (on a Mac:
-  drutil eject).  If the data disc does not open by itself, mount it:
-  sudo mount /dev/sr0 /mnt
-EOF
-    else
-        cat >&2 <<'EOF'
-  If the data disc does not open by itself, mount it:
-  sudo mount /dev/sr0 /mnt
+  drutil eject).
 EOF
     fi
+    mount_hint '  ' >&2
     cat >&2 <<'EOF'
 
   Press ENTER when it is in; S then ENTER to skip (use the copies on
@@ -3445,8 +3451,8 @@ subdirs under:
   - $RECOVERY/metadata/*/    (the layout LCSAS uses)
   - /mnt/metadata/*/         and any other currently-mounted disc
 
-If you have a data disc, insert it and mount it (typically:
-sudo mount /dev/sr0 /mnt), then re-run this script.
+If you have a data disc, insert it, then re-run this script.
+$(mount_hint)
 EOF
         exit 1
         ;;
@@ -4934,15 +4940,31 @@ RAM_OK_DIR=""
 
 # ── The restore folder (#926) ─────────────────────────────────────
 #
+# typed_path ANSWER: the path an answer means (#1227).  A folder dragged
+# into the terminal window comes in quotes, or with a backslash before
+# each space and sign, and with a space after it.
+typed_path() {
+    _tp="$(printf '%s\n' "$1" | LC_ALL=C sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+    case "$_tp" in
+        "'"*"'"|'"'*'"')
+            _tp="${_tp#?}"
+            printf '%s\n' "${_tp%?}" ;;
+        *)
+            printf '%s\n' "$_tp" | LC_ALL=C sed 's/\\\(.\)/\1/g' ;;
+    esac
+}
+
 # ask_folder QUESTION DEFAULT QUIT: ask for a folder until the answer is
 # a full path outside the tools folder.  ENTER is DEFAULT; ~ and ~/...
-# are the home folder.  Sets ASK_DIR; returns 1 on Q or the end of the
-# input (QUIT says what Q does).
+# are the home folder; quotes and backslashes of a dragged folder go
+# (typed_path).  Sets ASK_DIR; returns 1 on Q or the end of the input
+# (QUIT says what Q does).
 ask_folder() {
     while :; do
         printf '%s (ENTER: %s; Q then ENTER: %s): ' "$1" "$2" "$3" >&2
         ASK_DIR=""
         IFS= read -r ASK_DIR || return 1
+        ASK_DIR="$(typed_path "$ASK_DIR")"
         # shellcheck disable=SC2088  # a typed "~/": the text, not a path
         case "$ASK_DIR" in
             q|Q)  return 1 ;;
@@ -4983,7 +5005,7 @@ ask_folder() {
             _af_ans=""
             IFS= read -r _af_ans || _af_ans=""
             case "$_af_ans" in
-                y|Y) RAM_OK_DIR="$ASK_DIR" ;;
+                y|Y|yes|YES|Yes) RAM_OK_DIR="$ASK_DIR" ;;
                 *)
                     printf 'Choose another folder.\n' >&2
                     continue ;;
@@ -5372,7 +5394,7 @@ if [ -n "$_tgt_fstype" ]; then
     fi
     if [ "${LCSAS_ALLOW_TMPFS_RESTORE_FOLDER:-0}" != "1" ]; then
         case "$_tmpfs_ans" in
-            y|Y) ;;
+            y|Y|yes|YES|Yes) ;;
             *)
                 # The reader said no: a quit at a question (C5).
                 printf 'aborted: pick a directory on a real disk and re-run.\n' >&2
@@ -5683,6 +5705,15 @@ password_ok() {
     return 0
 }
 
+# say_password_card: where the set's password is (#1227), for a set
+# whose password is not split.  (PASSWORD_INFO.txt prints the owner's
+# note of where the password is kept.)
+say_password_card() {
+    [ -z "$_pw_split" ] || return 0
+    printf 'It is written on the password card for %s.  PASSWORD_INFO.txt on a\n' "$SET_NAME" >&2
+    printf 'data disc says where that password is kept.\n' >&2
+}
+
 # ask_password [cards]: the password prompt, until a password is
 # accepted.  With "cards" (the set's password is split, and the person
 # typed P at the share cards): C goes back to the cards, and returns 1
@@ -5690,6 +5721,7 @@ password_ok() {
 ask_password() {
     printf 'Type the password for %s, then ENTER (Q then ENTER to quit).\n' \
            "$SET_NAME" >&2
+    say_password_card
     # #1002: nothing said that the typing is invisible.  Only on a
     # terminal, where read_hidden turns the echo off.
     if stty -g >/dev/null 2>&1; then
@@ -5708,6 +5740,7 @@ ask_password() {
         printf '%s\n' "$_ap_pw" > "$PWFILE"
         password_ok && return 0
         printf 'That password was not accepted for %s.\n' "$SET_NAME" >&2
+        say_password_card
         if [ "${1:-}" = cards ]; then
             printf 'Type it again (check the letters and the caps lock), C then ENTER to type the share cards instead, or Q then ENTER to quit.\n' >&2
         else
@@ -6158,9 +6191,8 @@ if [ -z "$PACK_SEARCH_ARGS" ] && [ ! -d "$REPO/data" ] \
 ERROR: no data discs detected at any of: $LCSAS_MOUNT_DIRS_EFFECTIVE
        The recovery binary will be unable to find any packs.
 
-       Insert a data disc, mount it (typically:
-         sudo mount /dev/sr0 /mnt
-       ) and re-run this script.
+       Insert a data disc and re-run this script.
+$(mount_hint '       ')
 
        To suppress this check (advanced / scripted environments)
        set LCSAS_ALLOW_NO_PACK_SEARCH=1.

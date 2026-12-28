@@ -390,18 +390,41 @@ def test_the_guard_comes_before_the_password(tmp_path: Path) -> None:
     assert "ARG: " not in out
 
 
-@pytest.mark.parametrize("answer", ["n", "y"])
+def test_yes_in_full_keeps_a_ram_folder_at_the_guard(tmp_path: Path) -> None:
+    """#1227: the guard took y only, and "yes" stopped the run."""
+    recovery = _recovery_fixture(tmp_path)
+    stubs = tmp_path / "stubs"
+    _install_findmnt_stub(stubs, "tmpfs")
+    master, slave = pty.openpty()
+    try:
+        proc = subprocess.Popen(
+            ["sh", str(RESTORE_SH), "--restore-folder", str(tmp_path / "restored"),
+             str(recovery)],
+            stdin=slave, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            env=_env(stubs), text=True,
+        )
+        os.close(slave)
+        os.write(master, b"yes\n")
+        out, err = proc.communicate(timeout=_scaled_timeout(30))
+    finally:
+        os.close(master)
+    assert proc.returncode == 0, err
+    assert PROMPT_SNIPPET in err, err
+    assert "ARG: " in out
+
+
+@pytest.mark.parametrize("answer", ["n", "y", "yes"])
 def test_a_folder_typed_in_ram_is_asked_about_at_once(tmp_path: Path, answer: str) -> None:
     """#1195: the folder typed at "Restore to which folder?" is checked
     there, where another one can be typed: N asks for the folder again,
-    Y keeps it, and the guard does not ask a second time."""
+    Y (or yes, #1227) keeps it, and the guard does not ask a second time."""
     base = Path(os.path.realpath(tmp_path))
     (base / "ram").mkdir()
     (base / "disk").mkdir()
     (base / "home").mkdir()
     table = f"/dev/vda1 / ext4 rw 0 0\ntmpfs {base / 'ram'} tmpfs rw 0 0\n"
     ram, disk = base / "ram" / "restored", base / "disk" / "restored"
-    typed = f"{ram}\nn\n{disk}\n" if answer == "n" else f"{ram}\ny\n"
+    typed = f"{ram}\nn\n{disk}\n" if answer == "n" else f"{ram}\n{answer}\n"
     res = _run_with_mounts(tmp_path, table, stdin=typed,
                            LCSAS_INTERACTIVE="on", HOME=str(base / "home"))
     assert res.returncode == 0, res.stderr

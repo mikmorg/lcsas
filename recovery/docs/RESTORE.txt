@@ -317,7 +317,8 @@ in this order.  Each one says how to answer.
   3. The folder to restore into.  restore.sh offers one:
          Restore to which folder? (ENTER: /home/alice/restored; Q then ENTER: stop):
      ENTER takes ~/restored; or type the full path of a folder,
-     starting with / or ~/.  Q then ENTER stops (exit code 65).  A
+     starting with / or ~/, or drag the folder into the terminal
+     window.  Q then ENTER stops (exit code 65).  A
      folder inside the tools folder, or one it cannot restore into,
      is refused, and it asks again.  A folder in RAM (a live USB
      stick's home folder, or a /tmp in RAM) is lost when the computer
@@ -341,7 +342,9 @@ in this order.  Each one says how to answer.
 
   4. The password.  What you type is not shown, and restore.sh says
      so ("Nothing shows on the screen while you type the password:
-     that is normal.").  An empty answer is
+     that is normal.").  It says where to find it too: on the set's
+     password card, and PASSWORD_INFO.txt on a data disc says where
+     that password is kept.  An empty answer is
      asked again, and so is a password the backup set does not
      accept: it is checked before the restore starts.  Q then ENTER
      stops (exit code 77).  A password that is just the letter q

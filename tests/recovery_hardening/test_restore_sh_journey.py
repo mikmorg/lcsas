@@ -1267,6 +1267,26 @@ def test_the_newest_disc_step_from_a_meta_copy_run_in_place(
         assert not _runs(tmp_path)
 
 
+def test_on_a_mac_nothing_says_mount_dev_sr0(tmp_path: Path) -> None:
+    """#1227: a Mac has no /dev/sr0 and opens a disc by itself, under
+    /Volumes.  The box and "No data disc found yet" said to mount it."""
+    recovery = _meta(tmp_path / "meta")
+    _set(tmp_path / "meta", DOCS_ID, DOCS)
+    stubs = tmp_path / "stubs"
+    stubs.mkdir()
+    (stubs / "uname").write_text(
+        '#!/bin/sh\ncase "${1:-}" in -m) echo x86_64 ;; *) echo Darwin ;; esac\n')
+    (stubs / "uname").chmod(0o755)
+    res = _run(recovery, tmp_path / "out",
+               _env(tmp_path, LCSAS_INTERACTIVE="on", LCSAS_NEWEST_DISC_PROMPT="1",
+                    LCSAS_PLATFORM=HOST_TARGET, PATH=f"{stubs}:{os.environ['PATH']}"),
+               stdin="\nq\n")
+    assert res.returncode == 65, res.stderr
+    assert "No data disc found yet" in res.stderr, res.stderr
+    assert res.stderr.count("(it is a folder under /Volumes).") == 2, res.stderr
+    assert "/dev/sr0" not in res.stderr, res.stderr
+
+
 def test_a_meta_copy_run_in_place_merges_the_newest_disc(tmp_path: Path) -> None:
     """#627 item 6, the other half: with the newest data disc in, a run
     where it is from a META copy brings the tools folder's copy of each
@@ -1410,6 +1430,10 @@ def test_an_empty_or_wrong_password_is_asked_again(tmp_path: Path) -> None:
     assert f"Type the password for {DOCS}" in res.stderr
     assert "No password typed." in res.stderr
     assert f"That password was not accepted for {DOCS}." in res.stderr
+    # #1227: where the password is, at the prompt and after a wrong one.
+    card = (f"It is written on the password card for {DOCS}.  PASSWORD_INFO.txt on a\n"
+            "data disc says where that password is kept.\n")
+    assert res.stderr.count(card) == 2, res.stderr
     assert len(_checks(tmp_path)) == 2
     assert _runs(tmp_path) == [
         f"RUN repo={tmp_path}/meta/metadata/{DOCS_ID} target={tmp_path}/out pw={GOOD_PW}",
@@ -2002,6 +2026,12 @@ def _run_asking(recovery: Path, env: dict[str, str], stdin: str = "",
 
 @pytest.mark.parametrize(("answer", "folder"), [
     ("", "restored"), ("~/elsewhere", "elsewhere"), ("~", ""),
+    # #1227: a folder dragged into the terminal window comes in quotes,
+    # or with backslashes, and with a space after it.
+    ("  ~/elsewhere ", "elsewhere"),
+    ("'{home}/My Files (2)' ", "My Files (2)"),
+    ('"{home}/My Files"', "My Files"),
+    (r"{home}/My\ Files\ \(2\) ", "My Files (2)"),
 ])
 def test_no_restore_folder_asks_after_the_set_enter_is_home_restored(
     tmp_path: Path, answer: str, folder: str,
@@ -2015,7 +2045,7 @@ def test_no_restore_folder_asks_after_the_set_enter_is_home_restored(
     home.mkdir()
     res = _run_asking(recovery,
                       _env(tmp_path, LCSAS_INTERACTIVE="on", HOME=str(home)),
-                      stdin=f"1\n{answer}\n{GOOD_PW}\nn\n")
+                      stdin=f"1\n{answer.replace('{home}', str(home))}\n{GOOD_PW}\nn\n")
     assert res.returncode == 0, res.stderr
     question = (f"Restore to which folder? (ENTER: {home}/restored; "
                 "Q then ENTER: stop): ")
