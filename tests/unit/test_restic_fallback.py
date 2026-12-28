@@ -3385,6 +3385,7 @@ class TestTolerantRestoreFailureRecording:
             raise OSError("chmod failed")
 
         r._apply_metadata = _meta_boom
+        r._finished = lambda _node, _path: False  # no repository here
         out = tmp_path / "out" / "file.bin"
         with pytest.raises(_NodeFailed):
             r._restore_file({"content": ["blob1"]}, out)

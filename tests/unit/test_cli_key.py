@@ -814,7 +814,7 @@ class TestSplitRecordedUnderRepoId:
             "password", "split", "--repo", "alpha", "--output", str(out),
         ]) == 1
         msg = capsys.readouterr().out
-        assert "More than one repository in the catalog is named 'alpha'" in msg
+        assert "More than one repository in the catalog has the mirror path" in msg
         assert "No shares were written." in msg
         assert not out.exists()
 
