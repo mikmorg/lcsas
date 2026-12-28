@@ -16,7 +16,6 @@ from lcsas.db.repos import (
     set_repo_status,
 )
 from lcsas.db.snapshots import (
-    delete_blank_snapshots,
     delete_snapshots_for_repo,
     list_snapshots,
 )
@@ -146,22 +145,6 @@ class TestDeleteSnapshotsForRepo:
         count = delete_snapshots_for_repo(memory_db, "r_a")
         assert count == 1
         assert [s.snapshot_id for s in list_snapshots(memory_db)] == ["sb"]
-
-
-class TestDeleteBlankSnapshots:
-    """#536: pre-fix scans stored rustic's snapshot groups as one '' row."""
-
-    def test_removes_only_the_empty_id_row(self, memory_db):
-        register_repo(memory_db, "r", "R", "/r")
-        for sid in ("", "real"):
-            add_snapshot(memory_db, snapshot_id=sid, repo_id="r",
-                            hostname="h", timestamp="2026-01-01T00:00:00Z",
-                            paths="[]", tags="[]", description="")
-        assert delete_blank_snapshots(memory_db) == 1
-        assert [s.snapshot_id for s in list_snapshots(memory_db)] == ["real"]
-
-    def test_nothing_to_remove(self, memory_db):
-        assert delete_blank_snapshots(memory_db) == 0
 
 
 class TestRepoStatus:

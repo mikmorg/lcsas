@@ -200,7 +200,8 @@ class TestSessionProgress:
             p.relative_to(src).as_posix() for p in src.rglob("*.py")
             if re.search(r"UPDATE\s+burn_sessions\s+SET\s+status",
                          p.read_text(encoding="utf-8")))
-        assert writers == ["db/sessions.py"]
+        # The v13 upgrade turns the old statuses into STAGED, once.
+        assert writers == ["db/migrate_v13.py", "db/sessions.py"]
 
 
 class TestSessionVolumes:

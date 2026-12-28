@@ -262,7 +262,6 @@ def cmd_scan(args: argparse.Namespace) -> int:
             from lcsas.db.repos import REPO_STATUS_RETIRED, get_repo
             from lcsas.db.snapshots import (
                 bulk_upsert_snapshots,
-                delete_blank_snapshots,
                 newest_snapshot_gone,
                 sync_forgotten_snapshots,
             )
@@ -278,12 +277,6 @@ def cmd_scan(args: argparse.Namespace) -> int:
 
             runner = SubprocessRusticRunner(tmpdir=config.staging_path)
             total_snaps = 0
-            junk = delete_blank_snapshots(conn)
-            if junk:
-                logger.info(
-                    f"  Removed {junk} snapshot row(s) with an empty id left "
-                    "by an earlier scan (#536)."
-                )
 
             for repo_name, repo_cfg in config.repositories.items():
                 if repo_filter and repo_name not in repo_filter:
