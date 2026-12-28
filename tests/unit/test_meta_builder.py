@@ -1470,6 +1470,17 @@ class TestMetaStartHereVariants:
             # copy run where it is asks for the folder too).
             lines = [line.strip() for line in text.splitlines()]
             assert lines.count("sh ~/lcsas-meta/restore.sh") == 2, text
+        manual = (out / "recovery" / "docs" / "RESTORE.txt").read_text(
+            encoding="utf-8")
+        # #1227: cp -R keeps the disc's read-only folders, so the copy
+        # could be neither changed (xattr) nor deleted after the restore.
+        for text in (content, bare, manual):
+            lines = [line.strip() for line in text.splitlines()]
+            copies = [i for i, line in enumerate(lines)
+                      if line.startswith("cp -R ") and "~/lcsas-meta" in line]
+            assert len(copies) == 2, text
+            for i in copies:
+                assert lines[i + 1] == "chmod -R u+w ~/lcsas-meta", text
         # The copied tree must actually hold what the commands touch.
         assert (out / "restore.sh").is_file()
         assert (out / "recovery" / "bin").is_dir()

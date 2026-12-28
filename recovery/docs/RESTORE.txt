@@ -155,6 +155,7 @@ snapshots.
   them from a disc image or another computer:
 
       cp -R /Volumes/<label> ~/lcsas-meta
+      chmod -R u+w ~/lcsas-meta
       xattr -dr com.apple.quarantine ~/lcsas-meta
       sh ~/lcsas-meta/restore.sh
 
@@ -166,6 +167,7 @@ snapshots.
   any mount with the "noexec" option:
 
       cp -R /media/$USER/<label> ~/lcsas-meta
+      chmod -R u+w ~/lcsas-meta
       chmod -R u+x ~/lcsas-meta/recovery/bin
       sh ~/lcsas-meta/restore.sh
 

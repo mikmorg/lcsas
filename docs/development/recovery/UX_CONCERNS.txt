@@ -111,6 +111,7 @@ IMPACT: MEDIUM.  On macOS, a quarantined copy of an unsigned
 MITIGATION:
   * Done (#490): both docs tell the heir to copy the meta disc to
     the home folder and run the copy, after
+        chmod -R u+w ~/lcsas-meta                       (both; #1227)
         xattr -dr com.apple.quarantine ~/lcsas-meta     (macOS)
         chmod -R u+x ~/lcsas-meta/recovery/bin          (Linux)
     Checked on Linux against a real meta disc copied to a

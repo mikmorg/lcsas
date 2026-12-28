@@ -4790,6 +4790,7 @@ then
             printf 'mounted "noexec").  The disc itself is fine.  Copy the disc to\n'
             printf 'your home folder and run the copy:\n\n'
             printf '    cp -R <this disc> ~/lcsas-meta\n'
+            printf '    chmod -R u+w ~/lcsas-meta\n'
             printf '    chmod -R u+x ~/lcsas-meta/recovery/bin\n'
             printf '    sh ~/lcsas-meta/restore.sh\n\n'
             printf 'Exit code %d = no_recovery_binary_available.\n' \
