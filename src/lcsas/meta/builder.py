@@ -47,9 +47,12 @@ from lcsas.meta.required_contents import (
     required_meta_paths,
 )
 from lcsas.meta.upstream import (
+    DVDISASTER_SOURCE_SUBDIR,
     PYTHON_TRIPLE_OVERRIDE,
     UpstreamError,
+    UpstreamPin,
     default_cache_root,
+    dvdisaster_source_pin,
     pin_for,
     read_upstream_pins,
     read_verified_archive,
@@ -90,7 +93,10 @@ _START_HERE_TEXT_WIDTH = 78
 # is the single source of truth in recovery/UPSTREAM.sha256
 # (category ``dvdisaster/src/``); we read it from there rather than
 # hard-coding the version twice.
-_DVDISASTER_SOURCE_SUBDIR = "tools/src"
+def _dvdisaster_source_pin(recovery_dir: Path) -> UpstreamPin | None:
+    """The pin of the dvdisaster source tarball in *recovery_dir*."""
+    return dvdisaster_source_pin(
+        read_upstream_pins(recovery_dir / "UPSTREAM.sha256"))
 
 
 def pinned_dvdisaster_source_name(recovery_dir: Path) -> str | None:
@@ -99,10 +105,8 @@ def pinned_dvdisaster_source_name(recovery_dir: Path) -> str | None:
     The basename of the first ``dvdisaster/src/<filename>`` pin, or
     ``None`` when there is none.
     """
-    for pin in read_upstream_pins(recovery_dir / "UPSTREAM.sha256"):
-        if pin.category == "dvdisaster" and pin.target == "src":
-            return pin.filename
-    return None
+    pin = _dvdisaster_source_pin(recovery_dir)
+    return pin.filename if pin is not None else None
 
 
 @contextlib.contextmanager
@@ -789,6 +793,9 @@ class MetaVolumeBuilder:
         self._bundle_recovery_toolchain = bundle_recovery_toolchain
         self._allow_no_zstd = allow_no_zstd
         self._allow_no_dvdisaster_source = allow_no_dvdisaster_source
+        # The source tarball on this disc, for volume_info.json; None when
+        # it was left off (--allow-no-dvdisaster-source).
+        self._dvdisaster_source: str | None = None
         # #437: the owner accepted a known key gap for this build.  The
         # exit-code policy lives in cmd_meta_build, but the flag has to
         # reach the builder because _write_volume_info runs inside build()
@@ -1161,8 +1168,9 @@ class MetaVolumeBuilder:
         therefore travel on the meta disc, not at a dormant GitHub URL.
         The tarball is pinned in ``recovery/UPSTREAM.sha256`` (category
         ``dvdisaster/src/``) and fetched into the recovery cache by
-        ``recovery/scripts/fetch_upstream.sh``; here we copy it to
-        ``tools/src/`` on the meta disc.
+        ``recovery/scripts/fetch_upstream.sh``; here the bytes that were
+        checked against the pin are written to ``tools/src/`` on the meta
+        disc (#1223).
 
         Fail loud if the tarball is pinned but absent from the cache —
         a meta disc whose RS03 spec points at source that isn't on the
@@ -1170,8 +1178,8 @@ class MetaVolumeBuilder:
         ``allow_no_dvdisaster_source`` (or ``--allow-no-dvdisaster-source``)
         to build without it.
         """
-        name = pinned_dvdisaster_source_name(self._recovery_dir)
-        if name is None:
+        pin = _dvdisaster_source_pin(self._recovery_dir)
+        if pin is None:
             if self._allow_no_dvdisaster_source:
                 return
             raise MetaBuildError(
@@ -1183,22 +1191,30 @@ class MetaVolumeBuilder:
             )
 
         cache_root = default_cache_root()
-        src = cache_root / "dvdisaster" / "src" / name
-
-        if not src.is_file():
+        try:
+            data = read_verified_archive(cache_root, pin)
+        except UpstreamError as exc:
+            raise MetaBuildError(
+                "the dvdisaster source in the recovery cache is not the one "
+                f"recovery/UPSTREAM.sha256 pins: {exc}. Delete "
+                f"{cache_root / pin.relpath} and run "
+                "`sh recovery/scripts/fetch_upstream.sh` again."
+            ) from exc
+        if data is None:
             if self._allow_no_dvdisaster_source:
                 return
             raise MetaBuildError(
-                f"pinned dvdisaster source {name} not found in the recovery "
-                f"cache ({src}). Run `sh recovery/scripts/fetch_upstream.sh` "
-                "to download it, or pass --allow-no-dvdisaster-source to "
+                f"pinned dvdisaster source {pin.filename} not found in the "
+                f"recovery cache ({cache_root / pin.relpath}). Run "
+                "`sh recovery/scripts/fetch_upstream.sh` to download it, or pass --allow-no-dvdisaster-source to "
                 "build a meta disc whose RS03 spec lacks its reference "
                 "source."
             )
 
-        dst_dir = self._output / _DVDISASTER_SOURCE_SUBDIR
+        dst_dir = self._output / DVDISASTER_SOURCE_SUBDIR
         dst_dir.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(str(src), str(dst_dir / name))
+        (dst_dir / pin.filename).write_bytes(data)
+        self._dvdisaster_source = pin.filename
 
     # ── Script / doc generation ──────────────────────────────────
 
@@ -2341,6 +2357,10 @@ class MetaVolumeBuilder:
                 ),
                 "pure_python_zstd": True,
             },
+            # The dvdisaster source archive in tools/src/, or null when it
+            # was left off (--allow-no-dvdisaster-source): how `meta verify
+            # --strict` tells a lost archive from one never put on (#1223).
+            "dvdisaster_source": self._dvdisaster_source,
             # Which catalogued repositories' metadata (keys/, config,
             # index, snapshots) this disc actually carries (#435).  A
             # repo listed under ``not_bundled`` has NO keys here — its

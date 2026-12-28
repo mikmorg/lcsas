@@ -401,8 +401,11 @@ def cmd_meta_verify(args: argparse.Namespace) -> int:
 
     ``--strict`` also reports a file on either side that its manifest
     does not list; checks that each per-target tier-1 binary is built for
-    its target (ELF/PE/Mach-O header, #1074); and compares the bundled
-    upstream files with their pinned archives (#832).
+    its target (ELF/PE/Mach-O header, #1074); compares the bundled
+    upstream files with their pinned archives (#832); and compares the
+    dvdisaster source archive with its pin (#1223).  When the recovery
+    cache lacks an archive, the PASSED line says how many were not
+    compared.
     """
     out = args.output.resolve()
     if not out.is_dir():
@@ -443,6 +446,7 @@ def cmd_meta_verify(args: argparse.Namespace) -> int:
     upstream_problems: list[str] = []
     absent: list[str] = []
     wrong_arch: list[str] = []
+    not_compared = 0
     root_checked = 0
     # #1074: the files outside recovery/ (the root restore.sh the heir
     # runs, restore.bat, python_reader.py, tools/, metadata/ ...) are in
@@ -496,12 +500,24 @@ def cmd_meta_verify(args: argparse.Namespace) -> int:
         # recovery cache and compare.  A mounted disc carries no archives,
         # so where the cache lacks one, say so and go on.
         from lcsas.meta.required_contents import APPROVED_TARGETS
-        from lcsas.meta.upstream import check_bundled_upstream, default_cache_root
+        from lcsas.meta.upstream import (
+            check_bundled_upstream,
+            check_dvdisaster_source,
+            default_cache_root,
+        )
         cache_root = default_cache_root()
         upstream = check_bundled_upstream(
             recovery_root, cache_root, APPROVED_TARGETS,
         )
+        check_dvdisaster_source(out, upstream)
         upstream_problems = upstream.problems
+        not_compared = len(upstream.unchecked)
+        if upstream.not_on_disc:
+            logger.warning(
+                "Not on this disc, so not checked: %s (the source of the "
+                "disc repair format; a build may leave it out).",
+                ", ".join(upstream.not_on_disc),
+            )
         if upstream.unchecked:
             logger.warning(
                 "Not checked against their pinned archives, which are not "
@@ -563,12 +579,25 @@ def cmd_meta_verify(args: argparse.Namespace) -> int:
             logger.error("Note: %s", VINTAGE_NOTE)
         return 1
 
+    if args.strict:
+        logger.info(
+            "Every file on the disc is in its manifest, and every "
+            "tier-1 binary is built for its target.",
+        )
+    # #1223: the last line must not read as if everything was compared
+    # when the recovery cache lacks pinned archives.
+    passed = "Meta disc verify PASSED"
+    if not_compared:
+        passed += (
+            f", but the files of {not_compared} pinned archive(s) were NOT "
+            "compared with them (not in the recovery cache)"
+        )
     if root_manifest.is_file():
         logger.info(
-            "Meta disc verify PASSED: %d files match recovery/MANIFEST.sha256 "
+            "%s: %d files match recovery/MANIFEST.sha256 "
             "and %d match MANIFEST.sha256 at the disc root; all "
             "required-contents artifacts present.",
-            checked, root_checked,
+            passed, checked, root_checked,
         )
     else:
         # A disc built before the root manifest: a plain verify passes it
@@ -580,14 +609,9 @@ def cmd_meta_verify(args: argparse.Namespace) -> int:
             "--strict fails such a disc.", ROOT_MANIFEST,
         )
         logger.info(
-            "Meta disc verify PASSED: %d files match recovery/MANIFEST.sha256; "
+            "%s: %d files match recovery/MANIFEST.sha256; "
             "all required-contents artifacts present.",
-            checked,
-        )
-    if args.strict:
-        logger.info(
-            "Every file on the disc is in its manifest, and every "
-            "tier-1 binary is built for its target.",
+            passed, checked,
         )
     return 0
 

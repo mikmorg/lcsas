@@ -16,7 +16,10 @@ WHAT THIS GATE ASSERTS
   * An unpacked copy with no pinned archive bundles nothing.
   * An archive member that would escape its folder fails the build.
   * `lcsas meta verify --strict` compares the bundled files with what the
-    pinned archives unpack to, and says which archives it could not check.
+    pinned archives unpack to, and says which archives it could not check,
+    in its last line too.
+  * It compares the dvdisaster source archive with its pin, from the disc
+    alone (#1223).
 
 Synthetic archives only (tests/fixtures/upstream_cache.py); no download.
 """
@@ -34,11 +37,13 @@ import pytest
 
 from lcsas.cli.main import main
 from lcsas.meta.builder import MetaBuildError, MetaVolumeBuilder
-from lcsas.meta.required_contents import APPROVED_TARGETS
+from lcsas.meta.required_contents import APPROVED_TARGETS, MUSL_LOADER_ARCH
 from lcsas.meta.upstream import (
+    BundledCheck,
     PayloadEntry,
     UpstreamError,
     check_bundled_upstream,
+    check_dvdisaster_source,
     write_payload,
 )
 from tests.fixtures.upstream_cache import add_upstream
@@ -390,3 +395,109 @@ def test_meta_verify_strict_reports_upstream_problems(
     main(["meta", "verify", str(tmp_path / "meta"), "--strict"])
     assert "Not checked against their pinned archives" in caplog.text
     assert "UPSTREAM bin/" not in caplog.text
+
+
+# ── the dvdisaster source archive (#1223) ────────────────────────────
+
+_SOURCE = "dvdisaster-0.0.0.tar.bz2"
+
+
+def _source_disc(tmp_path: Path, on_disc: bytes | None, recorded: str) -> Path:
+    """A disc root whose pin is of b"source", holding *on_disc*."""
+    disc = tmp_path / "disc"
+    (disc / "recovery").mkdir(parents=True)
+    (disc / "recovery" / "UPSTREAM.sha256").write_text(
+        f"{hashlib.sha256(b'source').hexdigest()}  dvdisaster/src/{_SOURCE}\n"
+    )
+    (disc / "volume_info.json").write_text(recorded)
+    if on_disc is not None:
+        (disc / "tools" / "src").mkdir(parents=True)
+        (disc / "tools" / "src" / _SOURCE).write_bytes(on_disc)
+    return disc
+
+
+def _source_check(disc: Path) -> BundledCheck:
+    result = BundledCheck()
+    check_dvdisaster_source(disc, result)
+    assert result.unchecked == []
+    return result
+
+
+_WITH_SOURCE = f'{{"dvdisaster_source": "{_SOURCE}"}}'
+
+
+def test_the_dvdisaster_source_is_compared_with_its_pin(
+    tmp_path: Path,
+) -> None:
+    good = _source_check(_source_disc(tmp_path / "a", b"source", _WITH_SOURCE))
+    assert (good.checked, good.problems, good.not_on_disc) == (1, [], [])
+
+    bad = _source_check(_source_disc(tmp_path / "b", b"other", _WITH_SOURCE))
+    assert len(bad.problems) == 1
+    assert f"tools/src/{_SOURCE}: differs from" in bad.problems[0]
+
+
+@pytest.mark.parametrize(
+    ("recorded", "is_a_problem"),
+    [
+        (_WITH_SOURCE, True),
+        ('{"dvdisaster_source": null}', False),  # left off on purpose
+        ('{"type": "meta"}', False),             # an older disc
+        ("not json", False),
+    ],
+)
+def test_a_lost_dvdisaster_source_is_told_from_one_left_off(
+    tmp_path: Path, recorded: str, is_a_problem: bool,
+) -> None:
+    result = _source_check(_source_disc(tmp_path, None, recorded))
+    assert bool(result.problems) == is_a_problem
+    assert (result.not_on_disc == [f"tools/src/{_SOURCE}"]) != is_a_problem
+
+
+def test_the_last_line_says_what_was_not_compared(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A strict verify with no recovery cache compared no upstream file
+    and still ended with a plain PASSED."""
+    from lcsas.meta.builder import ROOT_MANIFEST, root_manifest
+    from lcsas.meta.required_contents import (
+        required_meta_paths,
+        tier1_binary_paths,
+    )
+    from tests.unit.test_meta_root_manifest_1074 import minimal_header
+
+    for target in APPROVED_TARGETS:
+        add_upstream(tmp_path / "cache", tmp_path / "pins", target,
+                     musl=target in MUSL_LOADER_ARCH)
+    recovery_dst = _disc(tmp_path, monkeypatch)
+    meta = tmp_path / "meta"
+    headers = {rel: minimal_header(target) for target in APPROVED_TARGETS
+               for rel in tier1_binary_paths(target)}
+    for rel in required_meta_paths():
+        path = meta / rel
+        if rel == "tools":
+            path.mkdir()
+        elif not path.exists():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(headers.get(rel, b"stub\n"))
+    MetaVolumeBuilder(meta)._regenerate_recovery_manifest(recovery_dst)
+    (meta / ROOT_MANIFEST).write_text(root_manifest(meta))
+    caplog.set_level(logging.INFO)
+
+    assert main(["meta", "verify", str(meta), "--strict"]) == 0, caplog.text
+    last = caplog.records[-1].getMessage()
+    assert last.startswith("Meta disc verify PASSED: "), last
+
+    # rustic and python for six targets, musl's loader for two.
+    monkeypatch.setenv("LCSAS_RECOVERY_CACHE", str(tmp_path / "no-cache"))
+    assert main(["meta", "verify", str(meta), "--strict"]) == 0
+    last = caplog.records[-1].getMessage()
+    assert last.startswith(
+        "Meta disc verify PASSED, but the files of 14 pinned archive(s) were "
+        "NOT compared with them (not in the recovery cache)"), last
+
+    # A plain verify compares no archive and claims none.
+    assert main(["meta", "verify", str(meta)]) == 0
+    assert caplog.records[-1].getMessage().startswith(
+        "Meta disc verify PASSED: ")

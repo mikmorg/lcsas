@@ -489,7 +489,15 @@ lcsas meta verify <output-dir> [--strict]
      when a Linux one is dynamically linked (`PT_INTERP`) or an armv7
      one is not hard-float (#1223);
    - compares the bundled upstream files with their pinned archives
-     (`UPSTREAM`, #832).
+     (`UPSTREAM`, #832), which it reads from this computer's recovery
+     cache. When the cache lacks some, the last line says so: `Meta disc
+     verify PASSED, but the files of N pinned archive(s) were NOT compared
+     with them (not in the recovery cache)`. That still exits 0: a META
+     disc in a drive has no archives beside it (#832);
+   - compares the dvdisaster source archive in `tools/src/` with its pin in
+     the disc's own `recovery/UPSTREAM.sha256`, which needs no cache
+     (#1223). `dvdisaster_source` in `volume_info.json` says whether the
+     disc was built with it.
 4. Independent of the manifest, it runs the **RST-05 required-contents
    check** (`required_meta_paths()`), reporting any `ABSENT` contract
    artifact (a never-bundled target the manifest can't catch). The
