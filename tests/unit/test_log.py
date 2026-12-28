@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -53,6 +54,21 @@ class TestStreams:
     def test_a_closed_stdout_keeps_the_warnings(self):
         done = _run("lg.info('lost'); lg.warning('kept')", ">&-")
         assert done.stderr == "kept\n"
+
+    def test_a_command_with_stdout_closed_succeeds_quietly(self, tmp_path):
+        """``main`` wrote out stdout after the command without looking
+        whether it was there: ``>&-`` made a good command exit 1."""
+        catalog = str(tmp_path / "catalog.db")
+        env = {**os.environ, "PYTHONPATH": _SRC, "HOME": str(tmp_path)}
+        for command in ('init --catalog "$1"',
+                        '--catalog "$1" location list >&-'):
+            done = subprocess.run(
+                ["sh", "-c", f'"$0" -m lcsas {command}', sys.executable,
+                 catalog],
+                env=env, capture_output=True, text=True, timeout=60,
+                check=False)
+            assert done.returncode == 0, done.stderr
+        assert (done.stdout, done.stderr) == ("", "")
 
     def test_a_reader_that_left_stdout_keeps_the_warnings(self):
         """``lcsas ... | head``: the pipe of stdout breaks, stderr goes on
