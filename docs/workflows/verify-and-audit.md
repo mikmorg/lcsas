@@ -313,7 +313,7 @@ lcsas --config lcsas.toml session abort [REF] [--volume LABEL]
 
 **Steps:**
 1. Argparse: `session abort` with positional `ref` (default `latest`) and `--volume` (`build_parser()`, `src/lcsas/cli/parser.py`).
-2. `cmd_session_abort` loads config, takes a `locked_connection`, and constructs a `BurnOrchestrator`.
+2. `cmd_session_abort` loads config, takes a `locked_connection`, and constructs a `SessionCleaner` (`src/lcsas/burn/clean.py`), which needs only the catalog.
 3. With `--volume`, calls `SessionCleaner.abort_volume(label)`; otherwise `abort_session(ref)`. A `ValueError` (e.g. session already burned) is logged and returns 1.
 4. Returns 0 on success.
 
