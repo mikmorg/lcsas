@@ -1234,6 +1234,19 @@ def test_restore_bat_shares_dir_leaves_out_a_bad_card():
     assert "echo [lcsas-restore] leaving out !SH_NAME_%1!: it has a mistake:" in code
 
 
+def test_restore_bat_shares_dir_names_a_file_it_cannot_read():
+    """#1062: each copy is checked, and a card file that did not come
+    over is named and not counted.  Functional proof (wine):
+    test_restore_bat_journey_wine.py."""
+    content = RESTORE_BAT.read_text()
+    code = _code(content)
+    at = code.index('if not exist "!SH_DIR!\\card!SH_N!.txt" call :shares_dir_unread')
+    assert code[at - 1].startswith('copy /y "%LCSAS_SHARES_DIR%\\%%F" '), code[at - 1]
+    body = _label_body(content, ":shares_dir_unread")
+    assert any("!SH_NAME_%SH_N%!" in ln for ln in body), body
+    assert body[-2] == "set /a SH_N-=1", body
+
+
 def test_restore_bat_a_combiner_that_does_not_work_asks_for_the_password():
     """#627 item 8: a card checked alone that exits 2 (or any code but 0,
     1 and 3) is not the card's fault; restore.bat asked for that card

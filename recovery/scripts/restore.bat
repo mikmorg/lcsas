@@ -1873,6 +1873,7 @@ for /f "delims=" %%F in ('dir /b /a-d "%LCSAS_SHARES_DIR%" 2^>nul') do (
     set /a SH_N+=1
     set "SH_NAME_!SH_N!=%%F"
     copy /y "%LCSAS_SHARES_DIR%\%%F" "!SH_DIR!\card!SH_N!.txt" >nul 2>nul
+    if not exist "!SH_DIR!\card!SH_N!.txt" call :shares_dir_unread
 )
 if "%SH_N%"=="0" goto :shares_dir_bad
 set "SH_ARGS="
@@ -3202,6 +3203,17 @@ set "SH_DIR=%TEMP%\lcsas-shares-%RANDOM%%RANDOM%"
 rmdir /s /q "%SH_DIR%" 2>nul
 mkdir "%SH_DIR%" 2>nul
 if not exist "%SH_DIR%\" set "SH_DIR="
+goto :eof
+
+:shares_dir_unread
+REM Card file SH_N of LCSAS_SHARES_DIR could not be copied (#1062): a name
+REM with letters the window's code page does not have comes out of dir
+REM as another name.  Said, with the name as it came out, and not
+REM counted, so the other cards are still combined.
+echo [lcsas-restore] cannot read this card file in LCSAS_SHARES_DIR; it is left out:
+echo                 !SH_NAME_%SH_N%!
+echo                 Rename it with plain letters and digits, card1.txt for one.
+set /a SH_N-=1
 goto :eof
 
 :shares_dir_one

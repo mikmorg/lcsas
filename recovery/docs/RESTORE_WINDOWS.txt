@@ -636,8 +636,10 @@ one folder (a retyped card, or the card file as it was printed: its
 other lines may stay in the file), and set LCSAS_SHARES_DIR to that
 folder before you start.  More than K cards is fine.  A file with a
 wrong word in it is named and left out, and the other files are
-used.  If they cannot rebuild the password, the script says so and
-asks for the cards on the keyboard instead.
+used.  So is a file the script cannot read: give the files names in
+plain letters and digits, such as card1.txt.  If the cards cannot
+rebuild the password, the script says so and asks for them on the
+keyboard instead.
 
     set LCSAS_SHARES_DIR=C:\Users\me\cards
     D:\restore.bat

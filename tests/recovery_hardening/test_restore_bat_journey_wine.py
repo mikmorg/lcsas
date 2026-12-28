@@ -2009,6 +2009,54 @@ def test_shares_dir_leaves_out_a_bad_card_and_falls_back_to_the_keyboard(
     assert not list(wine.temp.glob("lcsas-pw-*")), "password file left"
 
 
+@pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0,
+                    reason="root reads a file with no read permission")
+def test_shares_dir_names_a_card_file_it_cannot_read(
+    fresh: _Wine, tmp_path: Path,
+) -> None:
+    """#1062 (shares-dir-names): a card file whose name holds letters the
+    window's code page lacks comes out of `dir` under another name, so it
+    is not copied.  That was never said, the combiner then looked for a
+    file that was not there, and the whole folder was refused.  Now the
+    file is named and left out, and the other two of the three cards
+    rebuild the password.  wine has no such code page: here the file
+    cannot be read, which fails the same copy."""
+    wine = fresh
+    photos = _photos(split=(2, 3))
+    _build_set(tmp_path, photos)
+    meta = tmp_path / "meta"
+    _write_meta(meta, [photos])
+    disc_b = tmp_path / "disc_b"
+    _write_disc(disc_b, LABEL_B, [photos], [photos],
+                _catalog(tmp_path / "cat.db", [photos], None))
+    _tools_folder(wine, _Archive(meta, {LABEL_B: disc_b}, [photos]), "lcsas-unread")
+    cards = wine.drive_c / "cards unread"
+    cards.mkdir()
+    for n, share in enumerate(photos.shares[:3], 1):
+        (cards / f"card {n}.txt").write_text(f"{share}\r\n")
+    _map_drive(wine.prefix, "d", disc_b)
+    (cards / "card 1.txt").chmod(0)
+    try:
+        run = _Run(wine, "C:\\lcsas-unread\\recovery\\scripts\\restore.bat",
+                   {"LCSAS_RELOCATED": "D:\\", "LCSAS_SHARES_DIR": "C:\\cards unread"})
+        try:
+            run.answer("Newest data disc: ", "")
+            run.answer("Restore to which folder?", "C:\\photos-unread")
+            run.expect("Restore complete")
+        finally:
+            rc = run.finish()
+    finally:
+        (cards / "card 1.txt").chmod(0o644)
+    out = run.text
+    _assert_clean(out)
+    assert rc == 0, f"rc={rc}\n{out}"
+    said = out.index("cannot read this card file in LCSAS_SHARES_DIR; it is left out:")
+    assert "card 1.txt" in out[said:said + 200], out
+    assert "card 2.txt" not in out and "card 3.txt" not in out, out
+    assert "rebuilt the password from the share cards in LCSAS_SHARES_DIR" in out, out
+    _assert_restored(wine.drive_c / "photos-unread", photos, out)
+
+
 def test_lcsas_repo_naming_two_sets_is_refused(fresh: _Wine, tmp_path: Path) -> None:
     """#627 item 8: LCSAS_BACKUP_SET naming two sets by their shared name took
     the first; now restore.bat refuses (exit 1) and lists the ids, as

@@ -134,10 +134,12 @@ LCSAS_SHARES_DIR
             any backup set, split or not in its marker.  A file with a
             mistake is named and left out, and the rest are combined,
             as in restore.sh (since rc10, #627; up to rc9 one bad file
-            failed the whole folder).  If the cards do not rebuild the
-            password, it says why and asks on the keyboard (the cards,
-            or P and the password); a run whose input has ended stops
-            there with 77.
+            failed the whole folder).  So is one it cannot read: give
+            the files names in plain letters and digits, as cmd may
+            not find a name with other letters.  If the cards do not
+            rebuild the password, it says why and asks on the keyboard
+            (the cards, or P and the password); a run whose input has
+            ended stops there with 77.
   Why:      Opt-in — the cards are secrets; scripted use needs an
             explicit choice, like LCSAS_PASSWORD_FILE.  The folder also serves
             a set whose marker does not say its password is split.

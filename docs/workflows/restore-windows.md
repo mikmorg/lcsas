@@ -504,7 +504,9 @@ layout) or several.
       than K is fine). A file with a mistake (exit 3) is named and left
       out, and the others are combined (`:shares_dir_one`, #627); when
       they do not rebuild the password the script falls back to the
-      keyboard.
+      keyboard. A file that does not copy (its name has letters the
+      window's code page lacks) is named and left out too
+      (`:shares_dir_unread`, #1062).
 14. **Tier 1** (section "Tier 1: prebuilt lcsas-restore.exe"). It runs
     `lcsas-restore.exe --repo ... --password-file ... --restore-folder ...
     --snapshot latest` with the arguments of steps 10-11. Its disc box
