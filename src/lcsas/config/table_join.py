@@ -128,6 +128,11 @@ _CLAUSE: dict[str, str] = {
 }
 
 
+#: The way out for a table that may be any of several rows.
+_NAME_BY_ID = ("Name the table [repos.<catalog ID>], with the ID of the one "
+               "it is.")
+
+
 def _read_rows(conn: sqlite3.Connection | None) -> list[Repository]:
     """Every catalog row, of any vintage (I10): only ``repo_id`` is
     needed.  No name column: the name is the ID; no status: active."""
@@ -867,6 +872,10 @@ class _Placement:
     def _clash(self, table: str, hit: _Candidate, others: list[str]) -> str:
         mirror = self.tables[table].mirror_path
         clause = _CLAUSE[hit.step].format(mirror=mirror)
+        # A table that reached the row by its path or its key files has a
+        # registered repository's mirror: never a new one.
+        new = (f"; {NEW_SET_IF}, {new_set_step(str(mirror))}"
+               if hit.step in ("name", "name ignoring case") else "")
         tables = ", ".join(f"[repos.{t}]" for t in others)
         return (
             f"[repos.{table}]: {clause} catalog repository "
@@ -875,28 +884,27 @@ class _Placement:
             f"nothing was done for [repos.{table}]. If it is another "
             f"catalog repository, give it that one's mirror_path, or its "
             f"catalog ID as the table name ('lcsas repo list'); if the "
-            f"tables are one repository, keep only one of them."
+            f"tables are one repository, keep only one of them{new}."
         )
 
     def _by_path(
         self, table: str, same: Callable[[Repository], bool],
     ) -> _Candidate | None:
         """The row at *table*'s mirror path; a path two rows share is
-        told apart by the table name (pre-#685 catalogs), else refused."""
+        told apart by the table name (pre-#685 catalogs): the catalog
+        name of one of them, else its catalog ID; else refused."""
         by_path = [r for r in self.rows if r.mirror_path and same(r)]
         if len(by_path) > 1:
-            named = [r for r in by_path if r.name == table]
+            named = ([r for r in by_path if r.name == table]
+                     or [r for r in by_path if r.repo_id == table])
             if len(named) == 1:
                 return _Candidate(named[0], "mirror path")
-            if named:
-                raise TableRefusedError(
-                    f"{_named(named, table)} Set mirror_path of "
-                    f"[repos.{table}] to its own repository's mirror.")
             raise TableRefusedError(
                 f"More than one repository in the catalog has the mirror "
                 f"path {self.tables[table].mirror_path}: {_listed(by_path)}. "
-                f"Name [repos.{table}] after the one it is (its catalog "
-                f"name)."
+                f"{_NAME_BY_ID} If they are one repository that was "
+                f"registered twice, remove the one with no packs with "
+                f"'lcsas repo remove <catalog ID>'."
             )
         return _Candidate(by_path[0], "mirror path") if by_path else None
 
@@ -990,8 +998,7 @@ class _Placement:
         named = [r for r in self._active() if r.name == table]
         if len(named) > 1:
             raise TableRefusedError(
-                f"{_named(named, table)} Name the table [repos.<catalog "
-                f"ID>], with the ID of the one it is.")
+                f"{_named(named, table)} {_NAME_BY_ID}")
         return _Candidate(named[0], "name") if named else None
 
     def _catalog_id(self, table: str) -> _Candidate | None:
