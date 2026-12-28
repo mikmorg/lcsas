@@ -254,6 +254,13 @@ def on_their_way_steps(
                 steps.append(lead + " ".join(
                     r.receipt_fix or r.fix for r in plan.refusals))
                 continue
+            again = [label for label in cases[case]
+                     if _failed_at(conn, label) is not None]
+            if again:
+                # #1216: a stage leaves its packs out for this re-burn.
+                steps.append(
+                    f"The last disc of {', '.join(again)} failed its check, "
+                    f"and the ISO is kept to burn it again.")
             burn = (f"{lead}{'burn' if lead else 'Burn'} it "
                     f"({plan.command}); or, if its discs were burned on "
                     f"another computer, import their receipts ({receipts})")
@@ -266,8 +273,11 @@ def on_their_way_steps(
                 # the abort is refused, so it is not offered.
                 steps.append(f"{burn}.")
                 continue
+            unless = ("" if len(again) == len(cases[case]) else
+                      ", only if no good disc of it was burned," if again
+                      else ", only if no disc of it was burned,")
             steps.append(
-                f"{burn}; or, only if no disc of it was burned, discard "
+                f"{burn}; or{unless} discard "
                 f"it (lcsas session abort {session_id}) and stage again.")
         parts.append(f"Burn session {session_id} ({names}): "
                      + " ".join(steps))
@@ -410,21 +420,32 @@ def _one_session(session_id: str | None) -> str:
     return "" if session_id is None else " AND bs.session_id = ?"
 
 
-def stageable_pack_count(conn: sqlite3.Connection) -> int:
+def stageable_pack_count(
+    conn: sqlite3.Connection, *, failed_burns: bool = True,
+) -> int:
     """How many packs the next plain ``lcsas stage`` would take.
 
     Packs in the mirror (not pruned) that are on no volume at all, or
     only on volumes out of service (deprecated, lost or destroyed), of a
     repository that is not retired: a stage never burns a retired
-    repository again (#1020).
+    repository again (#1020).  Also those on a never-burned volume whose
+    disc failed its check and whose ISO is gone (#1216); without
+    *failed_burns*, not those: ``status`` names their step on a line of
+    their own.  The packs of another volume whose ISO is gone are not
+    counted: both have a line for it.
     """
-    from lcsas.db.pack_copies import DURABLE_VOLUME_STATUSES
+    from lcsas.db.pack_copies import (
+        DURABLE_VOLUME_STATUSES,
+        released_after_failure,
+    )
     from lcsas.db.repos import REPO_STATUS_RETIRED, list_repos
 
     held = ", ".join(f"'{s}'" for s in (*DURABLE_VOLUME_STATUSES,
                                          "STAGING", "BURNING"))
     retired = [r.repo_id for r in list_repos(conn)
                if r.status == REPO_STATUS_RETIRED]
+    released = (",".join(map(str, released_after_failure(conn)))
+                if failed_burns else "")
     skip = (f" AND p.repo_id NOT IN ({','.join('?' * len(retired))})"
             if retired else "")
     return int(conn.execute(
@@ -432,7 +453,8 @@ def stageable_pack_count(conn: sqlite3.Connection) -> int:
             WHERE p.is_pruned = 0{skip} AND NOT EXISTS (
                 SELECT 1 FROM volume_packs vp
                 JOIN volumes v ON v.volume_id = vp.volume_id
-                WHERE vp.pack_id = p.pack_id AND v.status IN ({held}))""",
+                WHERE vp.pack_id = p.pack_id AND v.status IN ({held})
+                  AND v.volume_id NOT IN ({released}))""",
         retired,
     ).fetchone()[0])
 
@@ -1415,8 +1437,8 @@ def _volume_steps(
 
 
 def _verify_failed(conn: sqlite3.Connection, volume_id: int) -> bool:
-    """Whether a disc of *volume_id* failed verification (BURN-05), as
-    ``stage`` counts one (not an ISO check of before schema v12)."""
+    """Whether a disc of *volume_id* failed verification (BURN-05; not an
+    ISO check of before schema v12), its ISO kept or not."""
     from lcsas.db.pack_copies import disc_failed_sql
 
     return conn.execute(
@@ -1506,9 +1528,10 @@ def restage_hint(location: str) -> str:
 
     It is what `lcsas stage --for-location` (or `--collection`, #1299:
     :func:`~lcsas.config.restage.restage_command`) already does: packs of a
-    volume whose disc failed verification count as missing at that
-    location (``get_unarchived_or_missing_at_location``), so they are
-    staged again on a new volume.
+    volume whose disc failed verification, and whose ISO is gone, count
+    as missing at that location
+    (``get_unarchived_or_missing_at_location``), so they are staged again
+    on a new volume.
     """
     return (
         f"Stage it again for that location with "
@@ -1540,6 +1563,42 @@ def replacement_hint(
                 f"still holds the volume.")
     return "To try again: " + _reburn_step(conn, volume_id, location,
                                            split_only=True, receipt=receipt)
+
+
+def _failed_at(conn: sqlite3.Connection, label: str) -> str | None:
+    """Where the last disc of the never-burned volume *label* that failed
+    its check was burned for (the location the volume was staged for when
+    the event names none); None when no disc of it failed."""
+    from lcsas.db.pack_copies import disc_failed_sql
+    from lcsas.db.volume_events import legacy_iso_check_sql
+
+    row = conn.execute(
+        f"""SELECT COALESCE((
+                SELECT e.location FROM volume_events e
+                WHERE e.volume_id = v.volume_id
+                  AND e.event_type = 'VERIFY_FAIL'
+                  AND NOT {legacy_iso_check_sql("e")}
+                ORDER BY julianday(e.event_date) DESC, e.event_id DESC
+                LIMIT 1), v.location)
+            FROM volumes v
+            WHERE v.label = ? AND v.status IN ('STAGING', 'BURNING')
+              AND {disc_failed_sql("v")}""", (label,)).fetchone()
+    return None if row is None else str(row[0] or ANY_LOCATION)
+
+
+def failed_disc_steps(conn: sqlite3.Connection, labels: list[str]) -> str:
+    """For each of the waiting volumes *labels* whose last disc failed its
+    check, that and :func:`reburn_hint` (#1216); "" when none did."""
+    parts = []
+    for label in labels:
+        location = _failed_at(conn, label)
+        if location is None:
+            continue
+        vid = int(conn.execute("SELECT volume_id FROM volumes WHERE label = ?",
+                               (label,)).fetchone()[0])
+        parts.append(f"The last disc of {label} failed its check. "
+                     + reburn_hint(conn, vid, location))
+    return " ".join(parts)
 
 
 def reburn_hint(

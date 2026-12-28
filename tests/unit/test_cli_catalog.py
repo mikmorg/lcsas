@@ -2042,11 +2042,17 @@ class TestFailedBurnNextStep:
         assert "waiting to be burned" not in out
         assert "catalog reconcile" not in out  # no second, different step
 
-        # ... and `stage --for-location` would stage its packs again.
+        # ... and `stage --for-location` leaves its packs out for that
+        # burn (#1216), until the ISO is gone.
         conn = get_connection(db)
         try:
-            missing = get_unarchived_or_missing_at_location(conn, "Bank_Box")
-            assert pack.pack_id in {p.pack_id for p in missing}
+            assert get_unarchived_or_missing_at_location(
+                conn, "Bank_Box") == []
+            iso.rename(iso.with_suffix(".away"))
+            [missing] = get_unarchived_or_missing_at_location(
+                conn, "Bank_Box")
+            assert missing.pack_id == pack.pack_id
+            iso.with_suffix(".away").rename(iso)
         finally:
             conn.close()
 

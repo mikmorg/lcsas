@@ -1190,7 +1190,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
         unknown_ids = staged_for_unknown_ids(conn)
         incomplete_off_disc = (off_disc_clause(conn, incomplete)
                                if incomplete else "")
-        to_stage = stageable_pack_count(conn)
+        to_stage = stageable_pack_count(conn, failed_burns=False)
         # #1314: the collections whose location lacks packs.
         behind = locations_behind(conn, config, status_join)
         one_location = _one_location_packs(conn, config, status_join)

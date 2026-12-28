@@ -896,15 +896,18 @@ and how the code responds today.
   `burn_session` does) and a `VERIFY_FAIL` audit event is appended.
   No `volume_copies` row is added (BURN-05, #514): a disc that failed
   verification is not counted as holding the volume, so its packs stay
-  in the unarchived pool and the next `lcsas stage` offers them again
-  (`ReceiptImport`;
+  unarchived. While the session's ISO is in A's staging area `lcsas
+  stage` leaves them out and names the re-burn; once it is gone the next
+  stage takes them (#1216; `ReceiptImport`;
   `TestCmdCatalogImport::test_import_keeps_staging_on_verify_fail`,
   `::test_import_failed_first_burn_records_no_copy`). `lcsas status`
   lists the volume under "needs re-burn" (#671).
-- **Fix:** Stage the volume again for that location with `lcsas stage
-  --for-location <location>`, burn the new volume, and import its
-  receipt. The import message and `lcsas status` name the same step
-  (#671). Do not keep the suspect disc.
+- **Fix:** While the ISO is still in A's staging area, burn it again:
+  `lcsas burn --session <id> --location <location>`, or `burn-iso` again
+  on B and import that receipt. Once it is gone, stage the packs again
+  with `lcsas stage --for-location <location>` and burn the new volume.
+  The import message and `lcsas status` name the same step (#671, #728).
+  Do not keep the suspect disc.
 
 ### Missing receipt (burn happened, JSON never arrived)
 

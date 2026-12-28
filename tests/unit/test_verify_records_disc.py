@@ -212,8 +212,9 @@ def test_a_failed_iso_check_keeps_the_staged_packs_held(
 ) -> None:
     """(c) A failed check of a staged volume's ISO image is no failed
     disc: its packs stay held for it, as they are for any volume waiting
-    to be burned.  A VERIFY_FAIL of the disc still releases them
-    (BURN-05); so does no legacy ISO check."""
+    to be burned.  A VERIFY_FAIL of the disc releases them (BURN-05)
+    once the ISO is gone (#1216), which no ISO check does, a legacy one
+    neither."""
     db, vid = _catalog(tmp_path, status="STAGING", discs=())
     conn = get_connection(db)
     try:
@@ -237,6 +238,9 @@ def test_a_failed_iso_check_keeps_the_staged_packs_held(
     iso_says["ok"] = False
     assert _verify(db, LABEL, "--iso") == 1
     assert _checks(db, vid) == [("CONDITION_CHECK", None, None)]
+    assert not released()
+    # No ISO is kept below: only a failed disc releases the packs then.
+    (tmp_path / "staging" / f"{LABEL}.iso").unlink()
     assert not released()
 
     conn = get_connection(db)

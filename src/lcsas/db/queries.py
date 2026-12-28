@@ -854,6 +854,8 @@ def get_archive_status_summary(
 def get_unarchived_or_missing_at_location(
     conn: sqlite3.Connection,
     location: str,
+    *,
+    failed_hold: bool = True,
 ) -> list[Pack]:
     """Return packs that either have no volume at all OR are not held at
     the specified location (``HELD_AT_LOCATION``, #680). This is the full
@@ -865,11 +867,14 @@ def get_unarchived_or_missing_at_location(
     imported), and staging them again would master a second disc of the
     same data.  ``session abort`` or ``catalog reconcile --fix`` releases
     them.  A volume whose disc failed verification (a VERIFY_FAIL event)
-    does not hold them back: as before, its packs are staged again
+    holds them while its ISO is in the staging area, to be burned again
+    (#728, #1216); once the ISO is gone its packs are staged again
     (BURN-05, #483).  A failed check of its ISO image is no disc failure
     and keeps holding them (#1183; since schema v12 such a check is a
     CONDITION_CHECK, before it was a VERIFY_FAIL with an ``ISO verify:``
-    detail).  A volume staged by LCSAS v1.0.0-rc7 or older is staged for
+    detail).  Without *failed_hold*, no volume with a failed disc holds
+    anything: what the location lacks whatever is still planned of it
+    (:func:`~lcsas.db.disc_failures.reburn_needs`).  A volume staged by LCSAS v1.0.0-rc7 or older is staged for
     no known location (#1204), so it holds nothing back here; ``stage``
     then refuses its packs (``_refuse_staged_for_unknown``).
     """
@@ -884,7 +889,8 @@ def get_unarchived_or_missing_at_location(
                  FROM volume_packs vp
                  JOIN volumes v ON v.volume_id = vp.volume_id
                  WHERE v.location = ?
-                   AND {holds_its_packs_sql("v")}
+                   AND {holds_its_packs_sql(
+                       conn, "v", failed_too=failed_hold)}
                    AND NOT {STAGED_FOR_UNKNOWN_SQL}
              )
            ORDER BY julianday(p.created_at), p.pack_id""",
@@ -894,7 +900,7 @@ def get_unarchived_or_missing_at_location(
 
 
 def _waiting_for_location_sql(
-    location: str, repo_ids: Collection[str] | None,
+    conn: sqlite3.Connection, location: str, repo_ids: Collection[str] | None,
 ) -> tuple[str, list[str]]:
     """The FROM and WHERE of the never-burned volumes ``v`` staged for
     *location* and their packs ``p`` that it lacks, and the parameters."""
@@ -908,7 +914,7 @@ def _waiting_for_location_sql(
            JOIN volume_packs vp ON vp.volume_id = v.volume_id
            JOIN packs p ON p.pack_id = vp.pack_id
            WHERE v.location = ?
-             AND {holds_its_packs_sql("v")}
+             AND {holds_its_packs_sql(conn, "v")}
              AND NOT {STAGED_FOR_UNKNOWN_SQL}
              AND p.is_pruned = 0
              AND NOT {HELD_AT_LOCATION}{repo_sql}""", [
@@ -923,7 +929,7 @@ def waiting_pack_count(
     """How many packs *location* lacks are on the volumes of
     :func:`waiting_volumes_for_location`, each counted once: two of them
     may hold the same pack (#1322)."""
-    where, args = _waiting_for_location_sql(location, repo_ids)
+    where, args = _waiting_for_location_sql(conn, location, repo_ids)
     return int(conn.execute(
         f"SELECT COUNT(DISTINCT p.pack_id) {where}", args).fetchone()[0])
 
@@ -949,12 +955,12 @@ def waiting_packs_of(
     if volume_ids is not None and not volume_ids:
         return set(), {}
     if location is not None:
-        where, args = _waiting_for_location_sql(location, None)
+        where, args = _waiting_for_location_sql(conn, location, None)
     else:
         where, args = f"""FROM volumes v
            JOIN volume_packs vp ON vp.volume_id = v.volume_id
            JOIN packs p ON p.pack_id = vp.pack_id
-           WHERE {holds_its_packs_sql("v")}
+           WHERE {holds_its_packs_sql(conn, "v")}
              AND p.is_pruned = 0""", []
     only = ""
     if volume_ids is not None:
@@ -992,13 +998,14 @@ def waiting_volumes_for_location(
     :func:`get_unarchived_or_missing_at_location` leaves out of a stage
     for *location* (#642): their disc is on its way, or was burned on
     another computer and its receipt is not imported (or was refused),
-    or their stage was killed, or their ISO is gone.  Until a disc of
+    or it failed its check and their ISO is kept to burn it again, or
+    their stage was killed, or their ISO is gone.  Until a disc of
     them is recorded, *location* is behind by those packs, and a stage
     for it takes none of them.  With *repo_ids*, only packs of those
     repositories count.  The burn session is the volume's newest; ""
     when it has none.
     """
-    where, args = _waiting_for_location_sql(location, repo_ids)
+    where, args = _waiting_for_location_sql(conn, location, repo_ids)
     rows = conn.execute(
         f"""SELECT v.label,
                   COALESCE((SELECT sv.session_id FROM session_volumes sv

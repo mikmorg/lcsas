@@ -11,7 +11,9 @@ here, in SQL or in Python:
   them is there (:data:`VOLUMES_AT`, :data:`PACKS_AT`,
   :data:`HELD_AT_LOCATION`).
 - A never-burned volume that **still holds its packs**
-  (:func:`holds_its_packs_sql`): a disc of it may still come.
+  (:func:`holds_its_packs_sql`): a disc of it may still come.  One whose
+  disc failed its check holds them while its ISO is kept to burn it
+  again (:func:`released_after_failure`, #1216).
 
 The held-at-a-location rule is a set, worked out once in a query, not a
 question asked of every pack: that cost packs times discs (#1225).
@@ -106,12 +108,43 @@ def disc_failed_sql(alias: str) -> str:
           AND NOT {legacy_iso_check_sql("e")})"""
 
 
-def holds_its_packs_sql(alias: str) -> str:
+def released_after_failure(
+    conn: sqlite3.Connection, *, iso_kept_too: bool = False,
+) -> list[int]:
+    """The never-burned volumes that gave their packs back because a disc
+    of them failed its check (BURN-05, #483): those whose ISO is no
+    longer in the staging area.
+
+    While a burn session keeps the ISO
+    (:func:`~lcsas.db.sessions.retained_iso_session`) the next step is to
+    burn it again (#728), so the volume still holds its packs: a stage
+    that took them made a second volume of the same data (#1216).  With
+    *iso_kept_too*, every such volume with a failed disc: for the
+    question whether the failure still needs a remedy, which the failed
+    volume itself does not answer."""
+    from lcsas.db.sessions import retained_iso_session
+
+    failed = [int(r[0]) for r in conn.execute(
+        f"""SELECT v.volume_id FROM volumes v
+            WHERE v.status IN ('STAGING', 'BURNING')
+              AND {disc_failed_sql("v")}
+            ORDER BY v.volume_id""")]
+    if iso_kept_too:
+        return failed
+    return [vid for vid in failed if retained_iso_session(conn, vid) is None]
+
+
+def holds_its_packs_sql(
+    conn: sqlite3.Connection, alias: str, *, failed_too: bool = True,
+) -> str:
     """Boolean SQL over a ``volumes`` row *alias*: never burned, and a
     disc of it may still come, so a stage leaves its packs out (#642,
-    #672): no disc of it failed verification."""
+    #672).  Not one of :func:`released_after_failure`; without
+    *failed_too*, no volume with a failed disc at all."""
+    ids = ",".join(map(str, released_after_failure(
+        conn, iso_kept_too=not failed_too)))
     return (f"({alias}.status IN ('STAGING', 'BURNING') "
-            f"AND NOT {disc_failed_sql(alias)})")
+            f"AND {alias}.volume_id NOT IN ({ids}))")
 
 
 def _failed_sql(conn: sqlite3.Connection) -> str:
@@ -270,7 +303,7 @@ def pack_copies(
         int(r[0]): int(r[1]) for r in conn.execute(
             f"""SELECT vp.pack_id, COUNT(*) FROM volumes v
                 JOIN volume_packs vp ON vp.volume_id = v.volume_id
-                WHERE {holds_its_packs_sql("v")}{at}
+                WHERE {holds_its_packs_sql(conn, "v")}{at}
                 GROUP BY vp.pack_id""", params)
     }
     found: dict[int, PackCopies] = {}
@@ -439,7 +472,7 @@ def packs_released(
                                   AND vc.volume_id = w.volume_id
                                   AND vc.location = v.location)
                            OR (w.location = v.location
-                               AND {holds_its_packs_sql("w")}))))""",
+                               AND {holds_its_packs_sql(conn, "w")}))))""",
         [*volume_ids, *volume_ids],
     ).fetchone()
     return int(row[0]), int(row[1])
