@@ -350,10 +350,10 @@ class ReceiptImport:
         #: Passed checks that no disc could be marked with (two or more
         #: discs of the volume at the location).
         self.unmarked = 0
-        # (volume_id, receipt file, receipt, failed, a disc of the volume
-        # stays in service at the receipt's location) of each import.
+        # (volume_id, receipt file, receipt, failed, a later check of a
+        # recorded disc that passed) of each import.
         self._recorded: list[
-            tuple[int, Path, ReceiptFile, bool, bool, bool]] = []
+            tuple[int, Path, ReceiptFile, bool, bool]] = []
         # #1152: the volume labels of the receipts refused, but for a
         # refusal whose message ends with the split's fix (#1265: the
         # warning would otherwise say to do that fix, then its own).
@@ -866,7 +866,7 @@ class ReceiptImport:
         # No new disc was recorded, whatever the receipt's date says.
         rechecked = bool(checked) and verify_passed
         self._recorded.append((vol.volume_id, Path(receipt_file), receipt,
-                               verify_failed, disc_kept, rechecked))
+                               verify_failed, rechecked))
         return Imported.FAILED_DISC if verify_failed else Imported.DISC
 
     def _record_passed_check(
@@ -921,40 +921,28 @@ class ReceiptImport:
         """What a local burn leaves that an import of its receipts did
         not (#968).
 
-        - The burn session's status: PARTIAL when a disc of it failed
-          verification in this import and left its location with no disc
-          of the volume (a failed re-burn there does not, #1207), else
-          COMPLETE once every volume of it has a disc in service (a
-          session with receipts still to come stays STAGED).  A CLEANED
-          session stays CLEANED.
-        - A durable copy of each imported receipt in *receipts_dir* (the
-          catalog's ``receipts`` folder), named as the local burn names
-          its own (a failed disc's with its burn date, so it never
-          replaces a good disc's, #1207), so ``catalog import-receipts
-          <catalog dir>/receipts/*.json`` replays it onto a rebuilt
-          catalog.  A receipt imported from there is not copied onto
-          itself.
+        A durable copy of each imported receipt in *receipts_dir* (the
+        catalog's ``receipts`` folder), named as the local burn names its
+        own (a failed disc's with its burn date, so it never replaces a
+        good disc's, #1207), so ``catalog import-receipts <catalog
+        dir>/receipts/*.json`` replays it onto a rebuilt catalog.  A
+        receipt imported from there is not copied onto itself.  The burn
+        session's status needs nothing: it is worked out from its volumes
+        (:mod:`lcsas.db.sessions`).
 
         #1152: then a WARNING for the discs recorded here that ``burn``
         would have refused: burned after a password split from a session
         staged before it.  They stay recorded (they exist); the warning
         says to deprecate them and stage the packs again.
         """
-        from lcsas.constants import SESSION_CLEANED
-        from lcsas.db.sessions import get_session, update_session_status
-
         conn = self._conn
-        failed_in: dict[str, bool] = {}
         # (session, location) -> [(label, burn date)] of the discs recorded.
         discs_from: dict[tuple[str, str], list[tuple[str, str]]] = {}
-        for (volume_id, source, receipt, failed, kept,
-             rechecked) in self._recorded:
+        for volume_id, source, receipt, failed, rechecked in self._recorded:
             session_id = receipt_session(conn, volume_id,
                                          receipt.raw.get("session_id"))
             if session_id is None:
                 continue
-            failed_in[session_id] = (failed_in.get(session_id, False)
-                                     or (failed and not kept))
             if not failed and not rechecked:
                 # A failed disc is not recorded; its message already
                 # gives the fix of a refused re-burn (reburn_hint).  A
@@ -980,21 +968,6 @@ class ReceiptImport:
                 f"Burn receipt: {target} — a copy kept beside the catalog; "
                 f"keep the receipt files on another computer too."
             )
-
-        for session_id, failed in sorted(failed_in.items()):
-            if get_session(conn, session_id).status == SESSION_CLEANED:
-                continue
-            if failed:
-                update_session_status(conn, session_id, "PARTIAL")
-                continue
-            (without,) = conn.execute(
-                "SELECT COUNT(*) FROM session_volumes sv WHERE sv.session_id = ? "
-                "AND NOT EXISTS (SELECT 1 FROM volume_copies vc WHERE "
-                "vc.volume_id = sv.volume_id AND vc.status = 'ACTIVE')",
-                (session_id,),
-            ).fetchone()
-            if without == 0:
-                update_session_status(conn, session_id, "COMPLETE")
 
         self._warn_split_after_stage(discs_from)
 

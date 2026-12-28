@@ -179,7 +179,7 @@ burn_sessions (
     session_id   TEXT PRIMARY KEY,
     created_at   DATETIME,
     media_type   TEXT NOT NULL,
-    status       TEXT,               -- STAGED | PARTIAL | COMPLETE | CLEANED
+    status       TEXT,               -- STAGED | CLEANED (what is shown is derived)
     staging_dir  TEXT NOT NULL
 )
 
@@ -548,7 +548,9 @@ individual volume operations:
    creates the ISOs and adds ECC (test media have none)
 3. Each generated volume is linked via `session_volumes` with its ISO path
    and SHA-256
-4. Burn sessions progress through states: `STAGED → PARTIAL → COMPLETE → CLEANED`
+4. Burn sessions progress through states: `STAGED → PARTIAL → COMPLETE → CLEANED`.
+   The catalog stores only `STAGED` and `CLEANED`; `PARTIAL` and `COMPLETE`
+   are worked out from the session's volumes each time (#1216)
 
 This decouples ISO preparation from physical burning — ISOs can be created
 on one machine and burned on another via `lcsas burn-iso`.

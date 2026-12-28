@@ -26,7 +26,8 @@ A burn **session** is the unit of resumability. Staging writes a row to the
 `burn_sessions` table with status `STAGED`, plus one `session_volumes` row per
 volume with the volume in `STAGING` state. Burning advances each volume
 `STAGING → BURNING → BURNED → VERIFIED` (or rolls back to `STAGING` on
-failure), and finalises the session as `COMPLETE` or `PARTIAL`. Sessions live
+failure); the session is shown as `PARTIAL` or `COMPLETE` by what its
+volumes are then. Sessions live
 until `clean_session()` is invoked, which deletes the staged ISOs but leaves
 the catalog records intact so the volumes remain referenceable.
 
@@ -232,13 +233,13 @@ The end-to-end flow inside a single session:
      VERIFIED`; on fail, emit a `VERIFY_FAIL` event and return the volume
      to `STAGING` (#483).  Its ISO is kept: burn the session again.  A
      stage leaves its packs out until the ISO is gone (#1216).  A failed disc is not recorded
-     (BURN-05) and the session ends `PARTIAL`.  A burn whose new disc
+     (BURN-05) and the session is `PARTIAL`.  A burn whose new disc
      fails where a disc of the volume is already in service at that
      location (a `--reburn`, or a disc recorded there before) leaves
      that disc as it is: the failure is recorded as the new disc's
      (`VERIFY_FAIL_REBURN`), so neither `lcsas status` nor `consolidate
-     --deprecate` counts it against that disc, the session does not
-     become `PARTIAL` for it, and the message says `The new disc was not
+     --deprecate` counts it against that disc, the session's status
+     does not change for it, and the message says `The new disc was not
      recorded; the disc of it already recorded at <location> is
      unchanged and still in service` with the command to try again
      (`--reburn` when that disc is verified) (#1207).
@@ -250,9 +251,10 @@ The end-to-end flow inside a single session:
      replaces the receipt of a good disc of the volume there (#1207).
    - The ISO stays in the staging area, for the discs of other
      locations, until `lcsas stage --clean`.
-8. **Finalize session** — `update_session_status(... "COMPLETE")` on success,
-   `PARTIAL` if any volume failed mid-session
-   (`BurnOrchestrator.burn_session`).
+
+Nothing is written at the end of the burn (#1216): each receipt is
+written once, right after its disc, and the session's status is worked
+out from its volumes when it is read (`src/lcsas/db/sessions.py`).
 
 The catalog volume lifecycle is `STAGING → BURNING → BURNED → VERIFIED →
 DEPRECATED`. The session lifecycle is `STAGED → PARTIAL/COMPLETE
@@ -641,7 +643,7 @@ the same volumes to a different location.
   is in service there, since that disc holds the packs at that
   location), and that `lcsas stage --clean --session <id>` removes the
   old ISOs. Where no location is named yet (`lcsas status`'s warning
-  and its PARTIAL-session line, the list of kept sessions `lcsas burn`
+  and the list of kept sessions `lcsas burn`
   prints without `--session`, and what `lcsas burn` and `lcsas stage`
   say of a session staged by rc7 or older, #1204), the text says
   `<location>`. A disc of such a volume burned after the split (from a
@@ -662,8 +664,7 @@ the same volumes to a different location.
   #1150, #1155; each asks the burn plan, `plan_burn`, as `lcsas burn`
   does): the needs-re-burn lines of `lcsas status` and `lcsas catalog
   import-receipts` (`reburn_hint`), the lists of waiting and kept
-  sessions `lcsas burn` prints without `--session`, `lcsas status`'s
-  PARTIAL-session line, the refusals of `lcsas stage --clean` and of
+  sessions `lcsas burn` prints without `--session`, the refusals of `lcsas stage --clean` and of
   `lcsas stage` while a session waits, plain `lcsas stage`'s warning
   that it leaves out the packs of a waiting session and its "No packs
   need staging" hint, `lcsas burn`'s refusal of a `--location` the
@@ -674,10 +675,10 @@ the same volumes to a different location.
   When `lcsas burn` refuses that burn for another reason (a stage that
   did not finish, a volume `BURNING` with a disc recorded, a volume that
   may not be burned such as a `CONSOLIDATING` one, an ISO not on this
-  computer), six of these hints give that refusal's fix: its message
+  computer), five of these hints give that refusal's fix: its message
   without "Nothing was burned.", then its hint (owner decision
   2026-12-12, O1 S4). They are the lists `lcsas burn` prints without
-  `--session`, `lcsas status`'s PARTIAL-session line, the refusal of
+  `--session`, the refusal of
   `lcsas stage --clean` (which says "Re-burning the session is
   refused.", the fix, and "Or abort it (...)" unless the fix already
   names the abort, or a disc of the session is in service at the
@@ -696,8 +697,7 @@ the same volumes to a different location.
   `lcsas status`'s single-disc line. `lcsas status`'s "Burn them with:"
   list (owner, 2026-12-18) names no burn that `burn` refuses: it leaves
   out such a session and prints the refusal's fix, unless another
-  line of `status` already gives it (a needs-re-burn line, a PARTIAL
-  session's line, or the INCOMPLETE and killed-stage warnings).
+  line of `status` already gives it (a needs-re-burn line, or the INCOMPLETE and killed-stage warnings).
   `lcsas burn --dry-run` warns of the
   refusal and then names no burn ("[DRY RUN] Nothing was burned.");
   otherwise its "To burn:" command carries the `--reburn` and
@@ -1091,18 +1091,21 @@ from hitting a `dvdisaster` failure.
 
 ## Session lifecycle and resuming an interrupted burn
 
-Session statuses (set by `update_session_status` and
-`create_session`):
+Session statuses. The catalog stores only `STAGED` (`create_session`) and
+`CLEANED` (`update_session_status`). The other two are worked out from the
+session's volumes each time a session is read (`src/lcsas/db/sessions.py`,
+#1216), so an imported receipt, a second burn or a `catalog rebuild`
+changes the word by itself. A `PARTIAL` or `COMPLETE` that v1.0.0-rc17 or
+older stored counts as `STAGED`.
 
-- **`STAGED`** — created by `stage()`; all volumes are in `STAGING` with
-  ISOs ready on disk (`BurnOrchestrator.stage`).
-- **`COMPLETE`** — `burn_session` finished all volumes successfully
-  (`BurnOrchestrator.burn_session`).
-- **`PARTIAL`** — `burn_session` succeeded for at least one volume but
-  a later one failed its post-burn verification or hit an exception; the
-  failed volume goes back to the status it had before the burn
-  (`STAGING`, or `BURNED`), others remain `VERIFIED`
-  (`BurnOrchestrator.burn_session`).
+- **`STAGED`** — no volume of it was burned yet, and no disc of one
+  failed.
+- **`COMPLETE`** — every volume of it was burned (none is `STAGING` or
+  `BURNING`). A later burn at a second location that fails does not
+  change it: `lcsas status` lists that failure as "needs re-burn".
+- **`PARTIAL`** — a volume of it was never burned, and another one was, or
+  a disc of one of those failed its check. `lcsas status` names each such
+  volume with its step; the session itself gets no line.
 - **`CLEANED`** — `clean_session` removed ISOs and the staging directory
   (`BurnOrchestrator.clean_session`).
 
@@ -1380,5 +1383,6 @@ Refs are by symbol name (line numbers drift); grep the file for the symbol.
 | `SubprocessXorrisoRunner.create_iso` / `burn_iso` / `verify_disc` | `src/lcsas/iso/xorriso.py` | `SubprocessXorrisoRunner` |
 | `SubprocessDVDisasterRunner.augment_iso` (+ `LcsasEccRunner` fallback) | `src/lcsas/ecc/dvdisaster.py` | `augment_iso` |
 | `MediaType` enum / `usable_bytes` | `src/lcsas/config/media.py` | `MediaType` |
-| Re-burn (`VERIFIED`) + PARTIAL/COMPLETE status + ISO cleanup | `src/lcsas/burn/orchestrator.py` | `burn_session` |
+| Re-burn (`VERIFIED`) + ISO cleanup | `src/lcsas/burn/orchestrator.py` | `burn_session` |
+| PARTIAL/COMPLETE of a burn session | `src/lcsas/db/sessions.py` | `get_session` / `list_sessions` |
 | Session tables `burn_sessions` / `session_volumes` | `src/lcsas/db/sessions.py`, `src/lcsas/db/schema.py` | `create_session` / `CREATE TABLE` |

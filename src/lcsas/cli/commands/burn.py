@@ -173,18 +173,15 @@ def cmd_burn_session(args: argparse.Namespace) -> int:
             )
     failed = [r for r in receipts if not r.verify_passed]
     if failed:
-        # BURN-05: the session stays PARTIAL; re-burning at the same
-        # location records the disc normally once verification passes.
-        # #1207: a failed re-burn leaves the session as it was, and its
-        # re-run needs --reburn again (the disc there is verified).
-        partial = any(not r.disc_kept for r in failed)
+        # BURN-05: re-burning at the same location records the disc
+        # normally once verification passes.  #1207: the re-run of a
+        # failed re-burn needs --reburn again (the disc there is
+        # verified).
         logger.error(
-            "%d volume(s) failed verification%s. "
+            "%d volume(s) failed verification. "
             "Inspect the disc/drive and re-run: "
             "lcsas burn --session %s --location %s%s%s%s",
             len(failed),
-            f" — session {failed[0].session_id} is PARTIAL" if partial
-            else "",
             failed[0].session_id, location,
             " --reburn" if reburn else "",
             # #1090: the re-run needs the same confirmation.

@@ -461,14 +461,14 @@ B.
   asserted by `tests/unit/test_cli_catalog.py::TestCmdCatalogImport::test_import_persists_receipt_provenance`.
   For volume status transitions `ReceiptImport` consults only
   `volume_label`, `location`, `verify_passed`, `burn_date`, `iso_sha256`,
-  and `iso_size_bytes`. The `session_id` picks the burn session whose
-  status is updated, when that session holds the volume.
+  and `iso_size_bytes`. The `session_id` picks the burn session that the
+  receipt's copy beside the catalog names, when that session holds the
+  volume (else the volume's newest).
 - (Resolved, #968) An import leaves what a local `lcsas burn` leaves. The
-  burn session (the one the receipt names when it holds the volume, else
-  the volume's newest) becomes `PARTIAL` when a disc of it failed
-  verification in the import, and `COMPLETE` once every volume of it has
-  a disc in service; one still waiting for receipts stays `STAGED`, and
-  a `CLEANED` one stays `CLEANED`. Each imported receipt is also copied
+  burn session's status follows from its volumes, as after a local burn
+  (#1216): `PARTIAL` while some of them have no disc yet, `COMPLETE` once
+  every one was burned; a `CLEANED` one stays `CLEANED`. Each imported
+  receipt is also copied
   to `<catalog dir>/receipts/<session>_<label>_<location>.json` (a
   failing one to `..._<location>_FAILED_<burn date>.json`, so it never
   replaces a good disc's receipt, #1207; one of a later check that passed
@@ -638,8 +638,7 @@ the command exits non-zero (#669).
         location, the failure is the new disc's, which was not recorded
         (#1207): the warning says `The disc of it already recorded at
         <location> is unchanged and still in service.  To try again:`
-        and the next step, the burn session does not become `PARTIAL`
-        for it, and `lcsas status` says a replacement burn failed there
+        and the next step, and `lcsas status` says a replacement burn failed there
         (while the session's ISO is in the staging area), not that the
         disc there failed; `consolidate --deprecate` does not count it
         against that disc either.
@@ -670,7 +669,7 @@ the command exits non-zero (#669).
       --disc` is run on them.
    13. Record a `BURN_RECEIPT_IMPORTED` audit event whose `detail` is a
       JSON blob of the receipt provenance (`iso_sha256`, `burn_date`,
-      `session_id`, `device`, `pack_ids`, receipt filename,
+      `session_id`, `device`, receipt filename,
       `verify_passed`).
    14. Commit per receipt.
 4. Password split after the stage (#1152): once every receipt is
@@ -835,8 +834,8 @@ behaviour.
 **Gaps in coverage:**
 
 - (Resolved) `iso_sha256` and `iso_size_bytes` are persisted onto the
-  `volume_copies` row, and `iso_sha256`, `session_id`, `device`, and
-  `pack_ids` are persisted as a `BURN_RECEIPT_IMPORTED` audit event
+  `volume_copies` row, and `iso_sha256`, `session_id` and `device` are
+  persisted as a `BURN_RECEIPT_IMPORTED` audit event
   (issue #18 — `ReceiptImport`), pinned by
   `TestCmdCatalogImport::test_import_persists_receipt_provenance` and
   `::test_import_rejects_hash_mismatch`. (Resolved, #514) A
@@ -994,27 +993,21 @@ and how the code responds today.
 ### Standalone `burn-iso` receipts cannot register pack membership
 
 - **Symptom:** Importing a `burn-iso` receipt on host A does not, by
-  itself, populate the `volume_packs` rows for the volume. The
-  session-based burn path on A produces receipts that carry `pack_ids`
-  (see `BurnReceipt` in
-  `src/lcsas/burn/receipt.py`), but the standalone
-  `cmd_burn_iso` path emits a receipt **without** `pack_ids` —
-  `cmd_burn_iso` does not have catalog access on the burner host and
-  therefore cannot resolve the staged ISO's contents to the packs'
-  catalog row numbers.
-- **Behaviour on import:** `catalog import-receipts` persists the
-  receipt's `pack_ids` list verbatim into the
-  `BURN_RECEIPT_IMPORTED` audit event's `detail` (an empty list for
-  standalone `burn-iso` receipts). The catalog does **not** insert
-  `volume_packs` rows from this list — pack membership is owned by the
-  session-stage path and by `lcsas scan`.
+  itself, populate the `volume_packs` rows for the volume. No receipt
+  lists packs: `cmd_burn_iso` has no catalog access on the burner host,
+  and a receipt of `lcsas burn` only says how many there are
+  (`pack_count`). One written by v1.0.0-rc17 or older also lists
+  `volume_id` and `pack_ids`, row numbers of the catalog that wrote it.
+- **Behaviour on import:** `catalog import-receipts` ignores those two
+  keys (#1216) and inserts no `volume_packs` rows — pack membership is
+  owned by the session-stage path and by `lcsas scan`.
 - **Fix:** Pack membership for portable-burn volumes must already
   be present in the catalog at the time `lcsas stage` ran on A. If you
   imported a `burn-iso` receipt for a volume that was never staged
   through the session pipeline (e.g. an ISO produced out-of-band), stage
   its packs with `lcsas stage` and burn that volume. This is the explicitly deferred half of issue #18 — the
   fix in that issue persists provenance (`iso_sha256`, `session_id`,
-  `device`, `pack_ids` verbatim) but does **not** expand `burn-iso` to
+  `device`) but does **not** expand `burn-iso` to
   track pack membership, which would require giving the burner host
   catalog access and was judged the higher-risk option.
 
@@ -1039,14 +1032,13 @@ workflow (the three that could leave the catalog wrong were resolved in
 - **(Resolved, issue #18) Receipt provenance is persisted on import.**
   The importer passes `iso_sha256` (and `iso_size_bytes`) through to
   `add_volume_copy` and emits a `BURN_RECEIPT_IMPORTED` `volume_events`
-  row whose `detail` JSON carries `iso_sha256`, `session_id`, `device`
-  and `pack_ids`. A receipt whose `iso_sha256` differs from a prior
+  row whose `detail` JSON carries `iso_sha256`, `session_id` and
+  `device`. A receipt whose `iso_sha256` differs from a prior
   `BURN_RECEIPT_IMPORTED` event for the same volume is **rejected** with
   a non-zero exit code and no event row (pinned by
   `TestCmdCatalogImport::test_import_persists_receipt_provenance` and
-  `::test_import_rejects_hash_mismatch`). `pack_ids` is still **not
-  emitted by standalone `burn-iso`** (intentional: the burner host has
-  no catalog) — see "Standalone `burn-iso` receipts cannot register pack
+  `::test_import_rejects_hash_mismatch`). A receipt lists no
+  packs — see "Standalone `burn-iso` receipts cannot register pack
   membership" under Failure modes for the rationale.
 - **No "dry-run" / preview for `import-receipts`.** The owner cannot
   preview which receipts would be skipped, which volumes would

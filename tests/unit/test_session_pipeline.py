@@ -572,9 +572,10 @@ class TestBurnSession:
         receipts = orch.burn_session(result.session_id, "Home_Shelf",
                                      skip_burn=True)
 
-        # Check receipt files exist
-        receipts_dir = result.staging_dir / "receipts"
+        # Beside the catalog, and only there (#1216).
+        receipts_dir = env["config"].db_path.parent / "receipts"
         assert receipts_dir.is_dir()
+        assert not (result.staging_dir / "receipts").exists()
 
         receipt_files = list(receipts_dir.glob("*.json"))
         assert len(receipt_files) == len(receipts)
@@ -1182,9 +1183,8 @@ class TestCleanSession:
         """BURN-08: durable receipts live beside the catalog DB and
         survive `stage --clean`.
 
-        The staging-tree receipts die with the tree; the copies under
-        ``<db dir>/receipts/`` are the only burn provenance for the
-        final session (its on-disc catalogs predate their own burns).
+        The files under ``<db dir>/receipts/`` are the only burn
+        provenance for the final session (its on-disc catalogs predate their own burns).
         """
         config = env["config"]
         orch = env["orch"]
@@ -1194,11 +1194,10 @@ class TestCleanSession:
                                      skip_burn=True)
         orch.clean_session(result.session_id)
 
-        # The staging-tree duplicates are gone with the tree...
         assert not result.staging_dir.exists()
 
-        # ...but the durable copies remain, named for session + volume
-        # + location, with the verify evidence intact.
+        # The receipts remain, named for session + volume + location,
+        # with the verify evidence intact.
         durable_dir = config.db_path.parent / "receipts"
         files = sorted(durable_dir.glob("*.json"))
         assert len(files) == len(receipts)
@@ -1897,21 +1896,24 @@ class TestSessionManifestAndReceipts:
         orch.burn_session(result.session_id, "Home_Shelf",
                           skip_burn=True)
 
-        receipts_dir = result.staging_dir / "receipts"
-        for rf in receipts_dir.glob("*.json"):
+        receipts_dir = env["config"].db_path.parent / "receipts"
+        files = list(receipts_dir.glob("*.json"))
+        assert len(files) == len(result.manifests)
+        for rf in files:
             with open(rf) as f:
                 data = json.load(f)
 
             assert "volume_label" in data
-            assert "volume_id" in data
             assert "session_id" in data
             assert "location" in data
             assert "device" in data
             assert "burn_date" in data
             assert "iso_sha256" in data
             assert "verify_passed" in data
-            assert "pack_count" in data
-            assert "pack_ids" in data
+            assert data["pack_count"] > 0
+            # #1216: no row numbers of this catalog.
+            assert "volume_id" not in data
+            assert "pack_ids" not in data
 
     def test_multiple_burn_locations_separate_receipts(self, env):
         """Each location burn creates separate receipt files."""
@@ -1921,7 +1923,7 @@ class TestSessionManifestAndReceipts:
         orch.burn_session(result.session_id, "Home_Shelf", skip_burn=True)
         orch.burn_session(result.session_id, "Offsite_Safe", skip_burn=True)
 
-        receipts_dir = result.staging_dir / "receipts"
+        receipts_dir = env["config"].db_path.parent / "receipts"
         receipt_files = list(receipts_dir.glob("*.json"))
 
         # Should have 2× receipts (one per volume per location)

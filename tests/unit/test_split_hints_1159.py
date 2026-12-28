@@ -6,9 +6,8 @@
   password split, that re-burn is one ``burn`` refuses: the refusal
   gives the split's fix (:attr:`BurnPlan.next_step`) instead.
 - The fix of a kept session at a location not named yet (``status``,
-  ``burn``'s list of kept sessions, ``status``'s PARTIAL line) said to
-  stage the packs again with ``stage --for-location <location>``.  A
-  disc of it burned after the split (a receipt imported, #1152) does not
+  ``burn``'s list of kept sessions) said to stage the packs again with
+  ``stage --for-location <location>``.  A disc of it burned after the split (a receipt imported, #1152) does not
   show the split either, and while it is in service a stage for its
   location stages nothing.  The fix now says to deprecate each such disc
   where it is, and to stage that location again.  A disc burned before
@@ -331,28 +330,22 @@ def _status(env: dict, caplog: pytest.LogCaptureFixture) -> list[str]:
     return _text(lines)
 
 
-def _partial(env: dict, caplog: pytest.LogCaptureFixture) -> list[str]:
+def _picker_and_status(
+    env: dict, caplog: pytest.LogCaptureFixture, fix: str,
+) -> None:
+    """The picker and status each give *fix*, status once, also for a
+    session an older LCSAS stored as PARTIAL (#1216)."""
+    assert _picker(env, caplog) == [KEPT_HEADER, f"  {fix}"]
     env["conn"].execute("UPDATE burn_sessions SET status = 'PARTIAL'")
     env["conn"].commit()
-    start = f"WARNING: session {env['session_id']} is PARTIAL"
-    return [m for m in _status(env, caplog) if m.startswith(start)]
-
-
-def _partial_line(sid: str, fix: str) -> str:
-    return (f"WARNING: session {sid} is PARTIAL — at least one burn failed "
-            f"verification and recorded no disc. {fix}")
-
-
-def _all_three(env: dict, caplog: pytest.LogCaptureFixture, fix: str) -> None:
-    """The picker, status and the PARTIAL line each give *fix*."""
-    assert _picker(env, caplog) == [KEPT_HEADER, f"  {fix}"]
-    assert f"WARNING: {fix}" in _status(env, caplog)
-    assert _partial(env, caplog) == [_partial_line(env["session_id"], fix)]
+    lines = _status(env, caplog)
+    assert lines.count(f"WARNING: {fix}") == 1
+    assert not [m for m in lines if "PARTIAL" in m]
 
 
 def test_a_disc_burned_before_the_split_gets_no_step(early, caplog):
     fix = _fix(early)
-    _all_three(early, caplog, fix)
+    _picker_and_status(early, caplog, fix)
     assert not [m for m in _status(early, caplog) if "disc deprecate" in m]
 
 
@@ -363,7 +356,7 @@ def test_a_disc_burned_after_the_split_is_deprecated_where_it_is(late,
                f"record its disc at Home as deprecated ('lcsas disc "
                f"deprecate {label} Home'), then ",
                "'lcsas stage --for-location Home'")
-    _all_three(late, caplog, fix)
+    _picker_and_status(late, caplog, fix)
 
 
 def test_a_disc_imported_after_the_split(one, caplog):
@@ -413,12 +406,12 @@ def test_a_late_disc_deprecated_since_gets_no_step(late, caplog):
     deprecate_copy(conn, vid, "Home")
     _must(conn.execute("SELECT status FROM volumes").fetchone()[0]
           == "VERIFIED", "the volume is still in service")
-    _all_three(late, caplog, _fix(late))
+    _picker_and_status(late, caplog, _fix(late))
 
 
 def test_a_volume_with_no_disc_recorded_gets_no_step(late, caplog):
     _no_disc_recorded(late, late["volume_ids"][0])
-    _all_three(late, caplog, _fix(late))
+    _picker_and_status(late, caplog, _fix(late))
 
 
 def _two_fix(env: dict, step: str, stage: str) -> str:

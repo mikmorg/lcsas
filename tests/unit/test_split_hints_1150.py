@@ -4,7 +4,7 @@ password split (#1147 fixed ``reburn_hint`` and ``burn``'s kept list).
 Each place asks ``plan_burn``, as ``burn`` does, and gives the split's
 fix instead of a burn it refuses:
 
-- ``status``: the PARTIAL-session line, the single-disc line, and the
+- ``status``: a session stored PARTIAL, the single-disc line, and the
   "Burn them with:" list of sessions waiting to be burned;
 - ``stage --clean``'s refusal;
 - ``burn``'s list when several sessions wait;
@@ -87,19 +87,22 @@ def two(tmp_path, monkeypatch):
     conn.close()
 
 
-# -- 1. status: the PARTIAL-session line ------------------------------------
+# -- 1. status: a session stored PARTIAL -------------------------------------
 
-def test_partial_line_gives_the_split_fix(burned, caplog):
+def test_a_stored_partial_asks_for_no_burn(burned, caplog):
+    """#1216: a PARTIAL an older LCSAS left stored made status say that a
+    burn failed, for a session whose volume is burned.  The split's fix
+    is said once, in its own warning."""
     sid = burned["session_id"]
     burned["conn"].execute("UPDATE burn_sessions SET status = 'PARTIAL'")
     burned["conn"].commit()
-    start = f"WARNING: session {sid} is PARTIAL"
-    before = _line(_status(burned, caplog), start)
-    assert before.endswith(
-        f"recorded no disc. Re-run: lcsas burn --session {sid} --location "
-        f"<location>")
+    before = _status(burned, caplog)
+    assert "PARTIAL" not in before
+    assert f"lcsas burn --session {sid}" not in before
     _split(burned, when=AFTER)
-    after = _line(_status(burned, caplog), start)
+    text = _status(burned, caplog)
+    assert "PARTIAL" not in text
+    after = _line(text, f"WARNING: Burn session {sid} ")
     assert "lcsas burn" not in after
     assert f"Burn session {sid} ({burned['label']}) {_LATE}" in after
     assert "'lcsas stage --for-location <location>'" in after

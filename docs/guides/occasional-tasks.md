@@ -126,7 +126,7 @@ lcsas config check
 - `status --stale-discs` lists the discs that were not read back within
   the last year.
 - `session list` lists the burn sessions. `STAGED` and `PARTIAL` ones still
-  have discs to burn; `CLEANED` ones have had their ISO images deleted.
+  have discs to burn; `COMPLETE` ones have none; `CLEANED` ones have had their ISO images deleted.
 - `repo list` lists the repositories and their mirrors.
 - `config check` checks the config against the catalog.
 

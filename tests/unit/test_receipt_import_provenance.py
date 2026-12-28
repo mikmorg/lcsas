@@ -119,10 +119,15 @@ def test_null_device_hash_is_kept_as_null(env, tmp_path):
 
 def test_session_receipt_without_fields_still_imports(env, tmp_path):
     cfg, db = env
-    receipt = _receipt(tmp_path, "VOL_B", pack_ids=[], pack_count=0)
+    # As LCSAS v1.0.0-rc17 and older wrote it, with row numbers of the
+    # catalog: they are not copied into the event (#1216), which goes
+    # onto every later disc.
+    receipt = _receipt(tmp_path, "VOL_B", volume_id=2, pack_ids=[7, 8],
+                       pack_count=2)
     assert main(["--config", str(cfg), "catalog", "import-receipts",
                  str(receipt)]) == 0
     detail = _detail(db, "VOL_B")
     assert "device_sha256" not in detail
     assert "verify_only" not in detail
+    assert "pack_ids" not in detail
     assert detail["iso_sha256"] == ISO_SHA

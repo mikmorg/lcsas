@@ -8,8 +8,8 @@ catalog, and the owner keeps the files on another computer too.
 Two commands write one:
 
 - ``lcsas burn`` (:class:`~lcsas.burn.orchestrator.BurnOrchestrator`),
-  for each disc of a burn session, which also names the volume's catalog
-  row and its packs;
+  for each disc of a burn session, which also says how many packs the
+  volume holds;
 - ``lcsas burn-iso --emit-receipt``, on a machine with no catalog, which
   instead says how the disc was checked (:class:`BurnIsoCheck`, #734).
 
@@ -52,8 +52,6 @@ class BurnReceipt:
     """
 
     volume_label: str
-    #: ``lcsas burn`` only: the volume's catalog row.
-    volume_id: int | None = None
     #: The burn session; burn-iso writes what ``--session`` gave (null
     #: without it), which may be the session's staging folder name.
     session_id: str | None
@@ -69,11 +67,14 @@ class BurnReceipt:
     #: None: never read back (``burn-iso --no-verify``), so not verified
     #: (#514).
     verify_passed: bool | None
-    #: ``lcsas burn`` only: the volume's packs.
+    #: ``lcsas burn`` only: how many packs the volume holds.
     pack_count: int | None = None
-    pack_ids: list[int] | None = field(default=None)
     #: ``burn-iso`` only.
     burn_iso: BurnIsoCheck | None = None
+    #: Not in the file: the volume's catalog row, for ``lcsas burn``
+    #: itself.  Catalog row numbers say nothing outside that catalog, so
+    #: a receipt names the volume by its label (#1216).
+    volume_id: int | None = field(default=None, compare=False)
     #: Not in the file: ``lcsas burn`` sets it when the disc failed its
     #: read-back and a disc of the volume already recorded at the
     #: location stays in service (a re-burn failed, #1207).
@@ -82,14 +83,12 @@ class BurnReceipt:
     def to_json(self) -> dict[str, Any]:
         """The receipt file's JSON object.
 
-        A key a writer does not set is left out: ``volume_id``,
-        ``pack_count`` and ``pack_ids`` from a burn-iso receipt,
-        ``device_sha256`` and ``verify_only`` from one of ``lcsas burn``.
+        A key a writer does not set is left out: ``pack_count`` from a
+        burn-iso receipt, ``device_sha256`` and ``verify_only`` from one
+        of ``lcsas burn``.
         """
-        data: dict[str, Any] = {"volume_label": self.volume_label}
-        if self.volume_id is not None:
-            data["volume_id"] = self.volume_id
-        data.update({
+        data: dict[str, Any] = {
+            "volume_label": self.volume_label,
             "session_id": self.session_id,
             "location": self.location,
             "device": self.device,
@@ -97,11 +96,9 @@ class BurnReceipt:
             "iso_sha256": self.iso_sha256,
             "iso_size_bytes": self.iso_size_bytes,
             "verify_passed": self.verify_passed,
-        })
+        }
         if self.pack_count is not None:
             data["pack_count"] = self.pack_count
-        if self.pack_ids is not None:
-            data["pack_ids"] = self.pack_ids
         if self.burn_iso is not None:
             data["device_sha256"] = self.burn_iso.device_sha256
             data["verify_only"] = self.burn_iso.verify_only
@@ -287,21 +284,19 @@ class ReceiptFile:
 
     def provenance(self, file_name: str) -> dict[str, Any]:
         """What the BURN_RECEIPT_IMPORTED event records of the receipt
-        (issue #18): the ISO hash, burn date, session, device and packs,
-        so "which device burned this?" and "does the disc hash match?"
+        (issue #18): the ISO hash, burn date, session and device, so
+        "which device burned this?" and "does the disc hash match?"
         are answered from the catalog alone.  burn_date lets a later
-        import see that the receipt was imported (#666)."""
+        import see that the receipt was imported (#666).  Not the pack
+        row numbers (``pack_ids``) that a receipt of LCSAS v1.0.0-rc17 or
+        older lists: the event goes onto every later disc, and nothing
+        reads them (#1216)."""
         receipt = self.raw
         provenance: dict[str, Any] = {
             "iso_sha256": self.iso_sha256,
             "burn_date": self.burn_date,
             "session_id": receipt.get("session_id") or "",
             "device": receipt.get("device") or "",
-            # pack_ids is emitted by the session-based burn path but NOT
-            # by standalone `burn-iso` (documented limitation — see
-            # docs/workflows/burn-iso-portable.md). Persist verbatim so
-            # whichever path produced the receipt is preserved.
-            "pack_ids": list(receipt.get("pack_ids") or []),
             "receipt_file": file_name,
             "verify_passed": self.verify_passed,
         }

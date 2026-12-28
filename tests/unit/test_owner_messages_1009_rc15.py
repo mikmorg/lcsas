@@ -396,16 +396,19 @@ def _session_catalog(tmp_path: Path) -> sqlite3.Connection:
 def test_rebuild_completes_a_session_every_volume_of_which_was_burned(
     tmp_path,
 ):
-    from lcsas.db.rebuild import _complete_read_sessions
+    """Every disc catalog is copied at stage time, so a rebuild finds the
+    newest session STAGED, as stored.  #1216: what is shown comes from
+    its volumes."""
+    from lcsas.db.sessions import list_sessions
 
     conn = _session_catalog(tmp_path)
-    _complete_read_sessions(conn)
-    got = dict(conn.execute("SELECT session_id, status FROM burn_sessions"))
+    got = {s.session_id: s.status for s in list_sessions(conn)}
     conn.close()
     assert got == {
         "read": "COMPLETE",
         # One volume's disc not read: it may never have been burned.
-        "half": "STAGED",
-        # Never PARTIAL -> COMPLETE: PARTIAL says a burn failed.
-        "failed": "PARTIAL",
+        "half": "PARTIAL",
+        # Stored PARTIAL by an older LCSAS after a disc failed; its
+        # volume was burned again since.
+        "failed": "COMPLETE",
     }

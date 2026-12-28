@@ -694,21 +694,17 @@ def test_picker_list_gives_the_fix(tmp_path, monkeypatch, caplog):
     conn.close()
 
 
-def test_partial_line_gives_the_fix(tmp_path, monkeypatch, caplog):
+def test_a_stored_partial_is_not_said(tmp_path, monkeypatch, caplog):
+    """#1216: a PARTIAL an older LCSAS stored, for a session whose volume
+    is burned: status says nothing of a failed burn."""
     env = _burned(tmp_path, monkeypatch)
-    sid = env["session_id"]
     env["conn"].execute("UPDATE burn_sessions SET status = 'PARTIAL'")
     force_status(env["conn"], env["volume_id"], "CONSOLIDATING")
     env["conn"].commit()
     rc, lines = _run(["--config", env["cfg"], "status"], caplog)
     assert rc == 0
-    [line] = [x for x in _text(lines)
-              if x.startswith(f"WARNING: session {sid} is PARTIAL")]
-    assert line == (
-        f"WARNING: session {sid} is PARTIAL — at least one burn failed "
-        f"verification and recorded no disc. "
-        f"{_consolidating_fix(env['label'])}"
-    )
+    assert not [x for x in _text(lines)
+                if "PARTIAL" in x or "failed verification" in x]
 
 
 def _clean_refusal(env: dict, caplog) -> str:

@@ -13,12 +13,13 @@ Real rustic, real xorriso, every owner command through ``main()``.
 from __future__ import annotations
 
 import os
-import sqlite3
 import subprocess
 from pathlib import Path
 
 import pytest
 
+from lcsas.db.connection import get_connection
+from lcsas.db.sessions import list_sessions
 from tests.integration.scratch_install import ScratchInstall
 
 pytestmark = [
@@ -112,10 +113,9 @@ def test_rebuild_completes_the_newest_session(
     rebuilt = inst.root / "rebuilt.db"
     assert inst.lcsas("catalog", "rebuild", "--output", str(rebuilt),
                       *map(str, inst.disc_trees().values())) == 0
-    conn = sqlite3.connect(rebuilt)
+    conn = get_connection(rebuilt)
     try:
-        statuses = dict(conn.execute(
-            "SELECT session_id, status FROM burn_sessions"))
+        statuses = {s.session_id: s.status for s in list_sessions(conn)}
     finally:
         conn.close()
     assert statuses == {sid: "COMPLETE" for sid in inst.sessions()}

@@ -1,10 +1,22 @@
-"""CRUD operations for the burn_sessions and session_volumes tables."""
+"""CRUD operations for the burn_sessions and session_volumes tables.
+
+How far a burn session is (:attr:`~lcsas.db.models.BurnSession.status`)
+is worked out from its volumes each time it is read
+(:func:`_progress_sql`); the catalog stores only that it was staged, or
+cleaned (#1216, #1334).
+"""
 
 from __future__ import annotations
 
 import sqlite3
 from pathlib import Path
 
+from lcsas.constants import (
+    SESSION_CLEANED,
+    SESSION_COMPLETE,
+    SESSION_PARTIAL,
+    SESSION_STAGED,
+)
 from lcsas.db.models import BurnSession, SessionVolume
 from lcsas.utils.labels import generate_session_id
 
@@ -19,6 +31,43 @@ def recorded_path(value: str) -> Path | None:
     current folder.
     """
     return Path(value) if value else None
+
+
+def _progress_sql(alias: str) -> str:
+    """SQL text: the status of a ``burn_sessions`` row *alias*, the one
+    rule for it.
+
+    - CLEANED: as stored (``stage --clean``, ``session abort``).
+    - COMPLETE: it has volumes, and every one was burned.
+    - PARTIAL: a volume of it was never burned (STAGING or BURNING), and
+      another one was, or a disc of one of those failed its check.
+    - STAGED: else.
+
+    A PARTIAL or COMPLETE that LCSAS v1.0.0-rc17 or older stored counts
+    as STAGED: it was written at the end of a burn or an import, and went
+    stale when a receipt, a rebuild or a second burn came after it.
+    """
+    from lcsas.db.pack_copies import disc_failed_sql
+
+    volumes = (f"SELECT 1 FROM session_volumes psv "
+               f"JOIN volumes pv ON pv.volume_id = psv.volume_id "
+               f"WHERE psv.session_id = {alias}.session_id")
+    never = "pv.status IN ('STAGING', 'BURNING')"
+    return (
+        f"(CASE WHEN {alias}.status = '{SESSION_CLEANED}' "
+        f"THEN '{SESSION_CLEANED}' "
+        f"WHEN NOT EXISTS ({volumes}) THEN '{SESSION_STAGED}' "
+        f"WHEN NOT EXISTS ({volumes} AND {never}) THEN '{SESSION_COMPLETE}' "
+        f"WHEN EXISTS ({volumes} AND (NOT {never} "
+        f"OR {disc_failed_sql('pv')})) THEN '{SESSION_PARTIAL}' "
+        f"ELSE '{SESSION_STAGED}' END)")
+
+
+def _select_sessions() -> str:
+    """The SELECT every reader of ``burn_sessions`` rows starts from."""
+    return (f"SELECT bs.session_id, bs.created_at, bs.media_type, "
+            f"bs.staging_dir, {_progress_sql('bs')} AS status "
+            f"FROM burn_sessions bs")
 
 
 def _row_to_session(row: sqlite3.Row) -> BurnSession:
@@ -74,7 +123,7 @@ def create_session(
 def get_session(conn: sqlite3.Connection, session_id: str) -> BurnSession:
     """Get a session by ID."""
     row = conn.execute(
-        "SELECT * FROM burn_sessions WHERE session_id = ?",
+        f"{_select_sessions()} WHERE bs.session_id = ?",
         (session_id,),
     ).fetchone()
     if row is None:
@@ -91,7 +140,8 @@ def get_session(conn: sqlite3.Connection, session_id: str) -> BurnSession:
 def get_latest_session(conn: sqlite3.Connection) -> BurnSession:
     """Get the most recently created session."""
     row = conn.execute(
-        "SELECT * FROM burn_sessions ORDER BY julianday(created_at) DESC, rowid DESC LIMIT 1"
+        f"{_select_sessions()} "
+        "ORDER BY julianday(bs.created_at) DESC, bs.rowid DESC LIMIT 1"
     ).fetchone()
     if row is None:
         raise ValueError("No sessions exist")
@@ -137,7 +187,12 @@ def update_session_status(
     session_id: str,
     status: str,
 ) -> None:
-    """Update session status (STAGED, PARTIAL, COMPLETE, CLEANED)."""
+    """Store the session's status: STAGED or CLEANED.  How far a session
+    is in between is never stored (:func:`_progress_sql`), so it cannot
+    go stale (#1216)."""
+    if status not in (SESSION_STAGED, SESSION_CLEANED):
+        raise ValueError(f"Session status {status!r} is not stored: it is "
+                         "worked out from the session's volumes")
     conn.execute(
         "UPDATE burn_sessions SET status = ? WHERE session_id = ?",
         (status, session_id),
@@ -168,17 +223,15 @@ def list_sessions(
     conn: sqlite3.Connection,
     status_filter: str | None = None,
 ) -> list[BurnSession]:
-    """List all sessions, optionally filtered by status."""
+    """List all sessions, optionally filtered by status (as shown:
+    :func:`_progress_sql`)."""
+    rows = conn.execute(
+        f"{_select_sessions()} ORDER BY julianday(bs.created_at), bs.rowid"
+    ).fetchall()
+    sessions = [_row_to_session(r) for r in rows]
     if status_filter:
-        rows = conn.execute(
-            "SELECT * FROM burn_sessions WHERE status = ? ORDER BY julianday(created_at), rowid",
-            (status_filter,),
-        ).fetchall()
-    else:
-        rows = conn.execute(
-            "SELECT * FROM burn_sessions ORDER BY julianday(created_at), rowid"
-        ).fetchall()
-    return [_row_to_session(r) for r in rows]
+        return [s for s in sessions if s.status == status_filter]
+    return sessions
 
 
 def add_session_volume(
