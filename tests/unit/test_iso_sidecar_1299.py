@@ -207,15 +207,37 @@ def test_a_check_of_a_burned_disc_needs_no_file(
         capsys.readouterr().out)
 
 
-def test_a_meta_disc_iso_gets_neither_line(
+def test_a_meta_disc_iso_says_how_to_record_the_disc(
     iso: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """A META ISO is not staged; its guide says what to write on it."""
+    """A META ISO is not staged, so nothing is said about its .iso.staged
+    file.  #1223: burn-iso said nothing at all after a META disc, and the
+    catalog never learned of it."""
     with _drive("LCSAS_META"):
         assert _run(iso, tmp_path, "--label", "LCSAS_META") == 0
     text = capsys.readouterr().out
     assert ".staged" not in text
-    assert "write on it now" not in text
+    assert "write on it now" in text
+    assert "\n    LCSAS_META\n" in text
+    assert ("\n    lcsas meta record --location <where it is kept>\n"
+            in text)
+
+    with _drive("LCSAS_META"):
+        assert _run(iso, tmp_path, "--label", "LCSAS_META",
+                    "--location", "Home Shelf") == 0
+    text = capsys.readouterr().out
+    assert "\n    lcsas meta record --location 'Home Shelf'\n" in text
+
+
+def test_a_data_disc_gets_no_meta_record_line(
+    iso: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    _staged(iso)
+    with _drive():
+        assert _run(iso, tmp_path) == 0
+    text = capsys.readouterr().out
+    assert "write on it now" in text
+    assert "meta record" not in text
 
 
 def test_a_failed_disc_is_not_to_be_labelled(

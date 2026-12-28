@@ -34,7 +34,7 @@ bring it back.
 It drives the real CLI (``python3 -m lcsas`` from ``--project-root``) the
 way an owner would: rustic init/backup, ``init``, ``repo add``,
 ``password split``, ``password card``, ``scan``, ``stage --media CD700``;
-``meta build`` + ``meta verify --strict`` and xorriso for the META ISO;
+``meta build --iso`` (with its strict check) for the META ISO;
 then a second rustic backup, ``scan`` and ``stage``; ``estate card``; and
 the third rustic backup.
 
@@ -287,12 +287,9 @@ def main() -> int:
     # data discs burned after it.
     log("5. META disc (from the drill config and catalog), "
         "older than the newest data disc")
-    meta = work / "meta-tree"
-    lcsas("meta", "build", "--project-root", str(root), "--output", str(meta))
-    lcsas("meta", "verify", "--strict", str(meta))
-    run(["xorriso", "-as", "mkisofs", "-r", "-J", "-joliet-long",
-         "-iso-level", "3", "-V", "LCSAS_META",
-         "-o", str(work / "iso" / "LCSAS_META.iso"), str(meta)])
+    lcsas("meta", "build", "--project-root", str(root),
+          "--output", str(work / "meta-tree"),
+          "--iso", str(work / "iso" / "LCSAS_META.iso"))
 
     log("6. change the corpus, second backup, second burn session")
     corpus.change_corpus(src, args.seed)

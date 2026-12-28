@@ -247,9 +247,9 @@ no set names, no owner text (owner, 2026-12-21; this replaces the 2026-11-02
 plan to build it on your machine from the owner's config). Everything about the
 real archive is on its data discs. You build nothing:
 
-1. The lab builds it from a clean worktree of the tag, runs
-   `lcsas meta verify --strict`, masters it with the volume label `LCSAS_META`
-   (#588), and gives you `LCSAS_META.iso` with its SHA-256.
+1. The lab builds it from a clean worktree of the tag with
+   `lcsas meta build --iso`, which runs the strict check, sets the volume
+   label `LCSAS_META` (#588) and adds the error correction, and gives you `LCSAS_META.iso` with its SHA-256.
 2. Check the hash, then burn it **once for each location**:
    `lcsas burn-iso LCSAS_META.iso`. Mount each disc and run
    `lcsas meta verify <mount>`.

@@ -69,17 +69,15 @@ cd ~/lcsas-src
 git checkout v1.0.0
 git status --short
 make fetch-recovery
-env -u LCSAS_CONFIG XDG_CONFIG_HOME=/nonexistent lcsas meta build --output ~/lcsas-meta
-lcsas meta verify --strict ~/lcsas-meta
-xorriso -as mkisofs -r -J -joliet-long -iso-level 3 -V LCSAS_META -o ~/LCSAS_META.iso ~/lcsas-meta
-sha256sum ~/LCSAS_META.iso
+env -u LCSAS_CONFIG XDG_CONFIG_HOME=/nonexistent lcsas meta build --output ~/lcsas-meta --iso ~/LCSAS_META.iso
 ```
 
 `git status --short` must print nothing: local edits would go on the disc.
 The `env` part keeps the build from picking up your config, and with it your
 catalog: `meta build` must not print `Repository metadata bundled`.
-`meta verify --strict` must end with `Meta disc verify PASSED`. Keep the ISO
-image and its hash with the release's Docker image.
+It must say `Meta disc verify PASSED`, and it ends with the SHA-256 of the
+ISO image, which is about 4.7 GB: RS03 error correction fills it up to the
+size of a DVD. Keep the image and its hash with the release's Docker image.
 
 **Burn it**, one disc for each location, on the computer with the writer:
 
@@ -88,7 +86,8 @@ lcsas burn-iso ~/LCSAS_META.iso
 lcsas meta verify /media/$USER/LCSAS_META
 ```
 
-`burn-iso` ends with `Verify: PASS`. Write `LCSAS_META`, the release and the
+`burn-iso` says `Verify: PASS`, and ends with what to write on the disc and
+the command that records it. Write `LCSAS_META`, the release and the
 date on the disc.
 
 **Record it**, once for each disc, on the computer that holds the catalog,
@@ -137,7 +136,7 @@ for mastering into an ISO image.
 
 ```bash
 lcsas [--config lcsas.toml] [--catalog catalog.db] meta build --output DIR \
-      [--project-root DIR] [--allow-no-dvdisaster-source] \
+      [--iso FILE] [--project-root DIR] [--allow-no-dvdisaster-source] \
       [--allow-incomplete]
 ```
 
@@ -305,18 +304,22 @@ else is refused, and nothing in it is removed: the root
    both manifests are written, so a failing gate writes `.incomplete` back
    with its reason (`MetaVolumeBuilder.refuse`), and `lcsas meta verify`
    fails on any tree that holds the marker, printing its text (#1223).
-5. The output directory is then handed to `xorriso` (out of band; not
-   part of `meta build` itself) to master into an ISO image, optionally
-   with DVDisaster RS03 ECC, and burned the same way as data discs.
+5. With `--iso FILE` (#1223), `cmd_meta_build` then runs the strict
+   `meta verify` on the tree, and `write_meta_image`
+   (`src/lcsas/meta/image.py`) masters it with xorriso, adds DVDisaster
+   RS03 ECC, checks that it is there, and gives the image its name only
+   then. An image just under the size of a CD or DVD is padded to the
+   next size, as for a data disc (#732). A missing xorriso or
+   dvdisaster, or a FILE that exists, stops the command before the
+   build. The image is burned with `lcsas burn-iso`.
    The volume label is always `LCSAS_META`, whatever the archive's
    `label_prefix`: the estate card, `START_HERE.txt` and every restore
    guide tell the heir to look for that label (#588).
-   `xorriso -as mkisofs -r -J -joliet-long -iso-level 3 -V LCSAS_META -o meta.iso <output>`
 
 **Expected outcome:** `args.output` contains a complete META disc tree,
 no `.incomplete` marker, and a `volume_info.json` whose `type` field is
 `"meta"`. With a populated recovery `bin/` tree the RST-05 gate passes.
-The directory is ready to feed to `xorriso` for ISO mastering.
+With `--iso`, FILE is the image to burn.
 
 **Variant axes that apply:**
 - **Media type:** BD25 or MDISC100 in practice — the meta payload is small
@@ -333,13 +336,17 @@ The directory is ready to feed to `xorriso` for ISO mastering.
 
 **Test coverage:**
 - `tests/unit/test_meta_builder.py` (build creates expected directory
-  layout, bundled tools function, restore.sh parses as bash, cascades
+  layout, no copies of the building computer's tools, restore.sh parses as bash, cascades
   present, START_HERE / disc-care files generated, `python_reader.py`
   shipped, one restore driver and none of the retired files (#689),
   no `.incomplete` marker after build; `TestBundleUpstreamBinaries`;
   `TestRecoveryBundleTrackedOnly`: only git-tracked `recovery/` files
   are bundled and a checkout with fuzzer output still passes
   `meta verify --strict`).
+- `tests/unit/test_meta_image_1223.py` (`--iso`: the label, the order of
+  the steps, no image left by a failure) and
+  `tests/integration/test_burn_pipeline_checks.py` (a real image, repaired
+  by `lcsas-ecc`).
 - `tests/recovery_hardening/test_meta_upstream_provenance.py` (#832:
   bundled upstream bytes come from the pinned archives; a changed
   unpacked copy fails the build; `meta verify --strict` compares).
@@ -754,14 +761,12 @@ updated repository metadata. The commands for the disc an owner keeps are in
 2. Fetch the pinned upstream archives (`sh recovery/scripts/fetch_upstream.sh`).
    The tier-1 binaries are the committed ones; nothing is built here.
 3. Run `lcsas [--config etc/lcsas.toml] [--catalog /var/lib/lcsas/catalog.db]
-   meta build --output /tmp/meta-NEW` (`--config`/`--catalog` are global flags
+   meta build --output /tmp/meta-NEW --iso /tmp/meta-NEW.iso` (`--config`/`--catalog` are global flags
    and must come *before* the subcommand). The full pipeline regenerates
    `lcsas/src/` from the current project root and re-renders all in-source
-   script constants. Then run `lcsas meta verify --strict /tmp/meta-NEW`,
-   which must pass.
-4. Master the directory into an ISO image with `xorriso`, volume label
-   `LCSAS_META` (`-V LCSAS_META`; see the build steps above), optionally
-   RS03-ECC it, and burn it the same way as a data disc.
+   script constants. `--iso` runs the strict check and makes the ISO image,
+   with its label and RS03 ECC.
+4. Burn the image for each location: `lcsas burn-iso /tmp/meta-NEW.iso`.
 5. Record each burned disc and where it is kept: `lcsas meta record
    --location <location> --burn-date <date>`. `meta build` never writes to
    the master catalog, and the META disc is not a volume.
@@ -815,7 +820,7 @@ catalog policy (no `catalog.db`).
 |---|---|---|---|
 | `lcsas meta build` | `tests/unit/test_meta_builder.py::TestMetaVolumeBuilder`, `::TestBundleUpstreamBinaries` | `tests/integration/test_meta_volume_restore.py` | No `--catalog`-populated `metadata/` assertion. |
 | `lcsas meta verify` | `tests/unit/test_meta_builder.py` (manifest + required-contents) | — | None significant. |
-| META disc inventory | `test_build_creates_directory_structure`, `test_bundled_*_works`, `test_start_here_generated`, `test_standalone_restorer_bundled`, `TestMovedRestoreScripts` (the two scripts under `recovery/scripts/` run from there, manifest rows), `TestMetaVolumeInfoTxt` | `TestMetaVolumeRestore::test_meta_volume_has_all_tools` / `_has_source` / `_has_docs` | None significant. |
+| META disc inventory | `test_build_creates_directory_structure`, `test_start_here_generated`, `test_standalone_restorer_bundled`, `TestMovedRestoreScripts` (the two scripts under `recovery/scripts/` run from there, manifest rows), `TestMetaVolumeInfoTxt` | `TestMetaVolumeRestore::test_meta_volume_has_all_tools` / `_has_source` / `_has_docs` | None significant. |
 | Cross-platform bundling | `TestBundleUpstreamBinaries` (5 tests), `test_restore_sh_dispatcher.py` | — | Per-target restore exercised in recovery-toolchain CI. |
 | Single-drive bootstrap | `test_restore_sh_journey.py` (the newest-disc step), `recovery/tests/test_multidisc.py::case_interactive_swap` (tier 1's swap prompt) | `TestMetaVolumeRestore` (directory mode), `test_interactive_restore.py` (disc swaps in one drive through `restore.sh`, no root) | A real optical device node only in `scripts/smoke_single_drive.py` (cdemu, root; a drill aid run by hand). |
 | Catalog policy | Code inspection | `TestMetaVolumeRestore` exercises the disc catalog implicitly | No direct `--reseed` precedence test. |

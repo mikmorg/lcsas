@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import shlex
 from pathlib import Path
 
 from lcsas.cli.common import _load_config_opt, _resolve_db_path
@@ -34,6 +35,23 @@ def cmd_meta_build(args: argparse.Namespace) -> int:
         refuse_password_files_in_mirrors(config, "meta build")
 
     output = args.output.resolve()
+    # #1223: refuse what would stop the image before the build starts.
+    iso: Path | None = getattr(args, "iso", None)
+    if iso is not None:
+        from lcsas.burn import tool_versions
+        from lcsas.ecc.dvdisaster import SubprocessDVDisasterRunner
+        from lcsas.iso.xorriso import SubprocessXorrisoRunner
+        from lcsas.meta.image import image_path_problem
+
+        iso = iso.resolve()
+        problem = image_path_problem(iso, output)
+        if problem is not None:
+            logger.error("%s. Nothing was built.", problem)
+            return 1
+        tool_versions.check_tool_versions(
+            SubprocessXorrisoRunner(), SubprocessDVDisasterRunner(),
+            apply_ecc=True)
+
     db_path: Path | None = None
     try:
         db_path = _resolve_db_path(args, config)
@@ -340,6 +358,29 @@ def cmd_meta_build(args: argparse.Namespace) -> int:
     logger.info("  MANIFEST.sha256 SHA-256 of every file outside recovery/")
     logger.info("  source/         README.md, pyproject.toml, docs/")
     logger.info("  START_HERE.txt  Plain-language guide for heirs")
+    return 0 if iso is None else _write_image(output, iso)
+
+
+def _write_image(tree: Path, iso: Path) -> int:
+    """``meta build --iso``: check the finished *tree* and make the ISO
+    image to burn from it."""
+    from lcsas.ecc.dvdisaster import SubprocessDVDisasterRunner
+    from lcsas.iso.xorriso import SubprocessXorrisoRunner
+    from lcsas.meta.image import write_meta_image
+    from lcsas.utils.hashing import sha256_file
+
+    if cmd_meta_verify(argparse.Namespace(output=tree, strict=True)) != 0:
+        logger.error("No ISO image was made: the META disc in %s did not "
+                     "pass its check.", tree)
+        return 1
+    logger.info("Making the ISO image %s ...", iso)
+    write_meta_image(tree, iso, SubprocessXorrisoRunner(),
+                     SubprocessDVDisasterRunner())
+    logger.info("ISO image: %s (%s bytes, with RS03 error correction)",
+                iso, f"{iso.stat().st_size:,}")
+    logger.info("SHA-256:   %s", sha256_file(iso))
+    logger.info("Burn it once for each location: lcsas burn-iso %s",
+                shlex.quote(str(iso)))
     return 0
 
 

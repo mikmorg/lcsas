@@ -1286,15 +1286,13 @@ to do first, as `lcsas status` does for those volumes:
 Then build, check and make the ISO image, as in step 12 of the
 getting-started page. `make fetch-recovery` downloads the pinned tools
 that go on the disc the first time (about 600 MB) and only checks them
-after that. `meta verify --strict` must end with a line that says
-`Meta disc verify PASSED`.
+after that. `meta build --iso` must say `Meta disc verify PASSED` and end
+with the image's SHA-256.
 
 ```bash
 cd ~/lcsas-src
 make fetch-recovery
-lcsas meta build --output ~/lcsas/meta
-lcsas meta verify --strict ~/lcsas/meta
-xorriso -as mkisofs -r -J -joliet-long -iso-level 3 -V LCSAS_META -o ~/lcsas/meta.iso ~/lcsas/meta
+lcsas meta build --output ~/lcsas/meta --iso ~/lcsas/meta.iso
 ```
 
 Put in a blank disc and burn it, once for each location (three times

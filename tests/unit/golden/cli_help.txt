@@ -960,7 +960,8 @@ positional arguments:
 options:
   -h, --help            show this help message and exit
 ===== lcsas meta build --help =====
-usage: lcsas meta build [-h] --output OUTPUT [--project-root PROJECT_ROOT]
+usage: lcsas meta build [-h] --output OUTPUT [--iso FILE]
+                        [--project-root PROJECT_ROOT]
                         [--allow-no-dvdisaster-source] [--allow-incomplete]
                         [--allow-missing-metadata]
 
@@ -968,6 +969,12 @@ options:
   -h, --help            show this help message and exit
   --output OUTPUT, -o OUTPUT
                         Output directory for the meta disc.
+  --iso FILE            Also make the ISO image to burn. Once the build is
+                        complete and has passed the checks of 'lcsas meta
+                        verify --strict', write it to FILE with the label
+                        LCSAS_META and with RS03 error correction, and print
+                        its SHA-256. Needs xorriso and dvdisaster, and about 5
+                        GB free beside FILE.
   --project-root PROJECT_ROOT
                         LCSAS source checkout to build from (default: the
                         checkout of the running LCSAS code). It must be that

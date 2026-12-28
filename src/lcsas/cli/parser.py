@@ -1270,6 +1270,16 @@ def build_parser() -> argparse.ArgumentParser:
         help="Output directory for the meta disc.",
     )
     meta_build.add_argument(
+        "--iso", type=Path, default=None, metavar="FILE",
+        help=(
+            "Also make the ISO image to burn. Once the build is complete "
+            "and has passed the checks of 'lcsas meta verify --strict', "
+            "write it to FILE with the label LCSAS_META and with RS03 error "
+            "correction, and print its SHA-256. Needs xorriso and "
+            "dvdisaster, and about 5 GB free beside FILE."
+        ),
+    )
+    meta_build.add_argument(
         "--project-root", type=Path, default=None,
         help=(
             "LCSAS source checkout to build from (default: the checkout "

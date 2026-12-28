@@ -215,10 +215,8 @@ metadata under `metadata/<repo_id>/` (holographic property).
 ### Meta disc — production output, unmodified
 
 ```
-lcsas meta build -o /mnt/lcsas-data/blind-test/meta_stage/
-xorriso -as mkisofs -V LCSAS_META \
-    -o /mnt/lcsas-data/blind-test/iso_out/LCSAS_META.iso \
-    /mnt/lcsas-data/blind-test/meta_stage/
+lcsas meta build -o /mnt/lcsas-data/blind-test/meta_stage/ \
+    --iso /mnt/lcsas-data/blind-test/iso_out/LCSAS_META.iso
 ```
 
 That is the entire step. The meta disc contains:
@@ -505,7 +503,7 @@ tests/e2e/cdemu_blind_restore/
 4. `lcsas init` + `lcsas repo add` (×2) + `lcsas scan` +
    `lcsas stage --media TEST_TINY --session blind-test` +
    `lcsas burn --session blind-test`.
-5. `lcsas meta build -o meta_stage/` then xorriso to `LCSAS_META.iso`.
+5. `lcsas meta build -o meta_stage/ --iso LCSAS_META.iso`.
    **No overlays.**
 6. Move all ISOs to `/var/lib/disc-vault/` (root:root 0700) and write
    `manifest.json`.
