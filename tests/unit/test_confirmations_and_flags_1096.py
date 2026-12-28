@@ -170,7 +170,7 @@ def test_abort_yes_must_name_the_session(tmp_path, capsys, monkeypatch):
     monkeypatch.setattr("builtins.input", _never_asked)
     for argv in (["session", "abort", "--yes"],
                  ["session", "abort", "--yes", "latest"]):
-        assert main(["--config", cfg, *argv]) == 1
+        assert main(["--config", cfg, *argv]) == 2
         assert "name the session to abort by its ID" in _out(capsys)
     assert _volumes(db) == 1
     assert main(["--config", cfg, "session", "abort", "--yes",

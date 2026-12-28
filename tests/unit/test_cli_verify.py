@@ -107,7 +107,7 @@ class TestCmdVerify:
         conn.close()
 
         result = main(["--catalog", str(db), "verify"])
-        assert result == 1
+        assert result == 2
 
     def test_verify_all_skipped_returns_error(self, tmp_path, capsys):
         """When --all runs but all ISOs are cleaned, return 1 (not success)."""
@@ -1304,7 +1304,7 @@ def test_iso_before_the_label_says_to_put_the_label_first(tmp_path, caplog):
     conn = get_connection(db)
     create_all(conn)
     conn.close()
-    assert main(["--catalog", str(db), "verify", "--iso", "VOL_X"]) == 1
+    assert main(["--catalog", str(db), "verify", "--iso", "VOL_X"]) == 2
     assert ("put the label first: 'lcsas verify VOL_X --iso'."
             in caplog.text)
 
@@ -1340,7 +1340,7 @@ def test_all_with_an_iso_path_is_refused(tmp_path, caplog):
     db = tmp_path / "test.db"
     _fma05_catalog(db, {"VOL_A": ("Vault", b"x" * 64)})
     assert main(["--catalog", str(db), "verify", "--all", "--iso",
-                 str(tmp_path / "x.iso")]) == 1
+                 str(tmp_path / "x.iso")]) == 2
     assert "with --all, give --iso alone" in caplog.text
 
 

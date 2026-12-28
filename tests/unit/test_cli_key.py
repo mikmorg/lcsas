@@ -1200,7 +1200,7 @@ class TestCombineErrors:
 
 class TestKeyRouter:
     def test_key_no_subcommand(self, capsys) -> None:
-        assert main(["password"]) == 1
+        assert main(["password"]) == 2
         assert "Usage: lcsas password" in capsys.readouterr().out
 
 
@@ -1826,7 +1826,7 @@ class TestKeyVerify:
         cfg = _config_file(tmp_path)
         # Neither source.
         rc = main(["--config", str(cfg), "password", "verify", "--repo", "alpha"])
-        assert rc == 1
+        assert rc == 2
         assert "EITHER" in capsys.readouterr().out
         # Both sources.
         out = tmp_path / "shares"
@@ -1843,7 +1843,7 @@ class TestKeyVerify:
             "--password-file", str(tmp_path / "alpha.pw"),
             "--share-file", str(cards[0]),
         ])
-        assert rc == 1
+        assert rc == 2
         assert "EITHER" in capsys.readouterr().out
 
     def test_key_verify_unknown_repo(self, tmp_path: Path, capsys) -> None:
@@ -1857,7 +1857,7 @@ class TestKeyVerify:
         assert "not defined in the config" in capsys.readouterr().out
 
     def test_key_router_lists_verify(self, capsys) -> None:
-        assert main(["password"]) == 1
+        assert main(["password"]) == 2
         assert "verify" in capsys.readouterr().out
 
 
@@ -1959,7 +1959,7 @@ class TestKeyCard:
     def test_key_card_check_requires_code(self, tmp_path: Path, capsys) -> None:
         pw_file = _write_pw_file(tmp_path / "typed.pw")
         rc = main(["password", "card", "--check", str(pw_file)])
-        assert rc == 1
+        assert rc == 2
         assert "--code" in capsys.readouterr().out
 
     def test_key_card_check_missing_file(self, tmp_path: Path, capsys) -> None:
@@ -1972,7 +1972,7 @@ class TestKeyCard:
 
     def test_key_card_code_without_check(self, capsys) -> None:
         rc = main(["password", "card", "--code", "abcd"])
-        assert rc == 1
+        assert rc == 2
         assert "--check" in capsys.readouterr().out
 
     def test_key_card_missing_password_file(self, tmp_path: Path, capsys) -> None:
@@ -1984,7 +1984,7 @@ class TestKeyCard:
         assert "does not exist" in capsys.readouterr().out
 
     def test_key_card_router_lists_card(self, capsys) -> None:
-        assert main(["password"]) == 1
+        assert main(["password"]) == 2
         assert "card" in capsys.readouterr().out
 
 

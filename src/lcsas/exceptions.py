@@ -65,6 +65,13 @@ class InputError(LcsasError, ValueError):
     """
 
 
+class UsageError(InputError):
+    """A command line that is wrong whatever the archive holds: options
+    that do not go together, one that is missing, or a value out of range
+    (#1221).  ``main()`` exits 2 for it, as argparse does for an unknown
+    option; every other refusal exits 1."""
+
+
 class DeprecationRefusedError(LcsasError, ValueError):
     """A volume is not deprecated, with the one-line reason for the owner
     (``consolidate --deprecate``, #905, #1178, #1179).

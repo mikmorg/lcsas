@@ -50,6 +50,12 @@ from lcsas.cli.commands.staging import cmd_staging_clean
 from lcsas.cli.commands.status import cmd_status
 from lcsas.cli.commands.verify import ISO_FROM_SESSION, cmd_verify
 from lcsas.cli.commands.volume import cmd_volume_impact
+from lcsas.constants import (
+    SESSION_CLEANED,
+    SESSION_COMPLETE,
+    SESSION_PARTIAL,
+    SESSION_STAGED,
+)
 from lcsas.log import get_logger
 
 if TYPE_CHECKING:
@@ -203,10 +209,11 @@ def _volume_ref(text: str) -> int | str:
 
 
 def _usage(line: str) -> Callable[[argparse.Namespace], int]:
-    """Handler for a group given no subcommand: log *line*, exit 1."""
+    """Handler for a group given no subcommand: log *line*, exit 2
+    (usage, #1221)."""
     def handler(args: argparse.Namespace) -> int:
         logger.error(line)
-        return 1
+        return 2
     return handler
 
 
@@ -220,6 +227,32 @@ def _add_disc_number(p: argparse.ArgumentParser, what: str) -> None:
     )
 
 
+#: Ends ``lcsas --help`` (#1222: the routine; #1221: the exit codes).
+#: Printed as it is, not re-wrapped.
+_TOP_EPILOG = """\
+the monthly routine, after the backup:
+  lcsas scan                     find the new packs in the mirrors
+  lcsas stage --collection NAME  make the ISO images (or --for-location NAME)
+  lcsas burn                     burn them and read each disc back
+  lcsas status                   what is on which disc, and the next step
+once a year:
+  lcsas verify --all             read every disc back
+guides: docs/guides/getting-started.md the first time,
+        docs/guides/occasional-tasks.md afterwards.
+
+exit codes:
+  0    done, or nothing to do
+  1    a problem to fix: the messages say which
+  2    the command line is wrong, and nothing was done
+  75   try again later
+  130  stopped with Ctrl-C
+  141  the program reading the output went away
+'lcsas restore from-disc' also exits 2 for a disc older than another disc it
+found, 4 when some items were not restored, 74 for a full disk and 77 for a
+wrong password; docs/TROUBLESHOOTING.md says more.
+"""
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the argument parser with all subcommands.
 
@@ -229,7 +262,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser = _LcsasArgumentParser(
         prog="lcsas",
         description="Linux Cold Storage Archival Suite — "
-                    "orchestrates Rustic, Xorriso, and DVDisaster for optical archival.",
+                    "orchestrates\nRustic, Xorriso, and DVDisaster for optical archival.",
+        epilog=_TOP_EPILOG,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument(
         "--version", action="version", version=f"%(prog)s {__version__}"
@@ -1209,8 +1244,10 @@ def build_parser() -> argparse.ArgumentParser:
     sess_list_p = session_sub.add_parser("list", help="List all burn sessions.")
     sess_list_p.set_defaults(func=cmd_session_list)
     sess_list_p.add_argument(
-        "--status", type=str, default=None,
-        help="Filter by status (STAGED, PARTIAL, COMPLETE, CLEANED). "
+        "--status", type=str.upper, default=None,
+        choices=(SESSION_STAGED, SESSION_PARTIAL, SESSION_COMPLETE,
+                 SESSION_CLEANED),
+        help="Only the sessions with this status, in capitals or not. "
              "An aborted burn session is recorded as CLEANED.",
     )
     sess_abort_p = session_sub.add_parser(
@@ -1394,7 +1431,8 @@ def build_parser() -> argparse.ArgumentParser:
     # ── recovery ────────────────────────────────────────────────
     recovery_p = subparsers.add_parser(
         "recovery",
-        help="Build / verify the C89 + POSIX-sh recovery toolchain.",
+        help="For developers: build and check the C89 + POSIX-sh recovery "
+             "toolchain.",
     )
     recovery_p.set_defaults(func=cmd_recovery)
     recovery_sub = recovery_p.add_subparsers(dest="recovery_command")

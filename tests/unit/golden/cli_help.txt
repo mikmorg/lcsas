@@ -4,8 +4,8 @@ usage: lcsas [-h] [--version] [--config CONFIG] [--catalog PATH] [--verbose]
              {init,repo,scan,pack,status,burn,stage,burn-iso,staging,location,disc,volume,catalog,restore,consolidate,verify,session,config,meta,recovery,password,estate}
              ...
 
-Linux Cold Storage Archival Suite — orchestrates Rustic, Xorriso, and
-DVDisaster for optical archival.
+Linux Cold Storage Archival Suite — orchestrates
+Rustic, Xorriso, and DVDisaster for optical archival.
 
 positional arguments:
   {init,repo,scan,pack,status,burn,stage,burn-iso,staging,location,disc,volume,catalog,restore,consolidate,verify,session,config,meta,recovery,password,estate}
@@ -34,7 +34,8 @@ positional arguments:
     config              Configuration management.
     meta                Build a self-contained meta disc (recovery tools +
                         source).
-    recovery            Build / verify the C89 + POSIX-sh recovery toolchain.
+    recovery            For developers: build and check the C89 + POSIX-sh
+                        recovery toolchain.
     password            Split a repository password into SLIP-0039 shares, or
                         combine them.
     estate              Estate-planning artifacts (the whole-archive estate
@@ -52,6 +53,27 @@ options:
                         Seconds to wait for the catalog lock before failing
                         with exit code 75 (default: wait forever). Overrides
                         LCSAS_LOCK_TIMEOUT.
+
+the monthly routine, after the backup:
+  lcsas scan                     find the new packs in the mirrors
+  lcsas stage --collection NAME  make the ISO images (or --for-location NAME)
+  lcsas burn                     burn them and read each disc back
+  lcsas status                   what is on which disc, and the next step
+once a year:
+  lcsas verify --all             read every disc back
+guides: docs/guides/getting-started.md the first time,
+        docs/guides/occasional-tasks.md afterwards.
+
+exit codes:
+  0    done, or nothing to do
+  1    a problem to fix: the messages say which
+  2    the command line is wrong, and nothing was done
+  75   try again later
+  130  stopped with Ctrl-C
+  141  the program reading the output went away
+'lcsas restore from-disc' also exits 2 for a disc older than another disc it
+found, 4 when some items were not restored, 74 for a full disk and 77 for a
+wrong password; docs/TROUBLESHOOTING.md says more.
 ===== lcsas init --help =====
 usage: lcsas init [-h] [--catalog PATH]
 
@@ -903,12 +925,13 @@ positional arguments:
 options:
   -h, --help    show this help message and exit
 ===== lcsas session list --help =====
-usage: lcsas session list [-h] [--status STATUS]
+usage: lcsas session list [-h] [--status {STAGED,PARTIAL,COMPLETE,CLEANED}]
 
 options:
-  -h, --help       show this help message and exit
-  --status STATUS  Filter by status (STAGED, PARTIAL, COMPLETE, CLEANED). An
-                   aborted burn session is recorded as CLEANED.
+  -h, --help            show this help message and exit
+  --status {STAGED,PARTIAL,COMPLETE,CLEANED}
+                        Only the sessions with this status, in capitals or
+                        not. An aborted burn session is recorded as CLEANED.
 ===== lcsas session abort --help =====
 usage: lcsas session abort [-h] [--yes] [--dry-run] [--volume VOLUME]
                            [--never-burned] [--allow-incomplete-location]

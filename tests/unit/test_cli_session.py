@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from lcsas.cli.main import main
 
 
@@ -105,10 +107,9 @@ class TestCmdSessionList:
             assert not_there.session_id not in out
 
     def test_session_list_invalid_status_errors(self, tmp_path, capsys):
-        """Passing a bogus --status value: argparse has no `choices=`, so the
-        handler accepts the filter, the DB returns no rows, and the handler
-        prints a 'No sessions found ...' notice (with the bad status echoed)
-        and exits 0. This documents the current handler contract."""
+        """#1222: a mistyped --status found "No sessions" and exited 0, so
+        an owner took it that nothing waits.  It is a usage error (2) that
+        names the words there are."""
         from lcsas.db.connection import get_connection
         from lcsas.db.sessions import create_session
 
@@ -123,13 +124,18 @@ class TestCmdSessionList:
             conn.close()
         capsys.readouterr()  # clear
 
-        result = main(["--config", cfg, "session", "list", "--status", "BOGUS"])
-        assert result == 0
-        out = capsys.readouterr().out
-        assert "No sessions found" in out
-        assert "BOGUS" in out
-        # The real session must NOT be listed because the filter excluded it.
-        assert "sess-real-001" not in out
+        with pytest.raises(SystemExit) as stop:
+            main(["--config", cfg, "session", "list", "--status", "BOGUS"])
+        assert stop.value.code == 2
+        said = capsys.readouterr()
+        assert "sess-real-001" not in said.out
+        for word in ("BOGUS", "STAGED", "PARTIAL", "COMPLETE", "CLEANED"):
+            assert word in said.err
+
+        # Small letters are the same word.
+        assert main(["--config", cfg, "session", "list", "--status",
+                     "staged"]) == 0
+        assert "sess-real-001" in capsys.readouterr().out
 
     def test_session_list_prints_volume_labels(self, tmp_path, capsys):
         """#748: the volumes line names each volume by its label (as the

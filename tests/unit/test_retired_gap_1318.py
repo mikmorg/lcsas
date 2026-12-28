@@ -390,7 +390,7 @@ def test_the_collection_stage_says_what_it_leaves_out(tmp_path, capsys) -> None:
         conn.commit()
     finally:
         conn.close()
-    assert _stage(cfg, "--collection", "bank") == 1
+    assert _stage(cfg, "--collection", "bank") == 0
     out = _out(capsys)
     assert (
         "No packs need staging for Bank_Box: the only packs it lacks are "

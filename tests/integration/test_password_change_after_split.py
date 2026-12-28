@@ -406,11 +406,11 @@ def test_status_and_a_stage_with_nothing_to_stage_warn(
         assert "no volume has been staged since" in text
         assert _KEEP_OLD in text
         assert doc == [{"repository": "alpha", "split_on": None}]
-        # Nothing to stage: the warning all the same, the exit code as
-        # before, and nothing recorded, so it is said again next time.
+        # Nothing to stage (exit 0): the warning all the same, and
+        # nothing recorded, so it is said again next time.
         caplog.clear()
         with caplog.at_level(logging.INFO):
-            assert inst.lcsas("stage") == 1
+            assert inst.lcsas("stage") == 0
         assert "password of 'alpha' changed since" in caplog.text
         assert _KEEP_OLD in caplog.text
         assert "No packs need staging." in caplog.text

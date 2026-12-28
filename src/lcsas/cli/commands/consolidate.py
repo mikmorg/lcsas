@@ -58,15 +58,18 @@ def cmd_consolidate(args: argparse.Namespace) -> int:
     from lcsas.consolidate.merger import VolumeMerger
     from lcsas.db.volumes import get_volume_by_id
 
+    if args.deprecate and args.execute:
+        logger.error("--deprecate and --execute are mutually exclusive.")
+        return 2
     consolidate_all = getattr(args, "consolidate_all", False)
     if consolidate_all and args.volume_ids:
         logger.error("Give the labels of the volumes to consolidate, or "
                      "--all, not both.")
-        return 1
+        return 2
     if not consolidate_all and not args.volume_ids:
         logger.error("Give the labels of the volumes to consolidate, or "
                      "--all for every VERIFIED volume.")
-        return 1
+        return 2
 
     config = _load_config_opt(args)
     if config is not None:
@@ -98,7 +101,7 @@ def cmd_consolidate(args: argparse.Namespace) -> int:
             valid = ", ".join(m.name for m in MediaType)
             logger.error(f"Unknown media type '{target}'. "
                          f"Valid types: {valid}")
-            return 1
+            return 2
 
         held_repos: list[str] = []
         if collection is not None and config is not None:
@@ -177,9 +180,6 @@ def cmd_consolidate(args: argparse.Namespace) -> int:
 
         # Handle --deprecate flag (separate from --execute)
         if args.deprecate:
-            if args.execute:
-                logger.error("--deprecate and --execute are mutually exclusive.")
-                return 1
             return _deprecate(conn, merger, args)
 
         # The owner and the heir know volumes by label, not catalog ID.
@@ -393,15 +393,15 @@ def _collection(
     config: LCSASConfig, args: argparse.Namespace,
 ) -> CollectionConfig:
     """The collection ``--collection`` names (#1302); raises InputError
-    for an unknown one, or beside a flag it sets."""
+    for an unknown one, and UsageError beside a flag it sets."""
     from lcsas.cli.commands.stage import named_collection
-    from lcsas.exceptions import InputError
+    from lcsas.exceptions import UsageError
 
     clash = [flag for flag, given in (
         ("--location", args.location), ("--media-type", args.target_media),
     ) if given]
     if clash:
-        raise InputError(
+        raise UsageError(
             f"--collection {args.collection} sets the location and the "
             f"media type; do not also pass {', '.join(clash)}.")
     return named_collection(config, args.collection)

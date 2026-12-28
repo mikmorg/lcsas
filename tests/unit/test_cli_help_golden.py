@@ -6,8 +6,8 @@ help of every parser in the tree (the top level, each subcommand, each
 sub-subcommand) is compared with a golden file generated before the split.
 
 A group given no subcommand (``lcsas repo``) prints a usage line and exits
-1; those lines are pinned here too, because the dispatcher that prints
-them is what #690 replaces.
+2 (usage, #1221); those lines are pinned here too, because the dispatcher
+that prints them is what #690 replaces.
 
 If you change help text on purpose, regenerate the golden file in the same
 commit and say so in the PR::
@@ -78,7 +78,7 @@ def test_golden_covers_every_command() -> None:
         assert f"===== {title} =====" in text
 
 
-# A group with subcommands, given none: (argv, usage line).  Exit code 1.
+# A group with subcommands, given none: (argv, usage line).  Exit code 2.
 _BARE_GROUPS = [
     (["repo"], "Usage: lcsas repo {add,list,remove,retire,activate}"),
     (["pack"], "Usage: lcsas pack {unprune}"),
@@ -106,7 +106,7 @@ def test_bare_group_prints_usage(
 
     with caplog.at_level(logging.ERROR, logger="lcsas"):
         rc = main(argv)
-    assert rc == 1
+    assert rc == 2
     assert [r.getMessage() for r in caplog.records] == [usage]
     # The log handler writes to stdout: the usage line is all there is.
     out, _ = capsys.readouterr()

@@ -866,7 +866,9 @@ real run needs in the staging area and what is free now (#965), no
 session created, no staging directories, no catalog mutation. A dry run refuses (exit 1) where
 the real run would refuse for password split drift or an unregistered
 `--for-location`. When nothing needs staging it prints the same "No packs
-need staging." as the real run and exits 1 like it.
+need staging." as the real run and exits 0 like it; when the packs it
+lacks wait on volumes staged earlier, it names them and exits 1, as the
+real run does (#1221).
 
 **Variant axes that apply:** Media type (all), repository filter (`--repo`),
 location filter (`--for-location`). No ISO is produced.
@@ -1164,8 +1166,8 @@ The pipeline is interrupt-safe in three places:
    INCOMPLETE (#665). A second `lcsas stage` does **not** pick the packs
    of a volume whose finished ISO is waiting; it names the waiting
    session and stages only the other packs (#672). If every unarchived
-   pack is waiting, it stops with "No packs need staging" and names the
-   session. There is no "resume this session" command. Either burn the
+   pack is waiting, it stops with "No packs need staging", names the
+   session and exits 1. There is no "resume this session" command. Either burn the
    waiting volumes with `lcsas burn --session <id>`, or discard the
    session with `lcsas session abort <id>` (`cmd_session_abort`,
    `SessionCleaner.abort_session`) and stage again. An INCOMPLETE

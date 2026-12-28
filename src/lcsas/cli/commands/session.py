@@ -79,7 +79,7 @@ def cmd_session_abort(args: argparse.Namespace) -> int:
             "session list' shows them), not 'latest': the latest session "
             "may be one that is being burned. Nothing was deleted."
         )
-        return 1
+        return 2
 
     with _open_catalog(args, config) as conn:
         cleaner = SessionCleaner(conn)

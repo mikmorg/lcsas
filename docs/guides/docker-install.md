@@ -366,7 +366,7 @@ open a newer one.
 | v1.0.0-rc15 (there was no rc14) | **v11** | Commands and flags, [below](#v100-rc15-commands-and-flags) |
 | v1.0.0-rc16 | **v12** | Flags and new refusals, [below](#v100-rc16-flags-and-refusals) |
 | v1.0.0-rc17 | v12 | No name and no format changes. A dvdisaster older than 0.79.6 is refused; the image has 0.79.10. An image built from an earlier release cannot stage 100 GB discs. New refusals and a changed copy command, [below](#v100-rc17-refusals-and-the-copy-to-the-writer-computer) |
-| v1.0.0-rc18 | v12 | Config keys, [below](#v100-rc18-config-keys). Run `lcsas config check` after the upgrade. |
+| v1.0.0-rc18 | v12 | Config keys, flags and exit codes, [below](#v100-rc18-config-keys-flags-and-exit-codes): scripts and cron jobs may need a change. Copy `lcsas-stage-all` too. Run `lcsas config check` after the upgrade. |
 | v1.0.0 | v12 | The last release candidate with the version changed |
 
 Every release: make a new META disc. No disc already burned has to be burned
@@ -455,7 +455,7 @@ In scripts: `lcsas key` was renamed to `lcsas password`, `--db` to `--catalog`,
   `status --json` with a report flag, exit 2 where they exited 1.
 - New, optional: `media_types` in a collection.
 
-### v1.0.0-rc18: config keys
+### v1.0.0-rc18: config keys, flags and exit codes
 
 In `lcsas.toml`:
 
@@ -469,4 +469,21 @@ In `lcsas.toml`:
 - `[paths] mirror_base` is not read once there is a `[repos.NAME]` table.
   You may delete the line.
 - A `[repos.""]` or `[collections.""]` table, with no name, is refused.
+
+Exit codes, for scripts and cron jobs (`lcsas --help` ends with the list):
+
+- `lcsas stage` with nothing new (`No packs need staging.`) exits 0 where it
+  exited 1. It still exits 1 when the packs wait on volumes staged earlier.
+  Copy the `lcsas-stage-all` of this release together with its image: the
+  old one calls such a collection `done`, and the new one calls it `NOT up
+  to date` when it runs an older image.
+- A wrong command line exits 2 where some exited 1: a command with no
+  subcommand (`lcsas repo`), options that do not go together, a missing
+  option or label, and a value out of range.
+- `lcsas verify LABEL --all` is refused: give one of the two. It used to
+  check every disc and ignore the label.
+- `lcsas session list --status` takes only `STAGED`, `PARTIAL`, `COMPLETE`
+  and `CLEANED`, in capitals or not. Any other word found nothing.
+- `lcsas meta build` stops when its config does not load or its catalog is
+  not there.
 

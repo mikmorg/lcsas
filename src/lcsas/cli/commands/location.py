@@ -209,7 +209,7 @@ def cmd_location(args: argparse.Namespace) -> int:
                 "Usage: lcsas location "
                 "{list|add|status|discs|copies|rename|remove|move|merge}"
             )
-            return 1
+            return 2
     return 0
 
 
@@ -468,13 +468,13 @@ def _log_copies_at(
     from lcsas.db.repos import list_repos
 
     name = args.name
+    if args.max is not None and args.max < 1:
+        logger.error(f"--max must be 1 or more, not {args.max}")
+        return 2
     try:
         get_location(conn, name)
     except ValueError as exc:
         logger.error(f"{exc}. See `lcsas location list`.")
-        return 1
-    if args.max is not None and args.max < 1:
-        logger.error(f"--max must be 1 or more, not {args.max}")
         return 1
     try:
         repo_ids = _resolve_repo_names_to_ids(

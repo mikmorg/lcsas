@@ -520,7 +520,7 @@ class TestStage:
 
     def test_the_collection_still_refuses_media(self, tmp_path, capsys):
         cfg, db = _setup(tmp_path, _MIXED)
-        assert _stage(cfg, "--collection", "bank", "--media", "BD25") == 1
+        assert _stage(cfg, "--collection", "bank", "--media", "BD25") == 2
         assert "do not also pass --media" in capsys.readouterr().out
         assert _volumes(db) == []
 

@@ -674,7 +674,7 @@ def main(argv: list[str] | None = None) -> int:
             # #968: the reader of stdout went away (`lcsas ... | head`).
             silence_stdout()
             return 141
-        from lcsas.exceptions import CatalogLockTimeout, LcsasError
+        from lcsas.exceptions import CatalogLockTimeout, LcsasError, UsageError
         if isinstance(e, CatalogLockTimeout):
             logger.error("%s", e)
             if e.recovery_hint:
@@ -684,6 +684,8 @@ def main(argv: list[str] | None = None) -> int:
             logger.error("%s", e)
             if e.recovery_hint:
                 logger.error("Hint: %s", e.recovery_hint)
+            if isinstance(e, UsageError):
+                return 2
         elif isinstance(e, _worded_errors()):
             logger.error("%s", e)
         elif isinstance(e, subprocess.CalledProcessError):

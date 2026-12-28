@@ -16,7 +16,7 @@ from lcsas.cli.common import (
     unknown_location_message,
 )
 from lcsas.config.restage import ANY_LOCATION, stage_command
-from lcsas.exceptions import InputError
+from lcsas.exceptions import InputError, UsageError
 from lcsas.log import get_logger
 from lcsas.utils.sizes import size_text
 
@@ -114,7 +114,7 @@ def _stage_collection_and_fill(
             ) if given
         ]
         if clash:
-            raise InputError(
+            raise UsageError(
                 f"--collection {name} sets the repositories, the location "
                 f"and the media type; do not also pass {', '.join(clash)}."
             )
@@ -126,7 +126,7 @@ def _stage_collection_and_fill(
     if min_fill is None:
         return collection, collection.min_fill_pct if collection else 0.0
     if not 0 <= min_fill <= 100:
-        raise InputError(f"--min-fill must be between 0 and 100, not {min_fill:g}")
+        raise UsageError(f"--min-fill must be between 0 and 100, not {min_fill:g}")
     return collection, float(min_fill)
 
 
@@ -140,7 +140,7 @@ def _stage_max_volumes(
     if max_volumes is None:
         return collection.max_volumes if collection else None
     if max_volumes < 1:
-        raise InputError(f"--max-volumes must be 1 or more, not {max_volumes}")
+        raise UsageError(f"--max-volumes must be 1 or more, not {max_volumes}")
     return int(max_volumes)
 
 
@@ -317,6 +317,9 @@ def cmd_stage(args: argparse.Namespace) -> int:
     try:
         collection, min_fill = _stage_collection_and_fill(args, config)
         max_volumes = _stage_max_volumes(args, collection)
+    except UsageError as e:
+        logger.error("%s", e)
+        return 2
     except ValueError as e:
         logger.error("%s", e)
         return 1
@@ -380,7 +383,7 @@ def cmd_stage(args: argparse.Namespace) -> int:
                 valid = ", ".join(m.name for m in MediaType)
                 logger.error(f"Unknown media type '{args.media}'. "
                              f"Valid types: {valid}")
-                return 1
+                return 2
             if config.metadata_reserve_bytes >= media_type.usable_bytes:
                 logger.error(
                     f"--media {media_type.name}: metadata_reserve_mb "
@@ -439,7 +442,10 @@ def cmd_stage(args: argparse.Namespace) -> int:
 
         try:
             sessions_before = _session_ids(conn)
-            from lcsas.burn.orchestrator import StagedForUnknownError
+            from lcsas.burn.orchestrator import (
+                NothingToStageError,
+                StagedForUnknownError,
+            )
             from lcsas.db.password_state import SplitDriftError
             try:
                 # #1180: a catalog older than discs burned from it stops the
@@ -485,6 +491,14 @@ def cmd_stage(args: argparse.Namespace) -> int:
                     "(discs may print wrong share instructions)."
                 )
                 return 1
+            except NothingToStageError as e:
+                # #1221: nothing new is no failure, whatever a cron job
+                # reads.  Packs that wait on volumes staged earlier are:
+                # the location lacks them, and the owner has a step to do.
+                if not e.up_to_date:
+                    raise
+                logger.info("%s", e)
+                return 0
             except StagedForUnknownError as e:
                 # #1204: the commands it names read the archive typed.
                 from lcsas.burn.next_step import staged_for_unknown_stage_text

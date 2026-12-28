@@ -180,7 +180,18 @@ class LowRedundancyError(StagingError):
 
 
 class NothingToStageError(StagingError, ValueError):
-    """Every unarchived pack already waits on a staged volume (#672)."""
+    """There is no pack to stage.
+
+    *up_to_date*: no volume staged earlier holds a pack this stage would
+    have taken, so there is nothing to do, and ``lcsas stage`` exits 0
+    (#1221).  Otherwise every such pack waits on one (#672, #968, #1318)
+    and the message names the step to take.
+    """
+
+    def __init__(self, message: str, recovery_hint: str = "", *,
+                 up_to_date: bool = False) -> None:
+        super().__init__(message, recovery_hint)
+        self.up_to_date = up_to_date
 
 
 class PasswordChangedAfterSplitError(StagingError):
@@ -1826,11 +1837,12 @@ class BurnOrchestrator:
                     f"packs it lacks are those of {what}" if for_location
                     else "No packs need staging: the only unarchived packs "
                     f"are those of {what}",
+                    up_to_date=True,
                 )
-            # A StagingError, so the CLI prints it as it is, not as an
-            # "Unexpected error" (#701: a scheduled collection stage
-            # meets this whenever nothing new came in).
-            raise NothingToStageError("No packs need staging.")
+            # #701: a scheduled collection stage meets this whenever
+            # nothing new came in.
+            raise NothingToStageError("No packs need staging.",
+                                      up_to_date=True)
 
         # 2. Measure the metadata every disc carries (#811), then
         #    bin-pack into multiple volumes.  Both before any side effect.

@@ -384,7 +384,7 @@ class TestVerifyOnly:
             rc = _run(iso, tmp_path / "drive.img", tmp_path / "receipts",
                       "--verify-only", "--no-verify")
 
-        assert rc == 1
+        assert rc == 2
         mocks["burn_iso"].assert_not_called()
         assert not (tmp_path / "receipts").exists()
         assert "--verify-only" in capsys.readouterr().out

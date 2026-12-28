@@ -689,7 +689,7 @@ class TestStage:
         cfg, db = _setup(tmp_path, _BOX, sizes={"fam": [1000], "work": []})
         assert _stage(cfg, "--collection", "box") == 0
         _burned(db)
-        assert _stage(cfg, "--collection", "box") == 1
+        assert _stage(cfg, "--collection", "box") == 0
         assert "No packs need staging" in capsys.readouterr().out
         assert len(_sizes_on(db)) == 1
 
@@ -1028,7 +1028,7 @@ class TestLocation:
         base = ["--config", str(cfg), "location", "copies"]
         assert main([*base, "Nowhere"]) == 1
         assert "See `lcsas location list`" in capsys.readouterr().out
-        assert main([*base, "Bank_Box", "--max", "0"]) == 1
+        assert main([*base, "Bank_Box", "--max", "0"]) == 2
         assert "--max must be 1 or more" in capsys.readouterr().out
 
     def test_copies_of_one_repository(self, two_copies, capsys) -> None:

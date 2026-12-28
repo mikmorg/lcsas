@@ -103,7 +103,7 @@ class TestCmdConsolidate:
             *[str(v) for v in vol_ids],
             "--media-type", "BOGUS_MEDIA",
         ])
-        assert result == 1
+        assert result == 2
         assert "Unknown media type 'BOGUS_MEDIA'" in caplog.text
         # The error message advertises canonical media types.
         assert "BDXL100" in caplog.text
@@ -215,7 +215,7 @@ class TestCmdConsolidate:
             "--media-type", "BDXL100",
             "--deprecate", "--execute",
         ])
-        assert result == 1
+        assert result == 2
         assert "mutually exclusive" in caplog.text
 
     def test_consolidate_execute_requires_config(self, tmp_path, capsys, caplog):

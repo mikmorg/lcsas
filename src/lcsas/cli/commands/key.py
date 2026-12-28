@@ -81,7 +81,7 @@ def cmd_key_card(args: argparse.Namespace) -> int:
     if args.check is not None:
         if args.code is None:
             logger.error("--check requires --code (the code printed on the card).")
-            return 1
+            return 2
         check_file: Path = args.check
         if not check_file.exists():
             logger.error("Password file does not exist: %s", check_file)
@@ -98,7 +98,7 @@ def cmd_key_card(args: argparse.Namespace) -> int:
 
     if args.code is not None:
         logger.error("--code is only valid with --check (check mode).")
-        return 1
+        return 2
 
     # ── Render mode ──────────────────────────────────────────────────────
     from datetime import date
@@ -848,13 +848,13 @@ def _record_existing_split(args: argparse.Namespace) -> int:
             "password split --record-existing reads the split from its share "
             "cards: pass at least one --share-file."
         )
-        return 1
+        return 2
     if args.threshold is not None or args.shares is not None:
         logger.error(
             "password split --record-existing reads K and N from the cards: "
             "leave out --threshold/--shares."
         )
-        return 1
+        return 2
     # The table of the repository: the word itself, or (a catalog name or
     # ID, #1166) the table the config join places on it, if any.
     table: str | None = name
@@ -1102,7 +1102,7 @@ def cmd_key_split(args: argparse.Namespace) -> int:
             "already made). A new split reads the password from the "
             "repository's password_file or --password-file."
         )
-        return 1
+        return 2
 
     # The card text is frozen in main.py (see cmd_key_card).
     from lcsas.cli.main import _share_card_text
@@ -1706,7 +1706,7 @@ def cmd_key_verify(args: argparse.Namespace) -> int:
             "Pass EITHER one or more --share-file (to reconstruct), OR a "
             "single --password-file (to test directly)."
         )
-        return 1
+        return 2
 
     repo_cfg = config.repositories.get(args.repo)
     if repo_cfg is None:

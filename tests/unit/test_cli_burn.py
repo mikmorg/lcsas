@@ -93,7 +93,7 @@ class TestCmdBurnIso:
 
         result = main(["burn-iso", str(iso),
                        "--emit-receipt", str(tmp_path / "r")])
-        assert result == 1
+        assert result == 2
         out = capsys.readouterr().out
         assert "--location" in out
 

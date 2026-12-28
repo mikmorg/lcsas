@@ -431,7 +431,7 @@ class TestStageCollection:
         finally:
             conn.close()
         capsys.readouterr()
-        assert _stage(cfg, "--collection", "bank") == 1
+        assert _stage(cfg, "--collection", "bank") == 0
         out = capsys.readouterr().out
         assert "No packs need staging." in out
         assert "is not up to date" not in out
@@ -441,7 +441,7 @@ class TestStageCollection:
     ])
     def test_flags_the_collection_sets_are_refused(self, tmp_path, capsys, flag):
         cfg, db = _setup(tmp_path, _BANK)
-        assert _stage(cfg, "--collection", "bank", *flag) == 1
+        assert _stage(cfg, "--collection", "bank", *flag) == 2
         assert f"do not also pass {flag[0]}" in capsys.readouterr().out
         assert _volumes(db) == []
 
@@ -582,7 +582,7 @@ class TestMinFill:
     @pytest.mark.parametrize("value", ["-1", "101"])
     def test_min_fill_range(self, tmp_path, capsys, value):
         cfg, _db = _setup(tmp_path)
-        assert _stage(cfg, "--min-fill", value) == 1
+        assert _stage(cfg, "--min-fill", value) == 2
         assert "--min-fill must be between 0 and 100" in capsys.readouterr().out
 
     def test_fill_is_measured_against_pack_space_not_capacity(self, tmp_path):

@@ -95,7 +95,7 @@ def test_all_preview_names_all_not_every_label(archive, caplog):  # noqa: F811
 def test_all_and_labels_are_exclusive_and_one_is_needed(
         archive, caplog, argv, words):  # noqa: F811
     cfg, db = archive
-    assert _run(cfg, *argv) == 1
+    assert _run(cfg, *argv) == 2
     assert words in caplog.text
     assert set(_statuses(db).values()) == {"VERIFIED"}
 

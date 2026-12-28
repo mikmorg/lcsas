@@ -191,7 +191,7 @@ def test_iso_before_the_label_says_to_put_the_label_first(
 ) -> None:
     """``lcsas verify --iso LABEL``: --iso takes the label as its PATH."""
     rc, lines = _run(world, caplog, "--iso", world.label)
-    assert rc == 1
+    assert rc == 2
     assert lines[-1] == (
         f"No ISO file {world.label}.  To check the ISO image staged for a "
         f"volume, put the label first: 'lcsas verify {world.label} --iso'."

@@ -48,7 +48,7 @@ def cmd_burn_session(args: argparse.Namespace) -> int:
         return 1
     media_batch = _media_batch_arg(args)
     if media_batch is None:
-        return 1
+        return 2
 
     with _open_catalog(args, config) as conn:
         orch = BurnOrchestrator(
@@ -596,11 +596,11 @@ def cmd_burn_iso(args: argparse.Namespace) -> int:
         return 1
     if emit_receipt is not None and not location:
         logger.error("--location is required when --emit-receipt is given.")
-        return 1
+        return 2
     if verify_only and not args.verify:
         logger.error("--verify-only checks the disc; it cannot be combined "
                      "with --no-verify.")
-        return 1
+        return 2
     if not verify_only:
         # #862: an ISO still in the staging folder of a killed stage.
         from lcsas.burn.orchestrator import unfinished_stage_refusal_for_iso

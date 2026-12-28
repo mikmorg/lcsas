@@ -151,7 +151,7 @@ def _print_media_batch(conn: sqlite3.Connection, media_batch: str) -> int:
         name = clean_media_batch(media_batch)
     except ValueError as exc:
         logger.error("%s", exc)
-        return 1
+        return 2
     discs = discs_from_media_batch(conn, name)
     if not discs:
         known = media_batches(conn)
@@ -1067,12 +1067,6 @@ def cmd_status(args: argparse.Namespace) -> int:
     """Show archive status summary (``--json``: one JSON document, #701)."""
     if not getattr(args, "json", False):
         return _cmd_status(args)
-    if args.stale_copies or args.redundancy or getattr(args, "media_batch", None):
-        logger.error(
-            "--json gives the summary only; it cannot be combined with "
-            "--stale-discs, --redundancy or --media-batch."
-        )
-        return 1
     with log_to_stderr():
         return _cmd_status(args)
 

@@ -57,4 +57,4 @@ def cmd_recovery(args: argparse.Namespace) -> int:
         return out.returncode
 
     logger.error("Usage: lcsas recovery {build,test,manifest,verify}")
-    return 1
+    return 2

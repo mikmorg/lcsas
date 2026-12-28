@@ -26,13 +26,15 @@ _NONE = "No packs need staging"
 _STUB = f"""#!/bin/sh
 echo "$@" >> "$STUB_LOG"
 none() {{ echo "{_NONE}$1"; exit 1; }}
+nothing() {{ echo "{_NONE}$1"; exit 0; }}
 case "$3" in
-  empty) none "." ;;
+  empty) nothing "." ;;
+  other) none " for a reason this script does not know." ;;
   waits) none " for X now, but X is not up to date: 2 pack(s)" ;;
   unburned) none ": every unarchived pack is on a volume waiting to be burned (V)." ;;
   killed) none ": every unarchived pack is on a volume of a burn session whose "\
 "stage did not finish (V)." ;;
-  retired) none " for X: the only packs it lacks are those of retired repository 'old'." ;;
+  retired) nothing " for X: the only packs it lacks are those of retired repository 'old'." ;;
   bad) echo "Refusing to stage: the mirror cannot be read" >&2; exit 3 ;;
   tail) echo "Nothing staged: the only volume would hold 12% of a disc. Its packs wait."; exit 0 ;;
   last) echo "Session: S-last"; echo "Not staging the last volume: it would hold 12%."; exit 0 ;;
@@ -82,8 +84,8 @@ def test_the_arguments_go_to_every_stage(tmp_path: Path) -> None:
 def test_a_collection_with_nothing_new_does_not_stop_the_others(
     tmp_path: Path, nothing: str,
 ) -> None:
-    """'lcsas stage' exits 1 when nothing needs staging: every month for
-    a collection whose location is up to date."""
+    """'lcsas stage' says "No packs need staging" and exits 0 (#1221):
+    every month for a collection whose location is up to date."""
     result, ran = _run(tmp_path, f"{nothing} home")
     assert result.returncode == 0, result.stderr
     assert ran == [f"stage --collection {nothing}", "stage --collection home"]
@@ -102,7 +104,8 @@ _CLOSING = ("Not every location is up to date: see the lines marked NOT up "
 
 
 @pytest.mark.parametrize("nothing,said", [
-    ("waits", _WAIT), ("unburned", _WAIT), ("killed", _KILLED)])
+    ("waits", _WAIT), ("unburned", _WAIT), ("killed", _KILLED),
+    ("other", "NOT up to date, nothing staged (see its messages above)")])
 def test_a_location_that_is_not_up_to_date_is_not_called_nothing_to_stage(
     tmp_path: Path, nothing: str, said: str,
 ) -> None:
@@ -188,8 +191,8 @@ def test_help_prints_the_header(tmp_path: Path) -> None:
 
 def test_every_nothing_to_stage_message_has_the_words_the_script_looks_for(
 ) -> None:
-    """The script tells "nothing to stage" (go on) from a failure (stop)
-    by these words: the exit code is 1 for both."""
+    """The script tells packs that wait on volumes staged earlier (go on)
+    from a failure (stop) by these words: the exit code is 1 for both."""
     source = (REPO / "src" / "lcsas" / "burn" / "orchestrator.py").read_text()
     firsts = re.findall(
         r'raise NothingToStageError\(\s*f?"([^"]*)"', source)

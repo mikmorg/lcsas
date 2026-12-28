@@ -48,7 +48,7 @@ def cmd_catalog_import(args: argparse.Namespace) -> int:
             media_batch = clean_media_batch(args.media_batch)
         except ValueError as exc:
             logger.error("%s Nothing was imported.", exc)
-            return 1
+            return 2
     options = ImportOptions(
         allow_unhashed=bool(getattr(args, "allow_unhashed", False)),
         allow_other_location=bool(getattr(args, "allow_other_location",

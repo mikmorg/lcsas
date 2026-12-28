@@ -219,6 +219,32 @@ def test_two_modes_at_once_are_refused(argv, capsys) -> None:
     assert "not allowed with argument" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize(("argv", "said"), [
+    (["verify"], "Volume label required"),
+    (["verify", "V", "--all"], "Give a label or --all, not both."),
+    (["consolidate"], "or --all"),
+    (["consolidate", "V", "--execute", "--deprecate"], "--deprecate"),
+    (["stage", "--max-volumes", "0"], "--max-volumes must be 1 or more"),
+    (["stage", "--min-fill", "101"], "--min-fill must be between 0 and 100"),
+    (["session", "abort", "--yes", "latest"], "by its ID"),
+    (["password", "card", "--code", "abcd"], "--check"),
+    (["password", "split", "--repo", "a", "--share-file", "x"],
+     "--record-existing"),
+    (["status", "--media-batch", " "], "batch"),
+])
+def test_a_command_typed_wrong_exits_2(tmp_path, capsys, argv, said) -> None:
+    """#1221: these exited 1, the code of a real problem, while argparse's
+    own refusals exit 2: a script could not tell the two apart."""
+    cfg = _config(tmp_path)
+    conn = get_connection(tmp_path / "catalog.db")
+    create_all(conn)
+    conn.close()
+    before = (tmp_path / "catalog.db").read_bytes()
+    assert main(["--config", str(cfg), *argv]) == 2
+    assert said in _out(capsys)
+    assert (tmp_path / "catalog.db").read_bytes() == before
+
+
 def test_a_card_is_never_written_over_another(tmp_path) -> None:
     from lcsas.cli.commands.key import _write_private_file
 
