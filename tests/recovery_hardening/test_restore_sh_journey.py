@@ -583,6 +583,30 @@ def test_the_box_names_the_drive_the_meta_disc_is_in(
         assert "The META disc is still in the drive" in res.stderr, res.stderr
 
 
+@pytest.mark.parametrize(("device", "image"), [("/dev/sr0", "0"), ("/dev/loop3", "1")])
+def test_tier1_is_told_when_the_meta_disc_is_an_image(
+    tmp_path: Path, device: str, image: str,
+) -> None:
+    """#1303: tier 1's own disc box said to eject the META disc also when
+    it is an image file.  LCSAS_META_IMAGE tells it (what the box then
+    says: recovery/tests/test_multidisc.py).  An inherited value does not
+    count."""
+    meta, recovery = _single_drive(tmp_path)
+    tier1 = recovery / "bin" / HOST_TARGET / "lcsas-restore"
+    tier1.write_text(STUB.replace(
+        "printf 'CACHE ", "printf 'IMAGE %s\\n' \"${LCSAS_META_IMAGE-}\" >> \"$STUB_LOG\"\n"
+        "printf 'CACHE "))
+    table = tmp_path / "mounts"
+    table.write_text("/dev/vda1 / ext4 rw 0 0\n"
+                     f"{device} {os.path.realpath(meta)} iso9660 ro 0 0\n")
+    res = _run(recovery, tmp_path / "out",
+               _env(tmp_path, LCSAS_RELOCATED=str(meta), LCSAS_PASSWORD=GOOD_PW,
+                    LCSAS_PROC_MOUNTS=str(table), LCSAS_BACKUP_SET=DOCS_ID,
+                    LCSAS_NEWEST_DISC_PROMPT="0", LCSAS_META_IMAGE="stale"))
+    assert res.returncode == 0, res.stderr
+    assert f"IMAGE {image}" in _log(tmp_path), _log(tmp_path)
+
+
 @pytest.mark.parametrize("data_disc_in", [False, True])
 def test_the_meta_disc_may_come_out_is_said_only_with_no_data_disc_in(
     tmp_path: Path, data_disc_in: bool,

@@ -6252,6 +6252,10 @@ META_DISC_ARG=""
 if [ -n "${META_DISC:-}" ]; then
     META_DISC_ARG="--meta-disc$NL$META_DISC"
 fi
+# 1: the META disc is an image file, in no drive, so tier 1's disc box
+# does not say to eject it (#1303).
+LCSAS_META_IMAGE="$META_IMAGE"
+export LCSAS_META_IMAGE
 
 # LCSAS_INTERACTIVE=on|off|auto is passed to tier 1 as --interactive, as
 # restore.bat does (#617).  auto, tier 1's own default, asks at the disc

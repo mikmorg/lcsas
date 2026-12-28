@@ -44,10 +44,11 @@ the end lists them apart from the variables you may set.
   Developer only: read by the Makefile, the META disc build or the
   test suite, never by a restore program:
       LCSAS_BLIND_ACK_COST, LCSAS_RECOVERY_CACHE, LCSAS_OPTIONAL_ARCHES
-  Internal: the scripts set them for their own next run (see INTERNAL
-  VARIABLES below):
+  Internal: the scripts set them for their own next run, or for tier 1
+  (see INTERNAL VARIABLES below):
       LCSAS_RELOCATED, LCSAS_PASSWORD_FILE_ARG, LCSAS_RESUME,
-      LCSAS_ANOTHER_PASS, LCSAS_NEXT_FOLDER, LCSAS_SETS_RESTORED
+      LCSAS_ANOTHER_PASS, LCSAS_NEXT_FOLDER, LCSAS_SETS_RESTORED,
+      LCSAS_META_IMAGE
 
 ────────────────────────────────────────────────────────────────────
 VARIABLE               DEFAULT   SINCE   WHAT IT DOES
@@ -891,6 +892,12 @@ LCSAS_SETS_RESTORED
   far, one a line, to its run for the next set, so that "Restore
   another backup set?" is not asked once every set is restored.  Not
   a knob; do not set manually.
+
+LCSAS_META_IMAGE
+  Internal: restore.sh sets it for tier 1: 1 when the META disc is
+  mounted from an image file (a loop device), else 0.  An image is in
+  no drive, so tier 1's disc box then does not say to eject the META
+  disc.  Not a knob; do not set manually.
 
 LCSAS_PROC_MOUNTS
   Internal test seam: restore.sh reads this file instead of
