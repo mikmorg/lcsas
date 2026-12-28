@@ -25,6 +25,15 @@ name: macos-e2e
 #                     (tier 1 only prompts when stdin is a tty), attaching the
 #                     next disc each time: a wrong disc, the right disc with
 #                     ENTER, then the right disc with no input (#455 rescan).
+#   * fallback        tiers 2, 2b and 3 (#1223): restore.sh from a copy of the
+#                     META disc without the programs of the tiers before, so
+#                     the bundled rustic-static, restic and CPython each
+#                     restore the set.  They are other people's Mach-O
+#                     programs, pinned in recovery/UPSTREAM.sha256; no job
+#                     had started one on a Mac.  A red step is a finding, not
+#                     a flake.  curl sets no quarantine mark, so what
+#                     Gatekeeper does to a file copied off a disc stays with
+#                     the manual real-Mac drill (#475).
 #
 # This workflow caught #533: with two or more data discs mounted, repo
 # discovery offered the one backup set once per disc ("Multiple
@@ -71,6 +80,8 @@ on:
       - "src/lcsas/staging/**"
       - "recovery/bin/aarch64-macos/**"
       - "recovery/bin/x86_64-macos/**"
+      # The pins of the bundled rustic, restic and CPython (fallback steps).
+      - "recovery/UPSTREAM.sha256"
       - "tests/e2e/fixture_lib.py"
       - "tests/e2e/macos_restore_smoke.py"
       - ".github/workflows/macos-e2e.yml"
@@ -88,7 +99,7 @@ jobs:
   # ---------------------------------------------------------------------
   fixture:
     runs-on: ubuntu-24.04  # pinned like every workflow; see test.yml and #538
-    timeout-minutes: 15
+    timeout-minutes: 20
 
     steps:
       - name: Checkout
@@ -112,6 +123,21 @@ jobs:
       - name: Install LCSAS (editable, with dev deps)
         run: make dev
 
+      - name: Fetch the Mac rustic, restic and CPython the META disc bundles (pinned)
+        # The six Mac lines of recovery/UPSTREAM.sha256 only, with the
+        # script `make fetch-recovery` uses (it checks each hash).  The META
+        # builder takes them from $LCSAS_RECOVERY_CACHE.
+        run: |
+          set -euo pipefail
+          pins="$RUNNER_TEMP/upstream-macos.sha256"
+          grep -E '^[0-9a-f]{64}  (rustic|restic|python)/(aarch64|x86_64)-apple-darwin/' \
+            recovery/UPSTREAM.sha256 > "$pins"
+          cat "$pins"
+          test "$(wc -l < "$pins")" -eq 6
+          sh recovery/scripts/fetch_upstream.sh --manifest "$pins" \
+            --cache "$RUNNER_TEMP/recovery-binaries"
+          echo "LCSAS_RECOVERY_CACHE=$RUNNER_TEMP/recovery-binaries" >> "$GITHUB_ENV"
+
       - name: Build the multi-disc fixture (>= 3 data ISOs, so the swap prompt fires)
         run: |
           set -euo pipefail
@@ -133,7 +159,7 @@ jobs:
     name: restore (${{ matrix.arch }})
     needs: fixture
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -177,6 +203,23 @@ jobs:
       - name: Swap prompt (meta + one data disc attached, the rest hdiutil-attached on request)
         timeout-minutes: 10
         run: python3 tests/e2e/macos_restore_smoke.py swap "$PWD/fixture"
+
+      # Each fallback step runs even when the one before it failed: three
+      # programs, three answers.
+      - name: Tier 2, the bundled rustic-static, restores the set
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: python3 tests/e2e/macos_restore_smoke.py fallback "$PWD/fixture" --tier 2
+
+      - name: Tier 2b, the bundled restic, restores the set
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: python3 tests/e2e/macos_restore_smoke.py fallback "$PWD/fixture" --tier 2b
+
+      - name: Tier 3, the bundled CPython and the Python reader, restores the set
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: python3 tests/e2e/macos_restore_smoke.py fallback "$PWD/fixture" --tier 3
 
       - name: Detach ISOs
         if: always()

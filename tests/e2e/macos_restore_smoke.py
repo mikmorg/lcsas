@@ -19,6 +19,12 @@ sub-command), then on hosted ``macos-15`` (arm64) and ``macos-15-intel``
                     answers.  Alternate swaps answer with ENTER and with
                     nothing at all (the #455 auto-mount rescan), so both
                     documented ways of continuing are exercised.
+``fallback``        ``--tier 2``, ``2b`` or ``3``: every ISO attached, and
+                    restore.sh run from a copy of the meta disc that lacks
+                    the programs of the tiers before it, on a PATH with no
+                    rustic or restic.  The bundled program of that tier
+                    (rustic-static, restic, CPython with the Python reader)
+                    must restore the set, compared as in ``happy``.
 ``detach-all``      belt-and-braces cleanup for an ``if: always()`` step.
 ``fixture``         Linux only: build the multi-disc fixture (rustic + xorriso).
 
@@ -423,19 +429,76 @@ def verify_restored(fx: Fixture, target: Path) -> None:
 TIER1_MARK = "[tier 1] starting the restore program (lcsas-restore)"
 
 
+def check_session_log(triple: str, tier: str) -> None:
+    """The session log's last line names the tier that restored and the
+    programs' triple."""
+    log_file = Path.home() / ".lcsas-restore-log"
+    last = (log_file.read_text().splitlines() or [""])[-1] if log_file.is_file() else ""
+    if f"platform={triple}  tier={tier} " not in last:
+        raise CheckError(f"tier {tier} ({triple}) did not run: the last line of "
+                         f"{log_file} is {last!r}")
+
+
 def check_tier1_ran(output: str) -> None:
     triple = expected_triple()
     if TIER1_MARK not in output:
         raise CheckError(f"tier 1 did not run; no {TIER1_MARK!r} line")
-    # The session log's last line names the tier and the programs' triple.
-    log_file = Path.home() / ".lcsas-restore-log"
-    last = (log_file.read_text().splitlines() or [""])[-1] if log_file.is_file() else ""
-    if f"platform={triple}  tier=1 " not in last:
-        raise CheckError(f"tier 1 ({triple}) did not run: the last line of "
-                         f"{log_file} is {last!r}")
+    check_session_log(triple, "1")
     for bad in ("falling through", "tier 2", "tier 3"):
         if bad in output:
             raise CheckError(f"restore.sh mentions {bad!r}: the cascade did not stay on tier 1")
+
+
+#: restore.sh's line when a later tier starts, up to what it runs.
+FALLBACK_MARKS = {
+    "2": "[tier 2] using vendored rustic-static (",
+    "2b": "[tier 2b] using stock restic (",
+    "3": "[tier 3] falling back to Python (",
+}
+#: The programs to take away so that restore.sh comes to that tier, as
+#: they are named under recovery/bin/<triple>/.
+FALLBACK_REMOVES = {
+    "2": ("lcsas-restore*",),
+    "2b": ("lcsas-restore*", "rustic-static*"),
+    "3": ("lcsas-restore*", "rustic-static*", "restic*"),
+}
+#: macOS's own programs: a rustic or restic of Homebrew's, or the
+#: runner's python3, must not stand in for the one on the disc.
+SYSTEM_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
+
+
+def remove_earlier_tiers(meta: Path, tier: str) -> list[Path]:
+    """Take the programs of every tier before *tier* off a copy of the
+    META disc.  Each kind must have been there: a fixture without them
+    proves nothing about the tier after them."""
+    bins = meta / "recovery" / "bin"
+    gone: list[Path] = []
+    for pattern in FALLBACK_REMOVES[tier]:
+        hits = [p for p in bins.glob(f"*/{pattern}") if p.is_file() or p.is_symlink()]
+        if not hits:
+            raise CheckError(f"the META disc has no {pattern} under {bins}")
+        gone += hits
+    for p in gone:
+        p.unlink()
+    return gone
+
+
+def check_fallback_said(output: str, tier: str, triple: str) -> None:
+    """restore.sh started *tier* first and stayed on it, with the program
+    from the META disc."""
+    lines = [ln for ln in output.splitlines() if ln.startswith(FALLBACK_MARKS[tier])]
+    if not lines:
+        raise CheckError(f"tier {tier} did not run; no {FALLBACK_MARKS[tier]!r} line")
+    runs = {"2": f"({triple})", "2b": f"/recovery/bin/{triple}/restic)",
+            "3": f"/recovery/bin/{triple}/python/"}[tier]
+    if runs not in lines[0]:
+        raise CheckError(f"tier {tier} did not run the META disc's program "
+                         f"({runs!r}): {lines[0]!r}")
+    others = [TIER1_MARK, *(m for t, m in FALLBACK_MARKS.items() if t != tier),
+              "falling through"]
+    for bad in others:
+        if bad in output:
+            raise CheckError(f"restore.sh says {bad!r}: tier {tier} did not do it alone")
 
 
 def check_set_named(fx: Fixture, output: str) -> None:
@@ -788,6 +851,50 @@ def case_swap(
     verify_restored(fx, target)
 
 
+def _make_writable(root: Path) -> None:
+    for dirpath, _dirs, files in os.walk(root):
+        for p in (Path(dirpath), *(Path(dirpath) / f for f in files)):
+            if not p.is_symlink():
+                p.chmod(p.stat().st_mode | stat.S_IWUSR)
+
+
+def case_fallback(
+    fx: Fixture, mounts: Mounts, work: Path, timeout: int, repo: str | None,
+    tier: str,
+) -> None:
+    """The bundled program of *tier* restores the set on this Mac (#1223).
+
+    A disc cannot lose a program, so restore.sh runs from a copy of the
+    META disc in a folder, as START_HERE.txt lets an heir do.  With no
+    tier 1 there, tiers 2, 2b and 3 follow each other without
+    LCSAS_TIER_FALLBACK (#1231)."""
+    assert fx.meta is not None
+    for iso in fx.all:
+        mounts.attach(iso)
+    meta = work.resolve() / "meta-copy"
+    shutil.copytree(mounts.point(fx.meta), meta, symlinks=True)
+    _make_writable(meta)
+    mounts.detach(fx.meta.stem)
+    for p in remove_earlier_tiers(meta, tier):
+        log(f"taken off the copy: {p.relative_to(meta)}")
+    env = restore_env(mounts.root, fx.password, repo)
+    env["PATH"] = SYSTEM_PATH
+    for tool in ("rustic", "restic"):
+        if shutil.which(tool, path=SYSTEM_PATH):
+            raise CheckError(f"{tool} is on {SYSTEM_PATH}: it could stand in for the disc's")
+    target = work / f"restored-tier{tier}"
+    rc, out = run_noninteractive(
+        restore_cmd(meta, target), env, work / f"tier{tier}.log", timeout)
+    dump(f"restore.sh output (tier {tier})", out)
+    log(f"restore.sh exit code: {rc}")
+    if rc != 0:
+        raise CheckError(f"restore.sh failed on tier {tier} (rc={rc})")
+    check_fallback_said(out, tier, expected_triple())
+    check_session_log(expected_triple(), tier)
+    check_set_named(fx, out)
+    verify_restored(fx, target)
+
+
 CASES = {
     "happy": case_happy,
     "wrong-password": case_wrong_password,
@@ -803,7 +910,10 @@ def cmd_case(args: argparse.Namespace) -> None:
     work.mkdir(parents=True, exist_ok=True)
     labels = [p.stem for p in fx.all]
     try:
-        CASES[args.cmd](fx, mounts, work, args.timeout, args.repo)
+        if args.cmd == "fallback":
+            case_fallback(fx, mounts, work, args.timeout, args.repo, args.tier)
+        else:
+            CASES[args.cmd](fx, mounts, work, args.timeout, args.repo)
     except CheckError as exc:
         print(f"::error::{args.cmd}: {exc}", flush=True)
         raise SystemExit(1) from None
@@ -826,11 +936,13 @@ def main(argv: list[str]) -> int:
     p.add_argument("upload")
     p.set_defaults(func=cmd_fixture)
 
-    for name in (*CASES, "detach-all"):
+    for name in (*CASES, "fallback", "detach-all"):
         p = sub.add_parser(name)
         p.add_argument("fixture", help="directory with the fixture ISOs + manifest.json + repo.pw")
         p.add_argument("--mount-root", default="/Volumes")
         p.add_argument("--attach", choices=("hdiutil", "extract"), default="hdiutil")
+        if name == "fallback":
+            p.add_argument("--tier", required=True, choices=tuple(FALLBACK_MARKS))
         if name != "detach-all":
             p.add_argument("--work", help="scratch directory (default: a fresh temp dir)")
             p.add_argument("--timeout", type=int, default=300, help="seconds for restore.sh")
