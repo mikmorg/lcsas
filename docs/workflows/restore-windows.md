@@ -261,12 +261,8 @@ layout) or several.
      stays on the disc: `could not copy the recovery programs to ... --
      staying on disc.` The restore still works, but the disc cannot
      come out until it has finished.
-   - It prints `copied recovery files to <TOOLS>` and `you may eject
-     the META disc when the binary prompts for a data disc.` The
-     newest-disc step (step 6) asks for it sooner: the copy is done, so
-     the META disc can come out as soon as that step asks. The line
-     predates the step; its wording is restore.bat's (and restore.sh's)
-     to change.
+   - It prints `copied recovery files to <TOOLS>` and `The META disc
+     can come out of the drive now.`
    - **The relaunch line** (`:relaunch`) ends the copy on the disc with
      `(goto) 2>nul`, `cd`s to `%SystemDrive%\`, sets `LCSAS_RELOCATED`
      to the disc's drive letter (e.g. `D:\`) and `call`s the copy in
@@ -303,6 +299,10 @@ layout) or several.
    on the META disc); Q then ENTER to quit.
    Newest data disc:
    ```
+
+   Not relocated (a writable copy of the META disc, or
+   `LCSAS_NO_RELOCATE=1`), it begins `Put your NEWEST data disc in the
+   drive`, as restore.sh does then: no META disc is to come out (#1227).
 
    The `With discs from two locations` sentence (`:say_two_locations`,
    #1313) is printed once before the next question too: label numbers

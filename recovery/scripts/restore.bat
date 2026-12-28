@@ -483,8 +483,7 @@ if defined COPY_BAD (
 )
 
 echo [lcsas-restore] copied recovery files to !TOOLS!
-echo [lcsas-restore] you may eject the META disc when the binary
-echo                 prompts for a data disc.
+echo [lcsas-restore] The META disc can come out of the drive now.
 
 REM Re-launch the copy in the tools folder, and end THIS one first.
 REM While a batch file is running, cmd goes back to it when a `call`
@@ -734,10 +733,21 @@ REM is no reason to swap discs either.
 if defined LIST_SNAPSHOTS if not defined T1_HERE goto :newest_done
 if defined STAYING_ON_DISC goto :newest_done
 echo.
+REM #1227: not relocated, this script runs from a copy of the META disc in
+REM a folder or on a USB stick (or LCSAS_NO_RELOCATE=1 keeps it on the
+REM disc): there is no META disc to take out.  restore.sh's words then.
+if not defined LCSAS_RELOCATED goto :newest_box_copy
 echo  Take the META disc out and put in your NEWEST data disc: the
 echo  highest-numbered one you have.  It knows every backup set.  File
 echo  Explorer shows only the first 16 characters of the label; the full
 echo  label is printed on the disc.
+goto :newest_box_said
+:newest_box_copy
+echo  Put your NEWEST data disc in the drive: the highest-numbered one
+echo  you have.  It knows every backup set.  File Explorer shows only the
+echo  first 16 characters of the label; the full label is printed on the
+echo  disc.
+:newest_box_said
 call :say_two_locations
 set "ND_TRIES=0"
 :newest_ask
@@ -1254,10 +1264,7 @@ echo ============================================================
 echo                 LCSAS Restore (Windows)
 echo ============================================================
 echo.
-echo Recovery root: !RECOVERY!
-echo Repo:          !REPO!
 echo Backup set:    !SET_NAME!
-echo Architecture:  %ARCH%
 echo.
 REM The QuickEdit note again, in short (#613): the relocated copy, which
 REM the reader watches for the rest of the restore, does not print the
@@ -1476,7 +1483,7 @@ echo   folder instead.
 goto :target_warned
 :target_warn_unknown
 echo   already holds an earlier LCSAS restore, which does not say
-echo   which backup set it was: it may be ANOTHER backup set.
+echo   which backup set it was: it may be ANOTHER backup set.  Files
 :target_warn_other
 if "!TG_OTHER!"=="1" echo   already holds the restore of ANOTHER backup set.  Files
 echo   of !SET_NAME! with the same names as that set's

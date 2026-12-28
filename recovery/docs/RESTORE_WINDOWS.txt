@@ -111,7 +111,7 @@ you.  It says it again, in short, under its banner, after the copy:
      the window title then starts with "Select".  Press Esc to go on.
 
 If the restore seems stuck, see "WHAT IF restore.bat DOES NOT RUN?",
-CASE D.
+CASE C.
 
 ────────────────────────────────────────────────────────────────────
 THE COPY ON THIS COMPUTER (the tools folder)
@@ -145,6 +145,7 @@ below), and run restore.bat again.  The script names each file as it copies it:
                        recovery\bin\x86_64-pc-windows-gnu\lcsas-restore.exe
                        ...
      [lcsas-restore] copied recovery files to C:\Users\<you>\AppData\Local\lcsas-tools
+     [lcsas-restore] The META disc can come out of the drive now.
 
 The tools folder stays until the restore has finished and you have
 pressed a key at its last line, and is then deleted.  If a tools folder from an earlier run is there and was
@@ -183,6 +184,10 @@ first:
 
      Press ENTER when it is in; S then ENTER to skip (use the copies
      on the META disc); Q then ENTER to quit.
+
+Run from a copy of the META disc (in a folder or on a USB stick), it
+says "Put your NEWEST data disc in the drive" instead: there is no META
+disc to take out.
 
 Take the META disc out (nothing on it is in use any more), put in
 the highest-numbered data disc, wait until File Explorer shows it,
@@ -521,7 +526,7 @@ that are not signed and that Microsoft does not know.  The recovery
 programs (lcsas-restore.exe, lcsas-shares.exe, lcsas-ecc.exe and
 rustic-static.exe) are not signed, so with it on Windows may block
 them and offer no way to run them anyway.  restore.bat then says that
-the restore program "is there but does not start" (CASE E below).  To
+the restore program "is there but does not start" (CASE D below).  To
 see whether it is on: open Windows Security, then App and browser
 control, then the Smart App Control settings.
 
@@ -1107,45 +1112,7 @@ CASE B.  The console window flashes and disappears.
          press Enter), then run `restore.bat` so the error message
          stays on screen.
 
-CASE C.  "lcsas-restore.exe is not recognized as an internal or
-         external command."
-         restore.bat looks for the .exe under
-         recovery\bin\x86_64-pc-windows-gnu\.  If that path is empty
-         on your META disc, it was built without the Windows binary.
-         Options:
-
-           (a) Cross-build on another machine and copy the .exe in.
-               From a Linux/macOS host with the LCSAS source:
-                   cd recovery
-                   make windows
-                   cp bin/x86_64-windows/lcsas-restore.exe \
-                      /path/to/disc/recovery/bin/x86_64-pc-windows-gnu/
-               NOTE the two folder names differ on purpose:
-               bin/x86_64-windows/ is the build-host output dir in
-               the source tree; the disc stores binaries under the
-               rust target triple, bin\x86_64-pc-windows-gnu\.
-
-           (b) Use WSL.  Install WSL2 from the Microsoft Store (no
-               admin needed in recent Windows versions), then:
-                   wsl
-                   sh /mnt/d/restore.sh --restore-folder ~/restored
-               (replace /mnt/d with your disc mount point inside WSL;
-               RESTORE.txt on the disc describes that restore).
-
-           (c) Use the Python reader (manual; this is NOT chained
-               from restore.bat any more -- see "MANUAL PYTHON
-               RESTORE" below for details).  Install Python from
-               python.org, then run:
-                   python D:\python_reader.py ^
-                       --repo C:\lcsas-set\<id> ^
-                       --password-file C:\path\to\pw.txt ^
-                       --restore-folder C:\Users\me\restored ^
-                       --mount-point E:\
-               See "MANUAL PYTHON RESTORE" below for how to make
-               C:\lcsas-set\<id>, the password file and what
-               --mount-point means.
-
-CASE D.  The restore seems stuck: nothing new appears in the window
+CASE C.  The restore seems stuck: nothing new appears in the window
          for a long time, or the window's title starts with
          "Select".
          A click or a tap inside the black window starts selecting
@@ -1157,18 +1124,20 @@ CASE D.  The restore seems stuck: nothing new appears in the window
          data disc into the pack cache, can each take minutes with
          only a line at the start and one at the end.
 
-CASE E.  "ERROR: the restore program is missing" or "ERROR: the
+CASE D.  "ERROR: the restore program is missing" or "ERROR: the
          restore program is there but does not start" (exit code 64).
          Missing: lcsas-restore.exe is not in
          recovery\bin\x86_64-pc-windows-gnu\ (or in the copy in the
          tools folder).  Antivirus software may have removed it:
          restore it from the antivirus program's quarantine list, or
          allow it (see "SMARTSCREEN WARNING" above), then run
-         restore.bat again from the META disc.
+         restore.bat again from the META disc.  If that folder has no
+         lcsas-restore.exe on the META disc either, that disc was made
+         without it: try another META disc.
          Does not start: antivirus software or Smart App Control may
          be blocking it (see "SMART APP CONTROL" above), or this
          Windows cannot run it: it needs a 64-bit Windows.  Use
-         another Windows computer then, or the Python reader.
+         another Windows computer then, or one of the two ways below.
          Only that program can ask for the data discs one by
          one.  rustic-static.exe (tier 2) can restore a backup set
          read from the discs only when the pack cache, or one data
@@ -1182,10 +1151,29 @@ CASE E.  "ERROR: the restore program is missing" or "ERROR: the
          says why.  When rustic-static.exe ran and did not restore
          the set, or could not be run for it, the same message says
          so (and why), after the folder and the password, also with
-         exit code 64.  Without
-         lcsas-restore.exe, use the Python reader (CASE C (c) above).
+         exit code 64.  Without lcsas-restore.exe, two other ways
+         restore the set:
 
-CASE F.  The restore completes but some files appear truncated.
+           (a) Use WSL, Linux inside Windows.  Install WSL2 from the
+               Microsoft Store (no admin needed in recent Windows
+               versions), then:
+                   wsl
+                   sh /mnt/d/restore.sh --restore-folder ~/restored
+               (replace /mnt/d with your disc mount point inside WSL;
+               RESTORE.txt on the disc describes that restore).
+
+           (b) Use the Python reader, by hand: restore.bat does not
+               start it.  Install Python from python.org, then run:
+                   python D:\python_reader.py ^
+                       --repo C:\lcsas-set\<id> ^
+                       --password-file C:\path\to\pw.txt ^
+                       --restore-folder C:\Users\me\restored ^
+                       --mount-point E:\
+               See "MANUAL PYTHON RESTORE" below for how to make
+               C:\lcsas-set\<id>, the password file and what
+               --mount-point means.
+
+CASE E.  The restore completes but some files appear truncated.
          File a bug report with the SHA-256 of the affected file
          and the disc serial number.  This should not happen --
          every blob is authenticated and checked against its
@@ -1437,7 +1425,7 @@ same as for restore.sh; see RESTORE.txt):
     64  lcsas-restore.exe is missing (antivirus may have removed
         it) or does not start, so the backup set cannot be read from
         the discs; see
-        "WHAT IF restore.bat DOES NOT RUN?", CASE E
+        "WHAT IF restore.bat DOES NOT RUN?", CASE D
     65  you typed Q at a question restore.bat asked (the newest data
         disc, the backup set, another data disc for one that lists no
         backup of the set, the restore folder), or you did not

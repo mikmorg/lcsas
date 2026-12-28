@@ -804,6 +804,8 @@ def test_restore_bat_newest_disc_step_comes_before_the_menu():
         "echo  highest-numbered one you have.  It knows every backup set.  File",
         "echo  Explorer shows only the first 16 characters of the label; the full",
         "echo  label is printed on the disc.",
+        # #1227: run from a copy, no META disc is to come out.
+        "echo  Put your NEWEST data disc in the drive: the highest-numbered one",
         "echo  Press ENTER when it is in; S then ENTER to skip ^(use the copies",
         "echo  on the META disc^); Q then ENTER to quit.",
     ):
@@ -815,6 +817,31 @@ def test_restore_bat_newest_disc_step_comes_before_the_menu():
     read = _label_body(content, ":read_label")
     assert any('"%%A"=="Label:"' in ln and "if not defined RL_LABEL" in ln
                for ln in read), read
+
+
+def test_restore_bat_says_what_happens_1227():
+    """#1227 (restore-bat-15).  Run from a writable copy of the META disc,
+    the newest-disc box told the reader to take a META disc out.  The
+    line after the copy said to wait with the eject until "the binary
+    prompts", though the box right after it asks for it.  The banner
+    showed three lines of paths and a target triple.  The warning about a
+    folder an unknown set was restored into began a sentence at "of"."""
+    code = _code(RESTORE_BAT.read_text())
+    text = "\n".join(code)
+    box = code.index("if not defined LCSAS_RELOCATED goto :newest_box_copy")
+    first = code.index("echo  Take the META disc out and put in your NEWEST data disc: the")
+    second = code.index("echo  Put your NEWEST data disc in the drive: the highest-numbered one")
+    assert box < first < code.index(":newest_box_copy") < second
+    assert "goto :newest_box_said" in code[first:second]
+    assert "echo [lcsas-restore] The META disc can come out of the drive now." in code
+    assert "when the binary" not in text
+    title = code.index("echo                 LCSAS Restore (Windows)")
+    assert code[title:title + 5] == [
+        code[title], "echo ============================================================",
+        "echo.", "echo Backup set:    !SET_NAME!", "echo."], code[title:title + 8]
+    warn = code.index(":target_warn_unknown")
+    assert code[warn + 2].endswith("it may be ANOTHER backup set.  Files")
+    assert code[warn + 5] == "echo   of !SET_NAME! with the same names as that set's"
 
 
 def test_restore_bat_merges_only_index_and_snapshots_from_the_newest_disc():
@@ -1073,8 +1100,7 @@ def test_restore_bat_disc_text_never_breaks_out_of_quotes():
     assert marker[sp + 1] == 'set "_T=!_T:"=#!"' and '("%_T%")' in marker[sp + 2]
     sid = marker.index('if defined MK_SID set "MK_SID=!MK_SID:"=#!"')
     assert sid < marker.index('call :to_number "%MK_SID%" MK_SID_OK')
-    # The banner: the set's folder (a name on a disc) never with %...%.
-    assert "echo Repo:          !REPO!" in code
+    # The set's folder (a name on a disc) is never printed with %...%.
     assert not [ln for ln in code if ln.startswith("echo") and "%REPO%" in ln]
 
 

@@ -19,7 +19,8 @@
 #   2. holographic -> with a metadata\<tenant>\ repo (the layout the meta
 #                  builder actually writes; NO repo\ dir) and LCSAS_BACKUP_SET
 #                  set, the .bat gets PAST repo discovery and prints the
-#                  resolved Repo: line + canonical target triple (proves
+#                  Backup set: line, then the path of the program it
+#                  looks for, with the canonical target triple (proves
 #                  the UX-01 holographic-layout discovery reaches the
 #                  interactive prompt / tier-1 dispatch).
 #
@@ -98,7 +99,7 @@ fi
 # .bat must climb to <root>/metadata/<tenant>/.  LCSAS_BACKUP_SET selects it.
 mkdir -p "$WORK/metadata/alpha/keys" "$WORK/metadata/alpha/index"
 # Feed an unwritable target + a password so the run advances PAST repo
-# discovery and the arch banner without needing a real binary.
+# discovery and the banner without needing a real binary.
 printf 'Q:\\nonexistent\\out\npw\n' > "$WORK/in2.txt"
 out2="$( ( cd "$WORK" \
     && WINEDEBUG=-all LCSAS_NO_RELOCATE=1 LCSAS_NEWEST_DISC_PROMPT=0 \
@@ -111,13 +112,8 @@ if ! printf '%s' "$out2" | grep -q "x86_64-pc-windows-gnu"; then
     printf '%s\n' "$out2" >&2
     fail=1
 fi
-if ! printf '%s' "$out2" | grep -q "Repo:"; then
-    echo "FAIL[holographic]: repo discovery banner ('Repo:') not reached:" >&2
-    printf '%s\n' "$out2" >&2
-    fail=1
-fi
-if ! printf '%s' "$out2" | grep -q "alpha"; then
-    echo "FAIL[holographic]: selected tenant 'alpha' not in Repo: line:" >&2
+if ! printf '%s' "$out2" | grep -q "Backup set: *alpha"; then
+    echo "FAIL[holographic]: no banner with 'Backup set:    alpha':" >&2
     printf '%s\n' "$out2" >&2
     fail=1
 fi

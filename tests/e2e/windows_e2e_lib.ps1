@@ -68,7 +68,6 @@ function Get-SplitSet {
 
 # #606: restore.bat names the chosen set by its name_cmd on the
 # "Backup set:" line, and no line shows a set's id where a name belongs.
-# (The "Repo:" line is the set's folder, which IS named by its id.)
 # -Set: the set the leg restored (default: the one manifest.json is).
 function Assert-SetNamed {
     param(
@@ -937,7 +936,7 @@ function Invoke-EjectLeg {
 
     if (-not $ejected) { $problems.Add('the meta disc was never ejected') }
     # Case-sensitive, as in Invoke-RelocationLeg: the banner, not tier 1's line.
-    if ($out -notmatch 'Architecture:\s+\S+') { $problems.Add('the relocated copy never printed its banner (Architecture:)') }
+    if ($out -notmatch 'Backup set:\s+\S+') { $problems.Add('the relocated copy never printed its banner (Backup set:)') }
     if ($out -cnotmatch 'Restore complete') { $problems.Add("'Restore complete' banner missing after the eject") }
     if ($out -notmatch '\[lcsas-restore\] restore complete') { $problems.Add('tier-1 restore did not report completion after the eject') }
     # #532: the outer instance used to read its `exit /b` from the ejected

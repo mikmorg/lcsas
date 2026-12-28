@@ -182,7 +182,7 @@ function Get-NamedProblems([string]$Out) {
     return ,([string[]]@($p))
 }
 $good = "Backup set:    $($sets.restore.name_cmd)$crlf" +
-        "Repo:          X:\metadata\$($sets.restore.id)$crlf"
+        "                  metadata\$($sets.restore.id)$crlf"
 $r.named_good = Get-NamedProblems $good
 $r.named_by_id = Get-NamedProblems ("Backup set:    $($sets.restore.id)$crlf")
 $r.named_missing = Get-NamedProblems ("Restore complete.$crlf")
