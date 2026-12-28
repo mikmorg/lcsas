@@ -12,7 +12,8 @@ The format check (FMT-03) already refused such a repository when it had
 packs to stage; one with nothing new to stage (``stage --repo`` another
 one) went through.  Now the stage stops before anything is created and
 names the missing password file, unless the run is given
-``--allow-unverified-repo-format`` (#1302), which keeps the old behaviour (every snapshot copied, a warning).
+``--allow-unverified-repo-format`` (#1302), which keeps the old
+behaviour (every snapshot copied, a warning).
 
 Real rustic, real xorriso, every owner command through ``main()``.
 """

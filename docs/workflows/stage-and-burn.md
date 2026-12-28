@@ -584,9 +584,10 @@ The next step of both refusals is `lcsas scan` (it records the packs the
 prune deleted, which `stage` would otherwise refuse as lost), then
 `lcsas stage`. Schedule prunes so that they never run during a stage.
 
-A repository with no `password_file` cannot be checked: every snapshot
-file the mirror held when the stage began is copied, and `lcsas stage`
-says so.  The check is fast
+A repository with no `password_file` cannot be checked, so the stage is
+refused. With `--allow-unverified-repo-format` every snapshot file the
+mirror held when the stage began is copied, and `lcsas stage` says so.
+The check is fast
 when the Python `zstandard` module is installed (the
 `docker/Dockerfile.host-a` image has it); without it LCSAS uses its own
 slower decoder.

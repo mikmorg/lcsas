@@ -244,8 +244,9 @@ def _warn_repo_names(join: TableJoin, config: LCSASConfig) -> None:
 def _config_check_repo_tables(join: TableJoin) -> list[str]:
     """``config check`` errors for a catalog repository the config has no
     ``[repos.<name>]`` table for, or no password_file in it (#1009): scan
-    skips it and stage refuses it, so the config is not valid.  Retired repositories are left out.  A table the config join refuses
-    is an error too: stage and meta build refuse it (#1160 decision 4).
+    skips it and stage refuses it, so the config is not valid.  Retired
+    repositories are left out.  A table the config join refuses is an
+    error too: stage and meta build refuse it (#1160 decision 4).
     So is a table no catalog repository is joined to (never registered
     with ``repo add``, #1184: no disc holds it), and a table whose name is
     another catalog repository's (#1186: two backup sets with one name)."""
