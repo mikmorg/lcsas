@@ -174,7 +174,7 @@ def test_no_lost_volume_is_named(cat: sqlite3.Connection) -> None:
         vid = _volume(cat, label, ["a1"], "Home_Shelf", status="DEPRECATED")
         cat.execute("UPDATE volume_copies SET status = 'DESTROYED' "
                     "WHERE volume_id = ?", (vid,))
-        assert get_copies_for_volume(cat, vid)
+        assert get_copies_for_volume(cat, vid, active_only=False)
     rs = _retire(cat)
     assert rs.last_label is None and rs.last_date is None
     said = "alpha: retired.  None of its discs is in service."
