@@ -2083,6 +2083,7 @@ def _run_asking(recovery: Path, env: dict[str, str], stdin: str = "",
     # or with backslashes, and with a space after it.
     ("  ~/elsewhere ", "elsewhere"),
     ("'{home}/My Files (2)' ", "My Files (2)"),
+    (r"'{home}/Mum'\''s files' ", "Mum's files"),
     ('"{home}/My Files"', "My Files"),
     (r"{home}/My\ Files\ \(2\) ", "My Files (2)"),
 ])

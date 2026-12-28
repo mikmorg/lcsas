@@ -4990,7 +4990,9 @@ typed_path() {
     case "$_tp" in
         "'"*"'"|'"'*'"')
             _tp="${_tp#?}"
-            printf '%s\n' "${_tp%?}" ;;
+            _tp="${_tp%?}"
+            # Inside single quotes a terminal types a ' as '\''.
+            printf '%s\n' "$_tp" | LC_ALL=C sed "s/'\\\\''/'/g" ;;
         *)
             printf '%s\n' "$_tp" | LC_ALL=C sed 's/\\\(.\)/\1/g' ;;
     esac
