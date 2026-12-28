@@ -310,7 +310,7 @@ Procedure after any password change:
 The annual READINESS drill (`docs/development/recovery/READINESS_CHECKLIST.txt` in the source repository,
 "PASSWORD REDUNDANCY") runs that same `lcsas password verify` so a silent
 rotation drift is caught within a year, not at restore time. It is part
-of the [owner schedule](workflows/verify-and-audit.md#owner-schedule).
+of the [owner schedule](guides/occasional-tasks.md#the-monthly-and-yearly-checks).
 
 #### A SHARE CARD IS LOST
 
@@ -449,8 +449,7 @@ carries `combine_shares.py`, so share cards can be combined with no META disc.
 
 - [ ] **Read your discs back on schedule, and re-burn any disc that shows
   a read error.** Follow the
-  [owner schedule](workflows/verify-and-audit.md#owner-schedule) in
-  `docs/workflows/verify-and-audit.md`: it says how often to read discs
+  [owner schedule](guides/occasional-tasks.md#the-monthly-and-yearly-checks): it says how often to read discs
   back, when to re-burn, and when to run the test restore, the drill and
   `lcsas password verify`, with the commands for each.
 - [ ] **Know the long-term schedule.** Whoever holds the archive after you
@@ -560,7 +559,7 @@ Why this is acceptable:
   steps are in `recovery/docs/RESTORE_STANDARD_TOOLS.txt`.
 - **The silent risk is the share code.** A bug there could write share
   cards that do not rebuild the password. The yearly `lcsas password verify` in
-  the [owner schedule](workflows/verify-and-audit.md#owner-schedule) tests
+  the [owner schedule](guides/occasional-tasks.md#the-monthly-and-yearly-checks) tests
   exactly that: it rebuilds the password from the cards and checks that it
   unlocks the repository.
 

@@ -65,9 +65,12 @@ Task-oriented walkthroughs for running an archive and restoring from it:
 
 ## Workflows
 
-- [WORKFLOWS.md](WORKFLOWS.md) — the workflow matrix: the catalog of every
-  supported workflow, the variant-axis registry, and one detail file per
-  workflow under [workflows/](workflows/).
+The maintainer's reference. An owner follows the guides above.
+
+- [WORKFLOWS.md](WORKFLOWS.md) — which page covers which command, and the
+  variants. One page for each group of commands is under
+  [workflows/](workflows/): what each step does in the code, and which test
+  covers what.
 
 ## Development
 

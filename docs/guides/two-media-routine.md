@@ -392,9 +392,10 @@ The same steps, from 1. What is different:
 ## Read the discs back
 
 How often is in the
-[owner schedule](../workflows/verify-and-audit.md#when-the-server-has-no-drive):
+[owner schedule](occasional-tasks.md#when-the-server-has-no-drive):
 every disc at home once a year, the offsite discs on each visit and at least
-every three years. That page also says how long a disc takes.
+every three years. How long a disc takes is in
+[verify-and-audit.md](../workflows/verify-and-audit.md#how-long-reading-takes).
 
 `lcsas status` warns of a disc that was not read for 365 days. So that it
 does not name the offsite discs each year, add one line to the offsite

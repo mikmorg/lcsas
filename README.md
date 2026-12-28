@@ -61,7 +61,7 @@ Why this is acceptable:
   are in [`recovery/docs/RESTORE_STANDARD_TOOLS.txt`](recovery/docs/RESTORE_STANDARD_TOOLS.txt).
 - **The silent risk is the share code.** A bug there could write share cards
   that do not rebuild the password. The yearly `lcsas password verify` in the
-  [owner schedule](docs/workflows/verify-and-audit.md#owner-schedule) tests
+  [owner schedule](docs/guides/occasional-tasks.md#the-monthly-and-yearly-checks) tests
   exactly that: it rebuilds the password from the cards and checks that it
   unlocks the repository.
 
@@ -575,7 +575,7 @@ The rebuild makes a new catalog: it refuses a file at `--output` that already ho
 | Location move | As needed | Record that a disc moved between locations |
 | Store offsite discs | Monthly | Carry discs to safe deposit / relative's house |
 | LCSAS status | Anytime | Check all packs archived, check redundancy per location |
-| Disc checks | See the [owner schedule](docs/workflows/verify-and-audit.md#owner-schedule) | Read discs back, re-burn on any read error, test restore, yearly drill |
+| Disc checks | See the [owner schedule](docs/guides/occasional-tasks.md#the-monthly-and-yearly-checks) | Read discs back, re-burn on any read error, test restore, yearly drill |
 | Restore | When needed | Pick list → mount discs → cache assembly → Rustic restore |
 
 ## Restoring After a Disaster (Meta Disc)

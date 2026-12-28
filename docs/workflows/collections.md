@@ -89,7 +89,7 @@ repos        = ["family"]
 | `min_fill_pct` | no | 0 to 100. A last volume filled less than this is not staged; its packs wait. Default: 0 (no minimum: the last volume is staged however full). |
 | `max_volumes` | no | 1 or more. Stage at most this many volumes per run; the rest of the packs wait for the next run ([stage-and-burn.md](stage-and-burn.md#staging-space-and---max-volumes)). `--max-volumes` overrides it. Default: no limit. |
 | `fill_last_volume` | no | `true` or `false`. Fill the space left on the last volume with extra copies of packs the location already has ([below](#extra-copies-on-the-last-disc)). `--fill` and `--no-fill` override it. Default: `[defaults] fill_last_volume`, which is `true` when it is not set. |
-| `verify_days` | no | 1 to 36500. `lcsas status` warns of a disc kept at the location that was not read for this many days. Default: 365. For discs offsite, `1095` is the three years of the [owner schedule](verify-and-audit.md#when-the-server-has-no-drive). Of two collections at one location the shorter time counts, and one without the key counts as 365. |
+| `verify_days` | no | 1 to 36500. `lcsas status` warns of a disc kept at the location that was not read for this many days. Default: 365. For discs offsite, `1095` is the three years of the [owner schedule](../guides/occasional-tasks.md#when-the-server-has-no-drive). Of two collections at one location the shorter time counts, and one without the key counts as 365. |
 
 The location's name is printed on the estate card and on the discs, so
 register an offsite location under a neutral name (`offsite`, not the

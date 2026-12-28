@@ -360,8 +360,9 @@ With `--iso`, FILE is the image to burn.
 - Contract gates: `tests/unit/test_doc_command_contract.py`
   (`test_meta_build_flags_in_docs_exist`) holds every doc-quoted
   `meta build` option to the real subparser.
-- Gap: no test that builds with `--catalog` populated and asserts
-  `metadata/<repo_id>/keys` is present.
+- `test_copies_per_repo_rustic_metadata` in the same file and
+  `tests/unit/test_meta_catalog_wal.py` (a build with a catalog puts
+  `metadata/<repo_id>/keys` on the disc).
 
 **Source refs:** `cmd_meta_build` (`src/lcsas/cli/commands/meta.py`);
 `MetaVolumeBuilder` + `build()` + `missing_required_contents()`
@@ -822,9 +823,9 @@ catalog policy (no `catalog.db`).
 
 | Workflow | Unit | Integration | Gaps |
 |---|---|---|---|
-| `lcsas meta build` | `tests/unit/test_meta_builder.py::TestMetaVolumeBuilder`, `::TestBundleUpstreamBinaries` | `tests/integration/test_meta_volume_restore.py` | No `--catalog`-populated `metadata/` assertion. |
+| `lcsas meta build` | `tests/unit/test_meta_builder.py::TestMetaVolumeBuilder`, `::TestBundleUpstreamBinaries` | `tests/integration/test_meta_volume_restore.py` | None significant. |
 | `lcsas meta verify` | `tests/unit/test_meta_builder.py` (manifest + required-contents) | — | None significant. |
-| META disc inventory | `test_build_creates_directory_structure`, `test_start_here_generated`, `test_standalone_restorer_bundled`, `TestMovedRestoreScripts` (the two scripts under `recovery/scripts/` run from there, manifest rows), `TestMetaVolumeInfoTxt` | `TestMetaVolumeRestore::test_meta_volume_has_all_tools` / `_has_source` / `_has_docs` | None significant. |
+| META disc inventory | `test_build_creates_directory_structure`, `test_start_here_generated`, `test_python_reader_bundled`, `TestMovedRestoreScripts` (the two scripts under `recovery/scripts/` run from there, manifest rows), `TestMetaVolumeInfoTxt` | `TestMetaVolumeRestore::test_meta_volume_has_all_tools` / `_has_source` / `_has_docs` | None significant. |
 | Cross-platform bundling | `TestBundleUpstreamBinaries` (5 tests), `test_restore_sh_dispatcher.py` | — | Per-target restore exercised in recovery-toolchain CI. |
 | Single-drive bootstrap | `test_restore_sh_journey.py` (the newest-disc step), `recovery/tests/test_multidisc.py::case_interactive_swap` (tier 1's swap prompt) | `TestMetaVolumeRestore` (directory mode), `test_interactive_restore.py` (disc swaps in one drive through `restore.sh`, no root) | A real optical device node only in `scripts/smoke_single_drive.py` (cdemu, root; a drill aid run by hand). |
 | Catalog policy | Code inspection | `TestMetaVolumeRestore` exercises the disc catalog implicitly | No direct `--reseed` precedence test. |

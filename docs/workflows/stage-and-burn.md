@@ -986,13 +986,13 @@ transparently (re-burning a `VERIFIED` volume only adds a new
 **Test coverage:**
 
 - `tests/unit/test_session_pipeline.py` —
-  `test_stage_for_location_*`, `test_for_location_combined_with_repo`.
+  `test_stage_for_location_*`.
 - `tests/unit/test_location_queries.py` —
   `get_unarchived_or_missing_at_location` logic.
 - `tests/unit/test_rc7_staged_for_1204.py` — a session staged by
   v1.0.0-rc7 or older after an upgrade: `status`, `burn` and
   `stage --for-location` (#1204).
-- Gaps: no automated test exercises a multi-location plan where the same
+- Gaps: no test combines `--for-location` with `--repo`, and none exercises a multi-location plan where the same
   volume appears as a re-burn on one location and a fresh burn on another
   in the same session.
 

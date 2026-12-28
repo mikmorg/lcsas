@@ -9,8 +9,9 @@ indicator.  Items are grouped into three phases: one-time setup,
 ongoing maintenance, and an annual drill.
 
 The schedule for reading discs back and re-burning is the owner
-schedule in docs/workflows/verify-and-audit.md ("Re-verification
-schedules").  The HOW OFTEN lines below agree with it.
+schedule in docs/guides/occasional-tasks.md ("The monthly and yearly
+checks"); docs/workflows/verify-and-audit.md has the long-term one.
+The HOW OFTEN lines below agree with it.
 
 ────────────────────────────────────────────────────────────────────
 BEFORE RELYING ON THESE DISCS  (one-time, at archive creation)

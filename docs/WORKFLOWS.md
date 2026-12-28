@@ -2,17 +2,18 @@
 
 ## Intro
 
-This document is the entry point to the LCSAS **workflow matrix**: a living
-test plan that enumerates every supported workflow and every variant axis it
-must be validated against. Each workflow has a dedicated detail file under
-`docs/workflows/`; this index defines the catalog, the variant-axis registry,
-and the conventions every detail file follows.
+These pages are the **maintainer's reference**: one page for each group of
+commands, with what each step does in the code, the variants, and which test
+covers what. They are not a way to learn LCSAS. For a restore, start with
+[RECOVERY_GUIDE.md](RECOVERY_GUIDE.md), which says which page here to read, if
+any. An owner follows the guides, which give the commands in order:
+[getting-started.md](guides/getting-started.md),
+[docker-install.md](guides/docker-install.md) (the Docker image: install,
+upgrade, going back), [two-media-routine.md](guides/two-media-routine.md) (two
+collections, burned on another computer) and
+[occasional-tasks.md](guides/occasional-tasks.md).
 
-Use the matrix as a structured test plan: pick a detail file, walk its steps,
-and record pass/fail per variant. If a behavior is not in the matrix, it is
-not a supported workflow.
-
-The matrix mirrors LCSAS's three storage stages. Workflows on the Rustic
+The pages follow LCSAS's three storage stages. Workflows on the Rustic
 mirror (backup-and-scan) belong to the **mirror**. Workflows that assemble
 ISO images in the staging area (stage-and-burn, burn-iso-portable, consolidate)
 belong to the **staging area**. Workflows that produce, verify, or restore from
@@ -24,29 +25,22 @@ multi-repository, recovery-toolchain) are called out as such in their detail fil
 
 | Category | File | One-line description |
 |----------|------|----------------------|
-| init-and-config | [workflows/init-and-config.md](workflows/init-and-config.md) | First-time setup and TOML config validation. |
-| multi-repository | [workflows/repositories.md](workflows/repositories.md) | Repo add/list/retire/activate/remove and per-repository passwords. |
-| backup-and-scan | [workflows/backup-and-scan.md](workflows/backup-and-scan.md) | Rustic backup integration and `lcsas scan` of the mirror. |
-| stage-and-burn | [workflows/stage-and-burn.md](workflows/stage-and-burn.md) | Burn-session-based stage + burn pipeline across every media type. |
-| burn-iso-portable | [workflows/burn-iso-portable.md](workflows/burn-iso-portable.md) | Standalone `burn-iso`, remote burner, `catalog import-receipts`. |
-| location-management | [workflows/location-management.md](workflows/location-management.md) | `location add/list/status/discs/move/merge/rename/remove` and a second set of discs. |
-| restore-host-linux | [workflows/restore-host-linux.md](workflows/restore-host-linux.md) | Restore from a running Linux host with `lcsas restore`. |
+| init-and-config | [workflows/init-and-config.md](workflows/init-and-config.md) | `init`, `config check`, and the TOML config. |
+| multi-repository | [workflows/repositories.md](workflows/repositories.md) | `repo add/list/retire/activate/remove`, `password split/combine/unsplit/verify/card`, `estate card`, and one password for each repository. |
+| backup-and-scan | [workflows/backup-and-scan.md](workflows/backup-and-scan.md) | Rustic backup, `scan` of the mirror, `pack unprune`. |
+| stage-and-burn | [workflows/stage-and-burn.md](workflows/stage-and-burn.md) | `stage`, `burn`, `staging clean`: burn sessions, for every media type. |
+| burn-iso-portable | [workflows/burn-iso-portable.md](workflows/burn-iso-portable.md) | `burn-iso`, a remote burner, `catalog import-receipts`. |
+| location-management | [workflows/location-management.md](workflows/location-management.md) | `location add/list/status/discs/copies/move/merge/rename/remove`, `disc deprecate/destroy/reinstate`, and a second set of discs. |
+| restore-host-linux | [workflows/restore-host-linux.md](workflows/restore-host-linux.md) | Restore from a running Linux host with `restore plan` and `restore exec`. |
 | restore-host-macos | [workflows/restore-host-macos.md](workflows/restore-host-macos.md) | Restore from a running macOS host (Apple Silicon or Intel). |
-| restore-live-usb | [workflows/restore-live-usb.md](workflows/restore-live-usb.md) | No-OS restore: boot a live-Linux USB (discs are not bootable), then restore. The route that works today. |
+| restore-live-usb | [workflows/restore-live-usb.md](workflows/restore-live-usb.md) | Restore with no OS: boot a live-Linux USB (discs are not bootable), then restore. |
 | restore-windows | [workflows/restore-windows.md](workflows/restore-windows.md) | `restore.bat` end-to-end from a Windows host. |
-| restore-disc-only | [workflows/restore-disc-only.md](workflows/restore-disc-only.md) | Tier-3 single-disc restore with the Python reader. |
+| restore-disc-only | [workflows/restore-disc-only.md](workflows/restore-disc-only.md) | Restore from discs alone with the Python reader (tier 3), `restore from-disc`. |
 | recovery-toolchain | [workflows/recovery-toolchain.md](workflows/recovery-toolchain.md) | `recovery build/test/manifest/verify`, and how the shipped binaries are built. |
-| meta-disc | [workflows/meta-disc.md](workflows/meta-disc.md) | The META disc (not bootable): bundled recovery binaries + source. |
-| consolidate-and-catalog-ops | [workflows/consolidate-and-catalog-ops.md](workflows/consolidate-and-catalog-ops.md) | `consolidate` plus `catalog validate/rebuild`. |
-| verify-and-audit | [workflows/verify-and-audit.md](workflows/verify-and-audit.md) | `verify`, `status`, `session list`. |
+| meta-disc | [workflows/meta-disc.md](workflows/meta-disc.md) | The META disc (not bootable): `meta build/verify/record`, the bundled binaries and source. |
+| consolidate-and-catalog-ops | [workflows/consolidate-and-catalog-ops.md](workflows/consolidate-and-catalog-ops.md) | `consolidate`, `volume impact`, `catalog backup/validate/rebuild/reconcile`. |
+| verify-and-audit | [workflows/verify-and-audit.md](workflows/verify-and-audit.md) | `verify`, `status`, `session list/abort`, `volume show`, the long-term schedule. |
 | collections | [workflows/collections.md](workflows/collections.md) | `[collections.<name>]` in lcsas.toml: `stage --collection`, `--min-fill`/`--partial`, `status --json` for scripts. |
-
-These pages are the reference. The pages an owner follows, with the commands
-in order, are the guides: [getting-started.md](guides/getting-started.md),
-[docker-install.md](guides/docker-install.md) (the Docker image: install,
-upgrade, going back), [two-media-routine.md](guides/two-media-routine.md) (two
-collections, burned on another computer) and
-[occasional-tasks.md](guides/occasional-tasks.md).
 
 ## Variant axis registry
 
@@ -89,27 +83,6 @@ rather than a top-level axis.
   upstream `rustic-static`, `3` the Python reader (`python_reader.py`).
   Full definitions in `recovery/docs/TIERS.txt`; tiers 1–2 are the
   bare-minimum path and must remain Python-free.
-
-## Status legend
-
-Each detail file ends with a "Test coverage" table using these tokens:
-
-- `[covered]` — automated test exists and is green on the current branch.
-- `[partial]` — code path is exercised but the variant axis is not, or
-  assertions are incomplete.
-- `[gap]` — no test exists; manual validation only.
-- `[N/A]` — variant does not apply to this workflow.
-
-## How to validate a workflow
-
-1. Read the detail file's "Preconditions" and prepare the required repository,
-   locations, and media.
-2. For each applicable variant axis, pick one value per run and record it.
-3. Execute the numbered steps in order; use the source refs to confirm each
-   handler actually runs.
-4. Compare the result against the "Expected outcome" section.
-5. Update the "Test coverage" table — flip `[gap]` to `[covered]` only when
-   an automated test pins the exact variant.
 
 ## Conventions
 

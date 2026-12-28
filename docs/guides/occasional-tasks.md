@@ -6,6 +6,7 @@ for the first time, follow [getting-started.md](getting-started.md) first.
 
 - [What state is my archive in?](#what-state-is-my-archive-in)
 - [The monthly and yearly checks](#the-monthly-and-yearly-checks)
+- [Run it from cron](#run-it-from-cron)
 - [Add a repository](#add-a-repository)
 - [Add a location](#add-a-location)
 - [A disc is damaged, destroyed or lost](#a-disc-is-damaged-destroyed-or-lost)
@@ -140,7 +141,19 @@ lcsas config check
 ## The monthly and yearly checks
 
 A disc that is never read may have gone bad without anyone knowing. These
-checks are the owner's schedule.
+checks are the **owner's schedule**, for as long as you look after the
+archive:
+
+| When | What |
+|---|---|
+| Every month | [Read back a twelfth of the discs](#every-month-read-some-discs-back), so that each one is read once a year |
+| Every month | [A test restore](#every-month-a-test-restore) |
+| At once after any read error | [Burn that disc's data again](#a-disc-is-damaged-destroyed-or-lost) |
+| Every year | [The cards and the META disc](#every-year-check-the-cards-and-the-meta-disc), and [the drill](#every-year-the-drill) |
+
+Whoever keeps the discs after you has a slower
+[long-term schedule](../workflows/verify-and-audit.md#long-term-schedule),
+which is on every disc in `DISC_CARE.txt`.
 
 ### Every month: read some discs back
 
@@ -149,6 +162,11 @@ List every disc in service, the ones never read first:
 ```bash
 lcsas status --stale-discs --older-than-days 0
 ```
+
+`--older-than-days 0` lists them all. Plain `lcsas status` names
+`lcsas status --stale-discs` when a disc is overdue, and that lists only
+the overdue ones: not read for a year, or for the `verify_days` of the
+collection kept at their location.
 
 Read back the discs at the top of the list, about a twelfth of them, so
 that every disc is read once a year. Put a disc in the drive and run, with
@@ -174,16 +192,17 @@ Without `--location` it asks for every disc of every location, one location
 after the other. Put in the disc of the place it names: two discs of one
 volume have the same label, and the check is recorded for that one.
 
-When the computer with the catalog has no drive, check the discs on another
-one with their burn receipts:
-[two-media-routine.md](two-media-routine.md#read-the-discs-back).
-
 With no disc in the drive, these commands read nothing and say so.
 `lcsas verify LABEL --iso` checks only the ISO image in the staging area
 and reads no disc.
 
-If a disc fails, replace it now: see
+If a disc fails, replace it now, not next month: see
 [A disc is damaged, destroyed or lost](#a-disc-is-damaged-destroyed-or-lost).
+A disc that still reads well stays in service, however old it is.
+
+How long it takes to read a disc is in
+[verify-and-audit.md](../workflows/verify-and-audit.md#how-long-reading-takes):
+for example, about 25 minutes for a 25 GB disc at 4x.
 
 ### Every month: a test restore
 
@@ -265,8 +284,63 @@ root: it still passes, with a warning that the files outside `recovery/`
 were not checked. One built by an earlier LCSAS fails with `ABSENT` lines,
 because it lacks files a META disc now holds.
 
-The full schedule, with the yearly drill, is the owner schedule in
-[verify-and-audit.md](../workflows/verify-and-audit.md#owner-schedule).
+### Every year: the drill
+
+Restore as your heirs would have to: on a computer that is not yours or
+that holds nothing of the archive, with no network, from the discs, the
+printed cards and the letter only. Best is to let somebody do it who has
+never done it, and to help only when they are stuck. Start with
+`START_HERE.txt` on the META disc, restore one backup set, and open some of
+the files. Write down the date, how long it took and what was not clear,
+and correct the letter.
+
+Do the drill also after you made a new META disc with a newer LCSAS. The
+maintainer's longer list is
+`docs/development/recovery/READINESS_CHECKLIST.txt` in the source
+repository (not on the discs).
+
+### When the server has no drive
+
+When the discs are burned and read on another computer (the one with the
+drive), do the same checks there, and record the result on the server with
+burn receipts. The commands are in
+[two-media-routine.md](two-media-routine.md#read-the-discs-back).
+
+- **Discs kept at home:** read each one once a year.
+- **Discs kept offsite:** read them on each visit, and each one at least
+  once in three years. Take a computer with a drive along (for 100 GB
+  discs, a BDXL drive), or take some of the discs home and bring them back
+  on the next visit. `lcsas status` warns of a disc not read for 365 days,
+  offsite or not. Set `verify_days = 1095` in the offsite collection
+  ([collections.md](../workflows/collections.md#the-config)), and it warns
+  about a disc there only after three years.
+- **The monthly test restore:** on the computer with the drive, from the
+  META disc, as an heir would.
+- **The META disc:** `lcsas meta verify` there, whenever you read the
+  other discs of its location.
+
+## Run it from cron
+
+`rustic backup` and `lcsas scan` can run every night without you. A stage
+and a burn need someone who puts discs in.
+
+- `lcsas scan` exits with 0 when all is well, with 75 when it should be
+  run again later ([below](#lcsas-scan-exits-75)), and with 1 when you must
+  look at it now.
+- `--lock-timeout 600`, before `scan`, makes it give up with 75 after ten
+  minutes when another `lcsas` command holds the catalog. Without it, the
+  job waits.
+- `lcsas status --json` prints the state of the archive for a script: how
+  much waits to be staged or burned, and how many discs are overdue. The fields
+  are in [collections.md](../workflows/collections.md#status---json).
+- Cron does not read your profile. Give the full path of each program, or
+  set `PATH` in the crontab, and `LCSAS_CONFIG` if your config is not in the
+  usual place.
+- Schedule `rustic forget --prune` so that it never runs while a stage may
+  ([why](getting-started.md#11-the-cycle-you-repeat)).
+
+With the Docker image, [docker-install.md](docker-install.md) has the
+scripts for it.
 
 ## Add a repository
 

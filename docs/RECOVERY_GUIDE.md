@@ -63,8 +63,8 @@ Pick the row that matches your situation, then follow the linked doc.
 | Any OS with Python | You only have one or two data discs (no META disc) | [docs/workflows/restore-disc-only.md](workflows/restore-disc-only.md) (tier-3 Python fallback) |
 | Linux with LCSAS installed | Your archival machine is alive and just want files back | [docs/workflows/restore-host-linux.md](workflows/restore-host-linux.md) (`lcsas restore` — easy mode) |
 
-If none of those fit your situation, see
-[the WORKFLOWS matrix](WORKFLOWS.md) for the full list.
+If none of those fit, read `RESTORE_INSTRUCTIONS.txt` on any data disc: it
+gives the ways to restore from the discs alone.
 
 ---
 

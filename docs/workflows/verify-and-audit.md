@@ -27,7 +27,7 @@ For the meaning of status strings (`STAGING`, `BURNING`, `BURNED`,
 `VERIFY_FAIL`, `VERIFY_FAIL_REBURN`, `ECC_REPAIR`, `LOCATION_MOVE`,
 `CONDITION_CHECK`, `BURN_RECEIPT_IMPORTED`, `NOTE`), see
 `src/lcsas/db/volume_events.py` (`VALID_EVENT_TYPES`) and the schema in
-`src/lcsas/db/schema.py` (schema v12).  Owner displays also show
+`src/lcsas/db/schema.py`.  Owner displays also show
 `LOST`, which is never stored: a lost volume (a burned volume with no disc
 left in service) is recorded as `DEPRECATED` plus an `auto-deprecated:`
 `NOTE` event, and `get_lost_volume_ids` in `src/lcsas/db/queries.py` is the
@@ -63,7 +63,7 @@ one place that decides it
 **Steps:**
 1. Argparse registers `verify` with optional positional `volume_label` plus `--iso [PATH]`, `--disc` (the default, accepted for scripts; not with `--iso`), `--device`, `--mark-verified`, `--mark-failed`, `--detail`, `--all`, `--location`, `--disc-number` (`build_parser()`, `src/lcsas/cli/parser.py`).
 2. Dispatch routes `args.command == "verify"` to `cmd_verify` (`src/lcsas/cli/commands/verify.py`).
-3. `cmd_verify` loads config and acquires a `locked_connection` against the resolved catalog path, then runs `ensure_schema` (schema v12) (`cmd_verify`, `src/lcsas/cli/commands/verify.py`).
+3. `cmd_verify` loads config and acquires a `locked_connection` against the resolved catalog path, then runs `ensure_schema` (`cmd_verify`, `src/lcsas/cli/commands/verify.py`).
 4. If `--all` is set, control hands off to `_verify_all_disc`, or with `--iso` to `_verify_all` — see the next workflow.
 5. Otherwise, look up the volume by label; bail if missing.
 6. **Manual-marking branch (`--mark-verified`, `_mark_verified`):** only a `BURNED` or `STAGING` volume (not a lost one). A volume with no ACTIVE disc needs `--location` (#673): the disc is recorded there (ACTIVE, with the staged ISO's hash; `last_verified_at` stays empty, as nothing read the disc) and `closed_at` is set. Then `BURNED → VERIFIED` (or `STAGING → BURNING → VERIFIED`) and a `VERIFY_PASS` event at that location. A `--location` where the volume has no disc, while it has discs elsewhere, is refused. The owner's word stands in for a burn receipt, so the checks of `catalog import-receipts` apply (#1080): the location must be registered (it is never created), the disc belongs at the location the volume was staged for (`--allow-other-location`), the volume's stage finished (`--allow-incomplete-staging`), and an ISO hash is on record (`--allow-unhashed`). To check the disc itself instead, see `burn-iso --verify-only` in `burn-iso-portable.md`.
@@ -91,7 +91,7 @@ one place that decides it
 - **Storage stage:** This checks the discs (or, in ISO mode, their ISO images); it does not touch the mirrors. A pass here only guarantees the disc is readable — it does not guarantee `rustic restore` will succeed (that's covered by the restore workflows).
 
 **Test coverage:**
-- Existing: `tests/unit/test_db_verify.py` exhaustively covers `_collect_disc_pack_paths` (`TestCollectDiscPacks`) and `validate_disc` (`TestValidateDisc`) — the catalog/disc cross-check used by `lcsas catalog validate`. Event insertion paths used by `cmd_verify` are covered by `tests/unit/test_db_volume_events.py::TestAddEvent` (`tests/unit/test_db_volume_events.py:19-68`).
+- Existing: `tests/unit/test_db_verify.py` exhaustively covers `_collect_disc_pack_paths` (`TestCollectDiscPacks`) and `validate_disc` (`TestValidateDisc`) — the catalog/disc cross-check used by `lcsas catalog validate`. Event insertion paths used by `cmd_verify` are covered by `tests/unit/test_db_volume_events.py::TestAddEvent`.
 - Gaps:
   - No unit test exercises `cmd_verify` end-to-end (the CLI handler is uncovered) — the `BURNED → VERIFIED` promotion and the `STAGING → VERIFIED` split-machine path (`cmd_verify`, `src/lcsas/cli/commands/verify.py`) are tested only manually.
   - No test for the auto-resolution of `iso_path` from `session_volumes` (`cmd_verify`, `src/lcsas/cli/commands/verify.py`).
@@ -148,11 +148,8 @@ one place that decides it
 - **Storage stage:** The discs, or in ISO mode their ISO images in the staging area; never touches the mirrors.
 
 **Test coverage:**
-- Existing: `tests/unit/test_db_volume_events.py::TestGetEventsByType` (`tests/unit/test_db_volume_events.py:165-190`) covers the cross-volume query that an owner would use to audit the result. List-volume queries are covered indirectly by the broader volumes test suite (not in scope for this doc).
-- Gaps:
-  - No test exercises the `--location` filter.
-  - No test asserts the "all skipped → exit 1" branch.
-  - The #891 table (`tests/unit/test_volume_lifecycle_table.py`) pins that a passing batch ISO check leaves a `BURNED` volume `BURNED` (#906).
+- `tests/unit/test_cli_verify.py`: the `--location` filter, and exit 1 when every volume was skipped (`test_verify_all_skipped_returns_error`).
+- The #891 table (`tests/unit/test_volume_lifecycle_table.py`) pins that a passing batch ISO check leaves a `BURNED` volume `BURNED` (#906).
 
 **Source refs:**
 - `build_parser()` (`--all` / `--iso` / `--location`), `_verify_all`, `_verify_all_disc` (`src/lcsas/cli/commands/verify.py` and `src/lcsas/cli/parser.py`)
@@ -326,8 +323,7 @@ lcsas --config lcsas.toml session abort [REF] [--volume LABEL]
 - **Multi-copy / ECC / Storage stage:** N/A — this is a catalog/staging cleanup, not a media operation.
 
 **Test coverage:**
-- `abort_session` / `abort_volume` are covered in the burn-orchestrator suite; `resolve_session_id` and the session/volume CRUD in `tests/unit/test_db_sessions.py`.
-- Gap: no CLI-level test for `cmd_session_abort`.
+- `cmd_session_abort` is run through the CLI in `tests/unit/test_cli_session.py` and `tests/unit/test_abort_keeps_burned_volumes.py`; `abort_session` / `abort_volume` are covered in the burn-orchestrator suite; `resolve_session_id` and the session/volume CRUD in `tests/unit/test_db_sessions.py`.
 
 **Source refs:**
 - `build_parser()` (`session abort` subparser), `cmd_session_abort` (`src/lcsas/cli/commands/session.py` and `src/lcsas/cli/parser.py`)
@@ -338,77 +334,28 @@ lcsas --config lcsas.toml session abort [REF] [--volume LABEL]
 
 ## Re-verification schedules
 
-**Purpose:** A disc that is never read is no different from a disc that has rotted: you only learn about decay when you read the disc back. This section is the one place that says how often to read discs back and when to re-burn. It has two schedules: the **owner schedule**, for while the owner maintains the archive, and the **long-term schedule**, for whoever holds the archive after the owner. Other docs link here instead of giving their own schedule, and the text burned onto the discs says the same thing.
+**Purpose:** A disc that is never read is no different from a disc that has rotted: you only learn about decay when you read the disc back. There are two schedules: the **owner schedule**, for while the owner maintains the archive, which is in the owner's guide, and the **long-term schedule**, for whoever holds the archive after the owner, which is here and on every disc. Other docs link to these two instead of giving a schedule of their own.
 
-**Prerequisites:** For the owner schedule, a running LCSAS install with at least one `BURNED` or `VERIFIED` volume. The commands below assume the config file is `lcsas.toml`.
+**Prerequisites:** For the owner schedule, a running LCSAS install with at least one `BURNED` or `VERIFIED` volume.
 
 ### Owner schedule
 
-Follow this schedule while you, the owner, maintain the archive.
+The owner's schedule, with the commands for each step, is
+[The monthly and yearly checks](../guides/occasional-tasks.md#the-monthly-and-yearly-checks)
+in the owner's guide: each month a twelfth of the discs and a test restore;
+each year the cards, the META disc and the drill; and a new disc as soon as
+one shows a read error.
 
-1. **Every month, read back a twelfth of the discs,** so that every disc is read once a year. First list every in-service disc, never-read discs first, then the ones read longest ago:
+What the guide leaves out:
 
-   ```bash
-   lcsas --config lcsas.toml status --stale-discs --older-than-days 0
-   ```
-
-   `--older-than-days 0` lists every in-service disc, not only the overdue ones, and the first line gives the count. Read back the discs at the top of the list, a twelfth of the count, one at a time:
-
-   ```bash
-   lcsas --config lcsas.toml verify <LABEL> --disc --location <LOCATION>
-   ```
-
-   A pass stamps the disc as read. Plain `lcsas status` warns about any disc not read for a year (365 days; a collection's `verify_days` sets another time for its location). To read every disc in one sitting instead, run `lcsas --config lcsas.toml verify --all --disc` (add `--location <LOCATION>` for one location). META discs are not on the list: read each one once a year too, by mounting it and running `lcsas meta verify <MOUNT>`. It reads every file its two manifests list (`recovery/MANIFEST.sha256` and `MANIFEST.sha256` at the disc root), so the root `restore.sh` and `restore.bat`, `tools/` and `metadata/` are read too; a file neither lists is reported only by `--strict`. It ends with `Meta disc verify PASSED` when every file matches. A META disc built by LCSAS v1.0.0-rc11 to rc13 has no root manifest: it still passes, with a warning that the files outside `recovery/` were not checked (`--strict` fails it). One built by an earlier LCSAS fails with `ABSENT` lines, because it lacks files a META disc now holds.
-
-2. **Re-burn as soon as there is any read error.** Do not wait for the next month. A failed `verify` records a `VERIFY_FAIL` event, and `lcsas status` then warns that the volume needs a re-burn. Take the disc out of service, then burn a replacement for its location:
-
-   ```bash
-   lcsas --config lcsas.toml disc deprecate <LABEL> <LOCATION>
-   lcsas --config lcsas.toml stage --for-location <LOCATION>
-   lcsas --config lcsas.toml burn --session latest --location <LOCATION>
-   ```
-
-   If a collection names the location, stage with `--collection <NAME> --partial` instead of `--for-location <LOCATION>`: that keeps the collection's media type and backup sets, and `--partial` stages the replacement even when it is below the collection's minimum fill.
-
-   `stage --for-location` stages every pack that has no in-service disc at that location, but it skips pruned packs (see [location-management.md](location-management.md#multi-copy-sync-via---for-location)).
-
-3. **Every month, run a test restore** of the latest snapshot into a scratch directory, and check that it exits 0. First list the discs it needs:
-
-   ```bash
-   lcsas --config lcsas.toml restore plan latest --repo <REPO>
-   ```
-
-   The plan is worked out from the mirror (the snapshot's trees are read with the password file of `<REPO>`); no disc is read and rustic is not needed. It names each disc's location. Then restore:
-
-   ```bash
-   lcsas --config lcsas.toml restore exec latest <SCRATCH_DIR> --repo <REPO>
-   ```
-
-   The password comes from `password_file` in `[repos.<REPO>]`; `--password-file <PASSWORD_FILE>` names another file.
-
-   `restore exec` asks for each disc the plan names: mount it and type its mount path. To run it without questions, mount or extract every disc of the plan into one folder, one sub-folder per disc label, and add `--volume-dir <FOLDER>`. The packs come from the discs only, and rustic (on `PATH`) restores the snapshot the plan resolved `latest` to. Compare a few restored files with the originals.
-
-   This is the MONTHLY TEST-RESTORE item in `docs/development/recovery/READINESS_CHECKLIST.txt` (in the source repository, not on this disc).
-
-4. **Once a year, run the drill and `lcsas password verify`.** The drill is the BLIND RESTORE DRILL in the checklist's EMERGENCY DRILL section. `lcsas password verify` checks that the share cards (any K of them), or a stored copy of the password, still unlock each repository:
-
-   ```bash
-   lcsas --config lcsas.toml password verify --repo <REPO> --share-file <CARD1> --share-file <CARD2>
-   lcsas --config lcsas.toml password verify --repo <REPO> --password-file <PASSWORD_COPY>
-   ```
-
-   Exit code 0 and an `OK:` line mean they still work.
+- `lcsas verify LABEL` and `lcsas verify --all` read the disc; `--disc` says so and changes nothing.
+- `lcsas meta verify <MOUNT>` reads every file its two manifests list (`recovery/MANIFEST.sha256` and `MANIFEST.sha256` at the disc root). A file neither lists is reported only by `--strict`, which also fails a META disc with no root manifest (LCSAS v1.0.0-rc11 to rc13).
+- `lcsas restore plan` works from the mirror and the catalog: no disc is read, and rustic is not needed. `lcsas restore exec` takes the packs from the discs only. To run it without questions, mount or extract every disc of the plan into one folder, one sub-folder for each label, and add `--volume-dir <FOLDER>`.
+- The test restore and the drill are the MONTHLY TEST-RESTORE and BLIND RESTORE DRILL items of `docs/development/recovery/READINESS_CHECKLIST.txt` (in the source repository, not on this disc).
 
 #### When the server has no drive
 
-The commands above need a disc drive on the computer that holds the catalog. When the discs are burned and read on another computer (the writer computer, `burn-iso`), the same checks are done there and only the result is recorded in the catalog:
-
-- **Discs kept at home:** read every one once a year, on the writer computer. Record each with a `burn-iso --verify-only` receipt; the disc's burn receipt stands in for the ISO, which need not be kept.
-- **Discs kept offsite:** read them on each visit, and every one at least once in three years. Take a computer with a drive along (for 100 GB discs, a BDXL drive), or bring some of the discs home and return them on the next visit. Without more, `lcsas status` warns about any disc not read for 365 days, offsite or not. Set `verify_days = 1095` in the offsite collection, and it warns about a disc there only after three years ([collections.md](collections.md#the-config)).
-- **The monthly test restore:** on the writer computer, from the META disc (`restore.sh` or `restore.bat`), as an heir would.
-- **The META disc:** `lcsas meta verify <MOUNT>` on the writer computer, whenever you read the discs of its location.
-
-The commands, and what to do when a disc fails, are in [two-media-routine.md](../guides/two-media-routine.md#read-the-discs-back).
+See [the same heading](../guides/occasional-tasks.md#when-the-server-has-no-drive) in the owner's guide.
 
 ### Long-term schedule
 
@@ -420,21 +367,25 @@ For whoever holds the archive after the owner. Every disc carries this schedule 
 
 For the owner, re-burning all the data is `lcsas consolidate --all --execute`, then burning that session at every location and running `lcsas consolidate --deprecate --all` (docs/guides/occasional-tasks.md, "Re-burn the archive onto fresh discs"). `lcsas status --media-batch NAME` lists every disc from one media batch, with its location and status, when the batch was recorded with `--media-batch` on `lcsas burn`, `lcsas catalog import-receipts` or `lcsas verify --disc` / `--mark-verified` (#1097). DISC_CARE.txt does not name these commands: an heir may not have LCSAS installed.
 
+### How long reading takes
+
+1x Blu-ray is 4.5 MB/s, so reading a full disc once takes about:
+
+| Disc | at 2x (9 MB/s) | at 4x (18 MB/s) |
+|---|---|---|
+| 25 GB | 45 minutes | 25 minutes |
+| 50 GB | 1.5 hours | 45 minutes |
+| 100 GB | 3 hours | 1.5 hours |
+
+These are worked out from the drive speeds, not measured. Many drives read 100 GB discs slowly, so time your first one. Making the ISO image from the disc first (`dd`) and then checking the disc with it reads the disc twice. With one drive at 4x, a twelfth of 1000 discs of 25 GB (about 83) takes about 35 hours a month.
+
 **Variant axes that apply:**
 - **Media type:** Both schedules apply to every media type. No disc is re-burned because of its age, whatever its media type; a disc still in service is re-burned only after a read error. LCSAS does not set a shorter schedule for BD-R LTH (organic dye) than for M-DISC; an owner who wants one can read those discs more often.
 - **Multi-repository:** The schedules are per disc, not per repository. Reading a disc back covers every repository with packs on it.
-- **Optical drive count:** Drive count and media type set how long the reading takes. 1x Blu-ray is 4.5 MB/s, so reading a full disc once takes about:
-
-  | Disc | at 2x (9 MB/s) | at 4x (18 MB/s) |
-  |---|---|---|
-  | 25 GB | 45 minutes | 25 minutes |
-  | 50 GB | 1.5 hours | 45 minutes |
-  | 100 GB | 3 hours | 1.5 hours |
-
-  These are worked out from the drive speeds, not measured. Many drives read 100 GB discs slowly, so time your first one. Making the ISO image from the disc first (`dd`) and then checking the disc with it reads the disc twice. With one drive at 4x, a twelfth of 1000 discs of 25 GB (about 83) takes about 35 hours a month.
+- **Optical drive count:** Drive count and media type set how long the reading takes: see [below](#how-long-reading-takes).
 - **Multi-copy:** Do not take both discs of a volume out of storage at the same time; that defeats having a second disc.
 - **ECC:** The RS03 margin is for restoring from a damaged disc, not a reason to keep using it. Any read error means re-burn, even when RS03 could still repair the disc.
-- **Storage stage:** These schedules cover the discs only; the mirror is checked continuously by Rustic itself.
+- **Storage stage:** These schedules cover the discs only; nothing checks the mirror by itself. `rustic check` does it when you run it (`--read-data-subset 1/12` reads a twelfth of it).
 
 **Test coverage:**
 - The schedule text is pinned by `tests/unit/test_reverify_schedules.py` (the long-term bullets in this doc and in DISC_CARE.txt must match, neither may pair a re-burn with a time interval, and the 'After ANY read error' re-burn bullet must stay) and `tests/unit/test_disc_care_media_guidance.py` (MEDIA LONGEVITY: re-burn onto fresh discs after any read error, but never just because a disc is old). The monthly list (`status --stale-discs`, including `--older-than-days 0`) is tested in `tests/unit/test_cli_status.py`, and `tests/recovery_hardening/test_last_verified_writer_exists.py` pins that `verify --disc` writes the stamp it reads.
@@ -444,6 +395,7 @@ For the owner, re-burning all the data is `lcsas consolidate --all --execute`, t
 
 **Source refs:**
 - `src/lcsas/staging/metadata.py` (`write_disc_care`: the long-term schedule on every disc)
+- `docs/guides/occasional-tasks.md`, "The monthly and yearly checks" (the owner schedule)
 - `docs/development/recovery/READINESS_CHECKLIST.txt` in the source repository (the owner's checklist; its HOW OFTEN lines follow the owner schedule)
 - `_print_stale_copies` / `find_stale_copies` (`src/lcsas/cli/commands/status.py`, `src/lcsas/db/volume_copies.py`)
 - `src/lcsas/db/volume_events.py` (queries for "when was this last verified")
@@ -482,7 +434,7 @@ There is no query for one event type across all volumes; use sqlite3 (`SELECT * 
 - **Storage stage:** None; catalog-only.
 
 **Test coverage:**
-- Existing: `tests/unit/test_db_volume_events.py` is the most-complete test module in this area — every function in `volume_events.py` is covered, including invalid-type rejection (`tests/unit/test_db_volume_events.py:44-50`), every valid type (`tests/unit/test_db_volume_events.py:52-59`), custom event dates (`tests/unit/test_db_volume_events.py:61-68`), and the global cross-volume query with a `limit` (`tests/unit/test_db_volume_events.py:181-190`).
+- Existing: `tests/unit/test_db_volume_events.py` is the most-complete test module in this area — every function in `volume_events.py` is covered, including invalid-type rejection, every valid type, custom event dates, and the disc an event names.
 - Gaps:
   - No command lists the events of all volumes, such as every recent `VERIFY_FAIL`: that needs sqlite3, as above.
   - `VERIFY_FAIL_REBURN` is written by a burn whose new disc failed its check while the volume already has a disc recorded: a re-burn, or a disc in service at that location (`burn_failed`, `src/lcsas/db/lifecycle.py`; a failing receipt, `failing_receipt_imported`). It, and the read-back's `VERIFY_FAIL` of the same date, say nothing about a recorded disc (#1207); `CONDITION_CHECK` by every ISO image check (`verify LABEL --iso`, `verify --all --iso`). `ECC_REPAIR` is written by no command.
