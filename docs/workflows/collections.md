@@ -504,7 +504,9 @@ output of plain `lcsas status` is unchanged.
   "staged_before_split": [],
   "split_drift": [],
   "unregistered_tables": [],
-  "unchecked_tables": []
+  "unchecked_tables": [],
+  "packs_to_stage": 6,
+  "estate_card_out_of_date": null
 }
 ```
 
@@ -624,6 +626,14 @@ output of plain `lcsas status` is unchanged.
   and the text output says "(for a location not known)". Name the
   location when you burn it:
   `lcsas burn --session ID --location <location>`.
+- `packs_to_stage` is how many packs are on no disc and on no staged
+  volume, less those of a retired repository, which no stage takes
+  (#1227). The text output's last lines name the stage for them.
+- `estate_card_out_of_date` is null, or the sentence the text output
+  prints when the printed estate card no longer matches the archive, or
+  when none was printed since the first burn (#1044). Print the card
+  again with `lcsas estate card`. It is null too when `status` reads no
+  config: half of the card comes from it.
 - `format` is 1. It changes only when a field changes meaning or is
   removed. New fields can appear without a change.
 

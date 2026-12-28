@@ -391,6 +391,71 @@ def _where(locations: list[str]) -> str:
                      for loc, n in counts.items())
 
 
+#: The most volumes ``status`` prints one line each for (#1225): with
+#: more it prints counts, and the volumes that need something.
+VOLUMES_LISTED = 30
+
+
+def _log_volumes(
+    volumes: list[Volume], *, lost_ids: Collection[int],
+    disc_locations: dict[int, list[str]], unknown_ids: Collection[int],
+    failed_labels: Collection[str], list_all: bool, command: str,
+) -> None:
+    """``status``'s volume table: a line for each volume, up to
+    :data:`VOLUMES_LISTED` of them or with *list_all* (``--volumes``).
+
+    With more (#1225: 500 lines at the size LCSAS is made for), the
+    counts by status and of the discs by location, then only the volumes
+    that need something: one that is not VERIFIED, has no disc in
+    service, or whose disc failed its check (*failed_labels*).  A
+    deprecated volume needs nothing: its packs are on newer ones.
+    *command* lists them all.
+    """
+    from lcsas.db.queries import volume_display_status
+
+    def line(v: Volume) -> str:
+        shown = volume_display_status(v, lost_ids)
+        where = _where(disc_locations.get(v.volume_id, []))
+        if not where and v.volume_id in unknown_ids:
+            # #1204: rc7 or older recorded the [defaults] location.
+            where = "(for a location not known)"
+        elif not where:
+            where = (f"(for {v.location})" if v.status in ("STAGING", "BURNING")
+                     else "(no disc in service)")
+        return f"  {v.label:<25} {v.media_type:<10} {shown:<10} {where}"
+
+    # Q33: a lost volume (no disc left in service) is recorded as
+    # DEPRECATED but shown as LOST.
+    lost_note = f" ({len(lost_ids)} lost)" if lost_ids else ""
+    logger.info(f"Volumes: {len(volumes)} total{lost_note}")
+    if list_all or len(volumes) <= VOLUMES_LISTED:
+        for v in volumes:
+            logger.info("%s", line(v))
+        return
+    by_status: dict[str, int] = {}
+    discs_at: dict[str, int] = {}
+    wanting = []
+    for v in volumes:
+        shown = volume_display_status(v, lost_ids)
+        by_status[shown] = by_status.get(shown, 0) + 1
+        places = disc_locations.get(v.volume_id, [])
+        for place in places:
+            discs_at[place] = discs_at.get(place, 0) + 1
+        if shown not in ("DEPRECATED", "DESTROYED") and (
+                shown != "VERIFIED" or not places
+                or v.label in failed_labels):
+            wanting.append(v)
+    logger.info("  By status: %s", ", ".join(
+        f"{n} {name}" for name, n in sorted(by_status.items())))
+    logger.info("  Discs in service: %s", ", ".join(
+        f"{n} at {name}" for name, n in sorted(discs_at.items())) or "none")
+    if wanting:
+        logger.info("  Volumes that need something (%d):", len(wanting))
+        for v in wanting:
+            logger.info("%s", line(v))
+    logger.info("  To list every volume: %s", command)
+
+
 # Version of the `lcsas status --json` document.  Bump it when a field
 # changes meaning or is removed; adding a field does not need a bump.
 STATUS_JSON_FORMAT = 1
@@ -422,6 +487,9 @@ def _status_json(
     unregistered: list[UnregisteredTable] | None = None,
     unchecked: list[UnregisteredTable] | None = None,
     staged_for_unknown: set[int] | None = None,
+    lost_discs: Collection[LostDisc] = (),
+    packs_to_stage: int = 0,
+    estate_card_out_of_date: str | None = None,
 ) -> dict[str, Any]:
     """The ``lcsas status --json`` document (#701).
 
@@ -475,6 +543,11 @@ def _status_json(
     for a volume waiting for its first disc that LCSAS v1.0.0-rc7 or
     older staged: those recorded the ``[defaults]`` location whatever
     ``--for-location`` named (#1204), so it is waiting for no location.
+
+    ``packs_to_stage`` is how many packs are on no disc and on no staged
+    volume, as the text's "Next:" line counts them, and
+    ``estate_card_out_of_date`` the text's sentence about the printed
+    estate card, or null (#1227).
     """
     from lcsas.db.locations import list_locations
 
@@ -576,6 +649,15 @@ def _status_json(
              "reason": u.say}
             for u in unchecked or []
         ],
+        # #1009: the discs recorded as lost and not back in service.
+        "lost_discs": [
+            {"label": d.label, "location": d.location,
+             "disc_number": d.disc_number}
+            for d in lost_discs
+        ],
+        # #1227: what the text's closing lines say.
+        "packs_to_stage": packs_to_stage,
+        "estate_card_out_of_date": estate_card_out_of_date,
     }
 
 
@@ -1253,12 +1335,10 @@ def _cmd_status(args: argparse.Namespace) -> int:
                 unregistered=unregistered,
                 unchecked=unchecked,
                 staged_for_unknown=unknown_ids,
+                lost_discs=lost.discs,
+                packs_to_stage=to_stage,
+                estate_card_out_of_date=card_line,
             )
-            doc["lost_discs"] = [
-                {"label": d.label, "location": d.location,
-                 "disc_number": d.disc_number}
-                for d in lost.discs
-            ]
 
     if getattr(args, "json", False):
         print(json.dumps(doc, indent=2, sort_keys=True))
@@ -1269,20 +1349,12 @@ def _cmd_status(args: argparse.Namespace) -> int:
                f"{summary['staged']} staged (NOT yet on disc), "
                f"{summary['unarchived']} unarchived, "
                f"{summary['pruned']} pruned")
-    # Q33: a lost volume (no disc left in service) is recorded as
-    # DEPRECATED but shown as LOST.
-    lost_note = f" ({len(lost_ids)} lost)" if lost_ids else ""
-    logger.info(f"Volumes: {len(volumes)} total{lost_note}")
-    for v in volumes:
-        shown = volume_display_status(v, lost_ids)
-        where = _where(disc_locations.get(v.volume_id, []))
-        if not where and v.volume_id in unknown_ids:
-            # #1204: rc7 or older recorded the [defaults] location.
-            where = "(for a location not known)"
-        elif not where:
-            where = (f"(for {v.location})" if v.status in ("STAGING", "BURNING")
-                     else "(no disc in service)")
-        logger.info(f"  {v.label:<25} {v.media_type:<10} {shown:<10} {where}")
+    _log_volumes(
+        volumes, lost_ids=lost_ids, disc_locations=disc_locations,
+        unknown_ids=unknown_ids, failed_labels=failed_labels,
+        list_all=getattr(args, "volumes", False),
+        command=f"lcsas{_typed_globals(args)} status --volumes",
+    )
     if meta_line == "none recorded" and not disc_locations:
         pass  # nothing burned yet: no META disc is expected
     elif meta_line == "none recorded":

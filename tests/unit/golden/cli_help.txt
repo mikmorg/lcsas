@@ -164,7 +164,7 @@ options:
 ===== lcsas status --help =====
 usage: lcsas status [-h] [--stale-discs] [--older-than-days OLDER_THAN_DAYS]
                     [--media-batch NAME] [--redundancy]
-                    [--min-copies MIN_COPIES] [--json]
+                    [--min-copies MIN_COPIES] [--json] [--volumes]
 
 options:
   -h, --help            show this help message and exit
@@ -185,6 +185,9 @@ options:
                         (messages go to stderr), with the volumes waiting to
                         be burned per location. For scripts; see
                         docs/workflows/collections.md.
+  --volumes             List every volume. Without it an archive of more than
+                        30 volumes shows counts and only the volumes that need
+                        something. --json always lists every volume.
 ===== lcsas burn --help =====
 usage: lcsas burn [-h] [--session SESSION] [--location LOCATION]
                   [--create-location] [--allow-other-location]

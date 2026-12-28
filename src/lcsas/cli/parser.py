@@ -392,6 +392,11 @@ def build_parser() -> argparse.ArgumentParser:
                                "volumes waiting to be burned per location. "
                                "For scripts; see docs/workflows/"
                                "collections.md.")
+    status_p.add_argument("--volumes", action="store_true", default=False,
+                          help="List every volume. Without it an archive of "
+                               "more than 30 volumes shows counts and only "
+                               "the volumes that need something. --json "
+                               "always lists every volume.")
 
     # --- burn ---
     burn_p = subparsers.add_parser("burn", help="Burn staged ISOs to disc.")
