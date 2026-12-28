@@ -2513,6 +2513,34 @@ mount_hint() {
         printf '%s    sudo mount /dev/sr0 /mnt\n' "${1:-}"
     fi
 }
+# META_DEV: the device the META disc is mounted from, while it is in;
+# META_IMAGE: 1 when that is an image file (a loop device), which is in
+# no drive (#1303: the box then said to take it out with
+# "eject /dev/sr0", which took the DATA disc out).
+META_DEV=""
+META_IMAGE=0
+if meta_disc_is_live; then
+    META_DEV="$(target_mount_col "$META_DISC" SOURCE)"
+    case "$META_DEV" in /dev/loop*) META_IMAGE=1 ;; esac
+fi
+# say_eject: how to take the META disc out.  A drive is named only when
+# the META disc is in it.  A Mac ejects by the folder, so that is right
+# for a disc and an image alike.
+say_eject() {
+    if [ "$OS" = Darwin ]; then
+        printf '  To take the META disc out, eject it in Finder, or type this in\n' >&2
+        printf '  another terminal window:\n' >&2
+        printf '      diskutil eject %s\n' "$(sh_word "$META_DISC")" >&2
+        return 0
+    fi
+    case "$META_DEV" in
+        /dev/sr[0-9]*|/dev/scd[0-9]*|/dev/cdrom*|/dev/dvd*)
+            printf "  To take the META disc out, eject it: use your file manager's Eject,\n" >&2
+            printf '  or type  sudo eject %s  in another terminal.\n' "$META_DEV" >&2 ;;
+        *)
+            printf "  To take the META disc out, use your file manager's Eject.\n" >&2 ;;
+    esac
+}
 # say_no_data_disc [META]: why no labelled data disc was found just now.
 # With META, the question that asks to take the META disc out: there a
 # META disc still in is said.
@@ -2524,7 +2552,7 @@ say_no_data_disc() {
     elif [ -n "$(foreign_discs)" ]; then
         # #952: a disc of another archive is refused.
         say_foreign "$(foreign_discs | sed -n 1p)" always
-    elif [ "${1:-}" = meta ] && meta_disc_is_live; then
+    elif [ "${1:-}" = meta ] && [ "$META_IMAGE" = 0 ] && meta_disc_is_live; then
         printf 'The META disc is still in the drive (%s).\n' "$META_DISC" >&2
         printf 'Take it out first, then put in the highest-numbered data disc.\n' >&2
     else
@@ -2726,7 +2754,7 @@ if [ "$_nd_want" = none ]; then
 elif [ "$_nd_want" = 1 ]; then
     _nd_asked=1
     printf '\n========================================================================\n' >&2
-    if [ -n "${META_DISC:-}" ]; then
+    if [ -n "${META_DISC:-}" ] && [ "$META_IMAGE" = 0 ]; then
         cat >&2 <<'EOF'
   Take the META disc out and put in your NEWEST data disc: the
   highest-numbered one you have.  It knows every backup set.  The
@@ -2748,13 +2776,7 @@ EOF
 
 EOF
     fi
-    if [ -n "${META_DISC:-}" ]; then
-        cat >&2 <<'EOF'
-  To take the META disc out, eject it: use your file manager's Eject,
-  or type  sudo eject /dev/sr0  in another terminal (on a Mac:
-  drutil eject).
-EOF
-    fi
+    if [ -n "${META_DISC:-}" ] && [ "$META_IMAGE" = 0 ]; then say_eject; fi
     mount_hint '  ' >&2
     cat >&2 <<'EOF'
 
@@ -2799,10 +2821,13 @@ fi
 
 # Relocated off the META disc and not asked for the newest data disc
 # (that question says to take the META disc out): say it may come out.
-# Said once (#966: it was said twice, one line apart).
-if [ -n "${META_DISC:-}" ] && [ "$_nd_asked" = 0 ] && [ "${LCSAS_ANOTHER_PASS:-0}" != 1 ]; then
-    printf '[lcsas-restore] you may eject the META disc when the ' >&2
-    printf 'binary prompts for a data disc.\n' >&2
+# Said once (#966: it was said twice, one line apart), and only while the
+# META disc is in a drive and no data disc is in (#1303: it was said with
+# the data disc in the drive already).
+if [ "$_nd_asked" = 0 ] && [ "${LCSAS_ANOTHER_PASS:-0}" != 1 ] \
+   && [ "$META_IMAGE" = 0 ] && meta_disc_is_live && [ -z "$(data_discs)" ]; then
+    printf '[lcsas-restore] when the restore asks for a data disc, you may take\n' >&2
+    printf '                the META disc out.\n' >&2
 fi
 
 # A META disc with no backup sets (#952): the first data disc accepted
@@ -4484,7 +4509,7 @@ t2_ask() {
         IFS="$_tq_ifs"
         [ -n "$_tq_any" ] || t2_row "(no disc found)"
         printf '|                                                          |\n'
-        if meta_disc_is_live; then
+        if [ "$META_IMAGE" = 0 ] && meta_disc_is_live; then
             printf '| Single-drive restore: if your machine has only ONE       |\n'
             printf '| optical drive, eject the META disc first, then           |\n'
             printf '| insert the disc named above into the SAME drive.         |\n'

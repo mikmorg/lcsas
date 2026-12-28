@@ -65,6 +65,9 @@ LATE_ID = "c0ffee00-1234-4abc-9def-0123456789ab"
 DOCS = "documents"
 PHOTOS = "family photos"
 GOOD_PW = "not-a-real-password-2718"
+#: What a run off the META disc says when it asks for no disc now.
+MAY_EJECT = ("[lcsas-restore] when the restore asks for a data disc, you may take\n"
+             "                the META disc out.\n")
 
 needs_keyshare = pytest.mark.skipif(
     not (sys.platform.startswith("linux") and platform.machine() == "x86_64"
@@ -546,6 +549,57 @@ def _single_drive(tmp_path: Path) -> tuple[Path, Path]:
     return meta, recovery
 
 
+@pytest.mark.parametrize(("device", "eject"), [
+    ("/dev/sr1", "or type  sudo eject /dev/sr1  in another terminal."),
+    ("/dev/loop3", None),
+    ("/dev/sda1", "To take the META disc out, use your file manager's Eject."),
+])
+def test_the_box_names_the_drive_the_meta_disc_is_in(
+    tmp_path: Path, device: str, eject: str | None,
+) -> None:
+    """#1303: the box named /dev/sr0 always.  With the META disc mounted
+    from an image file (a loop device), that command took the DATA disc
+    out; with two drives it could too.  An image is in no drive: nothing
+    says to take it out, in the box or after an ENTER with no disc in."""
+    meta, recovery = _single_drive(tmp_path)
+    table = tmp_path / "mounts"
+    table.write_text("/dev/vda1 / ext4 rw 0 0\n"
+                     f"{device} {os.path.realpath(meta)} iso9660 ro 0 0\n")
+    res = _run(recovery, tmp_path / "out",
+               _env(tmp_path, LCSAS_INTERACTIVE="on", LCSAS_RELOCATED=str(meta),
+                    LCSAS_PROC_MOUNTS=str(table), LCSAS_BACKUP_SET=DOCS_ID),
+               stdin="\nq\n")
+    assert res.returncode == 65, res.stderr
+    assert "sudo eject /dev/sr0" not in res.stderr, res.stderr
+    if eject is None:
+        assert "Put your NEWEST data disc in the drive" in res.stderr, res.stderr
+        assert "eject" not in res.stderr.lower(), res.stderr
+        assert "META disc out" not in res.stderr, res.stderr
+        assert "The META disc is still in the drive" not in res.stderr, res.stderr
+        assert "No data disc found yet" in res.stderr, res.stderr
+    else:
+        assert "Take the META disc out and put in your NEWEST data disc" in res.stderr
+        assert eject in res.stderr, res.stderr
+        assert "The META disc is still in the drive" in res.stderr, res.stderr
+
+
+@pytest.mark.parametrize("data_disc_in", [False, True])
+def test_the_meta_disc_may_come_out_is_said_only_with_no_data_disc_in(
+    tmp_path: Path, data_disc_in: bool,
+) -> None:
+    """#1303: "you may eject the META disc when the binary prompts for a
+    data disc" showed with the data disc in the drive already."""
+    meta, recovery = _single_drive(tmp_path)
+    if data_disc_in:
+        _put_in(tmp_path, _shelf_discs(tmp_path, "0002")["0002"])
+    res = _run(recovery, tmp_path / "out",
+               _env(tmp_path, LCSAS_RELOCATED=str(meta), LCSAS_PASSWORD=GOOD_PW,
+                    LCSAS_BACKUP_SET=DOCS_ID, LCSAS_NEWEST_DISC_PROMPT="0"))
+    assert res.returncode == 0, res.stderr
+    assert (MAY_EJECT in res.stderr) is not data_disc_in, res.stderr
+    assert "binary" not in res.stderr.replace(str(tmp_path), ""), res.stderr
+
+
 def test_the_newest_disc_step_waits_for_a_labelled_data_disc(tmp_path: Path) -> None:
     """C7: the box, then ENTER rescans: the META disc still in, nothing
     mounted, a disc with no label, and at last the newest data disc,
@@ -767,7 +821,7 @@ def test_with_no_restore_program_the_newest_disc_is_not_asked_for(
     assert "ENTER, S or Q" not in res.stderr
     assert "highest-numbered data disc" not in res.stderr
     assert "has no label" not in res.stderr
-    assert "you may eject the META disc" not in res.stderr
+    assert MAY_EJECT not in res.stderr
     assert not _runs(tmp_path)
 
 
@@ -824,7 +878,7 @@ def test_list_snapshots_asks_for_the_newest_disc_only_with_a_lister(
     assert _NO_BIN not in res.stderr, res.stderr
     assert "newest data disc" not in res.stderr.lower(), res.stderr
     assert "ENTER, S or Q" not in res.stderr
-    assert "you may eject the META disc" not in res.stderr
+    assert MAY_EJECT not in res.stderr
     assert not _runs(tmp_path)
 
 
@@ -1034,7 +1088,7 @@ def test_with_no_restore_program_the_data_disc_in_is_not_asked_about(
     assert "highest-numbered data disc" not in res.stderr, res.stderr
     assert "has no label" not in res.stderr
     assert "NEWEST data disc" not in res.stderr
-    assert "you may eject the META disc" not in res.stderr
+    assert MAY_EJECT not in res.stderr
     assert not _runs(tmp_path)
 
 
