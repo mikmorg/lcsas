@@ -413,10 +413,15 @@ def test_restore_bat_stop_banner_prints_the_folder_verbatim():
 
 def test_restore_bat_disk_full_names_the_pack_cache():
     """#1219: exit 74 named only the restore folder, not the other thing
-    that fills the drive.  Only when there is a pack cache."""
+    that fills the drive.  Only when there is a pack cache, on the drive
+    of the restore folder.  Functional proof: the two "disk full" rows of
+    tests/contract/script_contract.py (wine)."""
     code = _code(RESTORE_BAT.read_text())
     body = code[code.index(":tier1_stopped"):]
-    at = body.index('if "%RC%"=="74" if defined CACHE_OK (')
+    same = body.index('if "%RC%"=="74" if defined SP_CDRV '
+                      'if /i "!SP_TDRV!"=="!SP_CDRV!" set "CACHE_ROOM=1"')
+    at = body.index("if defined CACHE_ROOM (")
+    assert same < at
     assert body[at + 1:at + 6] == [
         "echo  The pack cache, the copies of the discs read so far, is in",
         "echo    !LCSAS_PACK_CACHE_DIR!",

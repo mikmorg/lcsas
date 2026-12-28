@@ -6495,9 +6495,18 @@ tier_ended() {
                 write_session_log "$1" disk-full
                 printf '[tier %s] the disk is full.  Free some space (or restore to a\n' "$1" >&2
                 printf '         bigger disk), then carry on as below.\n' >&2
+                _te_dev=""
                 if [ -n "${LCSAS_PACK_CACHE_DIR:-}" ] \
                         && [ -d "$LCSAS_PACK_CACHE_DIR/data" ]; then
-                    # #1219: often the biggest thing on that disk.
+                    # #1219: often the biggest thing on that disk.  Only
+                    # when it is on the disk that filled up, the restore
+                    # folder's: elsewhere, deleting it makes no room.
+                    _te_dev="$(fs_dev_for "$RESTORE_FOLDER")"
+                    if [ "$_te_dev" != "$(fs_dev_for "$LCSAS_PACK_CACHE_DIR")" ]; then
+                        _te_dev=""
+                    fi
+                fi
+                if [ -n "$_te_dev" ]; then
                     printf '         The pack cache, the copies of the discs read so far, is in\n' >&2
                     printf '           %s\n' "$LCSAS_PACK_CACHE_DIR" >&2
                     printf '         What is in it can be deleted to make room; the restore then\n' >&2

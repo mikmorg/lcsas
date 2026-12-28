@@ -352,6 +352,31 @@ def test_disk_full_exit_74(tmp_path: Path, tier: str) -> None:
     assert _log(tmp_path)[-1].endswith("result=disk-full")
 
 
+@pytest.mark.parametrize("df", [
+    # Two disks: the line's last field is where each is mounted.
+    'case "$*" in *"the cache"*) m=/cache-disk ;; *) m=/target-disk ;; esac\n'
+    'printf "Filesystem 1024-blocks Used Available Capacity Mounted on\\n"\n'
+    'printf "/dev/x 100000000 1 99999999 1%% %s\\n" "$m"\n',
+    "exit 1\n",
+], ids=["on-another-disk", "not-known"])
+def test_disk_full_names_no_pack_cache_on_another_disk(
+        tmp_path: Path, df: str) -> None:
+    """#1219: deleting a pack cache that is on another disk makes no room
+    on the full one, and every disc in it has to go in again."""
+    recovery = _fixture(tmp_path)
+    _tier1(recovery, "exit 74\n")
+    _stub(tmp_path / "stubbin" / "df", df)
+    cache = tmp_path / "the cache"
+    (cache / "data").mkdir(parents=True)
+
+    res = _run(recovery, tmp_path, LCSAS_PACK_CACHE_DIR=str(cache))
+
+    assert res.returncode == 74, res.stderr
+    assert "[tier 1] the disk is full." in res.stderr, res.stderr
+    assert "The pack cache, the copies" not in res.stderr, res.stderr
+    assert "resume.sh" in res.stderr, res.stderr
+
+
 def test_finished_with_errors_does_not_fall_through(tmp_path: Path) -> None:
     """Under LCSAS_TIER_FALLBACK=1 a finished restore is not redone by
     tier 2."""

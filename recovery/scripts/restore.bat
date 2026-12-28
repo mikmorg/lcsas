@@ -4871,7 +4871,16 @@ if "%RC%"=="-1073741510" echo  It was stopped with Ctrl-C.
 if "%RC%"=="74" echo  The disk is full.  Free some space ^(or restore to a bigger
 if "%RC%"=="74" echo  disk^), then carry on as below.
 REM #1219: the pack cache is often the biggest thing on that disk.
-if "%RC%"=="74" if defined CACHE_OK (
+REM Said only when it is on the drive that filled up, the restore
+REM folder's: elsewhere, deleting it gives that drive no room.
+set "CACHE_ROOM="
+set "SP_TDRV="
+set "SP_CDRV="
+for %%I in ("%TARGET%") do set "SP_TDRV=%%~dI"
+if defined CACHE_OK for %%I in ("%LCSAS_PACK_CACHE_DIR%") do set "SP_CDRV=%%~dI"
+if "%RC%"=="74" if defined SP_CDRV if /i "!SP_TDRV!"=="!SP_CDRV!" set "CACHE_ROOM=1"
+if not "!SP_TDRV:~1!"==":" set "CACHE_ROOM="
+if defined CACHE_ROOM (
     echo  The pack cache, the copies of the discs read so far, is in
     echo    !LCSAS_PACK_CACHE_DIR!
     echo  What is in it can be deleted to make room; the restore then

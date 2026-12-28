@@ -552,7 +552,9 @@ layout) or several.
       #1231): `:tier1_stopped` prints `The
       restore stopped before it finished (code N).`, where the files
       are, and how to carry on, then exits with that code (tier 1's 2
-      as 1). The tools folder stays.
+      as 1). The tools folder stays. For 74 it also names the pack
+      cache as something to delete, when that is on the restore
+      folder's drive (#1219).
     - any other exit for a set with its own `data\`: tier 2.
 15. **Another set** (section "The restore has finished"). After
     `Restore complete.  Files restored to: <folder>`, an archive with
