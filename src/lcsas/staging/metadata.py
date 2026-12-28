@@ -10,7 +10,6 @@ import json
 import logging
 import os
 import re
-import shutil
 import sqlite3
 import textwrap
 from collections.abc import Collection, Mapping, Sequence
@@ -29,7 +28,7 @@ from lcsas.restore.standalone_builder import build_standalone
 from lcsas.staging.builder import MirrorUnavailableError
 from lcsas.staging.data_disc_contents import PACK_LIST, VOLUME_TYPE
 from lcsas.staging.repo_marker import RepoMarker, write_repo_marker
-from lcsas.utils.fs import PYTHON_BYTECODE, copy_file, copy_tree, ensure_dir
+from lcsas.utils.fs import copy_file, copy_tree, ensure_dir
 from lcsas.utils.pack_layout import (
     METADATA_SUBDIRS,
     is_rustic_file,
@@ -51,8 +50,6 @@ _logger = logging.getLogger(__name__)
 # Repository subdirectories that make up the repository metadata
 _METADATA_DIRS = list(METADATA_SUBDIRS)
 _METADATA_FILES = ["config"]
-# The LCSAS source subpackages copied onto production discs.
-_SOURCE_SUBPACKAGES = ("restore", "utils", "db")
 
 # --- The share combiner on every data disc (#1001 item 6) -----------------
 #
@@ -216,19 +213,15 @@ def pack_disc_bytes(size: int) -> int:
     return iso_file_bytes(size) + ISO_DIR_BYTES
 
 
-def _tree_iso_bytes(root: Path, *, skip_bytecode: bool = False) -> int:
+def _tree_iso_bytes(root: Path) -> int:
     """ISO bytes of *root* and every file and folder under it (0 if
     missing)."""
     if not root.is_dir():
         return 0
     total = ISO_DIR_BYTES
     for dirpath, dirnames, filenames in os.walk(root):
-        if skip_bytecode:
-            dirnames[:] = [d for d in dirnames if d != "__pycache__"]
         total += ISO_DIR_BYTES * len(dirnames)
         for name in filenames:
-            if skip_bytecode and name.endswith((".pyc", ".pyo")):
-                continue
             try:
                 total += iso_file_bytes(os.path.getsize(os.path.join(dirpath, name)))
             except OSError:
@@ -293,7 +286,6 @@ def measure_disc_metadata(
     *,
     pack_count: int,
     volume_count: int,
-    with_source: bool,
 ) -> DiscMetadataSize:
     """Measure the metadata every data disc of a stage carries (#811).
 
@@ -307,7 +299,6 @@ def measure_disc_metadata(
         pack_count: Packs this stage puts on discs (an upper bound for
             one disc's volume_info.json too).
         volume_count: Volumes this stage is expected to make.
-        with_source: The LCSAS source is copied (production media).
     """
     catalog = iso_file_bytes(
         live_catalog_bytes(conn)
@@ -354,11 +345,6 @@ def measure_disc_metadata(
     tools = iso_file_bytes(len(build_standalone().encode("utf-8")))
     # #1001: combine_shares.py, keyshare/ and SHARE_FORMAT.md, on every disc.
     tools += share_combiner_iso_bytes()
-    if with_source:
-        lcsas_pkg = Path(__file__).parent.parent
-        tools += ISO_DIR_BYTES  # lcsas_src/
-        for subpkg in _SOURCE_SUBPACKAGES:
-            tools += _tree_iso_bytes(lcsas_pkg / subpkg, skip_bytecode=True)
 
     texts = TEXT_FILES_BYTES + pack_count * VOLUME_INFO_BYTES_PER_PACK
     return DiscMetadataSize(
@@ -1861,35 +1847,6 @@ class HolographicInjector:
                 write_pack_list_file(repo_meta_dir / PACK_LIST, packs[repo_id],
                                      complete=repo_id in complete)
 
-    def write_lcsas_source(self) -> None:
-        """Copy the LCSAS restore subpackage source onto the disc.
-
-        Bundles ``src/lcsas/restore/`` and ``src/lcsas/utils/`` so that
-        a technically capable person can inspect, patch, or re-run the
-        restore logic without any pre-installed packages.  If the source
-        tree is not found at install time (e.g. editable install moved)
-        this step is skipped with a warning rather than failing the burn.
-        """
-        # Locate the installed lcsas package source.
-        lcsas_pkg = Path(__file__).parent.parent  # src/lcsas/
-        dst_root = self._root / "lcsas_src"
-
-        for subpkg in _SOURCE_SUBPACKAGES:
-            src = lcsas_pkg / subpkg
-            if src.is_dir():
-                dst = dst_root / subpkg
-                if not dst.exists():
-                    shutil.copytree(
-                        str(src), str(dst), symlinks=True,
-                        ignore=PYTHON_BYTECODE,
-                    )
-            else:
-                _logger.warning(
-                    "LCSAS source subpackage not found at %s — "
-                    "source will not be bundled on this disc.",
-                    src,
-                )
-
     def write_standalone_restorer(self) -> None:
         """Write the tier 3 Python reader to the staging root.
 
@@ -2152,7 +2109,8 @@ DISC CONTENTS
   RESTORE_INSTRUCTIONS.txt  This file
 
 For the encryption/pack file format specification, see
-source/docs/RESTIC_FORMAT_SPEC.md on the LCSAS META disc.
+source/docs/RESTIC_FORMAT_SPEC.md on the LCSAS META disc.  The LCSAS
+source code is on that disc too, in lcsas/src/lcsas/.
 """
         self._write_text("RESTORE_INSTRUCTIONS.txt", text)
 

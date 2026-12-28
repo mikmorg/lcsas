@@ -946,8 +946,7 @@ class TestOtherReaders:
             _vol(cat, f"LABEL_{n}", [])
         def size() -> int:
             return measure_disc_metadata(
-                cat, {"r": tmp_path}, pack_count=0, volume_count=1,
-                with_source=False).repositories
+                cat, {"r": tmp_path}, pack_count=0, volume_count=1).repositories
         before = size()
         for vol in list_volumes(cat):
             bulk_link_packs(cat, vol.volume_id, [a.pack_id])

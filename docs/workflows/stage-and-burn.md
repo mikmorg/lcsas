@@ -84,8 +84,7 @@ The end-to-end flow inside a single session:
    and/or "missing at location".
 2. **Measure the disc metadata, then bin-pack** (#811) — every disc
    carries the disc catalog, each repository's index, snapshot and key
-   files, the tier-3 reader (and on production media the LCSAS source),
-   and the text files.  `measure_disc_metadata`
+   files, the tier-3 reader and the text files.  `measure_disc_metadata`
    (`src/lcsas/staging/metadata.py`) sizes them as they will be on the
    ISO: the catalog's used pages plus the rows this stage adds, each file
    rounded up to whole sectors with its directory records, and xorriso's
@@ -145,8 +144,7 @@ The end-to-end flow inside a single session:
      (`PRAGMA journal_mode=DELETE`), because SQLite cannot open a WAL-mode
      file on read-only media (#534).
    - `write_volume_info`, `write_restore_instructions`,
-     `write_standalone_restorer`, `write_lcsas_source` (skipped for
-     `TEST_*` media), `write_start_here`, `write_key_info`,
+     `write_standalone_restorer`, `write_start_here`, `write_key_info`,
      `write_config_summary`, `write_disc_care`.
    - `xorriso create_iso` masters the staging tree → ISO
      (`SubprocessXorrisoRunner.create_iso`). The ISO is built under the
@@ -1012,9 +1010,8 @@ come from the `MediaType` enum in `src/lcsas/config/media.py`.
 
 The orchestrator's media handling rules:
 
-- **Source bundle skip for test media** —
-  `if not media_type.is_test: injector.write_lcsas_source()`
-  (`BurnOrchestrator._stage_single_volume`). Test discs stay small.
+- **The same files on every media type** — a test disc carries what a
+  production disc carries (`src/lcsas/staging/data_disc_contents.py`).
 - **Label suffix** — `MediaType.label_name` (`src/lcsas/config/media.py`)
   is what appears in the disc label. It defaults to the enum member name.
 - **Bin-pack capacity** — `usable_bytes` is `capacity_bytes × (100 −

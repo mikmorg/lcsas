@@ -51,7 +51,7 @@ def fill_from_list(root: Path, set_ids: Iterable[str]) -> None:
     valid empty pack list (#1231: complete=yes, no pack), or a one-line
     placeholder file.  What is already there is kept."""
     ids = list(set_ids)
-    for rel in required_data_disc_paths(ids, test_media=True):
+    for rel in required_data_disc_paths(ids):
         path = root / rel.rstrip("/")
         if rel.endswith("/"):
             path.mkdir(parents=True, exist_ok=True)
@@ -60,7 +60,7 @@ def fill_from_list(root: Path, set_ids: Iterable[str]) -> None:
             path.write_text(
                 render_pack_list({}, complete=True) if path.name == PACK_LIST
                 else "placeholder\n", encoding="utf-8", newline="\n")
-    assert missing_data_disc_contents(root, ids, test_media=True) == []
+    assert missing_data_disc_contents(root, ids) == []
 
 
 def data_disc(root: Path, label: str, set_ids: Iterable[str], *,

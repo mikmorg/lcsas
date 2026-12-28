@@ -83,8 +83,6 @@ ROOT_FILES: tuple[str, ...] = (
 )
 #: Folders at the root of every data disc.
 ROOT_DIRS: tuple[str, ...] = (DATA_DIR, METADATA_DIR, "keyshare")
-#: The LCSAS source, on production media only (not on test media).
-SOURCE_DIR = "lcsas_src"
 
 #: In ``metadata/<id>/`` of each backup set the disc must describe:
 #: every active repository and every one with packs on the volume
@@ -109,20 +107,17 @@ RECOGNISED_BY: dict[str, tuple[str, ...]] = {
 }
 
 
-def required_data_disc_paths(
-    set_ids: Iterable[str], *, test_media: bool = False,
-) -> list[str]:
+def required_data_disc_paths(set_ids: Iterable[str]) -> list[str]:
     """Every path a data disc must carry, relative to its root.
 
     Folders end in ``/``.  *set_ids* are the backup sets it must
-    describe; *test_media* leaves out the LCSAS source, which test
-    media do not carry.
+    describe.  Test media and production media carry the same.  (Up to
+    rc17 production discs also had ``lcsas_src/``, a part of the LCSAS
+    source that no page named and nothing could run, #1224.)
     """
     paths = [f"{d}/" for d in ROOT_DIRS]
     paths += list(ROOT_FILES)
     paths.append(RETIRED_SETS)
-    if not test_media:
-        paths.append(f"{SOURCE_DIR}/")
     for set_id in sorted(set_ids):
         base = f"{METADATA_DIR}/{set_id}"
         paths += [f"{base}/{d}/" for d in SET_DIRS]
@@ -130,13 +125,11 @@ def required_data_disc_paths(
     return paths
 
 
-def missing_data_disc_contents(
-    root: Path, set_ids: Iterable[str], *, test_media: bool = False,
-) -> list[str]:
+def missing_data_disc_contents(root: Path, set_ids: Iterable[str]) -> list[str]:
     """What the data disc staged at *root* lacks, and what it carries
     that only a META disc may: one line each, empty when it is whole."""
     problems: list[str] = []
-    for rel in required_data_disc_paths(set_ids, test_media=test_media):
+    for rel in required_data_disc_paths(set_ids):
         path = root / rel.rstrip("/")
         ok = path.is_dir() if rel.endswith("/") else path.is_file()
         if not ok:
