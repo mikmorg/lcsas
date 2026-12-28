@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+from bisect import bisect_left
+from collections.abc import Iterable, Sequence
 
 from lcsas.config.media import ISO_MAX_FILE_BYTES
 from lcsas.exceptions import InputError
@@ -10,23 +12,85 @@ from lcsas.exceptions import InputError
 _logger = logging.getLogger(__name__)
 
 
-def first_fit_decreasing(
-    items: list[tuple[str, int]],
+#: What is packed: an identifier and its size in bytes.
+Item = tuple[str, int]
+
+
+def fill_volumes(
+    sets: Sequence[Sequence[Item]],
     capacity: int,
     reserved: int = 0,
-) -> tuple[list[tuple[str, int]], list[tuple[str, int]]]:
-    """Select items to fill a bin using First-Fit Decreasing.
+    *,
+    top_up: bool = True,
+) -> tuple[list[list[Item]], list[Item]]:
+    """Fill volumes of *capacity* bytes, less the *reserved* ones, with
+    the items of *sets*, first fit decreasing.
 
-    Args:
-        items: List of (identifier, size_bytes) tuples.
-        capacity: Total bin capacity in bytes.
-        reserved: Bytes reserved for metadata/overhead (subtracted from capacity).
+    One set after another: a volume takes the items of the first set that
+    has any left, the largest first (of equal sizes, the lowest identifier
+    first), each that still fits.  When it has taken all of that set, it
+    goes on with the next.  When items are left that do not fit, the next
+    volume starts with them; with *top_up* the space left is filled first,
+    from the other sets, the last one first.  With one set, or *top_up*,
+    nothing left over fits any volume but the last.
 
-    Returns:
-        (selected, remaining): Two lists of (identifier, size_bytes) tuples.
-        ``selected`` fits within (capacity - reserved).
-        ``remaining`` is everything that didn't fit.
+    Returns the volumes, and the items larger than a whole volume.  The
+    same items give the same volumes, whatever their order in a set.
+    Each set is sorted once, and the next item that fits is looked up in
+    it (#1225).
     """
+    usable = max(capacity - reserved, 0)
+    groups: list[list[Item]] = []
+    too_large: list[Item] = []
+    for items in sets:
+        ordered = sorted(items, key=lambda item: (-item[1], item[0]))
+        fits = bisect_left(ordered, -usable, key=lambda item: -item[1])
+        too_large.extend(ordered[:fits])
+        groups.append(ordered[fits:])
+    if capacity <= reserved:  # not even an empty item
+        return [], [*too_large, *(i for group in groups for i in group)]
+
+    volumes: list[list[Item]] = []
+    first = 0  # the first set that has items left
+    while True:
+        while first < len(groups) and not groups[first]:
+            first += 1
+        if first == len(groups):
+            return volumes, too_large
+        volume: list[Item] = []
+        room = usable
+        for n in range(first, len(groups)):
+            room = _take_what_fits(groups[n], room, volume)
+            if groups[n]:
+                if top_up:
+                    for other in reversed(groups[n + 1:]):
+                        room = _take_what_fits(other, room, volume)
+                break
+        volumes.append(volume)
+
+
+def _take_what_fits(group: list[Item], room: int, volume: list[Item]) -> int:
+    """Move the items of *group* (largest first) that fit in *room* bytes
+    to *volume*, each in its turn; return the room left."""
+    start = 0
+    while True:
+        # The largest item left that fits, and those after it.
+        start = bisect_left(group, -room, lo=start, key=lambda item: -item[1])
+        end = start
+        while end < len(group) and group[end][1] <= room:
+            room -= group[end][1]
+            end += 1
+        if end == start:
+            return room
+        volume.extend(group[start:end])
+        del group[start:end]
+
+
+def log_unfit(
+    items: Iterable[Item], capacity: int, reserved: int = 0,
+) -> None:
+    """Log the *items* that no volume can hold, and those an ISO image
+    cannot hold in one extent."""
     usable = capacity - reserved
     if usable <= 0:
         _logger.error(
@@ -34,19 +98,12 @@ def first_fit_decreasing(
             "Cannot archive any packs on this media type.",
             capacity, reserved, usable,
         )
-        return [], list(items)
-
-    # Sort by size descending, then by identifier ascending as tiebreaker
-    # to ensure deterministic output across runs.
+        return
     sorted_items = sorted(items, key=lambda x: (-x[1], x[0]))
-
-    # Log an error if any item exceeds usable capacity — it will never fit on
-    # any single volume and will always land in `remaining`.  Callers should
-    # treat oversized items in `remaining` as a fatal configuration error.
     oversized = [(iid, sz) for iid, sz in sorted_items if sz > usable]
     if oversized:
         oversized_count = len(oversized)
-        largest_id, largest_size = max(oversized, key=lambda x: x[1])
+        largest_id, largest_size = oversized[0]
         detail = ", ".join(
             f"'{iid}' ({sz:,} bytes)" for iid, sz in oversized[:5]
         )
@@ -77,19 +134,6 @@ def first_fit_decreasing(
             "truncates. ISO mastering will refuse these. Items: %s",
             len(multiextent), ISO_MAX_FILE_BYTES, detail,
         )
-
-    selected: list[tuple[str, int]] = []
-    remaining: list[tuple[str, int]] = []
-    current_fill = 0
-
-    for item_id, size in sorted_items:
-        if current_fill + size <= usable:
-            selected.append((item_id, size))
-            current_fill += size
-        else:
-            remaining.append((item_id, size))
-
-    return selected, remaining
 
 
 def estimate_volumes_needed(

@@ -18,11 +18,10 @@ same volumes of the same packs.
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 
-from lcsas.binpack.algorithm import first_fit_decreasing
+from lcsas.binpack.algorithm import Item, fill_volumes, log_unfit
 from lcsas.config.media import MediaType
 from lcsas.db.models import Pack
 from lcsas.exceptions import InputError, StagingError
@@ -31,8 +30,6 @@ from lcsas.staging.metadata import (
     DiscMetadataSize,
     pack_disc_bytes,
 )
-
-_logger = logging.getLogger(__name__)
 
 #: One planned volume: its packs, and their own size in bytes.
 PlannedVolume = tuple[list[Pack], int]
@@ -155,7 +152,9 @@ def plan_volumes(
     the metadata and the smallest pack, and ``ValueError`` naming the
     packs too large for the media type.  The volumes are filled first
     fit decreasing, each pack counted with its ISO 9660 overhead
-    (:func:`~lcsas.staging.metadata.pack_disc_bytes`).
+    (:func:`~lcsas.staging.metadata.pack_disc_bytes`), and the packs of
+    one repository kept together where that costs no disc
+    (:func:`_bin_packs`).
 
     #1312: *smaller* is the other media types the owner has blanks for,
     in the order listed, each with its own reserve.  The last volume
@@ -168,16 +167,29 @@ def plan_volumes(
     """
     _check_metadata_fits(packs, media_type, reserve, measured,
                          configured_bytes=configured_bytes)
-    volumes = _bin_pack(packs, media_type, reserve)
     main = MediaSpace(media_type, reserve)
-    tail = tail_media(volumes[-1][0], main, smaller) if volumes else main
-    volumes, underfilled = trim_underfilled(
-        volumes, tail.media_type, min_fill_pct, partial=partial,
-        reserve=tail.reserve,
-    )
-    if underfilled is not None or tail == main:
-        return VolumePlan(volumes=volumes, underfilled=underfilled)
-    return VolumePlan(volumes=volumes, tail=tail)
+
+    def finished(volumes: list[PlannedVolume]) -> VolumePlan:
+        tail = tail_media(volumes[-1][0], main, smaller) if volumes else main
+        volumes, underfilled = trim_underfilled(
+            volumes, tail.media_type, min_fill_pct, partial=partial,
+            reserve=tail.reserve,
+        )
+        if underfilled is not None or tail == main:
+            return VolumePlan(volumes=volumes, underfilled=underfilled)
+        return VolumePlan(volumes=volumes, tail=tail)
+
+    def discs(plan: VolumePlan) -> tuple[int, int]:
+        media = plan.media(main)
+        return len(media), media[-1].media_type.capacity_bytes if media else 0
+
+    # #1302: sorting every pack by size alone fills the volumes best, and
+    # mixes all repositories on every volume.  It is the measure: a plan
+    # that keeps each repository together is taken when it burns no more
+    # discs, and no larger last one.
+    mixed, *together = [finished(v) for v in _bin_packs(packs, main)]
+    return next((plan for plan in together if discs(plan) <= discs(mixed)),
+                mixed)
 
 
 def tail_media(
@@ -188,9 +200,9 @@ def tail_media(
     """The media type the last volume of a stage goes on (#1312): the
     smallest of *main* and *smaller* that holds its *packs*.
 
-    Only the last volume is asked: the bin-packing fills each volume as
-    far as the packs allow before it starts the next, so the volumes
-    before it need *main*.  Of two types of one capacity, the one
+    Only the last volume is asked: the bin-packing starts the next
+    volume when the next pack does not fit, so the volumes before it
+    need *main*.  Of two types of one capacity, the one
     listed first is taken (*main* before *smaller*, then the order of
     *smaller*).  A type larger than *main* is never taken.  When no
     smaller type holds the packs, the volume stays on *main*.
@@ -265,8 +277,8 @@ def trim_underfilled(
     Fill is measured against the volume's pack space
     (:func:`pack_space_bytes`), so a volume packed as full as it can be
     is at 100%, whatever the medium's ECC share.  Only the last volume is
-    checked: the bin-packing fills each volume as far as the packs allow
-    before it starts the next, so the last one holds what is left over.
+    checked: the bin-packing starts the next volume when the next pack
+    does not fit, so the last one holds what is left over.
     With *partial*, or no minimum, nothing is dropped.
 
     #1312: *media_type* and *reserve* are those of the last volume: the
@@ -302,7 +314,7 @@ def _check_metadata_fits(
     the smallest pack (#811), before anything is staged.
 
     A pack too large for the medium even without metadata is left to
-    :func:`_bin_pack`, which names it.
+    :func:`_bin_packs`, which names it.
     """
     if not packs:
         return
@@ -311,7 +323,7 @@ def _check_metadata_fits(
     if reserve + smallest <= usable:
         return
     if smallest > usable - configured_bytes:
-        return  # the pack itself is too large: _bin_pack says so
+        return  # the pack itself is too large: _bin_packs says so
     raise DiscMetadataTooLargeError(
         f"The metadata that goes on every disc needs {reserve:,} bytes "
         f"({measured.total:,} measured: {measured.describe()}; plus "
@@ -326,73 +338,62 @@ def _check_metadata_fits(
     )
 
 
-def _bin_pack(
-    packs: Sequence[Pack],
-    media_type: MediaType,
-    reserve: int,
-) -> list[PlannedVolume]:
-    """Bin-pack *packs* into volumes, *reserve* bytes kept on each.
+def _bin_packs(
+    packs: Sequence[Pack], main: MediaSpace,
+) -> list[list[PlannedVolume]]:
+    """The ways to bin-pack *packs* into volumes of *main*, its reserve
+    kept on each.
 
-    Returns one ``(selected_packs, total_bytes)`` per volume;
-    total_bytes is the packs' own size.
+    Each is one ``(selected_packs, total_bytes)`` per volume; total_bytes
+    is the packs' own size.  The first takes the packs by size alone.
+    With packs of several repositories two more follow, best first, that
+    take one repository after another, the one with the fewest bytes
+    first (#1302): one leaves the small gap at the end of a volume free,
+    the other fills it from the last repository.
     """
-    remaining_packs = list(packs)
-    volume_plans: list[PlannedVolume] = []
+    usable = main.media_type.usable_bytes
+    sets: dict[str, list[Item]] = {}
+    for p in packs:
+        sets.setdefault(p.repo_id, []).append(
+            (p.sha256, pack_disc_bytes(p.size_bytes)))
+    every = [item for items in sets.values() for item in items]
+    log_unfit(every, usable, main.reserve)
+    _refuse_too_large(packs, main)
 
-    while remaining_packs:
-        items = [
-            (p.sha256, pack_disc_bytes(p.size_bytes))
-            for p in remaining_packs
-        ]
-        selected_items, _leftover_items = first_fit_decreasing(
-            items,
-            capacity=media_type.usable_bytes,
-            reserved=reserve,
-        )
+    place = {p.sha256: n for n, p in enumerate(packs)}
 
-        if not selected_items:
-            # None of the remaining packs fit — they're all too large.
-            usable = media_type.usable_bytes - reserve
-            oversized = [
-                p for p in remaining_packs
-                if pack_disc_bytes(p.size_bytes) > usable
-            ]
-            if oversized:
-                _logger.error(
-                    "%d pack(s) exceed %s usable capacity (%d bytes) "
-                    "and can never be archived on this media type: %s",
-                    len(oversized),
-                    media_type.name,
-                    usable,
-                    ", ".join(
-                        f"{p.sha256[:12]} ({p.size_bytes:,} B)"
-                        for p in oversized[:10]
-                    ),
-                )
-                details = ", ".join(
-                    f"{p.sha256[:12]} ({p.size_bytes:,} bytes)" for p in oversized
-                )
-                raise InputError(
-                    f"{len(oversized)} pack(s) exceed {media_type.name} usable "
-                    f"capacity ({usable:,} bytes) and can never be archived on "
-                    f"this media type: {details}. "
-                    f"Consider using a larger media type (e.g. BDXL100)."
-                )
-            raise InputError(
-                f"Cannot fit remaining packs into {media_type.name} "
-                f"(usable={media_type.usable_bytes}, "
-                f"reserved={reserve})"
-            )
+    def fill(groups: Sequence[Sequence[Item]], *,
+             top_up: bool) -> list[PlannedVolume]:
+        filled, _too_large = fill_volumes(
+            groups, usable, main.reserve, top_up=top_up)
+        volumes: list[PlannedVolume] = []
+        for items in filled:
+            chosen = [packs[n] for n in sorted(place[sha] for sha, _s in items)]
+            volumes.append((chosen, sum(p.size_bytes for p in chosen)))
+        return volumes
 
-        selected_hashes = {sha for sha, _size in selected_items}
-        selected_packs = [
-            p for p in remaining_packs if p.sha256 in selected_hashes
-        ]
-        total_bytes = sum(p.size_bytes for p in selected_packs)
-        volume_plans.append((selected_packs, total_bytes))
+    ways = [fill([every], top_up=True)]
+    if len(sets) > 1:
+        smallest_first = [items for _repo, items in sorted(
+            sets.items(),
+            key=lambda s: (sum(size for _sha, size in s[1]), s[0]))]
+        ways += [fill(smallest_first, top_up=top_up)
+                 for top_up in (False, True)]
+    return ways
 
-        remaining_packs = [
-            p for p in remaining_packs if p.sha256 not in selected_hashes
-        ]
 
-    return volume_plans
+def _refuse_too_large(packs: Sequence[Pack], main: MediaSpace) -> None:
+    """Refuse packs that no volume of *main* can hold, by name."""
+    usable = main.media_type.usable_bytes - main.reserve
+    oversized = [p for p in packs if pack_disc_bytes(p.size_bytes) > usable]
+    if not oversized:
+        return
+    details = ", ".join(
+        f"{p.sha256[:12]} ({p.size_bytes:,} bytes)" for p in oversized
+    )
+    raise InputError(
+        f"{len(oversized)} pack(s) exceed {main.media_type.name} usable "
+        f"capacity ({usable:,} bytes) and can never be archived on "
+        f"this media type: {details}. "
+        f"Consider using a larger media type (e.g. BDXL100)."
+    )

@@ -10,7 +10,7 @@ crosses through them.
 The pipeline is implemented as a single orchestrator
 (`src/lcsas/burn/orchestrator.py::BurnOrchestrator`) with two entry points.
 `stage()` plans volumes via First-Fit-Decreasing bin-packing
-(`first_fit_decreasing` in `src/lcsas/binpack/algorithm.py`), builds a
+(`fill_volumes` in `src/lcsas/binpack/algorithm.py`), builds a
 hardlinked staging tree (`StagingBuilder.stage_packs` in
 `src/lcsas/staging/builder.py`), injects the **disc catalog** (a copy of
 the SQLite catalog) and the repository metadata of each repository onto every disc
@@ -96,9 +96,13 @@ The end-to-end flow inside a single session:
    staged, naming the size and the media type.  The planner
    (`plan_volumes` in `src/lcsas/burn/planning.py`, pure: it reads and
    writes nothing, the reserve is measured by the orchestrator) then
-   wraps `first_fit_decreasing` (`src/lcsas/binpack/algorithm.py`),
+   wraps `fill_volumes` (`src/lcsas/binpack/algorithm.py`),
    producing one volume plan per disc until all packs are placed; each
-   pack counts with its own ISO overhead (`pack_disc_bytes`).  Oversize
+   pack counts with its own ISO overhead (`pack_disc_bytes`).  The packs
+   of one repository are kept together, the repository with the fewest
+   bytes first, so that a restore of one needs few discs (#1302).  That
+   never costs a disc: when it would, the packs are placed by size alone,
+   which fills the discs best but mixes the repositories.  Oversize
    packs (larger than `usable_bytes` less the reserve) raise `ValueError`
    because they can never fit on the chosen media.
 3. **Disk-space pre-flight** — `stage()` refuses when `staging_path`
@@ -438,7 +442,7 @@ labels (`<prefix>_<media_label>_<seq>`) generated via
 **Source refs:** `build_parser()` (`stage` subparser) and `cmd_stage` in
 `src/lcsas/cli/commands/stage.py` and `src/lcsas/cli/parser.py`; `BurnOrchestrator.stage` and
 `BurnOrchestrator._stage_single_volume` in `src/lcsas/burn/orchestrator.py`;
-`first_fit_decreasing` in `src/lcsas/binpack/algorithm.py`;
+`fill_volumes` in `src/lcsas/binpack/algorithm.py`;
 `StagingBuilder` in `src/lcsas/staging/builder.py`;
 `HolographicInjector` in `src/lcsas/staging/metadata.py`;
 `SubprocessXorrisoRunner.create_iso` in `src/lcsas/iso/xorriso.py`;
@@ -1316,6 +1320,8 @@ Primary unit tests for this pipeline:
 
 - `tests/unit/test_binpack.py` — FFD correctness, oversize-item handling,
   capacity edge cases, multi-volume layout (1 reference to `TEST_TINY`).
+- `tests/unit/test_sets_kept_together_1302.py` — each repository's packs
+  on few volumes, never at the cost of a disc.
 - `tests/unit/test_burn_orchestrator.py` — one-volume `stage()`,
   oversize-pack rejection, post-burn verify, burn failure rollback,
   key-split drift, and the operator burn protocol.
@@ -1385,7 +1391,7 @@ Refs are by symbol name (line numbers drift); grep the file for the symbol.
 | Tool version check (injected, #731) | `src/lcsas/burn/tool_versions.py` | `check_tool_versions` |
 | Disc check after a burn (shared with `burn-iso` and `verify`) | `src/lcsas/burn/disc_check.py` | `check_disc` |
 | Burn receipt: shape, file, reading | `src/lcsas/burn/receipt.py` | `BurnReceipt` / `read_receipt` |
-| `first_fit_decreasing` / `estimate_volumes_needed` | `src/lcsas/binpack/algorithm.py` | `first_fit_decreasing` |
+| `fill_volumes` / `estimate_volumes_needed` | `src/lcsas/binpack/algorithm.py` | `fill_volumes` |
 | `StagingBuilder` | `src/lcsas/staging/builder.py` | `StagingBuilder` |
 | `HolographicInjector.inject_metadata` / `inject_catalog` | `src/lcsas/staging/metadata.py` | `HolographicInjector` |
 | `SubprocessXorrisoRunner.create_iso` / `burn_iso` / `verify_disc` | `src/lcsas/iso/xorriso.py` | `SubprocessXorrisoRunner` |
