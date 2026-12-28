@@ -2265,8 +2265,11 @@ REM --snapshot ID that is the start of no snapshot of the set (#966): said
 REM now, and no way to carry on is offered, as it would fail the same
 REM way.  The list prints the first 8 letters of each id.  Only a list
 REM that came out (its "ID" header line) is judged: else tier 1 says.
-REM findstr with /c and /i only, the forms wine's findstr takes too: an
-REM id found anywhere in the list counts as found (tier 1 then says).
+REM findstr with /c only, a form wine's findstr takes too.  #1219: the
+REM start of more than one id is said here too, as restore.sh says it; up
+REM to rc17 it ended as a restore that stopped, and carrying on failed the
+REM same way.  Capital letters match no id, as in tier 1.  An ID longer
+REM than the list shows is left to tier 1 when its first 8 letters match.
 if /i "!SNAP!"=="latest" goto :snap_found
 if not defined T1_HERE goto :snap_found
 set "SNAP8=%SNAP:~0,8%"
@@ -2275,8 +2278,11 @@ set "SNAP_LIST=%TEMP%\lcsas-snaps-%RANDOM%.txt"
 set "SNAP_MISSING="
 findstr /c:"ID " "%SNAP_LIST%" >nul 2>nul <nul
 if errorlevel 1 goto :snap_listed
-findstr /i /c:"%SNAP8%" "%SNAP_LIST%" >nul 2>nul <nul
-if errorlevel 1 set "SNAP_MISSING=1"
+set "SNAP_N=0"
+for /f "usebackq tokens=1" %%A in ("%SNAP_LIST%") do call :snap_count "%%A"
+if %SNAP_N% equ 0 set "SNAP_MISSING=none"
+if not "!SNAP!"=="!SNAP8!" goto :snap_listed
+if %SNAP_N% gtr 1 set "SNAP_MISSING=several"
 :snap_listed
 del /f /q "%SNAP_LIST%" >nul 2>nul
 if not defined SNAP_MISSING goto :snap_found
@@ -2285,7 +2291,12 @@ if defined DESK_LAUNCHER del /f /q "!DESK_LAUNCHER!" >nul 2>nul
 del /f /q "%TOOLS%\resume.cfg" >nul 2>nul
 del /f /q "%TOOLS%\Resume LCSAS restore.bat" >nul 2>nul
 echo.
+if "%SNAP_MISSING%"=="several" goto :snap_several
 echo No snapshot of !SET_NAME! starts with !SNAP!.  List them with
+goto :snap_how
+:snap_several
+echo More than one snapshot of !SET_NAME! starts with !SNAP!.  List them with
+:snap_how
 echo     restore.bat --list-snapshots
 echo and give one with --snapshot ID ^(or leave --snapshot out: the latest^).
 pause
@@ -4827,6 +4838,16 @@ set "T1_BAD=1"
 goto :eof
 :t1_starts
 set "T1_HERE=1"
+goto :eof
+
+:snap_count
+REM %1 = the first word of a line of the list of snapshots: SNAP_N is one
+REM more when it starts with SNAP8.  (What is left of the word after the
+REM first SNAP8 in it, put behind SNAP8, is then the word again.  The #
+REM keeps that rest from being empty.)
+set "SN_ID=%~1#"
+set "SN_REST=!SN_ID:*%SNAP8%=!"
+if "%SNAP8%!SN_REST!"=="!SN_ID!" set /a SNAP_N+=1
 goto :eof
 
 :is_crash

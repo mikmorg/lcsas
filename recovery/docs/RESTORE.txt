@@ -536,9 +536,10 @@ RESTORE A SPECIFIC SNAPSHOT
 
 The snapshot may be 'latest', an exact ID, or the first few
 characters of one.  When no snapshot of the backup set starts with
-it, the script says so and stops (exit code 1); run it again with an
-ID from --list-snapshots.  An ID is made of the digits 0-9 and the
-letters a-f: anything else is refused at once (exit code 2).  The restore folder and the snapshot are named with
+it, or more than one does, the script says so and stops (exit code 1);
+run it again with an ID from --list-snapshots.  An ID is made of the
+digits 0-9 and the letters a-f: anything else is refused at once (exit
+code 2).  The restore folder and the snapshot are named with
 --restore-folder and --snapshot; a bare folder or snapshot after
 restore.sh is refused (exit code 2).
 restore.sh handles the disc cascade, password prompt, and pack-cache
@@ -641,8 +642,8 @@ to do:
     or, on Windows, in a Command Prompt window:
         set LCSAS_MAX_JSON_MIB=4096
         restore.bat
-    On a 32-bit ARM computer (ARMv7) the limit is about 400,000 items,
-    and a higher one hardly helps: use a 64-bit computer instead.
+    On a 32-bit ARM computer (ARMv7) a higher limit hardly helps: use a
+    64-bit computer instead.
   * "not enough memory to read what is in this folder": the folder has
     very many items, and this computer had too little free memory for
     its list.  Nothing in it was restored.  Close the other programs,

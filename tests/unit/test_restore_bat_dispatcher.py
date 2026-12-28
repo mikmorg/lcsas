@@ -1590,6 +1590,8 @@ def test_restore_bat_heir_inputs_966():
     snap = code[i:code.index(":snap_found")]
     assert 'del /f /q "%TOOLS%\\resume.cfg" >nul 2>nul' in snap
     assert "echo No snapshot of !SET_NAME! starts with !SNAP!.  List them with" in snap
+    assert ("echo More than one snapshot of !SET_NAME! starts with !SNAP!.  List them with"
+            in snap)
     assert "exit /b 1" in snap
     done = _label_body(content, ":restore_done")
     assert "echo  Restore complete.  !RC_N! !RC_F! restored to:" in done
