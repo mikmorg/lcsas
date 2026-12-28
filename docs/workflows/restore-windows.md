@@ -584,9 +584,9 @@ disc and the whole copy again.
 1. Double-click `Resume LCSAS restore.bat` on the Desktop (or in the
    tools folder). It exists once the folder question (step 8) was
    answered on a relocated run.
-2. The launcher sets the code page of the stopped run, ends its own batch with `(goto)`, `cd`s to
-   `%SystemDrive%\` and runs `TOOLS\recovery\scripts\restore.bat
-   --resume`.
+2. The launcher sets the code page of the stopped run, ends its own
+   batch with `(goto)`, `cd`s to `%SystemDrive%\` and runs
+   `TOOLS\recovery\scripts\restore.bat --resume`.
 3. `--resume` reads `resume.cfg` (`:read_resume`): the set, the target
    folder, the META letter (as `LCSAS_RELOCATED`) and the saved drive
    letters, which are searched even when empty now. It skips the

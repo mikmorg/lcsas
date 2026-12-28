@@ -500,8 +500,8 @@ programs (lcsas-restore.exe, lcsas-shares.exe, lcsas-ecc.exe and
 rustic-static.exe) are not signed, so with it on Windows may block
 them and offer no way to run them anyway.  restore.bat then says that
 the restore program "is there but does not start" (CASE E below).  To
-see whether it is on: open Windows Security, then
-App and browser control, then the Smart App Control settings.
+see whether it is on: open Windows Security, then App and browser
+control, then the Smart App Control settings.
 
 If it is on, any one of these works:
 
