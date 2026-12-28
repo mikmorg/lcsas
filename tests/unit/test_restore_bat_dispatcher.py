@@ -418,11 +418,13 @@ def test_restore_bat_disk_full_names_the_pack_cache():
     tests/contract/script_contract.py (wine)."""
     code = _code(RESTORE_BAT.read_text())
     body = code[code.index(":tier1_stopped"):]
-    same = body.index('if "%RC%"=="74" if defined SP_CDRV '
-                      'if /i "!SP_TDRV!"=="!SP_CDRV!" set "CACHE_ROOM=1"')
-    at = body.index("if not defined CACHE_ROOM goto :cache_room_said")
-    assert same < at
-    assert body[at + 1:at + 6] == [
+    at = body.index('if not "%RC%"=="74" goto :cache_room_said')
+    assert body[at + 1:at + 11] == [
+        "if not defined CACHE_OK goto :cache_room_said",
+        'for %%I in ("%TARGET%") do set "SP_TDRV=%%~dI"',
+        'for %%I in ("%LCSAS_PACK_CACHE_DIR%") do set "SP_CDRV=%%~dI"',
+        'if not "!SP_TDRV:~1!"==":" goto :cache_room_said',
+        'if /i not "!SP_TDRV!"=="!SP_CDRV!" goto :cache_room_said',
         "echo  The pack cache, the copies of the discs read so far, is in",
         "echo    !LCSAS_PACK_CACHE_DIR!",
         "echo  What is in it can be deleted to make room; the restore then",
