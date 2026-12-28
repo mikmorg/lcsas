@@ -137,6 +137,30 @@ mv ~/restored/var/lib/foo/* /var/lib/foo/
 
 ---
 
+## Are the restored files right?
+
+The restore program checks all the data it reads from the discs, and names
+every file it could not restore.  To look for yourself, before you move
+anything, count the files and open a few that you know:
+
+```sh
+find ~/restored -type f | wc -l
+```
+
+If the owner left a list of checksums of the files (often named
+`manifest.sha256`), go to the restored copy of the folder the list was made
+in, and compare.  For a list made in `/var/lib/foo`:
+
+```sh
+cd ~/restored/var/lib/foo
+sha256sum -c /path/to/manifest.sha256
+```
+
+Each file that is the same says `OK`.  On a Mac without `sha256sum`, type
+`shasum -a 256 -c` in its place.
+
+---
+
 ## The discs are ISO image files on this computer
 
 If you have the discs as `.iso` files (copied from the discs, or kept by
