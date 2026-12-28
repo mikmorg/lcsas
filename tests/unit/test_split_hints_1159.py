@@ -7,7 +7,8 @@
   gives the split's fix (:attr:`BurnPlan.next_step`) instead.
 - The fix of a kept session at a location not named yet (``status``,
   ``burn``'s list of kept sessions) said to stage the packs again with
-  ``stage --for-location <location>``.  A disc of it burned after the split (a receipt imported, #1152) does not
+  ``stage --for-location <location>``.  A disc of it
+  burned after the split (a receipt imported, #1152) does not
   show the split either, and while it is in service a stage for its
   location stages nothing.  The fix now says to deprecate each such disc
   where it is, and to stage that location again.  A disc burned before
