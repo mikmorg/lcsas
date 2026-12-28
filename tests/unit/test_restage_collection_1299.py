@@ -352,3 +352,41 @@ def test_the_command_for_a_set_outside_draws_no_collection_warning(
     assert "uses no collection" not in capsys.readouterr().out
     assert main([*base, "work", "fam"]) == 0
     assert "uses no collection" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("moved", "lacks", "want"), [
+    # The set of the volume, and the listed set the bank is behind by.
+    ("work", 3, "lcsas stage --collection bank, burn it, then run: "
+                + _WORK_AT_BANK),
+    # 'work' was never at the bank, and its collection does not list it.
+    ("fam", 2, "lcsas stage --collection bank"),
+])
+@pytest.mark.parametrize("last_disc", [False, True])
+def test_the_stage_named_takes_every_pack_counted(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+    moved: str, lacks: int, want: str, last_disc: bool,
+) -> None:
+    """A volume of one set loses its bank disc; the other set (fam has
+    two packs, work one) has a disc at home only."""
+    cfg, db = _setup(tmp_path, _BANK, locations=("Bank_Box", "Home_Shelf"))
+    conn = get_connection(db)
+    for name in ("fam", "work"):
+        vol = create_volume(
+            conn, label=f"T_{name}", uuid=name, media_type="TEST_TINY",
+            capacity_bytes=2_097_152, location="Home_Shelf",
+            status="VERIFIED")
+        bulk_link_packs(conn, vol.volume_id, [
+            p.pack_id for p in list_packs(conn) if p.repo_id == name])
+        places = {"Home_Shelf"} if name != moved else (
+            {"Bank_Box"} if last_disc else {"Bank_Box", "Home_Shelf"})
+        for place in sorted(places):
+            add_volume_copy(conn, vol.volume_id, place,
+                            burn_date="2026-12-01T10:00:00.000+00:00")
+    conn.commit()
+    conn.close()
+    assert main(["--config", str(cfg), "disc", "deprecate", f"T_{moved}",
+                 "Bank_Box", "--yes"]) == 0
+    out = capsys.readouterr().out
+    assert f"back up to date, run: {want}\n" in out
+    if not last_disc:
+        assert f"Bank_Box now lacks {lacks} pack(s)" in out

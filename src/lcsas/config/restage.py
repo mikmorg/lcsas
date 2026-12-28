@@ -32,6 +32,7 @@ if TYPE_CHECKING:
     import sqlite3
 
     from lcsas.config.settings import LCSASConfig
+    from lcsas.db.models import Pack
 
 #: The location a hint names when it does not know one (#1147).
 ANY_LOCATION = "<location>"
@@ -74,6 +75,28 @@ def _names_at(location: str) -> list[str]:
     return _COLLECTIONS.get(location, [])
 
 
+def _tables_and_retired(
+    conn: sqlite3.Connection,
+) -> tuple[dict[str, str], set[str]]:
+    """The table of each repository that the catalog alone can place, by
+    its ID, and the IDs of the retired repositories."""
+    from lcsas.config.table_join import Reads, TableJoin
+    from lcsas.db.repos import REPO_STATUS_RETIRED
+
+    join = TableJoin.of(conn, _CONFIG[0], reads=Reads.NONE)
+    return join.config_names(), {r.repo_id for r in join.repositories
+                                 if r.status == REPO_STATUS_RETIRED}
+
+
+def _repos_on(conn: sqlite3.Connection, label: str) -> set[str]:
+    """The IDs of the repositories with packs, not pruned, on a volume."""
+    return {str(r[0]) for r in conn.execute(
+        """SELECT DISTINCT p.repo_id FROM volumes v
+           JOIN volume_packs vp ON vp.volume_id = v.volume_id
+           JOIN packs p ON p.pack_id = vp.pack_id
+           WHERE v.label = ? AND p.is_pruned = 0""", (label,))}
+
+
 def sets_by_volume(
     conn: sqlite3.Connection, labels: Iterable[str],
 ) -> dict[str, frozenset[str]]:
@@ -86,20 +109,10 @@ def sets_by_volume(
     then names the location's collection only, as before."""
     if not _CONFIG:
         return {}
-    from lcsas.config.table_join import Reads, TableJoin
-    from lcsas.db.repos import REPO_STATUS_RETIRED
-
-    join = TableJoin.of(conn, _CONFIG[0], reads=Reads.NONE)
-    names = join.config_names()
-    retired = {r.repo_id for r in join.repositories
-               if r.status == REPO_STATUS_RETIRED}
+    names, retired = _tables_and_retired(conn)
     found = {}
     for label in labels:
-        repos = {str(r[0]) for r in conn.execute(
-            """SELECT DISTINCT p.repo_id FROM volumes v
-               JOIN volume_packs vp ON vp.volume_id = v.volume_id
-               JOIN packs p ON p.pack_id = vp.pack_id
-               WHERE v.label = ? AND p.is_pruned = 0""", (label,))} - retired
+        repos = _repos_on(conn, label) - retired
         if repos and repos <= names.keys():
             found[label] = frozenset(names[r] for r in repos)
     return found
@@ -132,6 +145,32 @@ def _tables_of(name: str) -> frozenset[str]:
 def collections_at(location: str) -> tuple[str, ...]:
     """The names of the collections kept at *location*, sorted."""
     return tuple(_COLLECTIONS.get(location, ()))
+
+
+def to_catch_up(
+    conn: sqlite3.Connection, location: str, label: str,
+    lacking: Iterable[Pack],
+) -> tuple[list[Pack], frozenset[str] | None]:
+    """Of the packs *lacking* at *location*, where a disc of the volume
+    *label* went out of service: those the location is to have, and their
+    tables for :func:`restage_command` (None: not known).
+
+    With a collection kept there, that is the sets it lists and the sets
+    the volume held; another set is not at the location on purpose.  A
+    retired repository's packs stay in the list, but no stage takes them,
+    so no table is given for them.  With no collection there, or a volume
+    whose sets are not known, every pack counts, as before."""
+    packs = list(lacking)
+    if not _names_at(location):
+        return packs, None
+    names, retired = _tables_and_retired(conn)
+    held = _repos_on(conn, label) - retired
+    if not held <= names.keys():
+        return packs, None
+    listed = {t for name in _names_at(location) for t in _tables_of(name)}
+    wanted = (held | {r for r, t in names.items() if t in listed}) - retired
+    return ([p for p in packs if p.repo_id in wanted | retired],
+            frozenset(names[p.repo_id] for p in packs if p.repo_id in wanted))
 
 
 def stage_command(location: str) -> str:
