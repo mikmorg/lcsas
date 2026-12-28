@@ -669,8 +669,9 @@ disc and the old password.
    The list has two rows. The row marked `*` belongs to the new password.
    The other row belongs to the old one: note its ID.
 
-3. Remove the old password from the repository. Replace `OLD_ID` with the
-   ID you noted:
+3. Remove the old password from the repository, before anything is staged:
+   a disc staged between steps 2 and 3 opens with both passwords. Replace
+   `OLD_ID` with the ID you noted:
 
    ```bash
    rustic key remove OLD_ID --repo ~/lcsas/mirror/family --password-file ~/lcsas/passwords/family-new.txt
@@ -727,7 +728,7 @@ disc and the old password.
    status` shows a warning that the password changed, and asks for a new
    password card if you have not made one since the change, until a
    `lcsas stage` has staged a volume after the change. From then on it
-   names each location where no disc opens with the new password yet, with
+   names each location whose discs may open only with the old password, with
    the stage command for it, until you have burned a disc staged after the
    change for that location. (A password changed before LCSAS
    v1.0.0-rc18 has no recorded date, so `lcsas status` names no location

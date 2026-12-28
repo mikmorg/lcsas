@@ -610,9 +610,12 @@ output of plain `lcsas status` is unchanged.
   `password split` (split). An empty list does not say that a disc opens
   with today's password.
 - `old_password_only` lists each location that keeps discs of a
-  repository whose password was changed, and no disc made since (#1302),
-  as `{"repository": NAME, "location": LOCATION, "changed_on": DATE}`: every
-  disc there opens with the old password only. It ends when a volume
+  repository whose password was changed, and no disc staged since the
+  change was recorded (#1302), as `{"repository": NAME, "location":
+  LOCATION, "changed_on": DATE}`: the discs there may open only with the old
+  password. (A disc staged while the old and the new key file were both in
+  the mirror opens with either; the catalog does not say which discs those
+  are.) It ends when a volume
   staged after the change is burned for that location. It is empty for a
   change recorded before schema v13, which has no date.
 - `meta_discs` lists the META discs in service that `lcsas meta record`

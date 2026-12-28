@@ -1,5 +1,5 @@
 """#1302 (recovery-ops-11): after a password change, ``status`` names each
-location where no disc opens with the new password.
+location where no disc was staged since.
 
 Its warning ended once any one location had been staged: another location,
 held back by its minimum fill, kept only discs that open with the old
@@ -42,7 +42,8 @@ from tests.unit.test_cli_key import (
 )
 from tests.unit.unverified_stage import STAGE
 
-LINE = "WARNING: no disc at {at} opens with the new password of 'photos'"
+LINE = ("WARNING: the discs at {at} may open only with the old password of "
+        "'photos'")
 BEFORE = "2020-01-01T00:00:00.000+00:00"
 
 
@@ -80,7 +81,7 @@ def _status(
     capsys.readouterr()
     assert a.run("status", "--json") == 0
     doc = json.loads(capsys.readouterr().out)
-    return ([t for _lv, t in logged if "opens with the new password of" in t],
+    return ([t for _lv, t in logged if "may open only with the old password of" in t],
             doc["old_password_only"])
 
 

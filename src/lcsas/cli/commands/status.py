@@ -286,14 +286,16 @@ def _old_password_locations(
 
 
 def _old_password_text(old: OldPasswordLocation) -> str:
-    """The warning for one location with no disc that opens with the new
-    password (#1302)."""
+    """The warning for one location with no disc staged since the change was
+    recorded (#1302).  The catalog holds that date, not which key files a
+    disc carries: one staged while both were in the mirror opens with both
+    passwords.  So it says "may"."""
     from lcsas.db.password_state import KEEP_OLD_PASSWORD
 
     stage = restage_command(
         old.location, None if old.table is None else {old.table})
     return (
-        f"no disc at {old.location} opens with the new password of "
+        f"the discs at {old.location} may open only with the old password of "
         f"'{old.name}': every disc kept there was staged before the change "
         f"was recorded ({old.changed_at[:10]}). Run '{stage}' and burn the "
         f"new volume for {old.location}; if there is nothing to stage, do it "
@@ -591,8 +593,10 @@ def _status_json(
     say that every disc opens with today's passwords.
 
     ``old_password_only`` (#1302) lists each location that keeps discs of
-    a repository whose password was changed, and none made since:
-    ``{repository, location, changed_on}``.
+    a repository whose password was changed, and none made since the
+    change was recorded: ``{repository, location, changed_on}``.  Its
+    discs may open only with the old password: one staged while both key
+    files were in the mirror opens with either.
 
     ``split_drift`` (#1160 fork 2) lists each active repository whose
     split in lcsas.toml disagrees with the catalog's record, as
@@ -1516,7 +1520,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
     _log_lost_discs(lost)
     # #1003: only what is true while it shows.  Once the new key file is
     # recorded this goes quiet, and the lines after it (#1302) name each
-    # location until it keeps a disc that opens with the new password.
+    # location until it keeps a disc staged since.
     for change in password_changed:
         if change.split_on is not None:
             logger.warning("WARNING: %s %s", change.split_text(),

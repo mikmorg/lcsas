@@ -203,8 +203,8 @@ V13_EVENT_COLUMNS: tuple[tuple[str, str], ...] = (
 # ``status`` has a CHECK since schema v13, which built the table again (up
 # to v12 it was checked in Python alone).  ``key_changed_at`` (v13, #1302)
 # is when a changed key file was first recorded for the repository (its
-# password was changed): discs of volumes made before it open with the old
-# password.  NULL while no change is recorded.
+# password was changed): discs of volumes made before it may open only with
+# the old password.  NULL while no change is recorded.
 SQL_CREATE_REPOSITORIES = """
 CREATE TABLE IF NOT EXISTS repositories (
     repo_id          TEXT NOT NULL PRIMARY KEY,

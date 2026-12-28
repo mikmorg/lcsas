@@ -927,8 +927,10 @@ def password_states(
 
 
 class OldPasswordLocation(NamedTuple):
-    """A location whose every disc in service opens with a repository's
-    old password only."""
+    """A location whose every disc in service was staged before a
+    repository's password change was recorded.  They may open only with the
+    old password; one staged while both key files were in the mirror opens
+    with either."""
 
     #: The repository's table, or its catalog name.
     name: str

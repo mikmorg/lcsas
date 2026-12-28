@@ -187,11 +187,11 @@ def set_encryption_key_id(
 
     *password_changed*: whether the recorded key file is gone from the
     mirror, which the caller has checked.  Then ``key_changed_at`` becomes
-    now: only a volume made from now on opens with the new password
-    (#1302).  With both key files in the mirror it is no change: the
-    record only names the other one.  A first key file is no change
-    either, nor is one in place of a stray file ``repo add`` once took for
-    the key (#1220).
+    now: a volume made from now on opens with the new password, an older
+    one may open only with the old (#1302).  With both key files in the
+    mirror it is no change: the record only names the other one.  A first
+    key file is no change either, nor is one in place of a stray file
+    ``repo add`` once took for the key (#1220).
     """
     old = get_repo(conn, repo_id).encryption_key_id
     conn.execute(
