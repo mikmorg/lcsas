@@ -15,10 +15,12 @@ from typing import TYPE_CHECKING
 
 from lcsas.config.restage import ANY_LOCATION as ANY_LOCATION
 from lcsas.config.restage import (
+    collections_at,
     restage_command,
     sets_by_volume,
     sets_in,
     sets_of,
+    stage_command,
 )
 from lcsas.exceptions import BurnError
 
@@ -1548,6 +1550,50 @@ def _other_refusal(
     if gone:
         return (_iso_gone_refusal(conn, location, to_burn, gone),)
     return ()
+
+
+def other_collection_text(
+    conn: sqlite3.Connection, labels: Iterable[str], location: str,
+    *, recorded: bool = False,
+) -> str | None:
+    """#1302: what to say of discs of the volumes *labels* burned for
+    *location* (*recorded*: already burned) when a collection is kept
+    there and the volumes were staged for the location of another one;
+    None when that is so of none.
+
+    Never a refusal: a volume may have discs anywhere (#669).  But with
+    collections each location has volumes of its own, and a disc of
+    another one's costs a blank that location's stage does not count on."""
+    from lcsas.db.first_disc import staged_first_for
+    from lcsas.db.volumes import get_volume_by_label
+
+    if not collections_at(location):
+        return None
+    found: dict[str, list[str]] = {}
+    for label in labels:
+        vol = get_volume_by_label(conn, label)
+        where = staged_first_for(conn, vol) if vol is not None else None
+        if where is not None and where != location and collections_at(where):
+            found.setdefault(where, []).append(label)
+    if not found:
+        return None
+    def _names(where: str) -> str:
+        names = collections_at(where)
+        return (f"collection{'' if len(names) == 1 else 's'} "
+                + " and ".join(f"'{n}'" for n in names))
+    staged = "; ".join(
+        f"{', '.join(sorted(mine))} "
+        f"{'was' if len(mine) == 1 else 'were'} staged for {where} "
+        f"({_names(where)})" for where, mine in sorted(found.items()))
+    return (
+        f"{staged}, not for {location}. {location} has volumes of its own, "
+        f"with the media type and the repositories of {_names(location)}: "
+        f"'{stage_command(location)}' makes them. "
+        + (f"The disc is recorded at {location} all the same."
+           if recorded else
+           f"This burn is not refused; stop here if you did not mean a "
+           f"disc of another collection for {location}.")
+    )
 
 
 def _stage_and_burn(

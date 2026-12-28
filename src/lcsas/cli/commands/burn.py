@@ -26,6 +26,7 @@ if TYPE_CHECKING:
     import sqlite3
 
     from lcsas.burn.disc_check import DiscCheck
+    from lcsas.burn.next_step import BurnPlan
     from lcsas.config.settings import LCSASConfig
     from lcsas.iso.xorriso import XorrisoRunner
 
@@ -131,6 +132,8 @@ def cmd_burn_session(args: argparse.Namespace) -> int:
             logger.error("%s", _no_drive_message(device))
             return 1
 
+        _warn_other_collection(conn, plan)
+
         from lcsas.utils.timestamps import utc_now
 
         started = utc_now()
@@ -210,6 +213,21 @@ def cmd_burn_session(args: argparse.Namespace) -> int:
         "lcsas stage --clean --session %s", sid,
     )
     return 0
+
+
+def _warn_other_collection(conn: sqlite3.Connection, plan: BurnPlan) -> None:
+    """#1302: before the first blank: the burn puts volumes of another
+    collection at a location that a collection is kept at.  Not for a disc
+    that replaces one there, nor when the burn is refused."""
+    from lcsas.burn.next_step import Why, other_collection_text
+
+    if plan.refused:
+        return
+    text = other_collection_text(
+        conn, [step.label for step in plan.to_burn
+               if step.why is not Why.REPLACE], plan.location)
+    if text is not None:
+        logger.warning("WARNING: %s", text)
 
 
 def _media_batch_arg(args: argparse.Namespace) -> str | None:
@@ -485,6 +503,7 @@ def _burn_dry_run(
         # #1155: never a burn that 'burn' refuses.
         logger.info("[DRY RUN] Nothing was burned.")
         return 0
+    _warn_other_collection(conn, plan)
     command = burn_command(
         session_id, location, reburn=reburn,
         allow_other_location=getattr(args, "allow_other_location", False),

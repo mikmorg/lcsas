@@ -235,6 +235,15 @@ The warning for packs on only one disc does not say to burn the same
 volumes at the other location when the config has collections: each
 collection has its own volumes, media type and backup sets.
 
+`lcsas burn --location` does not refuse a disc of another collection's
+volumes: a volume may have discs anywhere. It warns once, before the first
+blank and in `--dry-run`, when a collection is kept at that location and
+the volumes were staged for the location of another one, and names the
+stage of the location's own volumes. `lcsas catalog import-receipts` says
+the same of a disc it recorded there. Neither warns for a location no
+collection keeps, or for a disc that replaces one of the volume there
+(#1302, `other_collection_text` in `src/lcsas/burn/next_step.py`).
+
 A pack can also have two discs at one location and none at the other: the
 extra copies on a stage's last disc do that. `status` warns of those apart
 (`have two or more discs, but all at one location`), for a repository that

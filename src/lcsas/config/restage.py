@@ -129,6 +129,11 @@ def _tables_of(name: str) -> frozenset[str]:
     return frozenset(_CONFIG[0].collections[name].repos)
 
 
+def collections_at(location: str) -> tuple[str, ...]:
+    """The names of the collections kept at *location*, sorted."""
+    return tuple(_COLLECTIONS.get(location, ()))
+
+
 def stage_command(location: str) -> str:
     """The ``lcsas stage`` command that stages what *location* lacks:
     ``--collection`` with the collection kept there, else

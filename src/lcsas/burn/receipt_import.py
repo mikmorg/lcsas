@@ -1053,6 +1053,21 @@ class ReceiptImport:
             )
 
         self._warn_split_after_stage(discs_from)
+        self._warn_other_collection(discs_from)
+
+    def _warn_other_collection(
+        self, discs_from: dict[tuple[str, str], list[tuple[str, str]]],
+    ) -> None:
+        """#1302: a disc was recorded at the location of another
+        collection than the one its volume was staged for."""
+        from lcsas.burn.next_step import other_collection_text
+
+        for (_session, location), discs in sorted(discs_from.items()):
+            text = other_collection_text(
+                self._conn, sorted({label for label, _date in discs}),
+                location, recorded=True)
+            if text is not None:
+                logger.warning("WARNING: %s", text)
 
     def _warn_split_after_stage(
         self, discs_from: dict[tuple[str, str], list[tuple[str, str]]],
