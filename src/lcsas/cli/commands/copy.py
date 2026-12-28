@@ -511,7 +511,9 @@ def _meta_disc_fate(
         prefer, status = (("ACTIVE",),), "DEPRECATED"
         where = f"No meta disc in service at '{location}'"
     elif args.disc_command == "destroy":
-        prefer, status = (("ACTIVE",), ("DEPRECATED",), ("DESTROYED",)), "DESTROYED"
+        # As disc_to_destroy: after a new meta disc is made, the old,
+        # deprecated one is mostly what is thrown away.
+        prefer, status = (("ACTIVE", "DEPRECATED"), ("DESTROYED",)), "DESTROYED"
     else:
         prefer, status = (("DEPRECATED", "DESTROYED"),), "ACTIVE"
     try:

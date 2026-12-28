@@ -557,7 +557,8 @@ If you keep two discs of one volume at the same location, each of these
 commands asks which one you mean: `lcsas location discs Home_Shelf` lists
 them with their disc numbers, and `--disc-number N` names one. `disc
 destroy` also asks when one disc is in service and an older one there is
-deprecated, as after a re-burn.
+deprecated, as after a re-burn. The same goes for META discs
+(`LCSAS_META`).
 
 Each command says how many packs the location now lacks, and names the
 stage to run. If a collection in `lcsas.toml` names the location, that is
