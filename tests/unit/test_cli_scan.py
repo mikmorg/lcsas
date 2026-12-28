@@ -15,7 +15,7 @@ import pytest
 from lcsas.cli.main import build_parser, main
 from lcsas.db.connection import get_connection, get_memory_connection
 from lcsas.db.packs import bulk_mark_pruned, bulk_register, list_packs, mark_pruned, register_pack
-from lcsas.db.queries import get_missing_packs, get_pick_list
+from lcsas.db.queries import get_missing_packs
 from lcsas.db.repos import register_repo
 from lcsas.db.schema import create_all
 from lcsas.db.snapshots import list_snapshots
@@ -24,6 +24,7 @@ from lcsas.db.volumes import create_volume
 from lcsas.exceptions import BinaryError
 from lcsas.packs.delta import DeltaAnalyzer
 from lcsas.rustic.types import SnapshotInfo
+from tests.unit.pick_lists import packs_by_disc
 from tests.unit.snapshot_rows import add_snapshot
 
 
@@ -964,7 +965,7 @@ class TestBatchingBeyond900:
 
         assert sorted(missing) == sorted([p.sha256 for p in packs[1000:]] + unknown)
 
-    def test_get_pick_list_batches_its_lookups(self, db):
+    def test_the_pick_list_batches_its_lookups(self, db):
         n = 1801
         packs = bulk_register(db, [(_sha(i), 10, "r1") for i in range(n)])
         v1 = create_volume(db, "VOL_1", "u1", "TEST_TINY", 1_000_000, "Home", "VERIFIED")
@@ -972,7 +973,7 @@ class TestBatchingBeyond900:
         bulk_link_packs(db, v1.volume_id, [p.pack_id for p in packs[:1200]])
         bulk_link_packs(db, v2.volume_id, [p.pack_id for p in packs[1200:]])
 
-        pick = get_pick_list(db, [p.sha256 for p in packs])
+        pick = packs_by_disc(db, [p.sha256 for p in packs])
 
         assert set(pick) == {"VOL_1", "VOL_2"}
         assert len(pick["VOL_1"]) == 1200

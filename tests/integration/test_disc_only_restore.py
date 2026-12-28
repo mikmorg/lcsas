@@ -722,9 +722,9 @@ class TestDiscOnlyRestore:
         assert len(all_shas) > 0
 
         # Use the on-disc catalog to generate a pick list
-        from lcsas.db.queries import get_pick_list
+        from tests.unit.pick_lists import packs_by_disc
 
-        pick = get_pick_list(conn, all_shas)
+        pick = packs_by_disc(conn, all_shas)
         found = {p.sha256 for packs in pick.values() for p in packs}
 
         # Every non-pruned pack should be locatable

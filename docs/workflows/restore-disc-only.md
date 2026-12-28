@@ -523,7 +523,7 @@ belong to — all without any central server.
    Go by the label, not the burn date: a disc burned later to replace a
    damaged one carries its old volume's catalog.
 5. Find which volume holds a particular pack (used by
-   `RestorePlanner.generate_pick_list_v2`):
+   `RestorePlanner.generate_pick_list`):
 
    ```
    SELECT v.label

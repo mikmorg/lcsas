@@ -534,8 +534,8 @@ This is the `.packs` field of the `MirrorScanResult` returned by
   SQLite-variable-batching path with more than 900 packs, at the boundaries
   (899, 900, 901) and over several batches (1800, 1801, 2500) for
   `DeltaAnalyzer.register_new_packs`, `bulk_register`, `bulk_mark_pruned`,
-  `get_missing_packs` and `get_pick_list`, and end to end through
-  `lcsas scan` (1000 packs registered, then 950 pruned with `--yes-prune`).
+  `get_missing_packs` and `get_pick_list_with_alternates`, and end to end
+  through `lcsas scan` (1000 packs registered, then 950 pruned with `--yes-prune`).
   The `sqlite_999_vars` fixture lowers each connection's variable limit to
   the classic 999 and proves the cap is live, because a modern SQLite
   accepts 32 766 variables and an unbatched query would otherwise pass.
