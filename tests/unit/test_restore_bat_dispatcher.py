@@ -458,6 +458,61 @@ def _label_body(content: str, label: str) -> list[str]:
     return body
 
 
+#: The line that leads every run but --check-disc past its section.
+_CHECK_DISC = 'if /i not "%~1"=="--check-disc" goto :check_disc_done'
+
+
+def _exits_in_blocks(content: str) -> list[str]:
+    """The ``exit /b`` lines of a .bat that stand inside a ( ) block.  The
+    script opens a block at the end of a line and closes it at the start
+    of one; a bracket opened and closed on one line counts too."""
+    depth = 0
+    found = []
+    for ln in _code(content):
+        bare = re.sub(r"\^.", "", ln)
+        if bare.startswith(")"):
+            depth -= 1
+        printed = re.match(r"(?:>>?\S+\s+)?echo\b", bare)
+        inline = re.search(r"\([^)]*\bexit /b", bare)
+        if re.search(r"\bexit /b", bare) and not printed and (depth or inline):
+            found.append(ln)
+        if not printed and bare.endswith("("):
+            depth += 1
+    assert depth == 0, f"unbalanced: {depth}"
+    return found
+
+
+def test_restore_bat_never_exits_inside_a_block():
+    """#1227 (restore-bat-13): on real Windows an exit code given inside a
+    ( ) block may not reach ``cmd /c``, which then returns 0 (#384).
+    Fourteen exits still stood in one, all of --check-disc's among them:
+    0 for "image not found" would read as "no damage"."""
+    content = RESTORE_BAT.read_text()
+    assert content.count("exit /b") > 30
+    assert _exits_in_blocks(content) == []
+
+
+def test_the_block_check_sees_an_exit_in_a_block():
+    """The check above is not vacuous."""
+    assert _exits_in_blocks(
+        'if "%A%"=="" (\n    echo no ^(A^)\n    if x==y (\n'
+        "        exit /b 3\n    ) else (\n        exit /b 4\n    )\n)\n"
+        "if x==y (echo a & exit /b 5)\necho exit /b 6\nexit /b 7\n") == [
+            "exit /b 3", "exit /b 4", "if x==y (echo a & exit /b 5)"]
+
+
+def test_restore_bat_check_disc_exit_codes():
+    """#1227: each end of --check-disc, by its label.  Run under wine in
+    test_restore_bat_ecc_dispatch_wine.py; on real cmd, windows-e2e."""
+    content = RESTORE_BAT.read_text()
+    assert _CHECK_DISC in _code(content)
+    for label, code in (("intact", 0), ("fixed", 0), ("part_fixed", 1),
+                        ("unread", 3), ("no_arg", 3), ("no_image", 3),
+                        ("folder", 3), ("no_tool", 3), ("no_ecc", 5)):
+        body = _label_body(content, f":check_disc_{label}")
+        assert body[-2:] == ["pause", f"exit /b {code}"], body
+
+
 def test_restore_bat_write_probes_send_errors_away_first():
     """#611: the write probe printed "Access is denied." on every start
     from a disc.  cmd reports a redirect it cannot open itself.  Real cmd
@@ -797,7 +852,7 @@ def test_restore_bat_newest_disc_step_comes_before_the_menu():
     step = code.index(":meta_known")
     ask = code.index('set /p "TARGET=Restore to which folder? [%DEFAULT_TARGET%]: "')
     assert step < code.index(":choose_set") < ask
-    assert code.index('if /i "%~1"=="--check-disc" (') < step
+    assert code.index(_CHECK_DISC) < step
     for line in (
         # rc14 Q7a: the same words as the question with a data disc in.
         "echo  Take the META disc out and put in your NEWEST data disc: the",
@@ -998,7 +1053,7 @@ def test_restore_bat_runs_that_do_not_relocate_use_in_place():
     code = _code(content)
     top = code.index('set "TOOLS_TOP=%TOOLS%"')
     assert code[top + 1] == 'if not defined LCSAS_RELOCATED set "TOOLS=%TOOLS%\\in-place"'
-    assert code.index('if /i "%~1"=="--check-disc" (') < top < code.index(":meta_known")
+    assert code.index(_CHECK_DISC) < top < code.index(":meta_known")
     # Made before the first file goes in.
     assert code.index("call :use_tools") < code.index('set "CACHE_OK="')
     merge = _label_body(content, ":merge_fresh")
@@ -1420,11 +1475,15 @@ def test_restore_bat_check_disc_drive_and_part_repair_words():
     the heir is told that, and to use another disc or restore from the
     image."""
     code = "\n".join(_code(RESTORE_BAT.read_text()))
-    guard = code.index('if exist "!CHECK_IMG!\\*" (')
+    guard = code.index('if exist "!CHECK_IMG!\\*" goto :check_disc_folder')
     assert guard < code.index('"!ECC_BIN!" verify "!CHECK_IMG!"')
-    assert "is a drive or a folder, not an image file" in code[guard:]
-    part = code[code.index("if !FRC! equ 1 ("):]
-    part = part[:part.index("exit /b 1")]
+    folder = _label_body(RESTORE_BAT.read_text(), ":check_disc_folder")
+    assert "is a drive or a folder, not an image file" in folder[1]
+    assert folder[-1] == "exit /b 3"
+    assert "if !FRC! equ 1 goto :check_disc_part_fixed" in code
+    body = _label_body(RESTORE_BAT.read_text(), ":check_disc_part_fixed")
+    assert body[-1] == "exit /b 1"
+    part = "\n".join(body)
     for words in ("uncorrectable",
                   "lcsas-ecc repaired in !CHECK_IMG! what it could repair",
                   "another disc with the same label",

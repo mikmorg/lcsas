@@ -486,7 +486,30 @@ jobs:
           Invoke-ArgumentLeg -Fixture $fixture -Name 'target-renamed' `
             -Arguments '--target C:\restored' -WantRc 2 `
             -WantText @('--target was renamed: use --restore-folder')
-          # Both legs expect a non-zero cmd /c; the step's result is theirs.
+          # These legs expect a non-zero cmd /c; the step's result is theirs.
+          exit 0
+
+      # ---- #1227: --check-disc's exit codes ---------------------------------
+      # Its exits stood inside a ( ) block, where real cmd may hand back 0:
+      # "image not found" would read as "no damage".  wine returns the code
+      # either way, so only real cmd shows it.
+      - name: Check-disc — no image, a folder and no argument exit 3
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          $ErrorActionPreference = "Stop"
+          . (Join-Path $env:GITHUB_WORKSPACE 'repo/tests/e2e/windows_e2e_lib.ps1')
+          $fixture = Join-Path $PWD 'fixture'
+          Invoke-ArgumentLeg -Fixture $fixture -Name 'check-disc-no-image' `
+            -Arguments '--check-disc C:\nosuch.iso' -WantRc 3 `
+            -WantText @('image not found: C:\nosuch.iso')
+          Invoke-ArgumentLeg -Fixture $fixture -Name 'check-disc-folder' `
+            -Arguments '--check-disc C:\Windows' -WantRc 3 `
+            -WantText @('is a drive or a folder, not an image file')
+          Invoke-ArgumentLeg -Fixture $fixture -Name 'check-disc-no-argument' `
+            -Arguments '--check-disc' -WantRc 3 `
+            -WantText @('--check-disc requires an IMAGE argument')
+          # The legs expect a non-zero cmd /c; the step's result is theirs.
           exit 0
 
       # ---- #608: the hidden-password route of RESTORE_WINDOWS.txt ----------

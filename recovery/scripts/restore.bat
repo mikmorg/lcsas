@@ -221,12 +221,12 @@ if defined LCSAS_PLATFORM (
     if /i "%PROCESSOR_ARCHITECTURE%"=="ARM64"   set "ARCH=x86_64-pc-windows-gnu"
 )
 
-if "%ARCH%"=="" (
-    echo ERROR: unsupported processor architecture: %PROCESSOR_ARCHITECTURE%
-    echo Supported: AMD64 / x86 / ARM64 ^(all map to x86_64-pc-windows-gnu^)
-    pause
-    exit /b 1
-)
+if not "%ARCH%"=="" goto :arch_known
+echo ERROR: unsupported processor architecture: %PROCESSOR_ARCHITECTURE%
+echo Supported: AMD64 / x86 / ARM64 ^(all map to x86_64-pc-windows-gnu^)
+pause
+exit /b 1
+:arch_known
 
 REM ----- The tools folder (#609) -------------------------------------
 REM The copy of this script that does the restore lives there, with this
@@ -298,13 +298,13 @@ REM drive letters from resume.cfg, and the META disc's letter as the
 REM relocation sets it.  The password is asked again: it is never kept.
 if not defined RESUME goto :resume_loaded
 call :read_resume
-if not defined RS_backup_set (
-    echo ERROR: there is no stopped restore to carry on in
-    echo    !TOOLS!
-    echo To restore, put the META disc in and run restore.bat from it.
-    pause
-    exit /b 1
-)
+if defined RS_backup_set goto :resume_found
+echo ERROR: there is no stopped restore to carry on in
+echo    !TOOLS!
+echo To restore, put the META disc in and run restore.bat from it.
+pause
+exit /b 1
+:resume_found
 set "LCSAS_RELOCATED=!RS_meta!"
 set "LCSAS_BACKUP_SET=!RS_backup_set!"
 set "RESUME_TARGET=!RS_restore_folder!"
@@ -538,94 +538,91 @@ REM in-house RS03 ECC tool (lcsas-ecc.exe) on a disc image to check it and,
 REM on damage, offer/perform an in-place repair using the burned parity.
 REM No externally installed dvdisaster is required.  Usage:
 REM     restore.bat --check-disc C:\path\to\disc.iso
-if /i "%~1"=="--check-disc" (
-    set "CHECK_IMG=%~2"
-    if "!CHECK_IMG!"=="" (
-        echo ERROR: --check-disc requires an IMAGE argument.
-        pause
-        exit /b 3
-    )
-    if not exist "!CHECK_IMG!" (
-        echo ERROR: --check-disc: image not found: !CHECK_IMG!
-        pause
-        exit /b 3
-    )
-    REM #1190: a drive letter or a folder is not an image file.
-    if exist "!CHECK_IMG!\*" (
-        echo ERROR: --check-disc: !CHECK_IMG! is a drive or a folder, not an image file of the disc.
-        echo Make an image file of the disc first, on a disk with free space of twice the
-        echo disc's size: see RESTORE_WINDOWS.txt, PHYSICAL DISC PROBLEMS.
-        pause
-        exit /b 3
-    )
-    set "ECC_BIN=%RECOVERY%\bin\%ARCH%\lcsas-ecc.exe"
-    if not exist "!ECC_BIN!" (
-        echo ERROR: no lcsas-ecc.exe under !RECOVERY!\bin\%ARCH%\ --
-        echo this META disc cannot repair discs.  Try the newest META disc.
-        pause
-        exit /b 3
-    )
-    echo [check-disc] scanning !CHECK_IMG! for damage with !ECC_BIN!
-    "!ECC_BIN!" verify "!CHECK_IMG!"
-    set "VRC=!ERRORLEVEL!"
-    if !VRC! equ 0 (
-        echo [check-disc] no damage found; disc image is intact.
-        pause
-        exit /b 0
-    )
-    REM lcsas-ecc.exe's 2 (no RS03 ECC data it can use, #1139) is this
-    REM script's 5: its own 2 is a usage error (#887).  At top level, as
-    REM :wrong_password.
-    if !VRC! equ 2 goto :check_disc_no_ecc
-    if not !VRC! equ 1 (
-        echo [check-disc] could not read the image ^(exit !VRC!^).
-        pause
-        exit /b 3
-    )
-    echo [check-disc] DAMAGE DETECTED in !CHECK_IMG!.
-    set "DOFIX="
-    if /i "%LCSAS_CHECK_DISC_AUTOFIX%"=="1" (
-        set "DOFIX=1"
-    ) else (
-        set /p "FIX_ANS=Repair it now using the burned ECC parity? [y/N]: "
-        if /i "!FIX_ANS!"=="y"   set "DOFIX=1"
-        if /i "!FIX_ANS!"=="yes" set "DOFIX=1"
-    )
-    if not "!DOFIX!"=="1" (
-        echo [check-disc] left unrepaired at your request.
-        pause
-        exit /b 1
-    )
-    echo [check-disc] repairing in place with !ECC_BIN! ...
-    REM #1219: silence for hours looked like a hang.
-    echo [check-disc] For a full disc this can take hours.  You may stop it: the image
-    echo [check-disc] is then as it was, and !CHECK_IMG!.part can be deleted.
-    "!ECC_BIN!" fix "!CHECK_IMG!"
-    set "FRC=!ERRORLEVEL!"
-    if !FRC! equ 0 (
-        echo [check-disc] repair succeeded; !CHECK_IMG! is now intact.
-        pause
-        exit /b 0
-    )
-    REM #1188: lcsas-ecc.exe wrote every position it could repair and
-    REM check against the CRCs into the image, perhaps none, left the rest
-    REM as they were, and said above how many sectors.  The words are
-    REM restore.sh's, but for the section.  No parentheses: inside ( ).
-    if !FRC! equ 1 (
-        echo [check-disc] some of the damage is more than the ECC parity can repair,
-        echo [check-disc] or cannot be checked: those sectors are uncorrectable.
-        echo [check-disc] lcsas-ecc repaired in !CHECK_IMG! what it could repair and check,
-        echo [check-disc] and left the rest as it was; it said above how many sectors, if any.
-        echo [check-disc] Use another disc with the same label.  Without one, mount the
-        echo [check-disc] image and restore what can be read from it: what cannot be read
-        echo [check-disc] is listed in RESTORE_FAILURES.txt. See RESTORE_WINDOWS.txt, PHYSICAL DISC PROBLEMS.
-        pause
-        exit /b 1
-    )
-    echo [check-disc] repair failed ^(exit !FRC!^).
-    pause
-    exit /b 3
-)
+REM Labels, not ( ) blocks: real cmd may lose an exit code given inside
+REM one (#384, #1227; see the exit 77 note at tier 1).
+if /i not "%~1"=="--check-disc" goto :check_disc_done
+set "CHECK_IMG=%~2"
+if "!CHECK_IMG!"=="" goto :check_disc_no_arg
+if not exist "!CHECK_IMG!" goto :check_disc_no_image
+REM #1190: a drive letter or a folder is not an image file.
+if exist "!CHECK_IMG!\*" goto :check_disc_folder
+set "ECC_BIN=%RECOVERY%\bin\%ARCH%\lcsas-ecc.exe"
+if not exist "!ECC_BIN!" goto :check_disc_no_tool
+echo [check-disc] scanning !CHECK_IMG! for damage with !ECC_BIN!
+"!ECC_BIN!" verify "!CHECK_IMG!"
+set "VRC=!ERRORLEVEL!"
+if !VRC! equ 0 goto :check_disc_intact
+REM lcsas-ecc.exe's 2 (no RS03 ECC data it can use, #1139) is this
+REM script's 5: its own 2 is a usage error (#887).
+if !VRC! equ 2 goto :check_disc_no_ecc
+if not !VRC! equ 1 goto :check_disc_unread
+echo [check-disc] DAMAGE DETECTED in !CHECK_IMG!.
+if /i "%LCSAS_CHECK_DISC_AUTOFIX%"=="1" goto :check_disc_fix
+set "FIX_ANS="
+set /p "FIX_ANS=Repair it now using the burned ECC parity? [y/N]: "
+if /i "!FIX_ANS!"=="y" goto :check_disc_fix
+if /i "!FIX_ANS!"=="yes" goto :check_disc_fix
+echo [check-disc] left unrepaired at your request.
+pause
+exit /b 1
+:check_disc_fix
+echo [check-disc] repairing in place with !ECC_BIN! ...
+REM #1219: silence for hours looked like a hang.
+echo [check-disc] For a full disc this can take hours.  You may stop it: the image
+echo [check-disc] is then as it was, and !CHECK_IMG!.part can be deleted.
+"!ECC_BIN!" fix "!CHECK_IMG!"
+set "FRC=!ERRORLEVEL!"
+if !FRC! equ 0 goto :check_disc_fixed
+if !FRC! equ 1 goto :check_disc_part_fixed
+echo [check-disc] repair failed ^(exit !FRC!^).
+pause
+exit /b 3
+:check_disc_fixed
+echo [check-disc] repair succeeded; !CHECK_IMG! is now intact.
+pause
+exit /b 0
+:check_disc_part_fixed
+REM #1188: lcsas-ecc.exe wrote every position it could repair and
+REM check against the CRCs into the image, perhaps none, left the rest
+REM as they were, and said above how many sectors.  The words are
+REM restore.sh's, but for the section.
+echo [check-disc] some of the damage is more than the ECC parity can repair,
+echo [check-disc] or cannot be checked: those sectors are uncorrectable.
+echo [check-disc] lcsas-ecc repaired in !CHECK_IMG! what it could repair and check,
+echo [check-disc] and left the rest as it was; it said above how many sectors, if any.
+echo [check-disc] Use another disc with the same label.  Without one, mount the
+echo [check-disc] image and restore what can be read from it: what cannot be read
+echo [check-disc] is listed in RESTORE_FAILURES.txt. See RESTORE_WINDOWS.txt, PHYSICAL DISC PROBLEMS.
+pause
+exit /b 1
+:check_disc_intact
+echo [check-disc] no damage found; disc image is intact.
+pause
+exit /b 0
+:check_disc_unread
+echo [check-disc] could not read the image ^(exit !VRC!^).
+pause
+exit /b 3
+:check_disc_no_arg
+echo ERROR: --check-disc requires an IMAGE argument.
+pause
+exit /b 3
+:check_disc_no_image
+echo ERROR: --check-disc: image not found: !CHECK_IMG!
+pause
+exit /b 3
+:check_disc_folder
+echo ERROR: --check-disc: !CHECK_IMG! is a drive or a folder, not an image file of the disc.
+echo Make an image file of the disc first, on a disk with free space of twice the
+echo disc's size: see RESTORE_WINDOWS.txt, PHYSICAL DISC PROBLEMS.
+pause
+exit /b 3
+:check_disc_no_tool
+echo ERROR: no lcsas-ecc.exe under !RECOVERY!\bin\%ARCH%\ --
+echo this META disc cannot repair discs.  Try the newest META disc.
+pause
+exit /b 3
+:check_disc_done
 
 REM ----- A run that does not relocate (#609) ---------------------------
 REM Run from a copy that can be written to (a META disc copied to a USB
@@ -938,19 +935,19 @@ for %%L in (D E F G H I J K L M N O P Q R S T U V W X Y Z) do (
     call :scan_drive %%L
 )
 
-if !NCAND! equ 0 (
-    echo ERROR: could not find an LCSAS backup set ^(a folder containing keys\ and index\^).
-    echo Looked in:
-    echo    !RECOVERY!\repo
-    echo    !RECOVERY!
-    echo    !DISC_ROOT!\metadata\^<name^>\
-    echo    D:\metadata\^<name^>\ .. Z:\metadata\^<name^>\
-    echo.
-    echo Insert the disc labelled LCSAS_META ^(or any LCSAS data disc^), wait
-    echo for it to appear in File Explorer, then run restore.bat again.
-    pause
-    exit /b 1
-)
+if !NCAND! gtr 0 goto :sets_found
+echo ERROR: could not find an LCSAS backup set ^(a folder containing keys\ and index\^).
+echo Looked in:
+echo    !RECOVERY!\repo
+echo    !RECOVERY!
+echo    !DISC_ROOT!\metadata\^<name^>\
+echo    D:\metadata\^<name^>\ .. Z:\metadata\^<name^>\
+echo.
+echo Insert the disc labelled LCSAS_META ^(or any LCSAS data disc^), wait
+echo for it to appear in File Explorer, then run restore.bat again.
+pause
+exit /b 1
+:sets_found
 
 REM -- Select the repository.  (goto-based; labels must NOT live inside a
 REM parenthesised block, so the multi-candidate prompt is its own loop.)
@@ -1503,11 +1500,11 @@ exit /b 65
 :target_guarded
 
 if not exist "%TARGET%" mkdir "%TARGET%" 2>nul
-if not exist "%TARGET%" (
-    echo ERROR: could not create !TARGET!
-    pause
-    exit /b 1
-)
+if exist "%TARGET%" goto :target_made
+echo ERROR: could not create !TARGET!
+pause
+exit /b 1
+:target_made
 REM Mark this folder so a later resume into it does not re-prompt: the
 REM set's id goes in, unless it is there already.
 REM Kept intentionally simple: a bare redirect, no `if`/`attrib` around
