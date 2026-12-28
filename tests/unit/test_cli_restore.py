@@ -174,8 +174,6 @@ class TestCmdRestorePlan:
         mock_plan = RestorePlan(
             snapshot_id="snap1",
             required_pack_hashes=hashes,
-            total_size_bytes=3072,
-            file_count=10,
         )
 
         mock_config = MagicMock()

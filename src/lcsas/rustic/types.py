@@ -37,5 +37,3 @@ class RestorePlan:
 
     snapshot_id: str
     required_pack_hashes: list[str] = field(default_factory=list)
-    total_size_bytes: int = 0
-    file_count: int = 0

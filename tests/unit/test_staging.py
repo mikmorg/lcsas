@@ -139,6 +139,24 @@ class TestHolographicInjector:
         assert (meta / "keys").is_dir()
         assert (meta / "config").is_file()
 
+    def test_a_metadata_folder_already_there_is_never_written_over(
+        self, tmp_mirror, tmp_path,
+    ):
+        """#1228: each volume is staged in a new folder, so the folders
+        are copied once.  A second copy is refused, not swapped in."""
+        staging_root = tmp_path / "staging"
+        staging_root.mkdir()
+        index = staging_root / "metadata" / "test_repo" / "index"
+        index.mkdir(parents=True)
+        (index / "old").write_text("kept")
+
+        with pytest.raises(FileExistsError):
+            HolographicInjector(staging_root).inject_metadata(
+                {"test_repo": tmp_mirror})
+
+        assert [p.name for p in index.iterdir()] == ["old"]
+        assert (index / "old").read_text() == "kept"
+
     def test_inject_metadata_raises_when_repo_config_missing(self, tmp_path):
         """BURN-01: a required repo whose mirror lacks config+keys fails loud.
 
