@@ -740,6 +740,15 @@ def test_fixture_list_snapshots_prints_id_and_path(tmp_path: Path) -> None:
     out = res.stdout
     assert "/test" in out, out
     assert "2026-05-21" in out, out
+    # #1227: the header stands over the columns, as RESTORE.txt shows it.
+    header, *rows = out.splitlines()
+    shown = (REPO_ROOT / "recovery" / "docs" / "RESTORE.txt").read_text()
+    assert f"\n  {header}\n" in shown, header
+    assert rows, out
+    for row in rows:
+        assert row[:8].strip() and row[8:10] == "  ", row
+        assert row.index("2026-") == header.index("TIME"), out
+        assert row.index("/test") == header.index("PATH"), out
 
 
 def test_fixture_verbose_full_restore(tmp_path: Path) -> None:

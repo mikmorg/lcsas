@@ -401,8 +401,8 @@ class IntegrityError(Exception):
 
 
 class SnapshotChoiceError(ValueError):
-    """#1064: "latest" was not restored because a snapshot file could
-    not be read (the message is tier 1's)."""
+    """#1064: "latest" was not restored because a snapshot file, or
+    every one of them, could not be read (the message is tier 1's)."""
 
 
 class SnapshotNotFoundError(ValueError):
@@ -2285,6 +2285,12 @@ class PurePythonRestorer:
         self._skipped = {_NR_SPECIAL: 0, _NR_LINK: 0}
         self._files_done = 0
 
+        if not self._snapshots and self._unreadable_snapshots:
+            # #1227: not an empty set (tier 1's words, main.c).
+            raise SnapshotChoiceError(
+                "ERROR: no snapshot file could be read "
+                f"({len(self._unreadable_snapshots)} of them; see the "
+                "warnings above).  Use another copy of the disc.")
         if snapshot_id is not None:
             snap = self._find_snapshot(snapshot_id)
         else:
@@ -2684,15 +2690,15 @@ class PurePythonRestorer:
             if snap.snapshot_id == snapshot_id:
                 return snap
         # Try prefix match
+        # #967: an empty id starts every id, but names no snapshot.
         matches = [
             s for s in self._snapshots
-            if s.snapshot_id.startswith(snapshot_id)
+            if snapshot_id and s.snapshot_id.startswith(snapshot_id)
         ]
         if len(matches) == 1:
             return matches[0]
-        # #967: an empty id starts every id, but names no snapshot.
         many = (f" ({len(matches)} snapshots start with it)"
-                if matches and snapshot_id else "")
+                if matches else "")
         raise SnapshotNotFoundError(
             f"snapshot not found: {snapshot_id}{many}")
 

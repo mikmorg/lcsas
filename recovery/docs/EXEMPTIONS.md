@@ -84,13 +84,13 @@ lcsas_io.c:38   INTRACTABLE   lcsas_pread_exact unexpected-EOF EIO branch (#222 
 lcsas_io.c:39   INTRACTABLE   "
 
 # main.c
-main.c:800   INTRACTABLE   main lcsas_mkdir_p ENOSPC/EDQUOT classifier on the --restore-folder path; needs filesystem-full tmpfs (integration-only)
-main.c:804   INTRACTABLE   "  (exit 74)
-main.c:838   INTRACTABLE   main exit 74 after the tree walk stopped on a full target (LCSAS_TREE_DISK_FULL); needs a filesystem-full target - integration-only (test_tier1_target_full.py)
-main.c:844   INTRACTABLE   "
-main.c:845   INTRACTABLE   "
-main.c:867   INTRACTABLE   main 'tree restore failed' (exit 1): since #1187 a target error or a pack read failure is listed (exit 4), so only an internal failure in the tree walk (out of memory) reaches it, and no end-to-end test of the binary runs out of memory there
-main.c:868   INTRACTABLE   "
+main.c:808   INTRACTABLE   main lcsas_mkdir_p ENOSPC/EDQUOT classifier on the --restore-folder path; needs filesystem-full tmpfs (integration-only)
+main.c:812   INTRACTABLE   "  (exit 74)
+main.c:846   INTRACTABLE   main exit 74 after the tree walk stopped on a full target (LCSAS_TREE_DISK_FULL); needs a filesystem-full target - integration-only (test_tier1_target_full.py)
+main.c:852   INTRACTABLE   "
+main.c:853   INTRACTABLE   "
+main.c:875   INTRACTABLE   main 'tree restore failed' (exit 1): since #1187 a target error or a pack read failure is listed (exit 4), so only an internal failure in the tree walk (out of memory) reaches it, and no end-to-end test of the binary runs out of memory there
+main.c:876   INTRACTABLE   "
 
 # poly1305.c
 poly1305.c:146   INTRACTABLE   Final-clamp non-underflow branch: fires when h >= 2^130-5 after accumulation; ~5/2^130 for random messages; requires a chosen-message attack on the MAC accumulator
@@ -117,15 +117,15 @@ repo.c:1031   VOLATILE   snapshot_source malloc fail (#1191): only the fault-inj
 repo.c:1215   VOLATILE   lcsas_repo_load_snapshots out of memory for a snapshot's source or the list (#1191); same fault-inject dependence as 1023
 repo.c:1216   VOLATILE   "
 repo.c:1217   VOLATILE   "
-repo.c:1521   INTRACTABLE   read_blob pread() disc-disconnect EIO/ENXIO classifier; the fstat guard passed, so pread fails only on a real media error / shrink race - hardware/race only
-repo.c:1522   INTRACTABLE   "
+repo.c:1522   INTRACTABLE   read_blob pread() disc-disconnect EIO/ENXIO classifier; the fstat guard passed, so pread fails only on a real media error / shrink race - hardware/race only
 repo.c:1523   INTRACTABLE   "
 repo.c:1524   INTRACTABLE   "
-repo.c:1528   INTRACTABLE   "
+repo.c:1525   INTRACTABLE   "
 repo.c:1529   INTRACTABLE   "
-repo.c:1532   INTRACTABLE   read_blob pread generic-errno else-branch + shared exit; needs a non-classified errno from pread (hardware/race)
-repo.c:1535   INTRACTABLE   "
-repo.c:1537   INTRACTABLE   "  (#909: the exit now returns LCSAS_REPO_ERR_UNREADABLE)
+repo.c:1530   INTRACTABLE   "
+repo.c:1533   INTRACTABLE   read_blob pread generic-errno else-branch + shared exit; needs a non-classified errno from pread (hardware/race)
+repo.c:1536   INTRACTABLE   "
+repo.c:1538   INTRACTABLE   "  (#909: the exit now returns LCSAS_REPO_ERR_UNREADABLE)
 
 # tree.c
 tree.c:275   VOLATILE   nr_report_item row malloc fail (#783): only the fault-inject sweep (coverage-c step 3c) can fail this allocation, and whether its N lands here depends on the allocation count of the test binaries

@@ -512,9 +512,9 @@ Then list that set's snapshots (the password file holds the password;
 
 Output:
 
-  ID        TIME                          PATH
-  a1b2c3d4  2026-01-15T10:30:00.000Z      /home/alice
-  e5f6g7h8  2026-02-12T08:15:00.000Z      /home/alice
+  ID        TIME                                 PATH
+  a1b2c3d4  2026-01-15T10:30:00.123456789+01:00  /home/alice
+  e5f6a7b8  2026-02-12T08:15:00.123456789+01:00  /home/alice
 
 A META disc's copy lists the snapshots made before the META disc was
 burned.  A data disc carries no recovery/bin/, and with one drive the

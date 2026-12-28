@@ -1003,9 +1003,17 @@ CASES: list[Case] = [
         expect=Outcome(exit=ReaderExit.OK, summary=_DONE),
         replaces="new (#967)",
     ),
-    # #967 item 1: an empty id is the start of every id.  With one
-    # snapshot both readers restore it; with two it names none, and both
-    # say so in tier 1's words.
+    # #967 item 1: an empty id is the start of every id, so it names no
+    # snapshot, and both say so in tier 1's words.  #1227: in a set of one
+    # snapshot too (both restored it).
+    Case(
+        name="--snapshot with an empty id, one snapshot",
+        tree=_MISSING_PACK_BEFORE,
+        faults=Faults(snapshot=""),
+        expect=Outcome(exit=ReaderExit.FAILED, restored={},
+                       summary=r"(?m)^ERROR: snapshot not found: $"),
+        replaces="new (#1227)",
+    ),
     Case(
         name="--snapshot with an empty id, two snapshots",
         before=_MISSING_PACK_BEFORE,

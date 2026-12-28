@@ -688,9 +688,10 @@ main(int argc, char **argv)
 
     if (list_only || !target) {
         size_t k;
-        printf("ID                                               TIME                          PATH\n");
+        /* rustic's times are up to 35 characters. */
+        printf("%-8s  %-35s  %s\n", "ID", "TIME", "PATH");
         for (k = 0; k < snaps.count; k++) {
-            printf("%.8s  %-28s  %s\n",
+            printf("%.8s  %-35s  %s\n",
                    snaps.items[k].file_name,
                    snaps.items[k].time,
                    snaps.items[k].first_path);
@@ -741,6 +742,13 @@ main(int argc, char **argv)
         }
     } else {
         sidx = lcsas_snapshot_find(&snaps, snapshot_arg);
+    }
+    if (sidx < 0 && snaps.count == 0 && snaps.unreadable > 0) {
+        /* #1227: not an empty set (the Python reader's words too). */
+        fprintf(stderr, "ERROR: no snapshot file could be read (%lu of "
+                        "them; see the warnings above).  Use another copy "
+                        "of the disc.\n", (unsigned long)snaps.unreadable);
+        goto out;
     }
     if (sidx < 0) {
         /* #1219: the start of more than one id: say how many (the

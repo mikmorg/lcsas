@@ -1249,6 +1249,7 @@ lcsas_snapshot_find(const lcsas_snapshot_list *l, const char *id)
     int multi = 0;
 
     while (id[idlen]) idlen++;
+    if (idlen == 0) return -1;   /* the start of every id names none */
 
     for (i = 0; i < l->count; i++) {
         if (strcmp(l->items[i].file_name, id) == 0) return (long)i;

@@ -1832,6 +1832,16 @@ main(void)
                 fails++;
             }
         }
+        /* #1227: an empty id names no snapshot, even in a set of one. */
+        {
+            lcsas_snapshot_list one = snaps;
+            one.count = 1;
+            if (lcsas_snapshot_find(&one, "") != -1
+                    || lcsas_snapshot_find(&snaps, "") != -1) {
+                fprintf(stderr, "FAIL: snapshot_find took an empty id\n");
+                fails++;
+            }
+        }
         /* snapshot_find missing returns -1 */
         if (lcsas_snapshot_find(&snaps, "deadbeefdeadbeef") != -1) {
             fprintf(stderr, "FAIL: snapshot_find missing returned !=-1\n");

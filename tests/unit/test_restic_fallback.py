@@ -2020,6 +2020,24 @@ class TestSnapshotLookupErrorPaths:
         assert found.snapshot_id == older.snapshot_id
         assert found.tags == ["older"]
 
+    def test_no_readable_snapshot_is_not_an_empty_set(self, tmp_path):
+        """#1227: every snapshot file is damaged: tier 1's words, not "No
+        snapshots found in repository"."""
+        from lcsas.restore.restic_fallback import SnapshotChoiceError
+
+        from .tier3_repo_builder import build_repo, damage
+
+        repo = build_repo(tmp_path, {"f": b"x"})
+        (snap,) = (repo / "snapshots").iterdir()
+        damage(snap, -1)
+        restorer = PurePythonRestorer(repo, password=PASSWORD)
+        for snapshot_id in (None, "abcd"):
+            with pytest.raises(SnapshotChoiceError) as err:
+                restorer.restore(tmp_path / "out", snapshot_id=snapshot_id)
+            assert str(err.value) == (
+                "ERROR: no snapshot file could be read (1 of them; see the "
+                "warnings above).  Use another copy of the disc.")
+
     def test_find_snapshot_ambiguous_prefix_raises(self, tmp_path):
         """A prefix that two snapshot ids share names none of them, in
         tier 1's words (#1219)."""
