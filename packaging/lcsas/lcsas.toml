@@ -1,0 +1,46 @@
+# An example config for LCSAS.
+#
+# Copy it to ~/.config/lcsas/lcsas.toml, replace every YOU and EDIT ME, and
+# run "lcsas config check".  LCSAS does not expand "~": write full paths.
+# docs/guides/getting-started.md of the LCSAS source explains each step.
+
+[paths]
+# The staging area: ISO images wait here until they are burned.
+staging = "/home/YOU/lcsas/staging"
+# The master catalog.
+catalog = "/home/YOU/lcsas/catalog.db"
+
+[defaults]
+# The blank discs you burn: BD25, BD50, BDXL100, MDISC25, MDISC50, MDISC100.
+media_type          = "BD25"
+# The location a plain "lcsas stage" and "lcsas burn" use.
+location            = "Home_Shelf"
+# Your disc writer.
+optical_device      = "/dev/sr0"
+# The first part of every label: capital letters, digits and "_".
+label_prefix        = "ARCHIVE"
+# Space kept free on every disc for its catalog and restore files, in MB.
+metadata_reserve_mb = 100
+
+[survivability]
+# Printed on every disc and on the estate card.
+archive_owner       = "EDIT ME: your full name"
+# Printed on every disc: what the archive holds.
+archive_description = "Family documents and photos"
+# Printed on every disc: someone an heir can ask for technical help.
+technical_contact   = "EDIT ME: a name and how to reach them"
+# Printed on every disc and on the cards: WHO holds the password.
+# Name a person, never a place a thief could look in.
+password_hints      = "EDIT ME: for example, Ask my sister Ann"
+
+[repos.family]
+# The repository's folder, made with "lcsas-rustic init".
+mirror_path   = "/home/YOU/lcsas/mirror/family"
+# The file that holds its password, readable by you only.
+password_file = "/home/YOU/lcsas/passwords/family.txt"
+# A note for you: the folders backed up into this repository.
+sources       = ["/home/YOU/Documents"]
+# Only if you split the password into share cards:
+# split           = true
+# split_threshold = 2
+# split_shares    = 5
