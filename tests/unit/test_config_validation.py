@@ -221,7 +221,7 @@ class TestRepositoryValidation:
             **{
                 **cfg.__dict__,
                 "mirror_base_path": tmp_path / "no_mirror",
-                "default_ecc_redundancy_pct": 999,
+                "metadata_reserve_bytes": -1,
             }
         )
         errors = validate_config(cfg)

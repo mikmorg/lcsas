@@ -495,7 +495,9 @@ def test_burned_earlier_is_never_deleted(staged, case):
     assert vol is not None and vol.status == status
     assert get_pack_ids_for_volume(conn, manifest.volume_id)
     assert manifest.iso_path is not None and manifest.iso_path.exists()
-    assert get_session(conn, result.session_id).status == "STAGED"
+    # #1334: read off the volumes; a failed disc leaves it PARTIAL.
+    assert get_session(conn, result.session_id).status == (
+        "PARTIAL" if case.startswith("failing-receipt") else "STAGED")
 
 
 @pytest.mark.parametrize("events, why", [
@@ -547,5 +549,5 @@ def test_mixed_session_deletes_nothing(tmp_path):
     for m in (first, second):
         assert get_volume_by_label(conn, m.volume_label) is not None
         assert m.iso_path is not None and m.iso_path.exists()
-    assert get_session(conn, result.session_id).status == "STAGED"
+    assert get_session(conn, result.session_id).status == "PARTIAL"
     conn.close()

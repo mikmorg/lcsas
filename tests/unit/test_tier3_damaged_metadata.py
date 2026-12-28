@@ -262,6 +262,6 @@ def test_cli_error_before_the_walk_names_no_password_once_unlocked(
     repo = build_repo(tmp_path, _TREE)
     res = _cli(reader, tmp_path, repo, "--snapshot", "ffffffff")
     assert res.code == 1
-    assert ("[lcsas-restore] restore could not start: ValueError: Snapshot "
-            "not found: 'ffffffff'") in res.err
+    # #1219: tier 1's line.
+    assert "ERROR: snapshot not found: ffffffff\n" in res.err
     assert "Check the password" not in res.err
