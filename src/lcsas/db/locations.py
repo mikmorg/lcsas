@@ -314,8 +314,7 @@ def merge_location(conn: sqlite3.Connection, old: str, into: str) -> int:
     """
     import json
 
-    from lcsas.db.volume_events import add_event
-    from lcsas.utils.timestamps import utc_now
+    from lcsas.db.volume_events import add_event, event_now
 
     if old == into:
         raise InputError("A location cannot be merged into itself")
@@ -324,7 +323,6 @@ def merge_location(conn: sqlite3.Connection, old: str, into: str) -> int:
     conn.commit()  # start from a clean transaction boundary
     try:
         conn.execute("BEGIN")
-        now = utc_now()
         rows = conn.execute(
             "SELECT id, volume_id FROM volume_copies "
             "WHERE location = ? AND status = 'ACTIVE' ORDER BY id",
@@ -337,6 +335,9 @@ def merge_location(conn: sqlite3.Connection, old: str, into: str) -> int:
                 (into, old),
             ).rowcount
         for disc_id, volume_id in rows:
+            # Never before the volume's older records (#1216), as
+            # 'location move' dates it.
+            now = event_now(conn, volume_id)
             conn.execute(
                 "UPDATE volume_copies SET notes = COALESCE(notes, '') || "
                 "'Moved from ' || ? || ' on ' || ? || ' (locations merged)' "

@@ -638,7 +638,9 @@ the command exits non-zero (#669).
       by `lcsas verify --disc --location` after a rebuild has none). A
       failing one records no `VERIFY_FAIL_REBURN`. Only the
       `BURN_RECEIPT_IMPORTED` event is written, so a re-run says
-      "already imported". This is not an error.
+      "already imported". This is not an error. A recorded burn date in
+      the future (a computer's clock was ahead) does not make that disc
+      the newer one (#1216): the receipt is then imported as usual.
    11. Status (#670): a volume with no verified disc yet (STAGING,
       BURNING or BURNED) is handled the same way whatever its status:
       - `verify_passed: true` → `VERIFIED` + `mark_closed` +

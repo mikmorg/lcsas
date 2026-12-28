@@ -212,7 +212,7 @@ one place that decides it
 
 **Purpose:** One-shot human-readable summary of the archive: how many packs total / archived / staged / unarchived / pruned, a table of every volume, and **redundancy / staleness warnings** that flag the data-loss risks worth acting on this week. Two focused report flags drill in further:
 
-- `--stale-discs [--older-than-days N]` — list ACTIVE discs never verified or overdue (default 365 days; FMA-05).
+- `--stale-discs [--older-than-days N]` — list ACTIVE discs never verified or overdue (default 365 days; FMA-05). A disc whose last check is dated in the future (a computer's clock was wrong) is listed too, until it is read again (#1216).
 - `--redundancy [--min-copies N]` — blast-radius report: under-replicated packs grouped by the disc that holds them (default threshold 2; FMA-08).
 - `--json` — the same summary as one JSON document on stdout, for scripts (#701). Messages go to stderr, so stdout holds only the document. Its `locations` table lists, per location, the disc count, the volumes waiting to be burned for it (`label`, `media_type`, `data_bytes`, `session_id`) and the volumes that need a re-burn there. The `format` field is 1; it changes only when a field changes meaning or is removed. Not with `--stale-discs` or `--redundancy`. See [collections.md](collections.md#status---json). The text output is unchanged.
 

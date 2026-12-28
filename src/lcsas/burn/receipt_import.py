@@ -462,6 +462,7 @@ class ReceiptImport:
         )
         from lcsas.db.volume_events import add_event, get_events_for_volume
         from lcsas.db.volumes import get_volume_by_label
+        from lcsas.utils.timestamps import is_ahead
 
         conn = self._conn
         opts = self._options
@@ -737,11 +738,16 @@ class ReceiptImport:
         # --disc --location' after a rebuild has none).  A failing one
         # records no VERIFY_FAIL_REBURN: the newer disc is what is
         # there.  The import event makes a re-run "already imported".
+        # #1216: a burn date in the future (a clock that was ahead) does
+        # not show that the recorded disc is the newer one, when the
+        # receipt's own date is possible: the receipt counts.
         if old_copy is not None and old_copy.status == "ACTIVE":
             recorded_ts = _timestamp(old_copy.burn_date)
             burn_ts = _timestamp(burn_date)
+            no_proof = (is_ahead(old_copy.burn_date)
+                        and not is_ahead(burn_date))
             if (recorded_ts is not None and burn_ts is not None
-                    and burn_ts < recorded_ts):
+                    and burn_ts < recorded_ts and not no_proof):
                 filled = ""
                 if not verify_failed and (
                     (receipt_hash and not old_copy.iso_sha256)

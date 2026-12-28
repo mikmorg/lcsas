@@ -88,7 +88,7 @@ from lcsas.db.sessions import (
     update_session_status,
     update_session_volume_iso,
 )
-from lcsas.db.volume_events import add_event, event_now
+from lcsas.db.volume_events import add_event, check_time, event_now
 from lcsas.db.volume_packs import bulk_link_packs
 from lcsas.db.volumes import (
     create_volume,
@@ -3905,7 +3905,7 @@ class BurnOrchestrator:
                         event_date=burn_date,
                     )
                     if verify_passed:
-                        verified_at = event_now(self._conn, sv.volume_id)
+                        verified_at = check_time(self._conn, sv.volume_id)
 
                 if verify_passed:
                     # VERIFIED (a re-burn already is) in the same

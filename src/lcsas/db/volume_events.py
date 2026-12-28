@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from lcsas.db.models import VolumeEvent
 from lcsas.utils.timestamps import parse_utc, utc_now
@@ -73,10 +73,10 @@ def event_now(conn: sqlite3.Connection, volume_id: int) -> str:
     so its row is newer than what it says.  With a clock set back (an
     empty battery, no network), a failed check was dated before the older
     pass, and ``status`` said nothing of the disc.  Whatever is dated
-    "now" for a volume or a disc is dated here."""
+    "now" for a volume or a disc is dated here, but the time of a disc's
+    last passed check (:func:`check_time`)."""
     global _clock_warned
     text = utc_now()
-    now = parse_utc(text)
     newest = max(
         (when for when in (parse_utc(r[0]) for r in conn.execute(
             """SELECT event_date FROM (
@@ -88,19 +88,57 @@ def event_now(conn: sqlite3.Connection, volume_id: int) -> str:
                WHERE volume_id = :vid AND last_verified_at IS NOT NULL""",
             {"vid": volume_id})) if when is not None),
         default=None)
-    if now is None or newest is None or newest <= now:
-        return text
-    if newest - now > _CLOCK_SLACK and not _clock_warned:
+    now = parse_utc(text)
+    if (now is not None and newest is not None
+            and newest - now > _CLOCK_SLACK and not _clock_warned):
         _clock_warned = True
         _logger.warning(
             "This computer's clock says %s, but the catalog holds a record "
-            "of %s. Check the clock (the command 'date') and set it if it "
-            "is wrong. What is recorded now is dated just after that "
-            "record, so that the newest result still counts.",
+            "of %s. Check the clock (the command 'date'). If it is behind, "
+            "set it. If it is right, that record was made while a clock was "
+            "ahead. What is recorded now is dated just after that record, "
+            "so that the newest result still counts.",
             text[:19].replace("T", " "),
             newest.isoformat()[:19].replace("T", " "))
+    return _just_after(newest, text)
+
+
+def _just_after(newest: datetime | None, text: str) -> str:
+    """The time *text*, or a millisecond after *newest* when that is
+    later."""
+    now = parse_utc(text)
+    if now is None or newest is None or newest <= now:
+        return text
     return (newest + timedelta(milliseconds=1)).isoformat(
         timespec="milliseconds")
+
+
+def newest_doubt(conn: sqlite3.Connection, volume_id: int) -> datetime | None:
+    """The date of the volume's newest event that a passed disc check has
+    to be later than to count: a failed check, or a disc put back in
+    service (:func:`~lcsas.db.volume_copies.why_disc_not_passed`)."""
+    row = conn.execute(
+        """SELECT event_date FROM volume_events
+           WHERE volume_id = ?
+             AND (event_type IN ('VERIFY_FAIL', 'VERIFY_FAIL_REBURN')
+                  OR (event_type = 'NOTE'
+                      AND detail LIKE 'disc at % put back in service%'))
+           ORDER BY julianday(event_date) DESC LIMIT 1""",
+        (volume_id,)).fetchone()
+    return parse_utc(row[0]) if row is not None else None
+
+
+def check_time(conn: sqlite3.Connection, volume_id: int) -> str:
+    """The ``last_verified_at`` of a disc of *volume_id* that passed its
+    check now: :func:`utc_now`, or just after the failure or
+    reinstatement this pass has to clear (:func:`newest_doubt`), when
+    the clock is behind it (#1216).
+
+    Not :func:`event_now`: this date also says when the disc has to be
+    read again (``status --stale-discs``).  One record dated in 2036 by a
+    clock that was ahead would date every later check of the volume in
+    2036, and no reminder would come until then."""
+    return _just_after(newest_doubt(conn, volume_id), utc_now())
 
 
 def add_event(

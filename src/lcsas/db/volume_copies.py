@@ -25,7 +25,7 @@ from typing import NamedTuple
 from lcsas.db.lifecycle import VolumeLifecycle
 from lcsas.db.models import VolumeCopy
 from lcsas.exceptions import InputError
-from lcsas.utils.timestamps import utc_now
+from lcsas.utils.timestamps import AHEAD_SLACK, is_ahead, parse_utc, utc_now
 
 
 def _volume_name(conn: sqlite3.Connection, volume_id: int) -> str:
@@ -583,7 +583,12 @@ def move_volume_copy(
         none_message=(f"No in-service disc of {_volume_name(conn, volume_id)}"
                       f" at '{from_location}'"),
     )
-    now = utc_now()
+    from lcsas.db.volume_events import add_event, event_now
+
+    # After every older record, a clock that is behind or not (#1216):
+    # why_disc_not_passed ties a failure at the old place to this disc
+    # only when it is dated before the move, and the move after the pass.
+    now = event_now(conn, volume_id)
     conn.execute(
         """UPDATE volume_copies
            SET location = ?,
@@ -599,7 +604,6 @@ def move_volume_copy(
         {"from_location": from_location, "to_location": to_location,
          "disc_number": disc.id}
     )
-    from lcsas.db.volume_events import add_event
     add_event(conn, volume_id, "LOCATION_MOVE", location=to_location,
               detail=detail, event_date=now, disc_id=disc.id, commit=False)
     conn.commit()
@@ -635,9 +639,9 @@ def touch_last_verified(
         )
     except DiscChoiceError:
         return False
-    from lcsas.db.volume_events import event_now
+    from lcsas.db.volume_events import check_time
 
-    now = event_now(conn, volume_id)
+    now = check_time(conn, volume_id)
     conn.execute(
         "UPDATE volume_copies SET last_verified_at = ? WHERE id = ?",
         (now, disc.id),
@@ -656,7 +660,19 @@ def stamp_disc_read(
 ) -> None:
     """*disc* was read back and passed at *read_at* (UTC ISO-8601), on
     another computer: stamp it unless a later read is on record.  A
-    *media_batch* given is recorded too.  In the caller's transaction."""
+    *media_batch* given is recorded too.  In the caller's transaction.
+
+    A recorded read dated in the future (a clock that was ahead) is no
+    later read: it is replaced, unless a failure or a reinstatement since
+    *read_at* is on record, which it may have cleared."""
+    from lcsas.db.volume_events import newest_doubt
+
+    read, doubt = parse_utc(read_at), newest_doubt(conn, disc.volume_id)
+    if (is_ahead(disc.last_verified_at) and read is not None
+            and (doubt is None or doubt < read)):
+        conn.execute(
+            "UPDATE volume_copies SET last_verified_at = NULL WHERE id = ?",
+            (disc.id,))
     conn.execute(
         "UPDATE volume_copies SET last_verified_at = CASE "
         "WHEN last_verified_at IS NULL OR julianday(?) > "
@@ -702,6 +718,10 @@ def find_stale_copies(
     (NULL) first, then oldest first.  Discs of DEPRECATED/DESTROYED
     volumes are excluded — those discs are already out of service.
 
+    A date in the future counts as too old (#1216): one of the clocks was
+    wrong, so nobody can tell from it when the disc was read.  Reading
+    the disc again gives it a true date (``check_time``).
+
     ``last_verified_at`` is compared and ordered as an instant
     (``julianday``), not as text: rows written before #730 or imported
     from receipts may carry another text form or offset.
@@ -709,17 +729,19 @@ def find_stale_copies(
     if now is None:
         now = datetime.now(UTC)
     cutoff = (now - timedelta(days=older_than_days)).isoformat()
+    ahead = (now + AHEAD_SLACK).isoformat()
     rows = conn.execute(
         """SELECT v.label, vc.location, vc.last_verified_at
            FROM volume_copies vc JOIN volumes v USING (volume_id)
            WHERE vc.status = 'ACTIVE'
              AND v.status NOT IN ('DEPRECATED', 'DESTROYED')
              AND (julianday(vc.last_verified_at) IS NULL
-                  OR julianday(vc.last_verified_at) < julianday(?))
+                  OR julianday(vc.last_verified_at) < julianday(?)
+                  OR julianday(vc.last_verified_at) > julianday(?))
            ORDER BY vc.last_verified_at IS NOT NULL,
                     julianday(vc.last_verified_at), v.label, vc.location,
                     vc.id""",
-        (cutoff,),
+        (cutoff, ahead),
     ).fetchall()
     return [
         (r["label"], r["location"], r["last_verified_at"]) for r in rows

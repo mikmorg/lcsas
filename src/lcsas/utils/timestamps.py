@@ -24,7 +24,7 @@ sorts before ``T``, and offsets differ), so:
 from __future__ import annotations
 
 import re
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 
 def utc_now() -> str:
@@ -48,6 +48,19 @@ def parse_utc(value: object) -> datetime | None:
     if when.tzinfo is None:
         return when.replace(tzinfo=UTC)
     return when.astimezone(UTC)
+
+
+#: A date this far ahead of the clock was not made by a clock that was
+#: right; less may be the difference between two computers.
+AHEAD_SLACK = timedelta(days=1)
+
+
+def is_ahead(value: object, now: datetime | None = None) -> bool:
+    """True when the timestamp *value* is more than :data:`AHEAD_SLACK`
+    later than *now* (default: this computer's clock): one of the two
+    clocks was wrong, so *value* does not say how long ago it was."""
+    when = parse_utc(value)
+    return when is not None and when > (now or datetime.now(UTC)) + AHEAD_SLACK
 
 
 _FRACTION = re.compile(r"\d:\d\d\.(\d+)")

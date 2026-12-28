@@ -74,7 +74,7 @@ def _print_stale_copies(conn: sqlite3.Connection, older_than_days: int) -> int:
     from datetime import UTC, datetime
 
     from lcsas.db.volume_copies import find_stale_copies
-    from lcsas.utils.timestamps import parse_utc
+    from lcsas.utils.timestamps import is_ahead, parse_utc
 
     stale = find_stale_copies(conn, older_than_days)
     if not stale:
@@ -94,6 +94,9 @@ def _print_stale_copies(conn: sqlite3.Connection, older_than_days: int) -> int:
             age = "never verified"
         elif when is None:
             age = f"unreadable date ({last_verified_at})"
+        elif is_ahead(last_verified_at, now):
+            age = (f"on a date in the future ({when.date().isoformat()}): "
+                   f"a computer's clock was wrong")
         else:
             days = (now - when).days
             age = f"{days} days ago ({when.date().isoformat()})"
