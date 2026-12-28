@@ -68,6 +68,7 @@ TIER3_PR_WORKFLOWS = {
     "windows-e2e.yml",     # ditto
     "opt-in-gates.yml",    # tier3-qemu: the tier-3 zstd decoder on aarch64
     "format-canary.yml",   # latest rustic vs the tier-3 PurePythonRestorer
+    "old-release.yml",     # HEAD's tiers 1 and 3 on each old release's discs
 }
 TIER3_GLOB = "src/lcsas/restore/**"
 

@@ -1,7 +1,8 @@
 """The old-release gate runs every release tag since rc12 (#1104, #1298).
 
 tests/recovery_hardening/test_old_release_restore.py makes an archive
-with each tag in its ``RELEASES`` and restores it with HEAD's readers.
+with each tag in its ``RELEASES`` and restores it with HEAD's readers,
+by restore.sh and by restore.bat.
 It is opt-in, so a tag left out of ``RELEASES`` is never seen: rc15 and
 rc16 went untested until rc17.  .github/workflows/old-release.yml
 checks the run by the newest tag's name and a floor of passed tests, so
@@ -21,8 +22,11 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github" / "workflows" / "old-release.yml"
-TEST_ID = ("tests/recovery_hardening/test_old_release_restore.py::"
-           "test_heads_readers_restore_an_old_releases_archive")
+_FILE = "tests/recovery_hardening/test_old_release_restore.py::"
+#: The two tests each release gets: restore.sh (tiers 1 and 3), and
+#: restore.bat under wine (#1302).
+TEST_IDS = (_FILE + "test_heads_readers_restore_an_old_releases_archive",
+            _FILE + "test_heads_restore_bat_restores_an_old_releases_archive")
 
 _spec = importlib.util.spec_from_file_location(
     "old_release_restore",
@@ -49,10 +53,22 @@ def test_releases_list_rc15_and_rc16_newest_first() -> None:
 
 def test_workflow_requires_the_newest_release_and_every_one() -> None:
     text = WORKFLOW.read_text(encoding="utf-8")
-    assert f'--require "{TEST_ID}[{RELEASES[0]}]"' in text
+    for test_id in TEST_IDS:
+        assert hasattr(_mod, test_id.rpartition("::")[2]), test_id
+        assert f'--require "{test_id}[{RELEASES[0]}]"' in text
     floor = re.search(r"old-release\.xml --min-passed (\d+)", text)
     assert floor, "old-release.yml lost its --min-passed floor"
-    assert int(floor.group(1)) == len(RELEASES)
+    assert int(floor.group(1)) == len(TEST_IDS) * len(RELEASES)
+
+
+def test_a_change_to_the_readers_starts_the_gate() -> None:
+    """#1223 (tests-ci-3): the gate proves HEAD's readers, but a PR that
+    changed one did not start it; the break showed the next Monday."""
+    text = WORKFLOW.read_text(encoding="utf-8")
+    paths = text.partition("    paths:\n")[2].partition("  workflow_dispatch")[0]
+    for glob in ("src/lcsas/restore/**", "src/lcsas/meta/**",
+                 "recovery/scripts/**", "recovery/bin/**"):
+        assert f'- "{glob}"\n' in paths, f"{glob} does not start old-release.yml"
 
 
 def _head_rc() -> int | None:

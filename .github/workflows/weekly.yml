@@ -24,7 +24,8 @@ name: weekly
 #   target-fs        target-fs.yml        both readers restore onto real
 #                                         FAT32 and exFAT targets (#1104)
 #   old-release      old-release.yml      HEAD's readers restore archives made
-#                                         by old release tags (#1104)
+#                                         by old release tags, through
+#                                         restore.sh and restore.bat (#1104)
 #   docker-image     docker-image.yml     the host-A Docker image builds, and
 #                                         stages and repairs inside (#1300)
 #
@@ -246,7 +247,7 @@ jobs:
               old-release)
                 title="old-release: an old release's archive no longer restores"
                 detail=$(cat <<'EOF'
-          An archive made by an old release tag (its own owner commands, real rustic) did not come back byte for byte through today's restore.sh with tier 1 or tier 3.  Every disc an heir holds was written by some old release: a reader change that breaks one must not ship.
+          An archive made by an old release tag (its own owner commands, real rustic) did not come back byte for byte through today's restore.sh with tier 1 or tier 3, or through today's restore.bat under wine.  Every disc an heir holds was written by some old release: a reader change that breaks one must not ship.
           EOF
                 ) ;;
               docker-image)

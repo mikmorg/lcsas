@@ -20,18 +20,23 @@ tag:
    tiers 1, 2 and 2b taken away (no lcsas-restore, rustic-static or
    restic on the disc, no restic or rustic on PATH) so restore.sh falls
    to tier 3 (HEAD's Python reader); every file must come back byte
-   for byte.
+   for byte;
+4. the same META disc restores each set with restore.bat under wine, by
+   HEAD's Windows tier 1 (#1302): Windows is the computer an heir is
+   most likely to have, and restore.bat reads a disc's labels, set names
+   and lists of backups with code of its own, so a change there could
+   refuse an old release's discs with restore.sh still green.
 
-Opt-in: ``LCSAS_OLD_RELEASE=1`` (about a minute per release, and the
+Opt-in: ``LCSAS_OLD_RELEASE=1`` (a few minutes per release, and the
 tags must be fetched).  .github/workflows/old-release.yml runs it, and
-weekly.yml calls that every Monday.  With the gate open, a missing tag
-or rustic fails rather than skips.
+weekly.yml calls that every Monday.  With the gate open, a missing tag,
+rustic or wine fails rather than skips.
 
 ``RELEASES`` lists the release tags this runs: the newest ones, for
 which the script's owner commands and config keys are the same as
 today's.  Add each new release tag, newest first, and name the newest
-in old-release.yml's ``--require`` (its ``--min-passed`` is the number
-of tags; test_old_release_workflow.py checks both).  rc15 renamed
+in old-release.yml's two ``--require`` (its ``--min-passed`` is two
+tests per tag; test_old_release_workflow.py checks both).  rc15 renamed
 commands and flags (#1009, ADR 0005), but none the script uses: it runs
 ``init``, ``repo add``, ``scan`` and ``stage`` with no flag but the
 global ``--config``, and writes config keys rc11 named (#934), so one
@@ -47,10 +52,19 @@ import re
 import shutil
 import subprocess
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
+
+from tests.recovery_hardening.test_restore_bat_journey_wine import (  # noqa: F401
+    _assert_clean,
+    _Run,
+    _Wine,
+    fresh,
+    wine,
+)
+from tests.recovery_hardening.test_restore_bat_wine_smoke import _map_drive
 
 ROOT = Path(__file__).resolve().parents[2]
 BUILDER = ROOT / "tests" / "fixtures" / "old_release" / "build_archive.py"
@@ -68,24 +82,38 @@ def _git(*args: str) -> subprocess.CompletedProcess[str]:
                           text=True, timeout=300, check=False)
 
 
-@pytest.fixture
-def worktree(tmp_path: Path) -> Iterator[object]:
-    """``add(tag) -> Path``: the tag checked out in a temporary worktree,
-    removed afterwards."""
+@pytest.fixture(scope="module")
+def archive_of(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Iterator[Callable[[str], dict[str, object]]]:
+    """``archive_of(tag)``: the archive that release made, checked to be
+    its own.  Made once per tag, for the restore.sh and the restore.bat
+    test; neither writes to it.  The temporary worktrees are removed at
+    the end."""
+    base = tmp_path_factory.mktemp("old-release")
     added: list[Path] = []
+    made: dict[str, dict[str, object]] = {}
 
-    def add(tag: str) -> Path:
+    def get(tag: str) -> dict[str, object]:
+        if tag in made:
+            return made[tag]
         found = _git("rev-parse", "--verify", "--quiet", f"refs/tags/{tag}^{{commit}}")
         assert found.returncode == 0, (
             f"tag {tag} is not in this clone: fetch the tags "
             "(actions/checkout with fetch-depth: 0, or `git fetch --tags`)")
-        wt = tmp_path / f"wt-{tag}"
+        wt = base / f"wt-{tag}"
         res = _git("worktree", "add", "--detach", str(wt), tag)
         assert res.returncode == 0, res.stderr
         added.append(wt)
-        return wt
+        archive = _build(wt, base / f"archive-{tag}")
+        # The archive is the release's: made by its lcsas, not by HEAD's.
+        assert Path(str(archive["lcsas_file"])).is_relative_to((wt / "src").resolve())
+        assert archive["version"] == _version(wt)
+        assert len(archive["discs"]) >= 2, archive["discs"]  # type: ignore[arg-type]
+        made[tag] = archive
+        return archive
 
-    yield add
+    yield get
     for wt in added:
         _git("worktree", "remove", "--force", str(wt))
     _git("worktree", "prune")
@@ -185,16 +213,9 @@ def _heir(archive: dict[str, object], work: Path, name: str, *,
 
 @pytest.mark.parametrize("tag", RELEASES)
 def test_heads_readers_restore_an_old_releases_archive(
-    tag: str, tmp_path: Path, worktree: object,
+    tag: str, tmp_path: Path, archive_of: Callable[[str], dict[str, object]],
 ) -> None:
-    wt = worktree(tag)  # type: ignore[operator]
-    work = tmp_path / "archive"
-    archive = _build(wt, work)
-    # The archive is the release's: made by its lcsas, not by HEAD's.
-    assert Path(str(archive["lcsas_file"])).is_relative_to((wt / "src").resolve())
-    assert archive["version"] == _version(wt)
-    assert len(archive["discs"]) >= 2, archive["discs"]  # type: ignore[arg-type]
-
+    archive = archive_of(tag)
     for name, meta in archive["sets"].items():  # type: ignore[attr-defined]
         for tier3 in (False, True):
             res, out = _heir(archive, tmp_path, name, tier3=tier3)
@@ -204,3 +225,50 @@ def test_heads_readers_restore_an_old_releases_archive(
                     or f"[tier {3 if tier3 else 1}]" in res.stdout), (
                 f"{how}: restore.sh did not say it used that tier\n{res.stderr[-4000:]}")
             assert _digest(out / name) == meta["files"], f"{how}: files differ"
+
+
+@pytest.mark.parametrize("tag", RELEASES)
+def test_heads_restore_bat_restores_an_old_releases_archive(
+    tag: str, tmp_path: Path, archive_of: Callable[[str], dict[str, object]],
+    request: pytest.FixtureRequest,
+) -> None:
+    """#1302: HEAD's restore.bat and Windows tier 1, under wine, with
+    every disc of the archive in a drive of its own and the META disc in
+    another.  wine cannot run the relaunch from the tools folder, so the
+    script runs from the META disc (LCSAS_NO_RELOCATE=1)."""
+    from lcsas.meta.builder import MetaVolumeBuilder
+
+    assert shutil.which("wine"), "wine is not on PATH: LCSAS_OLD_RELEASE=1 needs it"
+    prefix: _Wine = request.getfixturevalue("fresh")
+    archive = archive_of(tag)
+    meta_disc = tmp_path / "LCSAS_META"
+    MetaVolumeBuilder(meta_disc, catalog_db_path=None,
+                      allow_no_dvdisaster_source=True).build()
+    letters = iter("DEFHIJKLMNOPQRSTUVWXYZ")
+    for _label, tree in sorted(archive["discs"].items()):  # type: ignore[attr-defined]
+        _map_drive(prefix.prefix, next(letters), Path(tree))
+    _map_drive(prefix.prefix, "G", meta_disc)
+
+    for name, meta in archive["sets"].items():  # type: ignore[attr-defined]
+        folder = f"old-{tag.rpartition('-')[2]}-{name}"
+        run = _Run(prefix, "G:\\restore.bat", {
+            "LCSAS_NO_RELOCATE": "1",
+            "LCSAS_TOOLS_DIR": f"C:\\tools-{folder}",
+            "LCSAS_NEWEST_DISC_PROMPT": "0",
+            "LCSAS_ANOTHER_SET": "0",
+            "LCSAS_INTERACTIVE": "off",
+            "LCSAS_BACKUP_SET": name,
+            "LCSAS_PASSWORD": Path(meta["password_file"]).read_text().strip(),
+        })
+        try:
+            run.answer("Restore to which folder?", f"C:\\{folder}")
+            run.expect("Restore complete")
+        finally:
+            rc = run.finish()
+        out = run.text
+        how = f"{tag} set {name} by restore.bat"
+        _assert_clean(out)
+        assert rc == 0, f"{how}: rc={rc}\n{out}"
+        assert "[tier 1] running" in out and "[tier 2]" not in out, f"{how}\n{out}"
+        assert _digest(prefix.drive_c / folder / name) == meta["files"], (
+            f"{how}: files differ\n{out}")
