@@ -258,7 +258,8 @@ NOT_A_GATE_IN_DOCS: dict[str, str] = {
     "LCSAS_BLIND_ACK_COST": "cost acknowledgement, set by a person",
     # How many examples the property tests run (#1104); no test skips
     # without it.
-    "LCSAS_HYPOTHESIS_EXAMPLES": "example count of the long property run (opt-in-gates.yml), not a skip",
+    "LCSAS_HYPOTHESIS_EXAMPLES":
+        "example count of the long property run (opt-in-gates.yml), not a skip",
 }
 
 #: How a job runs a whole test directory.

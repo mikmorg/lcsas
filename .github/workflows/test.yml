@@ -235,14 +235,16 @@ jobs:
         # passed count now fails): master push 49853413245 (ea52c4c3,
         # 2026-12-16): 451 passed / 21 skipped, floor 441 (2% below).
         # Re-baseline from a known-good run's printed values, never to
-        # chase a flake.
+        # chase a flake.  #1302: +9 (test_collections_cycles_1302.py, all
+        # of which run here): 450.
         run: |
-          python3 scripts/ci_min_passed.py /tmp/integration.xml --min-passed 441 --max-skipped 21 --max-xfailed 0 \
+          python3 scripts/ci_min_passed.py /tmp/integration.xml --min-passed 450 --max-skipped 21 --max-xfailed 0 \
             --require tests/integration/test_disc_only_restore.py::TestDiscOnlyRestore::test_restore_family_from_discs_only \
             --require tests/integration/test_meta_volume_restore.py::TestMetaVolumeRestore::test_restored_files_match_originals \
             --require tests/integration/test_pure_python_restore.py::TestPurePythonFallbackRestore::test_fallback_matches_rustic_restore \
             --require tests/integration/test_owner_restore_commands.py::test_restore_exec_volume_dir_restores_byte_identical \
             --require tests/integration/test_interactive_restore.py::TestInteractiveRestore::test_interactive_restore_completes \
+            --require "tests/integration/test_collections_cycles_1302.py::test_a_location_alone_restores_the_newest_backup_it_lists[Offsite-beta-tier1]" \
             --require tests/integration/test_rustic_runner_real.py::test_backup_reports_what_it_stored
 
       - name: shellcheck ratchet (recovery/scripts/*.sh)
@@ -326,7 +328,8 @@ jobs:
       # #1302: +4 skips, test_old_release_restore.py's restore.bat test
       # (one a release, LCSAS_OLD_RELEASE), which old-release.yml runs:
       # 66.  #1223: a ceiling more than 2 above the skips fails now.
-      FLOOR: "2086"
+      # +1 pass, restore.bat over 20+ discs (named below): FLOOR = 2087.
+      FLOOR: "2087"
       MAX_SKIPPED: "66"
       # #1223: the xfail ceiling.  That run: 1 xfailed (the restore.bat
       # wine_gap case of test_restore_script_outcomes.py, a strict xfail:
@@ -483,6 +486,7 @@ jobs:
             --require "tests/recovery_hardening/test_restore_sh_tier2_assembly.py::test_real_restic_as_tier_2b[one at a time]" \
             --require tests/recovery_hardening/test_stock_restic_compat.py::test_stock_restic_restores_lcsas_repo_byte_identical \
             --require tests/recovery_hardening/test_restore_sh_journey.py::test_another_set_restores_the_next_set_then_removes_the_tools \
+            --require tests/recovery_hardening/test_restore_bat_many_discs_wine.py::test_restore_bat_asks_for_each_of_many_discs_once \
             --require tests/recovery_hardening/test_restore_bat_ecc_dispatch_wine.py::test_check_disc_repairs_damage_byte_identical \
             --require tests/recovery_hardening/test_stock_restic_compat.py::test_reference_slip39_recovers_lcsas_split \
             --require tests/recovery_hardening/test_tier1_xattrs.py::test_xattr_compiled_in_restores_user_namespace \
