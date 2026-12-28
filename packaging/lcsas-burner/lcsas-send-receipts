@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# lcsas-send-receipts [--media-batch NAME]
+#   Send the burn receipts to the server and have it record the discs.
+#   The receipts stay on this computer too, in receipts-kept: they record
+#   your discs if the server is lost.
+#   --media-batch NAME records the lot the blanks came from.
+#   lcsas-burn and lcsas-fetch run this themselves; run it by hand when they
+#   say that a receipt still waits.
+#   The settings are in ~/.config/lcsas-burner.conf (LCSAS_BURNER_CONF names
+#   another file).
+
+# shellcheck disable=SC1090,SC1091,SC2029,SC2154
+case "${1:-}" in -h|--help) sed -n '2,/^$/s/^# \{0,1\}//p' "$0"; exit 0 ;; esac
+. "$(dirname "$(readlink -f "$0")")/lcsas-burner-lib.sh"
+shopt -s nullglob
+files=( "$BURN_DIR"/receipts/*.json )
+if [ "${#files[@]}" -eq 0 ]; then
+    echo "lcsas-send-receipts: no receipt waits in $BURN_DIR/receipts."
+    exit 0
+fi
+no_server() {
+    echo "lcsas-send-receipts: could not reach $SERVER, log in to it or copy to it (see above). Nothing is lost:" \
+         "the receipts are safe in $BURN_DIR/receipts. If your login key is on a card, unlock it; then run this again." >&2
+    exit 1
+}
+if [ "$#" -eq 0 ] && [ -s "$batch_file" ]; then set -- --media-batch "$(cat "$batch_file")"; fi
+rsync -a -s -- "${files[@]}" "$SERVER:$SERVER_RECEIPTS/" || no_server
+args=""
+for a in "$@"; do args="$args $(printf '%q' "$a")"; done
+rc=0
+ssh "$SERVER" "$SERVER_IMPORT$args" </dev/null || rc=$?
+[ "$rc" -ne 255 ] || no_server      # ssh's own failure, not the import's
+if [ "$rc" -eq 0 ]; then
+    mv --backup=numbered -- "${files[@]}" "$BURN_DIR/receipts-kept/"
+    rm -f -- "$batch_file"
+    echo "lcsas-send-receipts: ${#files[@]} receipt(s) recorded on $SERVER; kept here in $BURN_DIR/receipts-kept."
+    echo "Next: write label and location on each disc (lcsas-burn printed them), and 'lcsas-fetch clean' frees the space."
+else
+    echo "lcsas-send-receipts: the server refused at least one receipt, or could not record them (see above)." \
+         "They stay in $BURN_DIR/receipts; run this again when the cause is fixed." >&2
+    exit 1
+fi

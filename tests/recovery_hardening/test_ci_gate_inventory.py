@@ -236,6 +236,8 @@ GATES: dict[tuple[str, str], Where] = {
     ("tool:openssl", "integration"): OnRunner(),
     ("tool:pwsh", "integration"): OnRunner(),
     ("tool:shellcheck", "unit"): OnRunner(),
+    # The stand-in server of the package helpers (#1333).
+    ("tool:rsync", "unit"): OnRunner(),
     ("tool:cc", "e2e"): OnRunner(),
     ("tool:cc", "integration"): OnRunner(),
     ("tool:cc", "recovery_hardening"): OnRunner(),
