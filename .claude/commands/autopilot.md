@@ -17,7 +17,7 @@ run to *landed* or *escalated*, never to half-done.
 - **Restore path** (owner, 2026-10-30, Q13): everything that ends up on a
   disc or a printed card — all of `recovery/`, `src/lcsas/restore`,
   `src/lcsas/meta`, `src/lcsas/staging`, and the card text
-  (`lcsas estate card` / `key card` / `key split` output:
+  (`lcsas estate card` / `password card` / `password split` output:
   `_estate_card_text`, `_recovery_card_text`, `_share_card_text` in
   `src/lcsas/cli/main.py`, plus the `docs/PASSWORD_CARD.txt` template).
 - **Blind-restore gate:** haiku model, `LCSAS_BLIND_ACK_COST=1`, per PR,
@@ -27,8 +27,8 @@ run to *landed* or *escalated*, never to half-done.
   on 2026-10-31 and to rc5 and any later rc on 2026-11-02; not the
   standing rule): restore-path PRs in those batches may merge on green
   CI without a per-PR blind run; ONE combined haiku sweep of every
-  runnable variant (the nine in the `docs/development/recovery/READINESS_CHECKLIST.txt`
-  drill log since rc5, with split-key-docs run twice) then runs on
+  runnable variant (every one in the `docs/development/recovery/READINESS_CHECKLIST.txt`
+  drill log, with split-key-docs run twice) then runs on
   master before that rc is tagged, and a red sweep blocks the tag
   until every variant has a green run.  A red run is never waved
   through.  When a red run looks like a harness fault rather than a

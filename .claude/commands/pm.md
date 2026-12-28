@@ -48,7 +48,7 @@ gh issue list --label severity:medium --state open --json number,title,labels \
 ```
 
 If a tracker/meta issue is open (label `tracker`), read it for
-context.  (Past trackers: #117, closed.)
+context.
 
 Then read the docstrings of test files in `tests/recovery_hardening/`
 to know what's already covered.  Skim `recovery/src/lcsas-restore/*.c`
