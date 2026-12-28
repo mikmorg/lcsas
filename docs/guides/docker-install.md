@@ -183,6 +183,7 @@ repos      = ["documents", "photos"]
 location     = "offsite"
 media_type   = "MDISC100"
 min_fill_pct = 50
+verify_days  = 1095
 repos        = ["documents", "photos"]
 ```
 
@@ -199,6 +200,9 @@ lcsas config check
 It must end with `Configuration is valid.` A location's name can be read by
 anyone who finds a disc: call the offsite one `offsite`, not by the name of
 the place.
+
+`lcsas status` warns of a disc nobody read for a year; `verify_days` makes
+that three years for the discs at `offsite`.
 
 `home` takes everything each time; `offsite` waits until half a disc is
 new. So `home` is staged last, every time: put this in `~/.profile`, and

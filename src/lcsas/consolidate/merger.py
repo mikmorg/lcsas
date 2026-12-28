@@ -72,6 +72,21 @@ def consolidation_sources(
     return [(int(r[0]), str(r[1])) for r in rows]
 
 
+def sources_consolidated_for(
+    conn: sqlite3.Connection, location: str,
+) -> set[int]:
+    """The CONSOLIDATING volumes whose packs were staged on new volumes
+    for *location* (#1302)."""
+    return {
+        volume_id
+        for (session_id,) in conn.execute(
+            """SELECT DISTINCT sv.session_id FROM session_volumes sv
+               JOIN volumes v USING (volume_id) WHERE v.location = ?""",
+            (location,)).fetchall()
+        for volume_id, _label in consolidation_sources(conn, str(session_id))
+    }
+
+
 def sessions_of(
     conn: sqlite3.Connection, volume_ids: Iterable[int],
 ) -> list[str]:

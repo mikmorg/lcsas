@@ -125,7 +125,8 @@ airgapped machines, and split-machine "stage here, burn there" pipelines.
    from which nothing at all can be read, or that ends before the
    image's length has not loaded the new disc (#1318,
    `_new_disc_not_seen`): some drives report the blank until the disc
-   is loaded anew. That says nothing about the disc. Only then
+   is loaded anew. That says nothing bad about the disc, and the step
+   says so. Only then
    `burn-iso` opens and closes the tray, best effort, waits up to three
    minutes for the drive to show the disc (`_reload_disc`; a tray that
    does not close by itself is waited for while you push it closed) and

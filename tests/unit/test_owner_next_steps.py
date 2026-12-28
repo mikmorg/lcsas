@@ -295,6 +295,12 @@ def test_status_names_the_next_stage(two, caplog):
     conn.execute("UPDATE repositories SET status = 'retired'")
     conn.commit()
     assert stageable_pack_count(conn) == 0
+    # #1217: said, not passed over with "Nothing waits".
+    caplog.clear()
+    assert main(["--catalog", two["db"], "status"]) == 0
+    text = _messages(caplog)
+    assert "WARNING: 1 pack(s) of the retired repository '" in text
+    assert "Nothing waits to be staged or burned" not in text
 
 
 def test_one_disc_names_the_two_remedies(two, caplog):

@@ -82,7 +82,14 @@ def staged_for(conn: sqlite3.Connection, vol: Volume) -> str | None:
     takes more discs anywhere: the multi-copy path), when it records no
     location, or when the location is not known (#1204): staged by rc7
     or older, waiting or BURNED with no verified disc yet."""
-    if not needs_first_disc(vol) or not vol.location:
+    return staged_first_for(conn, vol) if needs_first_disc(vol) else None
+
+
+def staged_first_for(conn: sqlite3.Connection, vol: Volume) -> str | None:
+    """The location *vol* was staged for, whatever discs it has by now;
+    None when it records none, or it is not known (staged by rc7 or
+    older, #1204)."""
+    if not vol.location:
         return None
     try:
         by_rc7 = conn.execute(

@@ -60,6 +60,7 @@ from lcsas.config.media import (
 from lcsas.config.restage import stage_command
 from lcsas.config.settings import LCSASConfig, RepositoryConfig
 from lcsas.config.table_join import Reads, TableJoin
+from lcsas.constants import PACK_WAIT_DAYS
 from lcsas.db.label_mark import (
     label_seq,
     next_label_seq,
@@ -159,6 +160,7 @@ from lcsas.utils.labels import (
     generate_uuid,
     generate_volume_label,
 )
+from lcsas.utils.timestamps import days_since_oldest
 
 if TYPE_CHECKING:
     from lcsas.burn.next_step import BurnPlan
@@ -405,12 +407,26 @@ def _and_names(items: list[str]) -> str:
     return ", ".join(items[:-1]) + " and " + items[-1]
 
 
-def _tail_left_out_text(location: str | None, again: str) -> str:
+def _tail_left_out_text(
+    location: str | None, again: str, days: int | None = None,
+) -> str:
     """What a stage says after naming the last volume it left out for
     its fill (#701): how to stage it.  #1312: for a stage with a
     *location*, also that the location's discs do not restore the
     newest backup until then, and both ways on; *again* is the command
-    that runs the stage again."""
+    that runs the stage again.  *days*: how long ago the oldest of its
+    packs was recorded; past :data:`~lcsas.constants.PACK_WAIT_DAYS` the
+    one way on is to stage it now (#1302)."""
+    if days is not None and days > PACK_WAIT_DAYS:
+        until = ("" if location is None else
+                 f"Until it is staged and burned, the discs at {location} "
+                 f"do not restore the newest backup. ")
+        return (
+            f"{until}Its oldest pack was recorded {days} days ago, more "
+            f"than the {PACK_WAIT_DAYS} days a pack should wait for a "
+            f"disc: do not wait for more data. Stage it now: {again} "
+            f"--partial"
+        )
     if location is None:
         return ("Its packs wait for a later stage; pass --partial to stage "
                 "it now.")
@@ -555,6 +571,9 @@ class StageResult:
     # whose discs alone counted (a stage with a location, for a set it
     # stages): their packs may be on discs elsewhere.
     snapshots_left_out_at: dict[str, str] = field(default_factory=dict)
+    # #1217: the names of snapshots_left_out that are retired: no later
+    # stage takes their packs.
+    snapshots_left_out_retired: frozenset[str] = frozenset()
     # #657: repositories whose snapshots could not be checked (no
     # password_file, or the walk failed); every snapshot was copied.
     # Only with --allow-unverified-repo-format, or a retired repository:
@@ -1582,6 +1601,8 @@ class BurnOrchestrator:
         again: str | None = None,
         collection: str | None = None,
         fill_last_volume: bool = False,
+        held_location: str | None = None,
+        held_repos: Sequence[str] = (),
     ) -> StageResult:
         """Stage all unarchived packs into ISOs, creating a burn session.
 
@@ -1635,6 +1656,13 @@ class BurnOrchestrator:
                 for ``pack_sha256s``: the discs a consolidation replaces
                 would be counted as copies.  ``lcsas stage`` passes the
                 config's ``fill_last_volume`` (default true).
+            held_location: With ``pack_sha256s`` only: the location whose
+                discs alone count as holding packs (#1292), for the sets
+                *held_repos* (their repo_ids), as a stage of
+                ``for_location`` has it for the sets it stages.
+                ``consolidate --collection`` passes the collection's
+                location and its sets (#1302), so also a set that has no
+                pack on the volumes consolidated.
 
         Returns:
             StageResult with burn session ID, manifests, and ISO paths.
@@ -1650,12 +1678,17 @@ class BurnOrchestrator:
         # makes discs that location restores alone: a pack counts as on
         # discs only when a disc in service there holds it.  Not for
         # consolidation (pack_sha256s), whose location is where the new
-        # volumes go, often [defaults]'s, not a copy the owner chose.
+        # volumes go, often [defaults]'s, not a copy the owner chose;
+        # unless it is one for a collection, which says so (held_location,
+        # #1302).
         self._held_location = (for_location if pack_sha256s is None
-                               else None)
-        self._located_repos = (
-            self._staged_sets(repo_ids) if self._held_location is not None
-            else frozenset())
+                               else held_location)
+        if self._held_location is None:
+            self._located_repos = frozenset()
+        elif pack_sha256s is None:
+            self._located_repos = self._staged_sets(repo_ids)
+        else:
+            self._located_repos = frozenset(held_repos)
         if max_volumes is not None and max_volumes < 1:
             raise InputError(f"max_volumes must be 1 or more, not {max_volumes}")
 
@@ -1858,13 +1891,21 @@ class BurnOrchestrator:
         # that do not restore the newest backup; said with each message
         # below, and the sets left with no backup at all named after.
         located = self._held_location
+        # #1302: the packs of the last volume left out, and how long the
+        # oldest has waited.
+        planned_ids = {p.pack_id for packs, _b in volume_plans for p in packs}
+        waited = days_since_oldest(
+            p.created_at for p in packs_to_stage
+            if p.pack_id not in planned_ids)
         if not volume_plans:
             self._password_change_preflight()  # #1003, as above
-            logger.info(
+            logger.log(
+                logging.WARNING if (waited or 0) > PACK_WAIT_DAYS
+                else logging.INFO,
                 "%sNothing staged: the only volume would hold %s. %s",
                 "[DRY RUN] " if dry_run else "",
                 underfilled.describe() if underfilled else "",
-                _tail_left_out_text(located, again),
+                _tail_left_out_text(located, again, waited),
             )
             self._warn_sets_without_backup(set(), dry_run=dry_run)
             return StageResult(
@@ -1875,7 +1916,8 @@ class BurnOrchestrator:
             logger.warning(
                 "%sNot staging the last volume: it would hold %s. %s",
                 "[DRY RUN] " if dry_run else "",
-                underfilled.describe(), _tail_left_out_text(located, again),
+                underfilled.describe(),
+                _tail_left_out_text(located, again, waited),
             )
 
         # #965: only the first max_volumes volumes are staged.  The rest
@@ -2151,6 +2193,7 @@ class BurnOrchestrator:
             iso_paths=iso_paths,
             snapshots_left_out=left_out,
             snapshots_left_out_at=left_out_at,
+            snapshots_left_out_retired=self._retired_names(left_out),
             snapshots_unchecked=unchecked,
             snapshot_source_gaps=source_gaps,
             underfilled=underfilled,
@@ -2473,6 +2516,14 @@ class BurnOrchestrator:
             if location is not None and name in left_out:
                 found[name] = location
         return found
+
+    def _retired_names(self, names: Iterable[str]) -> frozenset[str]:
+        """The catalog names in *names* that are retired repositories'."""
+        from lcsas.db.repos import REPO_STATUS_RETIRED, list_repos
+
+        retired = {r.name for r in list_repos(self._conn)
+                   if r.status == REPO_STATUS_RETIRED}
+        return frozenset(n for n in names if n in retired)
 
     def _location_of(self, repo_id: str) -> str | None:
         """#1292: the location whose discs alone count as holding the

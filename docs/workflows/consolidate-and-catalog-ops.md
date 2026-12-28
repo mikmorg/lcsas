@@ -94,6 +94,15 @@ packs will require, without touching any state.
    (#1020). With `--deprecate`, `--all` takes every `CONSOLIDATING`
    volume instead. The next-step lines then say `--all`, not every label
    (`_all_volume_ids` in `src/lcsas/cli/commands/consolidate.py`).
+   `--collection NAME` (#1302) takes the location and the media type
+   from the collection (the largest type of a `media_types` list), and
+   is refused beside `--location` or `--media-type`. With it, `--all`
+   takes only the volumes whose discs in service are all at that
+   location and names the ones that also have a disc elsewhere
+   (`_all_volume_ids_at`); with `--deprecate`, the `CONSOLIDATING`
+   volumes that were staged again for that location
+   (`sources_consolidated_for` in `src/lcsas/consolidate/merger.py`). A
+   volume named by its label must have a disc in service there.
 2. Open a locked catalog connection and ensure schema is current
    (`cmd_consolidate`).
 3. Resolve `--media-type` to a `MediaType`; reject unknown names
@@ -211,6 +220,11 @@ post-verification step.
    are already on discs (#677: it used to intersect them with the
    unarchived pool, which never holds them, so it always ended with
    "No packs need staging.").  Each new volume records the location.
+   With `--collection`, `held_location` and `held_repos` (the
+   collection's repositories) are passed too: for those repositories only
+   the discs in service at that location count as holding packs, so the new discs
+   name what that location restores on its own (#1292, #1302). A plain
+   `--location` does not do that.
 8. **On staging failure** (or Ctrl-C): log the error and exit 1.  A
    consolidation's stage keeps all of its new volumes or none (#1215):
    the volumes it had finished are removed with their burn session, and
@@ -225,7 +239,11 @@ post-verification step.
    have discs in service at other locations than the one staged for,
    name those locations and the `lcsas burn --session <id> --location
    <loc>` for each: `--deprecate` refuses until the new volumes have a
-   disc there, or is given `--allow-fewer-locations` (#1178).
+   disc there, or is given `--allow-fewer-locations` (#1178).  With
+   `--collection`, say the way on for those locations instead:
+   `--deprecate --allow-fewer-locations`, then the stage of each one's own
+   collection (`_other_locations_text`, #1302).  The refusal of a
+   `CONSOLIDATING` source (step 4) says the same.
 
 **Cancelling:** `lcsas session abort <session>` on the consolidation's
 burn session deletes its never-burned volumes as for any session, then
@@ -270,6 +288,9 @@ called from `cmd_session_abort`).
   packs at the chosen location; non-`VERIFIED` sources and unknown
   locations are refused before the prompt; `session abort` returns the
   sources to `VERIFIED`.
+- `tests/unit/test_consolidate_collection_1302.py` and
+  `tests/integration/test_consolidate_collections_1302.py` cover
+  `--collection` and the volume of two locations.
 
 **Source refs:**
 - `cmd_consolidate` in `src/lcsas/cli/commands/consolidate.py`

@@ -385,9 +385,10 @@ class ReceiptImport:
         #: discs of the volume at the location).
         self.unmarked = 0
         # (volume_id, receipt file, receipt, failed, a later check of a
-        # recorded disc that passed) of each import.
+        # recorded disc that passed, the volume had a disc recorded there
+        # before) of each import.
         self._recorded: list[
-            tuple[int, Path, ReceiptFile, bool, bool]] = []
+            tuple[int, Path, ReceiptFile, bool, bool, bool]] = []
         # #1152: the volume labels of the receipts refused, but for a
         # refusal whose message ends with the split's fix (#1265: the
         # warning would otherwise say to do that fix, then its own).
@@ -452,7 +453,7 @@ class ReceiptImport:
             replacement_hint,
         )
         from lcsas.burn.orchestrator import SESSION_MANIFEST
-        from lcsas.config.restage import restage_command
+        from lcsas.config.restage import restage_command, sets_of
         from lcsas.db.first_disc import (
             needs_first_disc,
             stage_unfinished,
@@ -868,7 +869,8 @@ class ReceiptImport:
                 f"service at {location} ({which}); 'lcsas status' lists "
                 f"it.  If that disc is bad, record it with 'lcsas disc "
                 f"deprecate {label} {location}', then stage it again with "
-                f"'{restage_command(location)}' and burn the new volume.  "
+                f"'{restage_command(location, sets_of(conn, [label]))}' "
+                f"and burn the new volume.  "
                 f"A receipt does not say which disc was in the drive: if "
                 f"the disc you checked is not the one kept at {location} "
                 f"(a spoiled disc of an earlier attempt that you still "
@@ -948,7 +950,8 @@ class ReceiptImport:
         # No new disc was recorded, whatever the receipt's date says.
         rechecked = bool(checked) and verify_passed
         self._recorded.append((vol.volume_id, Path(receipt_file), receipt,
-                               verify_failed, rechecked))
+                               verify_failed, rechecked,
+                               old_copy is not None))
         return Imported.FAILED_DISC if verify_failed else Imported.DISC
 
     def _record_passed_check(
@@ -1020,7 +1023,11 @@ class ReceiptImport:
         conn = self._conn
         # (session, location) -> [(label, burn date)] of the discs recorded.
         discs_from: dict[tuple[str, str], list[tuple[str, str]]] = {}
-        for volume_id, source, receipt, failed, rechecked in self._recorded:
+        # #1302: the same, but only the labels of the volumes that had no
+        # disc recorded there before.
+        first_there: dict[tuple[str, str], list[str]] = {}
+        for (volume_id, source, receipt, failed, rechecked,
+                had_one) in self._recorded:
             session_id = receipt_session(conn, volume_id,
                                          receipt.raw.get("session_id"))
             if session_id is None:
@@ -1036,6 +1043,10 @@ class ReceiptImport:
                 discs_from.setdefault(
                     (session_id, receipt.location), [],
                 ).append((receipt.volume_label, receipt.burn_date))
+                if not had_one:
+                    first_there.setdefault(
+                        (session_id, receipt.location), [],
+                    ).append(receipt.volume_label)
 
             target = receipts_dir / durable_name_of(
                 session_id, receipt.volume_label, receipt.location,
@@ -1052,6 +1063,20 @@ class ReceiptImport:
             )
 
         self._warn_split_after_stage(discs_from)
+        self._warn_other_collection(first_there)
+
+    def _warn_other_collection(
+        self, first_there: dict[tuple[str, str], list[str]],
+    ) -> None:
+        """#1302: the first disc of a volume there was recorded at the
+        location of another collection than the one it was staged for."""
+        from lcsas.burn.next_step import other_collection_text
+
+        for (_session, location), labels in sorted(first_there.items()):
+            text = other_collection_text(
+                self._conn, sorted(set(labels)), location, recorded=True)
+            if text is not None:
+                logger.warning("WARNING: %s", text)
 
     def _warn_split_after_stage(
         self, discs_from: dict[tuple[str, str], list[tuple[str, str]]],

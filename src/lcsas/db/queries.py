@@ -102,6 +102,35 @@ def get_lost_volume_ids(conn: sqlite3.Connection) -> frozenset[int]:
     return frozenset(int(r[0]) for r in rows)
 
 
+def lost_volumes_to_replace(
+    conn: sqlite3.Connection, lost_ids: Collection[int],
+) -> frozenset[int]:
+    """Those of the lost volumes *lost_ids* that still want a replacement
+    (#1225): a location that kept a disc of it lacks a pack of it, on
+    whatever disc elsewhere, as in ``status``'s line on lost discs.  Not
+    for a pack pruned from the mirror or of a retired repository: no
+    stage burns those again, so nothing the owner does would end it."""
+    if not lost_ids:
+        return frozenset()
+    lost = ",".join(str(n) for n in sorted(lost_ids))
+    found: set[int] = set()
+    for (location,) in conn.execute(
+        f"""SELECT DISTINCT location FROM volume_copies
+           WHERE volume_id IN ({lost})"""
+    ).fetchall():
+        found.update(int(r[0]) for r in conn.execute(
+            f"""SELECT DISTINCT vp.volume_id FROM volume_packs vp
+               JOIN packs p ON p.pack_id = vp.pack_id
+               WHERE vp.volume_id IN (SELECT volume_id FROM volume_copies
+                                      WHERE location = ?
+                                        AND volume_id IN ({lost}))
+                 AND p.is_pruned = 0
+                 AND p.repo_id NOT IN (SELECT repo_id FROM repositories
+                                       WHERE status = 'retired')
+                 AND NOT {HELD_AT_LOCATION}""", (location, location)))
+    return frozenset(found)
+
+
 def volume_display_status(volume: Volume, lost_ids: Collection[int]) -> str:
     """Return the status word an owner display shows for *volume*.
 
@@ -1170,6 +1199,60 @@ def retired_packs_missing(conn: sqlite3.Connection) -> list[RetiredMissing]:
             found.append(RetiredMissing(
                 location, str(name), str(repo_id), missing, held, complete))
     return found
+
+
+class RetiredUnburned(NamedTuple):
+    """The packs of one retired repository that are on no disc in
+    service and wait on no staged volume
+    (:func:`retired_packs_on_no_disc`)."""
+
+    name: str
+    repo_id: str
+    packs: int
+    size_bytes: int
+
+    def sentence(self, ref: str) -> str:
+        """What ``status`` and ``scan`` say of them.  *ref* is the name
+        ``repo activate`` finds the repository by.  The mirror is not
+        looked at (#427), so whether it is still there is left open."""
+        return (
+            f"{self.packs} pack(s) of the retired repository '{self.name}' "
+            f"are on no disc in service, and no stage takes them: a stage "
+            f"never burns a retired repository. If its mirror is still "
+            f"there, you can burn them: put its [repos.<name>] table back "
+            f"in lcsas.toml if you took it out, run 'lcsas repo activate "
+            f"{ref}', stage and burn, then run 'lcsas repo retire {ref}' "
+            f"again."
+        )
+
+
+def retired_packs_on_no_disc(
+    conn: sqlite3.Connection,
+) -> list[RetiredUnburned]:
+    """The retired repositories with packs no stage will ever take
+    (#1217), by name: in the mirror when last scanned (not pruned), and
+    on no volume in service nor on one staged to be burned.
+
+    A backup made after ``repo retire`` leaves such packs, and so does
+    the loss of every disc that held one.
+    :func:`~lcsas.burn.next_step.stageable_pack_count` leaves them out,
+    and :func:`retired_packs_missing` counts only packs that are on some
+    disc.  Read from the catalog alone.
+    """
+    held = ", ".join(f"'{s}'" for s in (*DURABLE_VOLUME_STATUSES,
+                                         "STAGING", "BURNING"))
+    return [
+        RetiredUnburned(str(r[0]), str(r[1]), int(r[2]), int(r[3]))
+        for r in conn.execute(
+            f"""SELECT r.name, r.repo_id, COUNT(*), SUM(p.size_bytes)
+               FROM packs p JOIN repositories r ON r.repo_id = p.repo_id
+               WHERE r.status = 'retired' AND p.is_pruned = 0
+                 AND NOT EXISTS (
+                     SELECT 1 FROM volume_packs vp
+                     JOIN volumes v ON v.volume_id = vp.volume_id
+                     WHERE vp.pack_id = p.pack_id AND v.status IN ({held}))
+               GROUP BY r.repo_id ORDER BY r.name, r.repo_id""")
+    ]
 
 
 # ---------------------------------------------------------------------------

@@ -26,6 +26,7 @@ if TYPE_CHECKING:
     import sqlite3
 
     from lcsas.burn.disc_check import DiscCheck
+    from lcsas.burn.next_step import BurnPlan
     from lcsas.config.settings import LCSASConfig
     from lcsas.iso.xorriso import XorrisoRunner
 
@@ -131,6 +132,8 @@ def cmd_burn_session(args: argparse.Namespace) -> int:
             logger.error("%s", _no_drive_message(device))
             return 1
 
+        _warn_other_collection(conn, plan)
+
         from lcsas.utils.timestamps import utc_now
 
         started = utc_now()
@@ -199,17 +202,48 @@ def cmd_burn_session(args: argparse.Namespace) -> int:
     # BURN-06: ISOs persist so the same session can be burned at more
     # locations; cleanup is the explicit `stage --clean` step.
     sid = receipts[0].session_id
+    from lcsas.config.restage import stages_elsewhere
+
+    elsewhere = stages_elsewhere(location)
+    if elsewhere is None:
+        logger.info(
+            "The ISOs of burn session %s are kept in the staging area, so "
+            "the same volumes can be burned for another location with: "
+            "lcsas burn --session %s --location <location>",
+            sid, sid,
+        )
+    else:
+        # #1302: each collection has volumes of its own, so this session
+        # at another one's location is what the burn warns of.
+        logger.info("The ISOs of burn session %s are kept in the staging "
+                    "area.", sid)
+        if elsewhere:
+            logger.info("Another collection gets volumes of its own: %s",
+                        elsewhere)
     logger.info(
-        "The ISOs of burn session %s are kept in the staging area, so "
-        "the same volumes can be burned for another location with: "
-        "lcsas burn --session %s --location <location>",
-        sid, sid,
-    )
-    logger.info(
-        "When every location has its discs, remove the ISOs with: "
-        "lcsas stage --clean --session %s", sid,
+        "When %s, remove the ISOs with: lcsas stage --clean --session %s",
+        "every location has its discs" if elsewhere is None
+        else "you need no more discs of it", sid,
     )
     return 0
+
+
+def _warn_other_collection(conn: sqlite3.Connection, plan: BurnPlan) -> None:
+    """#1302: before the first blank: the burn puts volumes of another
+    collection at a location that a collection is kept at.  Not for a
+    volume that has or had another disc there, which the new one replaces
+    or joins, nor when the burn is refused."""
+    from lcsas.burn.next_step import other_collection_text
+    from lcsas.db.volume_copies import discs_of_volume_at
+
+    if plan.refused:
+        return
+    text = other_collection_text(
+        conn, [step.label for step in plan.to_burn
+               if not discs_of_volume_at(conn, step.volume_id,
+                                         plan.location)], plan.location)
+    if text is not None:
+        logger.warning("WARNING: %s", text)
 
 
 def _media_batch_arg(args: argparse.Namespace) -> str | None:
@@ -485,6 +519,7 @@ def _burn_dry_run(
         # #1155: never a burn that 'burn' refuses.
         logger.info("[DRY RUN] Nothing was burned.")
         return 0
+    _warn_other_collection(conn, plan)
     command = burn_command(
         session_id, location, reburn=reburn,
         allow_other_location=getattr(args, "allow_other_location", False),
@@ -858,6 +893,18 @@ def _reload_disc(
     return True
 
 
+def _not_loaded_yet(check: DiscCheck, not_seen: str) -> str:
+    """*not_seen* in the words for a disc read before the tray was opened
+    and closed: a drive that ends early then still shows the blank, so
+    "truncated burn?" would call a good disc ruined.  The full words stay
+    for a disc that ends early after that step (#1303)."""
+    from lcsas.burn.device_verify import ReadBackError
+
+    if isinstance(check.error, ReadBackError) and check.error.short:
+        return f"it shows only {check.error.offset:,} bytes of it"
+    return not_seen
+
+
 def _new_disc_not_seen(check: DiscCheck) -> str | None:
     """Why a read-back straight after a burn says nothing about the disc
     (#1318), or None when it does.
@@ -940,12 +987,17 @@ def _burn_iso_readback(
     not_seen = _new_disc_not_seen(check) if just_burned else None
     if not_seen is not None:
         logger.info(
-            "The drive %s does not show the new disc yet (%s).",
-            device, not_seen)
+            "The drive %s does not show the new disc yet (%s). That says "
+            "nothing bad about the disc: some drives need the tray opened "
+            "and closed first.",
+            device, _not_loaded_yet(check, not_seen))
         if _reload_disc(runner, device):
             logger.info("Reading the disc once more ...")
             check = read()
             not_seen = _new_disc_not_seen(check)
+        else:
+            # No tray step was made: still nothing bad about the disc.
+            not_seen = _not_loaded_yet(check, not_seen)
     if not_seen is not None:
         logger.error(
             "The drive %s did not show the disc it has just burned: %s. "

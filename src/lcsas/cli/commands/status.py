@@ -33,13 +33,15 @@ from lcsas.cli.common import (
 from lcsas.config.restage import (
     next_stage_command,
     restage_command,
+    sets_of,
     stage_command,
 )
-from lcsas.constants import SESSION_CLEANED, SESSION_PARTIAL
+from lcsas.constants import PACK_WAIT_DAYS, SESSION_CLEANED, SESSION_PARTIAL
 from lcsas.db.disc_failures import UNKNOWN_LOCATION, ReburnNeed
 from lcsas.db.disc_failures import reburn_needs as _reburn_needs
 from lcsas.db.first_disc import staged_for_unknown_ids
 from lcsas.log import get_logger, log_to_stderr
+from lcsas.utils.timestamps import days_since_oldest
 
 if TYPE_CHECKING:
     from collections.abc import Collection
@@ -49,6 +51,7 @@ if TYPE_CHECKING:
     from lcsas.config.table_join import TableJoin
     from lcsas.db.models import Pack, Volume
     from lcsas.db.password_state import PasswordChange, SplitDate
+    from lcsas.db.queries import RetiredUnburned
     from lcsas.db.volume_copies import LostDisc
 
 logger = get_logger()
@@ -69,24 +72,51 @@ _CHECK_ELSEWHERE = (
 )
 
 
-def _print_stale_copies(conn: sqlite3.Connection, older_than_days: int) -> int:
+class ReadBackDays(NamedTuple):
+    """How long a disc may go unread before ``status`` says so."""
+
+    #: Where no collection sets another time, or ``--older-than-days``.
+    default: int
+    #: Location -> its own time (``verify_days``, #1302); empty with
+    #: ``--older-than-days``, which holds for every location.
+    at: dict[str, int]
+
+    @property
+    def text(self) -> str:
+        """"365 days", or "365 days (1095 days at Offsite_Safe)"."""
+        other = ", ".join(f"{days} days at {place}"
+                          for place, days in sorted(self.at.items())
+                          if days != self.default)
+        return f"{self.default} days" + (f" ({other})" if other else "")
+
+
+def _read_back_days(
+    typed: int | None, config: LCSASConfig | None,
+) -> ReadBackDays:
+    """The limits in effect; *typed* is ``--older-than-days``."""
+    from lcsas.config.settings import DEFAULT_VERIFY_DAYS, verify_days_at
+
+    if typed is not None:
+        return ReadBackDays(typed, {})
+    return ReadBackDays(DEFAULT_VERIFY_DAYS, verify_days_at(config))
+
+
+def _print_stale_copies(conn: sqlite3.Connection, limit: ReadBackDays) -> int:
     """Report ACTIVE discs overdue for re-verification (FMA-05)."""
     from datetime import UTC, datetime
 
     from lcsas.db.volume_copies import find_stale_copies
     from lcsas.utils.timestamps import is_ahead, parse_utc
 
-    stale = find_stale_copies(conn, older_than_days)
+    stale = find_stale_copies(conn, limit.default, days_at=limit.at)
     if not stale:
         logger.info(
-            f"All ACTIVE discs verified within the last "
-            f"{older_than_days} days."
+            f"All ACTIVE discs verified within the last {limit.text}."
         )
         return 0
     now = datetime.now(UTC)
     logger.info(
-        f"{len(stale)} disc(s) not verified in the last "
-        f"{older_than_days} days:"
+        f"{len(stale)} disc(s) not verified in the last {limit.text}:"
     )
     for label, location, last_verified_at in stale:
         when = parse_utc(last_verified_at)
@@ -391,6 +421,79 @@ def _where(locations: list[str]) -> str:
                      for loc, n in counts.items())
 
 
+#: The most volumes ``status`` prints one line each for (#1225): with
+#: more it prints counts, and the volumes that need something.
+VOLUMES_LISTED = 30
+
+
+def _log_volumes(
+    volumes: list[Volume], *, lost_ids: Collection[int],
+    to_replace: Collection[int],
+    disc_locations: dict[int, list[str]], unknown_ids: Collection[int],
+    failed_labels: Collection[str], list_all: bool, command: str,
+) -> None:
+    """``status``'s volume table: a line for each volume, up to
+    :data:`VOLUMES_LISTED` of them or with *list_all* (``--volumes``).
+
+    With more (#1225: 500 lines at the size LCSAS is made for), the
+    counts by status and of the discs by location, then only the volumes
+    that need something: one that is not VERIFIED, has no disc in
+    service, or whose disc failed its check (*failed_labels*).  A
+    deprecated volume needs nothing: its packs are on newer ones.  Nor
+    does a lost one, but for those in *to_replace*
+    (:func:`~lcsas.db.queries.lost_volumes_to_replace`): it stays LOST
+    after its packs are burned again.
+    *command* lists them all.
+    """
+    from lcsas.db.queries import volume_display_status
+
+    def line(v: Volume) -> str:
+        shown = volume_display_status(v, lost_ids)
+        where = _where(disc_locations.get(v.volume_id, []))
+        if not where and v.volume_id in unknown_ids:
+            # #1204: rc7 or older recorded the [defaults] location.
+            where = "(for a location not known)"
+        elif not where:
+            where = (f"(for {v.location})" if v.status in ("STAGING", "BURNING")
+                     else "(no disc in service)")
+        return f"  {v.label:<25} {v.media_type:<10} {shown:<10} {where}"
+
+    # Q33: a lost volume (no disc left in service) is recorded as
+    # DEPRECATED but shown as LOST.
+    lost_note = f" ({len(lost_ids)} lost)" if lost_ids else ""
+    logger.info(f"Volumes: {len(volumes)} total{lost_note}")
+    if list_all or len(volumes) <= VOLUMES_LISTED:
+        for v in volumes:
+            logger.info("%s", line(v))
+        return
+    by_status: dict[str, int] = {}
+    discs_at: dict[str, int] = {}
+    wanting = []
+    for v in volumes:
+        shown = volume_display_status(v, lost_ids)
+        by_status[shown] = by_status.get(shown, 0) + 1
+        places = disc_locations.get(v.volume_id, [])
+        for place in places:
+            discs_at[place] = discs_at.get(place, 0) + 1
+        if v.volume_id in lost_ids:
+            needs = v.volume_id in to_replace or v.label in failed_labels
+        else:
+            needs = shown not in ("DEPRECATED", "DESTROYED") and (
+                shown != "VERIFIED" or not places
+                or v.label in failed_labels)
+        if needs:
+            wanting.append(v)
+    logger.info("  By status: %s", ", ".join(
+        f"{n} {name}" for name, n in sorted(by_status.items())))
+    logger.info("  Discs in service: %s", ", ".join(
+        f"{n} at {name}" for name, n in sorted(discs_at.items())) or "none")
+    if wanting:
+        logger.info("  Volumes that need something (%d):", len(wanting))
+        for v in wanting:
+            logger.info("%s", line(v))
+    logger.info("  To list every volume: %s", command)
+
+
 # Version of the `lcsas status --json` document.  Bump it when a field
 # changes meaning or is removed; adding a field does not need a bump.
 STATUS_JSON_FORMAT = 1
@@ -413,7 +516,7 @@ def _status_json(
     needs_reburn: list[ReburnNeed],
     single_disc_packs: int,
     stale_count: int,
-    older_than_days: int,
+    read_back: ReadBackDays,
     stage_running: dict[str, Any] | None = None,
     password_changed: list[PasswordChange] | None = None,
     meta_discs: list[dict[str, Any]] | None = None,
@@ -422,6 +525,10 @@ def _status_json(
     unregistered: list[UnregisteredTable] | None = None,
     unchecked: list[UnregisteredTable] | None = None,
     staged_for_unknown: set[int] | None = None,
+    lost_discs: Collection[LostDisc] = (),
+    packs_to_stage: int = 0,
+    estate_card_out_of_date: str | None = None,
+    retired_unburned: Collection[RetiredUnburned] = (),
 ) -> dict[str, Any]:
     """The ``lcsas status --json`` document (#701).
 
@@ -475,6 +582,11 @@ def _status_json(
     for a volume waiting for its first disc that LCSAS v1.0.0-rc7 or
     older staged: those recorded the ``[defaults]`` location whatever
     ``--for-location`` named (#1204), so it is waiting for no location.
+
+    ``packs_to_stage`` is how many packs are on no disc and on no staged
+    volume, as the text's "Next:" line counts them, and
+    ``estate_card_out_of_date`` the text's sentence about the printed
+    estate card, or null (#1227).
     """
     from lcsas.db.locations import list_locations
 
@@ -549,7 +661,9 @@ def _status_json(
         "needs_reburn": reburn,
         "single_disc_packs": single_disc_packs,
         "stale_discs": {"count": stale_count,
-                        "older_than_days": older_than_days},
+                        "older_than_days": read_back.default,
+                        # #1302: the locations with a time of their own.
+                        "older_than_days_at": dict(read_back.at)},
         "stage_running": stage_running,
         "password_changed": [
             {"repository": c.name,
@@ -576,6 +690,20 @@ def _status_json(
              "reason": u.say}
             for u in unchecked or []
         ],
+        # #1009: the discs recorded as lost and not back in service.
+        "lost_discs": [
+            {"label": d.label, "location": d.location,
+             "disc_number": d.disc_number}
+            for d in lost_discs
+        ],
+        # #1227: what the text's closing lines say.
+        "packs_to_stage": packs_to_stage,
+        # #1217: no stage takes these until 'repo activate'.
+        "retired_packs_on_no_disc": [
+            {"repository": u.name, "packs": u.packs, "bytes": u.size_bytes}
+            for u in retired_unburned
+        ],
+        "estate_card_out_of_date": estate_card_out_of_date,
     }
 
 
@@ -680,6 +808,21 @@ class LocationBehind(NamedTuple):
     #: The collection has a minimum fill: a stage may keep a part-full
     #: last volume for next time.
     min_fill: bool
+    #: How long the oldest was recorded ago (None unknown).
+    oldest_days: int | None = None
+
+    @property
+    def overdue(self) -> bool:
+        """#1302: the oldest waited longer than a pack should."""
+        return (self.oldest_days or 0) > PACK_WAIT_DAYS
+
+    def log(self) -> None:
+        """Print :attr:`text`: the next step, or a warning when it is
+        overdue."""
+        if self.overdue:
+            logger.warning("WARNING: %s", self.text)
+        else:
+            logger.info("Next: %s", self.text)
 
     @property
     def text(self) -> str:
@@ -688,13 +831,19 @@ class LocationBehind(NamedTuple):
         tail = (" With its minimum fill the stage may keep a part-full "
                 "last volume for next time; add --partial to stage it now."
                 if self.min_fill else "")
+        if self.overdue:
+            tail = (f" The oldest is more than {PACK_WAIT_DAYS} days old, "
+                    f"so do not wait for more data: "
+                    + ("--partial stages the last disc however full it is."
+                       if self.min_fill else "stage and burn them now."))
+        partial = " --partial" if self.overdue and self.min_fill else ""
         return (
             f"{self.location} is behind: {self.packs} pack(s) "
             f"({_size_text(self.size_bytes)}) of collection "
             f"'{self.collection}' are on no disc there{since}. Until they "
             f"are, the discs at {self.location} do not restore the newest "
             f"backup. Stage them with 'lcsas stage --collection "
-            f"{self.collection}', then burn.{tail}"
+            f"{self.collection}{partial}', then burn.{tail}"
         )
 
 
@@ -739,7 +888,8 @@ def locations_behind(
             found.append(LocationBehind(
                 name, collection.location, len(packs),
                 sum(p.size_bytes for p in packs), _oldest_pack_text(packs),
-                collection.min_fill_pct > 0))
+                collection.min_fill_pct > 0,
+                days_since_oldest(p.created_at for p in packs)))
     return found
 
 
@@ -774,6 +924,8 @@ class _LostDiscs(NamedTuple):
     #: #1215: location -> how many more it lacks that never-burned volumes
     #: staged for it hold, and the step for those volumes.
     waiting: dict[str, tuple[int, str]] = {}
+    #: location -> the stage that gives them back.
+    again: dict[str, str] = {}
 
 
 def _lost_discs(
@@ -789,6 +941,7 @@ def _lost_discs(
 
     found = lost_discs(conn)
     by_location: dict[str, list[int]] = {}
+    again: dict[str, str] = {}
     for d in found:
         by_location.setdefault(d.location, []).append(d.volume_id)
     lacking: dict[str, int] = {}
@@ -813,9 +966,12 @@ def _lost_discs(
                                        leave_out=on_way)
         if live:
             lacking[loc] = live
+            again[loc] = restage_command(loc, sets_of(
+                conn, {d.label for d in found if d.location == loc}))
         if volume_packs_missing_at(conn, vids, loc, leave_out=on_way) > live:
             retired_lacking = True
-    return _LostDiscs(list(found), lacking, retired_lacking, waiting)
+    return _LostDiscs(list(found), lacking, retired_lacking, waiting,
+                      again)
 
 
 def _log_lost_discs(lost: _LostDiscs) -> None:
@@ -842,7 +998,7 @@ def _log_lost_discs(lost: _LostDiscs) -> None:
         )
         return
     steps = "; ".join(
-        f"{loc} lacks {n} of their pack(s): run '{restage_command(loc)}' "
+        f"{loc} lacks {n} of their pack(s): run '{lost.again[loc]}' "
         f"and burn the new volume"
         for loc, n in lost.lacking.items()
     )
@@ -930,6 +1086,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
         get_archive_status_summary,
         get_ghost_volumes,
         get_lost_volume_ids,
+        lost_volumes_to_replace,
         volume_display_status,
     )
     from lcsas.db.sessions import (
@@ -944,9 +1101,9 @@ def _cmd_status(args: argparse.Namespace) -> int:
 
     doc: dict[str, Any] = {}
     if getattr(args, "db", None):
-        # Pre-tag D4-3: with --catalog the config is needed only for the
-        # password check (#1003).  As in rc12, a config that does not load
-        # does not stop the status; the password check then says nothing.
+        # Pre-tag D4-3: with --catalog the config only adds to the status
+        # (the password check, #1003; the collections).  As in rc12, a
+        # config that does not load does not stop it.
         try:
             config = _load_config_opt(args)
         except ConfigError as e:
@@ -957,14 +1114,16 @@ def _cmd_status(args: argparse.Namespace) -> int:
         config = _load_config_opt(args)
     db_path = _resolve_db_path(args, config)
     with _open_catalog(args, mode="read", db_path=db_path) as conn:
+        read_back = _read_back_days(args.older_than_days, config)
         if args.stale_copies:
-            return _print_stale_copies(conn, args.older_than_days)
+            return _print_stale_copies(conn, read_back)
         if getattr(args, "media_batch", None) is not None:
             return _print_media_batch(conn, args.media_batch)
         if args.redundancy:
             return _print_redundancy_report(conn, args.min_copies)
 
-        stale_count = len(find_stale_copies(conn, args.older_than_days))
+        stale_count = len(find_stale_copies(conn, read_back.default,
+                                            days_at=read_back.at))
         summary = get_archive_status_summary(conn)
         # #1044: the printed estate card, checked against what it would
         # print now (needs the config: the card is half config).
@@ -983,6 +1142,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
         ):
             disc_locations.setdefault(row["volume_id"], []).append(row["location"])
         lost_ids = get_lost_volume_ids(conn)
+        to_replace = lost_volumes_to_replace(conn, lost_ids)
         # #968: a stage running now (it holds the catalog lock) is making
         # its volumes: they are neither incomplete nor killed.
         running = _running_stage(conn, db_path)
@@ -1027,6 +1187,10 @@ def _cmd_status(args: argparse.Namespace) -> int:
                     "WHERE volume_id = ?", (vid,),
                 )
             )
+        restage_steps = {
+            (need.label, need.location): restage_command(
+                need.location, sets_of(conn, [need.label]))
+            for need in reburn_needs if need.has_disc}
         # #1207: a re-burn whose new disc failed: the step to try again.
         retry_hints: dict[tuple[str, str], str] = {}
         for need in reburn_needs:
@@ -1199,12 +1363,22 @@ def _cmd_status(args: argparse.Namespace) -> int:
         outside = _outside_collections(config, status_join)
         # #1318: what a location that keeps discs lacks of a retired
         # set, said apart from what a stage gives back.
-        from lcsas.db.queries import retired_packs_missing
+        from lcsas.db.queries import (
+            retired_packs_missing,
+            retired_packs_on_no_disc,
+        )
         from lcsas.db.repos import locations_keeping_discs
 
         keeping = set(locations_keeping_discs(conn))
         retired_gaps = [g for g in retired_packs_missing(conn)
                         if g.location in keeping]
+        # #1217: packs of a retired repository on no disc at all: no
+        # stage takes them, and no other line counts them.
+        retired_unburned = retired_packs_on_no_disc(conn)
+        retired_texts = [
+            u.sentence(u.name if status_join is None
+                       else status_join.ref(u.repo_id))
+            for u in retired_unburned]
         # #1009: how many meta discs are in service, and where.
         from lcsas.db.meta_discs import (
             has_meta_discs_table,
@@ -1242,7 +1416,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
                 needs_reburn=reburn_needs,
                 single_disc_packs=single.packs,
                 stale_count=stale_count,
-                older_than_days=args.older_than_days,
+                read_back=read_back,
                 stage_running=None if running is None else {
                     k: v for k, v in running.items() if k != "holder"},
                 password_changed=password_changed,
@@ -1253,12 +1427,11 @@ def _cmd_status(args: argparse.Namespace) -> int:
                 unregistered=unregistered,
                 unchecked=unchecked,
                 staged_for_unknown=unknown_ids,
+                lost_discs=lost.discs,
+                packs_to_stage=to_stage,
+                estate_card_out_of_date=card_line,
+                retired_unburned=retired_unburned,
             )
-            doc["lost_discs"] = [
-                {"label": d.label, "location": d.location,
-                 "disc_number": d.disc_number}
-                for d in lost.discs
-            ]
 
     if getattr(args, "json", False):
         print(json.dumps(doc, indent=2, sort_keys=True))
@@ -1269,20 +1442,13 @@ def _cmd_status(args: argparse.Namespace) -> int:
                f"{summary['staged']} staged (NOT yet on disc), "
                f"{summary['unarchived']} unarchived, "
                f"{summary['pruned']} pruned")
-    # Q33: a lost volume (no disc left in service) is recorded as
-    # DEPRECATED but shown as LOST.
-    lost_note = f" ({len(lost_ids)} lost)" if lost_ids else ""
-    logger.info(f"Volumes: {len(volumes)} total{lost_note}")
-    for v in volumes:
-        shown = volume_display_status(v, lost_ids)
-        where = _where(disc_locations.get(v.volume_id, []))
-        if not where and v.volume_id in unknown_ids:
-            # #1204: rc7 or older recorded the [defaults] location.
-            where = "(for a location not known)"
-        elif not where:
-            where = (f"(for {v.location})" if v.status in ("STAGING", "BURNING")
-                     else "(no disc in service)")
-        logger.info(f"  {v.label:<25} {v.media_type:<10} {shown:<10} {where}")
+    _log_volumes(
+        volumes, lost_ids=lost_ids, to_replace=to_replace,
+        disc_locations=disc_locations,
+        unknown_ids=unknown_ids, failed_labels=failed_labels,
+        list_all=getattr(args, "volumes", False),
+        command=f"lcsas{_typed_globals(args)} status --volumes",
+    )
     if meta_line == "none recorded" and not disc_locations:
         pass  # nothing burned yet: no META disc is expected
     elif meta_line == "none recorded":
@@ -1440,7 +1606,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
                 "%s %s%s', then stage it again with '%s' and burn the new "
                 "volume.",
                 label, loc, which, label, loc, number, label, loc, number,
-                restage_command(loc),
+                restage_steps[(label, loc)],
             )
         else:
             logger.warning(
@@ -1525,10 +1691,10 @@ def _cmd_status(args: argparse.Namespace) -> int:
         )
     if stale_count > 0:
         logger.warning(
-            "WARNING: %d disc(s) not verified in the last %d "
-            "days — run 'lcsas status --stale-discs' to list them and "
+            "WARNING: %d disc(s) not verified in the last %s "
+            "— run 'lcsas status --stale-discs' to list them and "
             "'lcsas verify --all --disc' to re-verify. Or %s",
-            stale_count, args.older_than_days, _CHECK_ELSEWHERE,
+            stale_count, read_back.text, _CHECK_ELSEWHERE,
         )
     # #1184: a table never registered: none of its backups reaches a disc.
     for u in unregistered:
@@ -1544,6 +1710,8 @@ def _cmd_status(args: argparse.Namespace) -> int:
             "%s A stage never burns a retired repository again, so no "
             "new volume gives them back; the estate card says the same.",
             gap.sentence())
+    for text in retired_texts:  # #1217
+        logger.warning("WARNING: %s", text)
     # #1318: a repository no collection lists reaches no disc.
     from lcsas.config.settings import no_collection_warning
 
@@ -1555,7 +1723,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
     # lists their repository lacks them).  The packs of a repository no
     # collection lists have the warning above.
     for lagging in behind:
-        logger.info("Next: %s", lagging.text)
+        lagging.log()
     if behind or (outside and to_stage):
         pass  # said above
     elif to_stage:
@@ -1567,7 +1735,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
     elif not (waiting or incomplete or ghost_labels or burned_unrecorded
               or burn_unknown or killed or needs_reburn
               or running or summary["staged"] or unregistered
-              or unchecked):
+              or unchecked or retired_unburned):
         logger.info(
             "Nothing waits to be staged or burned. After the next backup, "
             "run '%s': it registers the new pack files in the "

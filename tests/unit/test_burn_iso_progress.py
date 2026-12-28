@@ -34,6 +34,12 @@ while not os.path.exists(go) and time.time() < end:
     time.sleep(0.02)
 if mode == "hang":
     time.sleep(60)
+if mode == "close":
+    for n in range(1, 9):
+        w(f"xorriso : UPDATE : Closing track/session. "
+          f"Working since {n} seconds\\n")
+    w("xorriso : UPDATE : Thank you for being patient. "
+      "Working since 9 seconds.\\n")
 if mode == "fail":
     w(":-( No medium found\\n")
     sys.exit(1)
@@ -96,6 +102,43 @@ def test_progress_lines_are_rate_limited(fake, caplog):
     # Three progress lines came; one interval had not passed after the first.
     assert len(progress) == 1, progress
     assert "10 of 100 MB written (10%)" in progress[0]
+
+
+def test_the_closing_line_is_not_repeated_every_second(
+    fake, caplog, monkeypatch,
+):
+    """#1303: xorriso repeats "Closing track/session. Working since N
+    seconds" every second.  Each step is said at once, then at most
+    every ten seconds."""
+    from lcsas.iso import xorriso
+
+    assert xorriso._WAITING_INTERVAL_S == 10.0
+    monkeypatch.setattr(xorriso, "_WAITING_INTERVAL_S", 3600.0)
+    runner, iso, go = fake
+    go.touch()
+    monkeypatch.setenv("FAKE_MODE", "close")
+    with caplog.at_level(logging.INFO, logger="lcsas"):
+        runner.burn_iso(iso, "/dev/sr9", timeout=60)
+    waiting = [m for m in _messages(caplog) if "Working since" in m]
+    assert [m.split("UPDATE : ")[1] for m in waiting] == [
+        "Closing track/session. Working since 1 seconds",
+        "Thank you for being patient. Working since 9 seconds.",
+    ]
+    assert "completed successfully" in "\n".join(_messages(caplog))
+
+
+def test_the_closing_line_comes_again_after_the_interval(
+    fake, caplog, monkeypatch,
+):
+    from lcsas.iso import xorriso
+
+    monkeypatch.setattr(xorriso, "_WAITING_INTERVAL_S", 0.0)
+    runner, iso, go = fake
+    go.touch()
+    monkeypatch.setenv("FAKE_MODE", "close")
+    with caplog.at_level(logging.INFO, logger="lcsas"):
+        runner.burn_iso(iso, "/dev/sr9", timeout=60)
+    assert sum("Closing track/session" in m for m in _messages(caplog)) == 8
 
 
 def test_a_failed_burn_keeps_its_output_for_the_error(

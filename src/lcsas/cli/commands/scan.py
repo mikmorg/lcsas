@@ -393,6 +393,13 @@ def cmd_scan(args: argparse.Namespace) -> int:
         # lack packs the other holds, which "on no disc yet" never counts.
         from lcsas.cli.commands.status import locations_behind
         behind = locations_behind(conn, config, paths_join)
+        # #1217: a backup into a retired repository: no stage takes it.
+        # A --repo scan speaks of the repositories it scanned only.
+        from lcsas.db.queries import retired_packs_on_no_disc
+        retired_unburned = [
+            u.sentence(paths_join.ref(u.repo_id))
+            for u in retired_packs_on_no_disc(conn)
+            if not repo_filter or u.repo_id in repos_db.values()]
 
     # #1184: a table no catalog repository is joined to is in no scan
     # and on no disc: said at the end, where it is read, with the command
@@ -441,6 +448,8 @@ def cmd_scan(args: argparse.Namespace) -> int:
             "have. Run a backup, then 'lcsas scan' again, before you stage.",
             ", ".join(put_back),
         )
+    for sentence in retired_unburned:
+        logger.warning("WARNING: %s", sentence)
     if repos_damaged:
         # #947: scan found a problem the owner must act on.
         logger.error(
@@ -502,7 +511,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
     # packs on no disc yet (each collection that lists their repository
     # lacks them).
     for late in behind:
-        logger.info("Next: %s", late.text)
+        late.log()
     if to_stage and not behind:
         # #1009: the next step.
         logger.info(

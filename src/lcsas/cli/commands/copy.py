@@ -12,7 +12,7 @@ from lcsas.cli.common import (
     _open_catalog,
     _resolve_db_path,
 )
-from lcsas.config.restage import restage_command
+from lcsas.config.restage import restage_command, sets_of, to_catch_up
 from lcsas.log import get_logger
 
 if TYPE_CHECKING:
@@ -253,6 +253,7 @@ def cmd_copy(args: argparse.Namespace) -> int:
                 f"reinstate {args.volume_label} {args.location}{flag}"
             )
         now_lost = vol.volume_id in get_lost_volume_ids(conn)
+        and_then = ", burn it, then run: "
         if demoted or (now_lost and not was_lost):
             logger.warning(
                 "WARNING: %s is now a lost volume: no disc of it is left in "
@@ -264,6 +265,7 @@ def cmd_copy(args: argparse.Namespace) -> int:
                                      location=args.location)
             _warn_retired_on_no_disc(conn, config, vol.volume_id)
             from lcsas.db.queries import (
+                get_packs_missing_at_location,
                 volume_packs_missing_at,
                 waiting_packs_of,
             )
@@ -274,10 +276,20 @@ def cmd_copy(args: argparse.Namespace) -> int:
                 conn, [vol.volume_id], args.location)
             if not on_way or volume_packs_missing_at(
                     conn, [vol.volume_id], args.location, leave_out=on_way):
+                # #1302: the sets of this volume, and the others that the
+                # location is behind by.
+                all_on_way, _all = waiting_packs_of(conn, None, args.location)
+                _packs, sets = to_catch_up(
+                    conn, args.location, args.volume_label,
+                    [p for p in get_packs_missing_at_location(
+                        conn, args.location) if p.pack_id not in all_on_way])
+                if sets is not None:
+                    sets |= sets_of(conn, [args.volume_label]) or frozenset()
                 logger.info(
                     "  To also bring %s back up to date, run: "
                     "%s",
-                    args.location, restage_command(args.location),
+                    args.location,
+                    restage_command(args.location, sets, between=and_then),
                 )
         else:
             # #968: another disc keeps the volume in service, so a plain
@@ -289,7 +301,10 @@ def cmd_copy(args: argparse.Namespace) -> int:
             if behind:
                 # #1215: what waits to be burned there no stage takes.
                 on_way, _on = _say_waiting(conn, args.location, None)
-                behind = [p for p in behind if p.pack_id not in on_way]
+                # #1302: count what the command below stages.
+                behind, sets = to_catch_up(
+                    conn, args.location, args.volume_label,
+                    [p for p in behind if p.pack_id not in on_way])
             if behind:
                 logger.info(
                     "  %s now lacks %d pack(s) that discs elsewhere hold. "
@@ -297,7 +312,7 @@ def cmd_copy(args: argparse.Namespace) -> int:
                     "bring %s back up to date, run: "
                     "%s",
                     args.location, len(behind), args.location,
-                    restage_command(args.location),
+                    restage_command(args.location, sets, between=and_then),
                 )
                 _say_retired_not_burned(conn, behind)
     return 0

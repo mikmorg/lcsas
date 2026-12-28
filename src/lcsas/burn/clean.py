@@ -208,11 +208,12 @@ def half_burned_refusal(
     :data:`ALLOW_INCOMPLETE_LOCATION`, and what to do; "" when
     :func:`half_burned` finds none."""
     from lcsas.burn.next_step import RefusalKind, plan_burn
-    from lcsas.config.restage import restage_command
+    from lcsas.config.restage import restage_command, sets_of
 
     parts = []
     for case in half_burned(conn, volume_ids):
         waiting, burned = ", ".join(case.waiting), ", ".join(case.burned)
+        again = restage_command(case.location, sets_of(conn, case.waiting))
         one = len(case.waiting) == 1
         have = ("has a disc" if len(case.burned) == 1 else "have discs")
         # An ISO that is gone (#1221) is what the text further down is for.
@@ -239,7 +240,7 @@ def half_burned_refusal(
                 + " ('lcsas catalog import-receipts <receipt files>'). "
                 f"Otherwise run the same command again with "
                 f"{ALLOW_INCOMPLETE_LOCATION}, then at once "
-                f"'{restage_command(case.location)}' and burn the volume "
+                f"'{again}' and burn the volume "
                 f"it stages: its disc completes {case.location}. (That "
                 f"stage takes these packs only once {waiting} "
                 + ("is" if one else "are") + " deleted.)"
@@ -267,7 +268,7 @@ def half_burned_refusal(
             + ("it" if one else "they")
             + f" cannot be burned any more: run the same command again "
             f"with {ALLOW_INCOMPLETE_LOCATION}, then at once "
-            f"'{restage_command(case.location)}' and burn the volume it "
+            f"'{again}' and burn the volume it "
             f"stages: its disc completes {case.location}. (That stage "
             f"takes these packs only once {waiting} "
             + ("is" if one else "are") + " deleted.)"
@@ -297,7 +298,11 @@ def burned_siblings_warning(
     (:func:`half_burned_refusal`)."""
     if not volume_ids:
         return ""
-    from lcsas.config.restage import next_stage_command, restage_command
+    from lcsas.config.restage import (
+        next_stage_command,
+        restage_command,
+        sets_of,
+    )
 
     ids = ",".join("?" * len(volume_ids))
     deleted = [str(r[0]) for r in conn.execute(
@@ -326,7 +331,9 @@ def burned_siblings_warning(
         f"SELECT DISTINCT v.location FROM volumes v "
         f"WHERE v.volume_id IN ({ids}) AND v.location != '' "
         f"AND NOT {STAGED_FOR_UNKNOWN_SQL} ORDER BY 1", list(volume_ids))]
-    stage = (" and ".join(f"'{restage_command(place)}'" for place in places)
+    sets = sets_of(conn, deleted)
+    stage = (" and ".join(f"'{restage_command(place, sets)}'"
+                          for place in places)
              if places else f"'{next_stage_command()}'")
     return (
         f"Burned volume(s) of the same burn session: {', '.join(burned)}. "

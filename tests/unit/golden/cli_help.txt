@@ -164,7 +164,7 @@ options:
 ===== lcsas status --help =====
 usage: lcsas status [-h] [--stale-discs] [--older-than-days OLDER_THAN_DAYS]
                     [--media-batch NAME] [--redundancy]
-                    [--min-copies MIN_COPIES] [--json]
+                    [--min-copies MIN_COPIES] [--json] [--volumes]
 
 options:
   -h, --help            show this help message and exit
@@ -172,7 +172,8 @@ options:
                         threshold.
   --older-than-days OLDER_THAN_DAYS
                         Staleness threshold in days for --stale-discs and the
-                        summary warning (default: 365).
+                        summary warning, for every location (default: the
+                        verify_days of the location's collection, else 365).
   --media-batch NAME    List every disc from this media batch, with its
                         location and status: after a read error, the discs
                         that may fail next.
@@ -185,6 +186,9 @@ options:
                         (messages go to stderr), with the volumes waiting to
                         be burned per location. For scripts; see
                         docs/workflows/collections.md.
+  --volumes             List every volume. Without it an archive of more than
+                        30 volumes shows counts and only the volumes that need
+                        something. --json always lists every volume.
 ===== lcsas burn --help =====
 usage: lcsas burn [-h] [--session SESSION] [--location LOCATION]
                   [--create-location] [--allow-other-location]
@@ -766,9 +770,9 @@ options:
                         here the first time the disc is read, so each disc is
                         needed once.
 ===== lcsas consolidate --help =====
-usage: lcsas consolidate [-h] [--all] [--media-type TYPE] [--execute]
-                         [--deprecate] [--yes] [--location LOCATION]
-                         [--allow-no-password-hint]
+usage: lcsas consolidate [-h] [--all] [--media-type TYPE] [--collection NAME]
+                         [--execute] [--deprecate] [--yes]
+                         [--location LOCATION] [--allow-no-password-hint]
                          [--allow-unverified-repo-format]
                          [--allow-fewer-locations]
                          [VOLUME ...]
@@ -785,6 +789,12 @@ options:
   --media-type TYPE     Media type for the consolidated volumes (default:
                         media_type in [defaults] of lcsas.toml; MDISC100 with
                         no config).
+  --collection NAME     Consolidate for the collection NAME: its location and
+                        its media type (the largest of a media_types list).
+                        With --all: only the VERIFIED volumes whose discs in
+                        service are all at that location; the others that have
+                        a disc there are named. Not with --location or
+                        --media-type.
   --execute             Stage the active packs on new volumes (without
                         deprecating the source volumes); burn them with `lcsas
                         burn`.

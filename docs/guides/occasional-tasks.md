@@ -124,7 +124,8 @@ lcsas config check
   are on only one disc there, with its label.
 - `status --redundancy` lists the packs that are on fewer than two discs.
 - `status --stale-discs` lists the discs that were not read back within
-  the last year.
+  the last year, or within the `verify_days` of the collection kept at
+  their location.
 - `session list` lists the burn sessions. `STAGED` and `PARTIAL` ones still
   have discs to burn; `COMPLETE` ones have none; `CLEANED` ones have had their ISO images deleted.
 - `repo list` lists the repositories and their mirrors.
@@ -666,6 +667,10 @@ mirror has moved or the catalog was rebuilt from discs, activate it by
 its catalog ID (`lcsas repo activate <ID>`, the ID from `lcsas repo
 list`): the name is refused then.
 
+So stop the backups into it too. A backup made after `repo retire` goes on
+no disc; `lcsas status` and `lcsas scan` then warn that packs of the retired
+repository are on no disc, with these same steps.
+
 ```bash
 lcsas repo retire photos
 lcsas repo list
@@ -1170,18 +1175,32 @@ lcsas status
 
 **With collections on different media types**, `--all` would put
 everything on one medium at every location. Do it once for each collection
-instead: name the volumes kept at its location (`lcsas location discs
-Bank_Box` lists them), its media type and its location, and finish one
-collection before you start the next:
+instead, and finish one collection before you start the next. `--collection`
+takes its location and its media type from the config, and `--all` then
+takes only the volumes whose discs are all at that location:
 
 ```bash
-lcsas consolidate LABEL LABEL --media-type MDISC100 --location Bank_Box --execute
-lcsas burn --session latest --location Bank_Box
-lcsas consolidate --deprecate LABEL LABEL
+lcsas consolidate --all --collection bank --execute
+lcsas burn --session latest
+lcsas consolidate --deprecate --all --collection bank
 ```
 
-A volume with discs at two locations belongs to both: `--deprecate` then
-refuses until each location holds its packs on new discs.
+`--all` leaves out a volume that also has a disc at another location, and
+names it. A volume is consolidated once, so do such a volume by its label,
+for one location first; then its packs go to the other location with that
+collection's own stage. Here `LABEL` has discs at `Bank_Box` (the
+collection `bank`) and at `Home_Shelf` (the collection `home`):
+
+```bash
+lcsas consolidate LABEL --collection bank --execute
+lcsas burn --session latest
+lcsas consolidate --deprecate LABEL --allow-fewer-locations
+lcsas stage --collection home --partial
+lcsas burn --session latest
+```
+
+After `--deprecate`, `Home_Shelf` holds those packs on no disc in service.
+Keep the old discs there until the last burn is done.
 
 With `--deprecate`, `--all` takes every `CONSOLIDATING` volume: the old
 volumes the `--execute` step marked, not the new ones. It refuses, and

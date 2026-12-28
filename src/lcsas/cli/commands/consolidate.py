@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import argparse
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from lcsas.cli.common import (
     _confirm,
@@ -13,8 +13,16 @@ from lcsas.cli.common import (
     _size_text,
     unknown_location_message,
 )
-from lcsas.config.restage import with_collections
+from lcsas.config.restage import (
+    collections_at,
+    restage_command,
+    sets_of,
+    with_collections,
+)
 from lcsas.log import get_logger
+
+if TYPE_CHECKING:
+    from lcsas.config.settings import CollectionConfig, LCSASConfig
 
 logger = get_logger()
 
@@ -64,10 +72,23 @@ def cmd_consolidate(args: argparse.Namespace) -> int:
     if config is not None:
         config = allow_unverified_formats(
             config, getattr(args, "allow_unverified_repo_format", False))
+    # #1302: --collection sets the location and the media type.
+    collection = None
+    if getattr(args, "collection", None):
+        if config is None:
+            _log_no_config("consolidate --collection")
+            return 1
+        collection = _collection(config, args)
+    where = (collection.location if collection is not None
+             else getattr(args, "location", None))
+    # The next steps repeat it.
+    for_it = f" --collection {collection.name}" if collection else ""
     with _open_catalog(args, config) as conn:
         # #1009: the configured media type, as stage uses, not a fixed
         # MDISC100 the plan showed whatever the config said.
         target = args.target_media
+        if collection is not None and collection.media_type is not None:
+            target = collection.media_type.name
         if target is None:
             target = (config.default_media_type.name if config is not None
                       else "MDISC100")
@@ -79,13 +100,32 @@ def cmd_consolidate(args: argparse.Namespace) -> int:
                          f"Valid types: {valid}")
             return 1
 
-        if consolidate_all:
+        held_repos: list[str] = []
+        if collection is not None and config is not None:
+            # As its stage: each of its repositories and its location
+            # must be in the catalog (--deprecate stages nothing).
+            from lcsas.cli.commands.stage import _collection_catalog_check
+
+            held_repos, problems = (
+                ([], []) if args.deprecate
+                else _collection_catalog_check(conn, config, collection))
+            if problems:
+                for problem in problems:
+                    logger.error("%s", problem)
+                return 1
+        if consolidate_all and collection is not None:
+            volume_ids = _all_volume_ids_at(
+                conn, collection.location, deprecate=args.deprecate)
+        elif consolidate_all:
             volume_ids = _all_volume_ids(conn, deprecate=args.deprecate)
         else:
             volume_ids = _resolve_volume_refs(conn, args.volume_ids)
         if volume_ids is None:
             return 1
         args.volume_ids = volume_ids
+        if (collection is not None and not args.deprecate
+                and not _all_kept_at(conn, volume_ids, collection)):
+            return 1
 
         # With a config the preview plans as --execute stages: the
         # measured disc metadata and the stage's bin-packing (#862).
@@ -154,13 +194,14 @@ def cmd_consolidate(args: argparse.Namespace) -> int:
                 f" {flag} {value}" for flag, value in (
                     ("--media-type", args.target_media),
                     ("--location", getattr(args, "location", None)),
+                    ("--collection", getattr(args, "collection", None)),
                 ) if value
             )
             logger.info("To stage the new volumes: lcsas consolidate %s%s "
                         "--execute", source_labels, given)
             logger.info("Then burn them (lcsas burn), verify their discs, "
-                        "and run: lcsas consolidate --deprecate %s",
-                        source_labels)
+                        "and run: lcsas consolidate --deprecate %s%s",
+                        source_labels, for_it)
             return 0
 
         if config is None or orch is None:
@@ -183,6 +224,15 @@ def cmd_consolidate(args: argparse.Namespace) -> int:
                                      "it",
                 }.get(v.status, "only VERIFIED volumes can be consolidated")
                 logger.error(f"Volume {v.label} is {v.status}: {hint}.")
+                if v.status == "CONSOLIDATING":
+                    # #1302: the volume of two locations, asked for again
+                    # for the second one.
+                    done = _consolidated_for(conn, v.volume_id)
+                    kept = [loc for loc in _locations_of(conn, v.volume_id)
+                            if loc not in done]
+                    if done and any(collections_at(loc) for loc in kept):
+                        logger.error("%s", _other_locations_text(
+                            conn, [v.label], v.label, kept))
             logger.error("Nothing was staged.")
             return 1
 
@@ -207,17 +257,10 @@ def cmd_consolidate(args: argparse.Namespace) -> int:
                 args, "allow_no_password_hint", False),
         )
 
-        location = args.location or config.default_location
-        if args.location:
-            # A typo must not stage discs for a place that does not exist.
-            from lcsas.db.locations import UnknownLocationError, resolve_location
-            try:
-                resolve_location(conn, location)
-            except UnknownLocationError as exc:
-                logger.error(
-                    "--location: %s Add it with 'lcsas location add %s' "
-                    "first.", unknown_location_message(exc), exc.name)
-                return 1
+        location = where or config.default_location
+        # A typo must not stage discs for a place that does not exist.
+        if args.location and not _location_known(conn, location, "--location"):
+            return 1
 
         # #1180, Q6 (rc14): a catalog older than discs burned from it,
         # and an active repository's unreadable mirror, refuse the stage;
@@ -256,6 +299,11 @@ def cmd_consolidate(args: argparse.Namespace) -> int:
                 media_type=media_type,
                 for_location=location,
                 pack_sha256s=pack_shas,
+                # #1302: a collection's discs restore on their own
+                # (#1292); plain --location keeps its exception.
+                held_location=(collection.location if collection is not None
+                               else None),
+                held_repos=held_repos,
             )
         except MirrorIndexChangedError as e:
             # #1177: the stage's hint names 'lcsas stage', which does not
@@ -299,28 +347,35 @@ def cmd_consolidate(args: argparse.Namespace) -> int:
         from lcsas.burn.next_step import burn_command
 
         logger.info(f"Staged {len(session.manifests)} volume(s) for {location}.")
+        if collection is not None:
+            from lcsas.cli.commands.stage import _report_snapshot_coverage
+            _report_snapshot_coverage(session)
         logger.info(
             "Consolidation staged.  Next steps:\n"
             "  1. burn them: %s\n"
             "  2. verify the new volumes (%s)\n"
             "  3. then deprecate sources with: lcsas consolidate "
-            "--deprecate %s\n"
+            "--deprecate %s%s\n"
             "To cancel instead: lcsas session abort %s (the sources return "
             "to VERIFIED)",
             burn_command(session.session_id, location),
             " ".join(m.volume_label for m in session.manifests),
-            source_labels,
+            source_labels, for_it,
             session.session_id,
         )
         # #1178: deprecating the sources retires their discs at every
         # location; a location the new volumes have no disc at would be
         # left without these packs, which --deprecate refuses.
-        from lcsas.db.volume_copies import get_copies_for_volume
-
         elsewhere = sorted({
-            c.location for vid in args.volume_ids
-            for c in get_copies_for_volume(conn, vid)} - {location})
-        if elsewhere:
+            loc for vid in args.volume_ids
+            for loc in _locations_of(conn, vid)} - {location})
+        if elsewhere and collection is not None:
+            # #1302: the other locations have volumes of their own.
+            logger.info("%s", _other_locations_text(
+                conn, [get_volume_by_id(conn, vid).label
+                       for vid in args.volume_ids],
+                source_labels, elsewhere))
+        elif elsewhere:
             logger.info(
                 "The source volumes also have discs at %s. Before "
                 "deprecating them, burn the new volumes there too (%s), or "
@@ -332,6 +387,93 @@ def cmd_consolidate(args: argparse.Namespace) -> int:
             )
 
     return 0
+
+
+def _collection(
+    config: LCSASConfig, args: argparse.Namespace,
+) -> CollectionConfig:
+    """The collection ``--collection`` names (#1302); raises InputError
+    for an unknown one, or beside a flag it sets."""
+    from lcsas.cli.commands.stage import named_collection
+    from lcsas.exceptions import InputError
+
+    clash = [flag for flag, given in (
+        ("--location", args.location), ("--media-type", args.target_media),
+    ) if given]
+    if clash:
+        raise InputError(
+            f"--collection {args.collection} sets the location and the "
+            f"media type; do not also pass {', '.join(clash)}.")
+    return named_collection(config, args.collection)
+
+
+def _location_known(conn: Any, location: str, named_by: str) -> bool:
+    """Whether *location*, which *named_by* names, is registered; says so
+    when it is not."""
+    from lcsas.db.locations import UnknownLocationError, resolve_location
+
+    try:
+        resolve_location(conn, location)
+    except UnknownLocationError as exc:
+        logger.error("%s: %s Add it with 'lcsas location add %s' first.",
+                     named_by, unknown_location_message(exc), exc.name)
+        return False
+    return True
+
+
+def _locations_of(conn: Any, volume_id: int) -> list[str]:
+    """Where *volume_id* has a disc in service, sorted."""
+    from lcsas.db.volume_copies import get_copies_for_volume
+
+    return sorted({c.location for c in get_copies_for_volume(conn, volume_id)})
+
+
+def _consolidated_for(conn: Any, volume_id: int) -> set[str]:
+    """The locations the CONSOLIDATING *volume_id*'s packs were staged for
+    on new volumes."""
+    from lcsas.consolidate.merger import sources_consolidated_for
+
+    return {loc for (loc,) in conn.execute(
+        "SELECT DISTINCT location FROM volumes WHERE location != ''",
+    ).fetchall() if volume_id in sources_consolidated_for(conn, loc)}
+
+
+def _other_locations_text(
+    conn: Any, labels: list[str], deprecate: str, locations: list[str],
+) -> str:
+    """#1302: the way out for source volumes *labels* that also have discs
+    at *locations*, where a collection has volumes of its own.
+    *deprecate* is how ``--deprecate`` names them."""
+    sets = sets_of(conn, labels)
+    stages = ", and ".join(
+        f"for {loc} '{restage_command(loc, sets)}'" for loc in locations)
+    places = " and ".join(locations)
+    one = len(labels) == 1
+    return (
+        f"{'It' if one else 'These volumes'} also {'has' if one else 'have'} "
+        f"discs at {places}, for which other volumes are staged. A volume is "
+        f"consolidated once, so when the new volumes are burned and their "
+        f"discs checked: run 'lcsas consolidate --deprecate {deprecate} "
+        f"--allow-fewer-locations', then {stages}, and burn what that "
+        f"stages. Keep the old discs at {places} until then.")
+
+
+def _all_kept_at(
+    conn: Any, volume_ids: list[int], collection: CollectionConfig,
+) -> bool:
+    """Whether each of *volume_ids* has a disc in service at the location
+    of *collection*; names the ones that have none (#1302)."""
+    from lcsas.db.volumes import get_volume_by_id
+
+    away = [get_volume_by_id(conn, vid).label for vid in volume_ids
+            if collection.location not in _locations_of(conn, vid)]
+    if away:
+        logger.error(
+            "--collection %s consolidates the volumes kept at %s, and %s "
+            "no disc in service there. Nothing was staged.",
+            collection.name, collection.location,
+            f"{', '.join(away)} {'has' if len(away) == 1 else 'have'}")
+    return not away
 
 
 def _ask_yes(args: argparse.Namespace, nothing: str) -> int | None:
@@ -371,6 +513,8 @@ def _deprecate(conn: Any, merger: Any, args: argparse.Namespace) -> int:
     from lcsas.db.volumes import get_volume_by_id
 
     allow_fewer = getattr(args, "allow_fewer_locations", False)
+    labels = [get_volume_by_id(conn, vid).label for vid in args.volume_ids]
+    sets = sets_of(conn, labels)
     # A refusal comes before the question, not after "yes" (#677): try
     # it, and roll the try back.  Each source is checked as the real run
     # sees it, after the ones before it were deprecated.
@@ -385,10 +529,9 @@ def _deprecate(conn: Any, merger: Any, args: argparse.Namespace) -> int:
                 vid, allow_fewer_locations=allow_fewer)
     except ValueError as e:
         conn.rollback()
-        logger.error("%s Nothing was deprecated.", with_collections(str(e)))
+        logger.error("%s Nothing was deprecated.", with_collections(str(e), sets))
         return 1
     conn.rollback()
-    labels = [get_volume_by_id(conn, vid).label for vid in args.volume_ids]
     discs = [f"{label} at {c.location}"
              for vid, label in zip(args.volume_ids, labels, strict=True)
              for c in sorted(get_copies_for_volume(conn, vid),
@@ -412,7 +555,7 @@ def _deprecate(conn: Any, merger: Any, args: argparse.Namespace) -> int:
             "%s.",
             " and ".join(f"{location} will no longer hold {len(packs)}"
                          for location, packs in sorted(fewer.items())),
-            with_collections(stage_back_text(sorted(fewer))),
+            with_collections(stage_back_text(sorted(fewer)), sets),
         )
     asked = _ask_yes(args, "Nothing was deprecated.")
     if asked is not None:
@@ -421,7 +564,7 @@ def _deprecate(conn: Any, merger: Any, args: argparse.Namespace) -> int:
         merger.deprecate_sources(args.volume_ids,
                                  allow_fewer_locations=allow_fewer)
     except ValueError as e:
-        logger.error("%s Nothing was deprecated.", with_collections(str(e)))
+        logger.error("%s Nothing was deprecated.", with_collections(str(e), sets))
         return 1
     logger.info("Marked %d source volume(s) as DEPRECATED%s.",
                 len(labels),
@@ -438,6 +581,47 @@ def _holding_retired_packs(conn: Any) -> set[int]:
            JOIN repositories r ON r.repo_id = p.repo_id
            WHERE r.status = 'retired' AND p.is_pruned = 0"""
     )}
+
+
+def _all_volume_ids_at(
+    conn: Any, location: str, *, deprecate: bool,
+) -> list[int] | None:
+    """:func:`_all_volume_ids` for the collection kept at *location*
+    (#1302): the VERIFIED volumes whose discs in service are all there,
+    naming the ones left out for a disc elsewhere; with *deprecate*, the
+    CONSOLIDATING volumes that were staged again for it."""
+    from lcsas.consolidate.merger import sources_consolidated_for
+    from lcsas.db.volumes import get_volume_by_id
+
+    if deprecate:
+        mine = sorted(sources_consolidated_for(conn, location))
+        if not mine:
+            logger.error("No volume is CONSOLIDATING for %s: there is "
+                         "nothing to deprecate.", location)
+        return mine or None
+    verified = _all_volume_ids(conn, deprecate=False)
+    if verified is None:
+        return None
+    kept = {vid: places for vid in verified
+            if location in (places := _locations_of(conn, vid))}
+    if not kept:
+        logger.error("No VERIFIED volume to consolidate has a disc in "
+                     "service at %s.", location)
+        return None
+    both = [f"{get_volume_by_id(conn, vid).label} "
+            f"({', '.join(p for p in places if p != location)})"
+            for vid, places in kept.items() if places != [location]]
+    if both:
+        logger.warning(
+            "Left out %d volume(s) that also have discs at another "
+            "location: %s. Consolidate each by its label, with the same "
+            "--collection; the command then says how to put its packs on "
+            "new discs at the other location.", len(both), ", ".join(both))
+    ids = [vid for vid, places in kept.items() if places == [location]]
+    if not ids:
+        logger.error("Every volume with a disc at %s has one elsewhere too: "
+                     "there is nothing to consolidate with --all.", location)
+    return ids or None
 
 
 def _all_volume_ids(conn: Any, *, deprecate: bool) -> list[int] | None:

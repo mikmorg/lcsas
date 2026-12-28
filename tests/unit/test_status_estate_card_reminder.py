@@ -66,6 +66,25 @@ def test_no_record_after_a_burn_reminds(tmp_path, capsys):
                          "catalog: the heir starts from it.")
 
 
+def test_the_json_document_says_it_too(tmp_path, capsys):
+    """#1227: the sentence was in the text only."""
+    cfg = _archive(tmp_path)
+    _register(tmp_path, "alpha")
+
+    def said() -> object:
+        capsys.readouterr()
+        assert main(["--config", str(cfg), "status", "--json"]) == 0
+        return json.loads(capsys.readouterr().out)["estate_card_out_of_date"]
+
+    assert said() == ("No printed estate card is on record for this "
+                      "catalog: the heir starts from it.")
+    _print_card(cfg, tmp_path)
+    assert said() is None
+    _write_config(tmp_path, split=False, repos=("alpha", "beta"))
+    _register(tmp_path, "beta")
+    assert str(said()).startswith("The estate card printed on ")
+
+
 def test_no_record_before_any_burn_says_nothing(tmp_path, capsys):
     cfg = _archive(tmp_path, burned=0)
     assert "estate card" not in "\n".join(_status(cfg, capsys))

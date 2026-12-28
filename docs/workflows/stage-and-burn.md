@@ -233,7 +233,8 @@ The end-to-end flow inside a single session:
    - `xorriso burn_iso` writes the ISO to `/dev/srN`
      (`SubprocessXorrisoRunner.burn_iso`). xorriso's output is shown as
      it comes, its "N of M MB written" progress every 30 seconds
-     (#1098).
+     (#1098) and its "Closing track/session. Working since N seconds"
+     at most every ten seconds (#1303).
    - The disc's volume ID is compared with the volume's label, then
      exactly the ISO's length is read back and its SHA-256 compared with
      the recorded one (`src/lcsas/burn/device_verify.py`); on pass, transition `BURNING →

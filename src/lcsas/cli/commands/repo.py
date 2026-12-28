@@ -426,15 +426,17 @@ def cmd_repo_retire(args: argparse.Namespace) -> int:
             repo_name = repo.name
             # #959: the sentence every later disc and the estate card print.
             from lcsas.db.repos import retired_backup_sets
+            cfg = (join.table(repo.repo_id) or join.named_table(repo.repo_id)
+                   if join is not None else None)
             with _open_catalog(args, mode="read",
                                db_path=_resolve_db_path(args)) as conn:
                 for rs in retired_backup_sets(conn):
                     if rs.repo_id == repo.repo_id:
                         logger.info("Later discs and the estate card say: %s",
                                     rs.sentence())
-                        _warn_retired_lacking(conn, rs.repo_id, word)
-            cfg = (join.table(repo.repo_id) or join.named_table(repo.repo_id)
-                   if join is not None else None)
+                        _warn_retired_lacking(
+                            conn, rs.repo_id, word,
+                            [cfg.name] if cfg is not None else None)
             _warn_if_still_in_config(
                 repo, cfg, refused=(after is not None and cfg is not None
                                     and cfg.name in after.refused))
@@ -445,10 +447,12 @@ def cmd_repo_retire(args: argparse.Namespace) -> int:
     return rc
 
 
-def _warn_retired_lacking(conn: Any, repo_id: str, name: str) -> None:
+def _warn_retired_lacking(
+    conn: Any, repo_id: str, name: str, sets: list[str] | None = None,
+) -> None:
     """#1020: a stage never burns a retired repository again, so say
     which of its packs a location lacks, or no disc holds, while its
-    mirror can still burn them."""
+    mirror can still burn them.  *sets*: its ``[repos.<name>]`` table."""
     from lcsas.db.queries import (
         get_packs_missing_at_location,
         get_unarchived_packs,
@@ -473,7 +477,7 @@ def _warn_retired_lacking(conn: Any, repo_id: str, name: str) -> None:
     # still in its repos list at this point.
     from lcsas.config.restage import next_stage_command, restage_command
 
-    stages = [f"'{restage_command(loc)}'" for loc, _k in lacking]
+    stages = [f"'{restage_command(loc, sets)}'" for loc, _k in lacking]
     if unburned:
         stages.append(f"'{next_stage_command()}'")
     logger.warning(

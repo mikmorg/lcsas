@@ -32,6 +32,11 @@ SESSION_PARTIAL = "PARTIAL"
 SESSION_COMPLETE = "COMPLETE"
 SESSION_CLEANED = "CLEANED"
 
+#: #1302: how many days a pack may wait for a disc at a location before
+#: ``status``, ``scan`` and a stage that leaves it out say to stage it now,
+#: however full its disc is.
+PACK_WAIT_DAYS = 180
+
 # Event types
 EVENT_NOTE = "NOTE"
 EVENT_VERIFY_PASS = "VERIFY_PASS"
