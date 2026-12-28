@@ -140,8 +140,8 @@ GATES: dict[tuple[str, str], Where] = {
         "test.yml", "recovery-hardening",
         r"fetch_upstream\.sh --manifest[\s\S]*LCSAS_RECOVERY_CACHE=\$RUNNER_TEMP/"),
     ("env:LCSAS_META_BUILT_DIR", "recovery_hardening"): HandOnly(
-        "set by `make meta-gate` (fetch-recovery + build-recovery: network "
-        "and the zig/qemu toolchains), run by hand on the lab VM"),
+        "set by `make meta-gate` (fetch-recovery needs the network and "
+        "about 600 MB), run by hand on the lab VM"),
     ("env:LCSAS_KEYSHARE_EXE", "recovery_hardening"): NotAGate(
         "points the wine test at another lcsas-shares.exe; the committed one "
         "is the default, and wine is the gate"),

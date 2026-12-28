@@ -39,8 +39,8 @@ run to *landed* or *escalated*, never to half-done.
   tag waits for the green re-run.  If the lead is in doubt whether a
   red is the harness or the product, the owner decides.
 - **Committed binaries:** any `recovery/src/**` C change regenerates the
-  affected committed bins via the bin_parity recipe (drive
-  `bin_parity.rebuild` + copy, then `bin_parity.py` must PASS).
+  affected committed bins: `make -C recovery tier1-bins`, or the
+  bin-parity run's artifact; then `bin_parity.py` must PASS.
 - **Remotes:** after every master change, push `github` AND `origin`;
   delete the merged branch from both.
 - **Pace** (owner, 2026-11-20, for rc11 and later rcs):

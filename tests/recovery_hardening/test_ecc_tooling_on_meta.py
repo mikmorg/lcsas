@@ -50,7 +50,7 @@ def test_ecc_source_present_and_tracked(
     src = REPO_ROOT / rel
     assert src.is_file(), (
         f"no pre-built lcsas-ecc for {rust_triple} at {src}; "
-        f"build with `make -C recovery ecc-arches`."
+        f"build with `make -C recovery tier1-bins ONLY={short_arch}`."
     )
     if shutil.which("git") is None or subprocess.run(
         ["git", "rev-parse", "--is-inside-work-tree"],

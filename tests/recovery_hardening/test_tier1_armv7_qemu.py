@@ -50,7 +50,7 @@ pytestmark = pytest.mark.skipif(
         "armv7 tier-1 coverage requires both "
         f"{RESTORE_BIN} (present={_BIN_OK}) and "
         f"qemu-arm-static (present={_QEMU_OK}); "
-        "build with `lcsas recovery build --arch armv7` and "
+        "build with `make -C recovery tier1-bins ONLY=armv7` and "
         "install `qemu-user-static` (or set LCSAS_RESTORE_BIN to "
         "an armv7-ELF binary)"
     ),

@@ -1041,8 +1041,7 @@ usage: lcsas recovery [-h] {build,test,manifest,verify} ...
 
 positional arguments:
   {build,test,manifest,verify}
-    build               Build the recovery binaries for host or cross-target
-                        arch.
+    build               Build the recovery binaries for this computer.
     test                Run the recovery toolchain unit-test suite.
     manifest            Compute SHA-256 of every file in recovery/ ->
                         build/MANIFEST.sha256.
@@ -1052,18 +1051,15 @@ positional arguments:
 options:
   -h, --help            show this help message and exit
 ===== lcsas recovery build --help =====
-usage: lcsas recovery build [-h]
-                            [--arch {host,x86_64,aarch64,armv7,x86_64-windows,x86_64-macos,aarch64-macos}]
-                            [--cc CC] [--verbose]
+usage: lcsas recovery build [-h] [--verbose]
+
+Build the recovery binaries for this computer into recovery/build/. The
+binaries a META disc carries are the ones in recovery/bin/, which only
+recovery/scripts/bin_parity.py writes.
 
 options:
-  -h, --help            show this help message and exit
-  --arch {host,x86_64,aarch64,armv7,x86_64-windows,x86_64-macos,aarch64-macos}
-                        Target architecture (default: host). Must be one of
-                        `RecoveryBuilder.SUPPORTED_ARCHES`.
-  --cc CC               Override C compiler (default: cc for host,
-                        <arch>-linux-musl-gcc for cross).
-  --verbose, -v         Show full build output.
+  -h, --help     show this help message and exit
+  --verbose, -v  Show full build output.
 ===== lcsas recovery test --help =====
 usage: lcsas recovery test [-h] [--verbose]
 

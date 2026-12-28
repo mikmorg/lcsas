@@ -1,4 +1,4 @@
-.PHONY: dev lint typecheck test-unit test-integration test-e2e test-recovery-hardening test-tier3-qemu test-all gate coverage coverage-floor clean blind-restore blind-restore-x5 blind-restore-variants blind-restore-single-key blind-restore-split-2of5 blind-restore-split-docs blind-restore-mixed-split blind-restore-split-alike blind-restore-two-copies blind-restore-windows blind-restore-teardown fetch-recovery verify-recovery build-recovery gen-catalogue audit-gate shell-coverage verify-burn-e2e meta-gate shellcheck
+.PHONY: dev lint typecheck test-unit test-integration test-e2e test-recovery-hardening test-tier3-qemu test-all gate coverage coverage-floor clean blind-restore blind-restore-x5 blind-restore-variants blind-restore-single-key blind-restore-split-2of5 blind-restore-split-docs blind-restore-mixed-split blind-restore-split-alike blind-restore-two-copies blind-restore-windows blind-restore-teardown fetch-recovery verify-recovery gen-catalogue audit-gate shell-coverage verify-burn-e2e meta-gate shellcheck
 
 # Default target: lint + typecheck + every test level ending with the
 # recovery-hardening gate.  `make` with no args runs the full build
@@ -361,33 +361,16 @@ THRESHOLD ?= 88
 audit-gate:
 	$(MAKE) -C recovery audit-gate THRESHOLD=$(THRESHOLD)
 
-# Cross-build the tier-1 lcsas-restore binary for every approved target
-# (host, Linux x86_64/aarch64/armv7, Windows x86_64, macOS x86_64/arm64)
-# via `RecoveryBuilder.cross_build` (`zig cc` or `<arch>-linux-musl-gcc`).
-# Requires zig or musl-cross toolchains on PATH.  Skip targets you
-# can't build by overriding LCSAS_RECOVERY_ARCHES.
-build-recovery:
-	@arches="$${LCSAS_RECOVERY_ARCHES:-host x86_64 aarch64 armv7 x86_64-windows x86_64-macos aarch64-macos}"; \
-	for a in $$arches; do \
-		echo "==> lcsas recovery build --arch $$a"; \
-		lcsas recovery build --arch "$$a" || exit 1; \
-	done
-	@# Also (re)build the lcsas-shares SLIP-0039 combiner for all 6
-	@# approved tier-1 targets, so rebuilding a split password stays
-	@# python-free everywhere and the bins don't drift from source.
-	@echo "==> make -C recovery keyshare-arches"
-	$(MAKE) -C recovery keyshare-arches
-
 # RST-05 release-prep gate: provision the full per-target binary set
-# (upstream rustic/python + tier-1 lcsas-restore + keyshare), build a
+# (upstream rustic/python; the tier-1 programs are committed), build a
 # meta disc, and prove it satisfies the required-contents contract via
 # both the build gate (no --allow-incomplete, so complete is required)
 # and `meta verify`.
-# Fails if any required artifact is absent.  Requires the zig/qemu
-# toolchains + network for fetch-recovery.  CI wiring (tags/scheduled) is
+# Fails if any required artifact is absent.  Requires
+# network for fetch-recovery.  CI wiring (tags/scheduled) is
 # owned by the GATE plans; this target is the reusable entry point.
 META_GATE_DIR ?= $(shell mktemp -d /var/tmp/lcsas-meta-gate.XXXXXX)
-meta-gate: fetch-recovery build-recovery
+meta-gate: fetch-recovery
 	@echo "==> lcsas meta build --output $(META_GATE_DIR)"
 	lcsas meta build --output "$(META_GATE_DIR)"
 	@echo "==> lcsas meta verify --strict $(META_GATE_DIR)"

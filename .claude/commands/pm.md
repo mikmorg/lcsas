@@ -120,8 +120,7 @@ After implementing the change:
    src/lcsas/restore/, src/lcsas/meta/, src/lcsas/staging/, the card
    text: the *_card_text functions in src/lcsas/cli/main.py and
    docs/PASSWORD_CARD.txt) or any tests/recovery_hardening/test_tier*
-   file, also rebuild via
-   `lcsas recovery build --arch x86_64 --cc "zig cc -target x86_64-linux-musl"`
+   file, also rebuild the host programs with `make -C recovery`
    and re-run `pytest tests/recovery_hardening/ -q`.
 3. Skill: simplify — review your diff for unnecessary code.
 4. Commit with a clear message that references the GH issue

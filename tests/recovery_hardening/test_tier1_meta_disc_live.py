@@ -55,7 +55,7 @@ def _require_binary() -> None:
         pytest.skip(f"LCSAS_RESTORE_BIN={_override!r} not executable")
     if not BINARY.exists():
         pytest.skip(
-            f"{BINARY} not built; run `lcsas recovery build --arch host` first",
+            f"{BINARY} not built; run `lcsas recovery build` first",
         )
 
 

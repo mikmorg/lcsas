@@ -689,39 +689,24 @@ the **primary** recovery tool because C89 has been ABI-stable for
 35 years and our binary depends only on a working libc.  Tier 2
 exists as a hedge in case our binary won't run for some reason.
 
-**Building tier-1 binaries for your meta disc.**  The bundler
-copies cross-built `lcsas-restore` binaries from
-`recovery/bin/<short-arch>/` into the meta disc's per-target
-directories.  Trigger the cross-builds yourself with:
+**The tier-1 binaries on your meta disc** are the ones committed in
+`recovery/bin/<arch>/`: `lcsas-restore`, `lcsas-shares` and `lcsas-ecc`
+for each target.  `lcsas meta build` copies them; there is nothing to
+build first.  CI rebuilds each one from source with the pinned compiler
+(`recovery/TOOLCHAIN`) and compares the bytes, so the committed file is
+the one the source gives.
+
+Only a change to the C source needs new ones.  Take them from the
+`bin-parity` run's `rebuilt-recovery-bin` artifact, or build them:
 
 ```bash
-make build-recovery   # all reachable targets via `lcsas recovery build`
-# or just one:
-lcsas recovery build --arch x86_64           # Linux musl, native
-lcsas recovery build --arch aarch64          # Linux musl, ARM64
-lcsas recovery build --arch armv7            # Linux musl, 32-bit ARM (musleabihf)
-lcsas recovery build --arch x86_64-windows   # Windows, via zig cc
-lcsas recovery build --arch x86_64-macos     # macOS Intel,    via zig cc
-lcsas recovery build --arch aarch64-macos    # macOS Apple Silicon, via zig cc
+pip install "$(cat recovery/TOOLCHAIN)"
+make -C recovery tier1-bins                 # all six targets
+make -C recovery tier1-bins ONLY=aarch64    # or one of them
 ```
 
-Then `lcsas meta build` picks them up automatically (no flags
-needed — the bundler maps short-arch → rust-triple at copy time).
-
-The default cross-compiler per Linux target is the canonical
-musl-cross-make prefix (`<arch>-linux-musl-gcc` for most;
-`armv7-linux-musleabihf-gcc` for the hardfloat 32-bit ARM
-variant).  Override with `--cc` if your toolchain ships a
-different name, or to use `zig cc`:
-
-```bash
-lcsas recovery build --arch armv7 \
-    --cc "zig cc -target armv7-linux-musleabihf"
-```
-
-The Windows and macOS targets always use `zig cc` (via the
-`python3 -m ziglang cc` Python wheel — `pip install ziglang` if it
-isn't present).  Notably, the macOS targets do **not** require
+The table of targets and flags is `TARGETS` in
+`recovery/scripts/bin_parity.py`.  The macOS targets do **not** need
 the Apple SDK: zig bundles enough libSystem definitions to link
 Mach-O executables for both Apple Silicon and Intel.  The owner
 must still notarize or codesign the binary themselves if they
@@ -742,9 +727,9 @@ in the original design RFC (historical) [`docs/history/CROSS_PLATFORM_META_RFC.m
 
 - **RISC-V** — upstream rustic (tier 2) does not yet ship a release
   artifact for `riscv64gc-unknown-linux-gnu`, and we don't cross-compile
-  rustic ourselves; will be added when upstream ships. `lcsas recovery
-  build` builds tier 1 only for the six approved targets, so riscv64
-  has no tier-1 build target either.
+  rustic ourselves; will be added when upstream ships. Tier 1 is
+  built only for the six approved targets, so riscv64 has no tier-1
+  binary either.
 - **i686** (32-bit x86) — upstream ships it but the number of heirs
   restoring on 32-bit x86 in 2026+ is vanishingly small.
 - **FreeBSD / OpenBSD** — no upstream rustic.  The heir must install

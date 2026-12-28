@@ -79,7 +79,7 @@ root):
 
 ```
 recovery/
-├── Makefile                       # C89 build rules + per-arch cross targets
+├── Makefile                       # C89 build rules
 ├── VENDORED.sha256                # pinned hashes of the vendored sqlite + zstd source
 ├── UPSTREAM.sha256                # pinned hashes of upstream rustic, restic, CPython, musl loader
 ├── VERSION  TOOLCHAIN             # pinned toolchain provenance
@@ -115,117 +115,87 @@ The Python orchestrator lives at `src/lcsas/recovery/build.py`
 
 ## Supported target arches
 
-The `--arch` choices are `host` plus the six
-`RecoveryBuilder.SUPPORTED_ARCHES` cross targets — seven in all:
+The programs the META disc carries are the committed files under
+`recovery/bin/<arch>/`: `lcsas-restore`, `lcsas-shares` and `lcsas-ecc`
+for six targets.
 
-| `--arch` value   | Toolchain | Notes |
-|------------------|-----------|-------|
-| `host`           | host `cc` | default; builds for the build machine's arch |
-| `x86_64`         | `x86_64-linux-musl-gcc` or `zig cc` | Linux x86_64, static |
-| `aarch64`        | `aarch64-linux-musl-gcc` or `zig cc` | Linux ARM64, static |
-| `armv7`          | `armv7-linux-musleabihf-gcc` or `zig cc` | Linux 32-bit ARM hardfloat |
-| `x86_64-windows` | `zig cc -target x86_64-windows-gnu` | `.exe` |
-| `x86_64-macos`   | `zig cc -target x86_64-macos` | Mach-O; no `-static` |
-| `aarch64-macos`  | `zig cc -target aarch64-macos` | Mach-O; no `-static` |
+| `bin/` folder    | For |
+|------------------|-----|
+| `x86_64`         | Linux x86_64 (static) |
+| `aarch64`        | Linux ARM64 (static) |
+| `armv7`          | Linux 32-bit ARM, hardfloat (static) |
+| `x86_64-windows` | Windows (`.exe`) |
+| `x86_64-macos`   | macOS Intel |
+| `aarch64-macos`  | macOS Apple Silicon |
 
-The six cross targets are exactly the **APPROVED_TARGETS** the META
+They are exactly the **APPROVED_TARGETS** the META
 disc's required-contents contract demands a tier-1 binary for
-(`src/lcsas/meta/required_contents.py`): the three Linux musl targets
-(`x86_64`, `aarch64`, `armv7`), the two macOS targets, and
-`x86_64-pc-windows-gnu`.  No other target is built.  See
+(`src/lcsas/meta/required_contents.py`).  No other target is built.  See
 [`../history/CROSS_PLATFORM_META_RFC.md`](../history/CROSS_PLATFORM_META_RFC.md) §6 Q6.
 
-Source refs: `RecoveryBuilder.SUPPORTED_ARCHES`,
-`RecoveryBuilder._DEFAULT_CC`, `RecoveryBuilder.cross_build`
-(`src/lcsas/recovery/build.py`); `APPROVED_TARGETS`
-(`src/lcsas/meta/required_contents.py`); `recovery/Makefile`
-(per-arch `bin/<arch>/lcsas-*` targets, incl. `lcsas-ecc`).
+**One table says how they are built** (#1223): `TARGETS` in
+`recovery/scripts/bin_parity.py`, with the compiler version pinned in
+`recovery/TOOLCHAIN`.  Nothing else writes to `recovery/bin/`.
+
+```bash
+pip install "$(cat recovery/TOOLCHAIN)"
+make -C recovery bin-parity                 # rebuild all, compare the bytes (the CI gate)
+make -C recovery tier1-bins                 # rebuild all, replace the files in bin/
+make -C recovery tier1-bins ONLY=aarch64    # one target
+```
+
+After a change to the C source, take the new files from the CI
+bin-parity run's `rebuilt-recovery-bin` artifact, or run `tier1-bins`,
+and commit them with the change.  A META disc build copies the
+committed files; it builds nothing.
+
+Source refs: `recovery/scripts/bin_parity.py`; `recovery/TOOLCHAIN`;
+`APPROVED_TARGETS` (`src/lcsas/meta/required_contents.py`);
+`.github/workflows/bin-parity.yml`.
 
 ---
 
 ## `lcsas recovery build` — build the recovery binaries
 
-**Purpose:** Compile the C89 recovery binaries (`lcsas-restore` and
-its companions, incl. `lcsas-ecc`) for one target — the host arch by
-default, or a cross-target via `--arch`.  This is what a release
-engineer runs to populate `recovery/bin/<arch>/` before bundling a
-META disc.  *Heirs* never rebuild at restore time: if a
-bundled binary won't run, the on-disc cascade falls through to the
-next tier.
+**Purpose:** Compile the C89 recovery binaries for this computer into
+`recovery/build/`, for the tests and for trying a change.  They are not
+the files a META disc carries (see
+[Supported target arches](#supported-target-arches)).  *Heirs* never
+rebuild at restore time: if a bundled binary won't run, the on-disc
+cascade falls through to the next tier.
 
 **Synopsis:**
 
 ```bash
-lcsas recovery build [--arch ARCH] [--cc CC] [--verbose]
+lcsas recovery build [--verbose]
 ```
 
-- `--arch` — one of `RecoveryBuilder.SUPPORTED_ARCHES` (see
-  [Supported target arches](#supported-target-arches)); default `host`.
-- `--cc` — override the C compiler (default: `cc` for host,
-  `<arch>-linux-musl-gcc` for Linux cross, or a `zig cc -target ...`
-  invocation you supply for any target).
 - `--verbose` / `-v` — show full build output.
 
-**Prerequisites:**
-
-- `make` + a host `cc` for `--arch host`.
-- For Linux cross targets: the matching musl-cross-make prefix
-  (`x86_64-linux-musl-gcc`, `aarch64-linux-musl-gcc`,
-  `armv7-linux-musleabihf-gcc`) **or**
-  `zig cc` passed via `--cc`.
-- For Windows / macOS targets: `zig cc` (the Makefile's dedicated
-  per-target rules invoke `zig cc -target ...`; no mingw or Apple SDK
-  required).
-- Prerequisite detail is mirrored in `recovery/docs/BUILD.txt`.
+**Prerequisites:** `make` and a C compiler (`cc`).  For another compiler
+or machine, call make yourself: `make -C recovery CC=... BUILD=...` (see
+`recovery/docs/BUILD.txt`).
 
 **Steps:**
 
 1. CLI parses `lcsas recovery build` and dispatches to `cmd_recovery`
    (`src/lcsas/cli/commands/recovery.py`), which constructs a `RecoveryBuilder`
    rooted at `recovery/`.
-2. For `--arch host`, `RecoveryBuilder.build_host()` runs
-   `make -C recovery all` for the detected host arch.
-3. For a cross `--arch`, `RecoveryBuilder.cross_build(arch, cc=...)`:
-   - validates `arch` against `SUPPORTED_ARCHES`;
-   - exports a pinned `SOURCE_DATE_EPOCH` (default `1735689600`) for
-     reproducibility;
-   - **Linux** targets: `make ... all CC=<cc> BUILD=build/<arch>
-     LDFLAGS=-static`, then copies `lcsas-restore`
-     into `bin/<arch>/`;
-   - **Windows / macOS** targets: invoke the Makefile's dedicated
-     `bin/<arch>/lcsas-restore[.exe]` rule (which encodes the
-     `zig cc -target ...` call); Windows binaries get `.exe`.
-4. The handler prints the produced `lcsas-restore` path, and
-   returns 0.
+2. `RecoveryBuilder.build_host()` runs `make -C recovery all` with a
+   pinned `SOURCE_DATE_EPOCH`.  `all` builds `lcsas-restore`,
+   `lcsas-shares` and `lcsas-ecc`.
+3. The handler prints the path of `lcsas-restore`, and returns 0.
 
-The `recovery/Makefile` `all:` target builds the full family per arch:
-`lcsas-restore`, `lcsas-shares`, and
-`lcsas-ecc` (the in-house RS03 verify/repair tool, FMT-01).
+**Expected outcome:** Fresh binaries under `recovery/build/`.  Exit
+code 0.
 
-**Expected outcome:** Fresh binaries under `recovery/bin/<arch>/`
-(`lcsas-restore` always; `lcsas-ecc` and the others where the target
-supports them).  Exit code 0.
-
-**Variant axes that apply:**
-
-- Target architecture: **one per invocation** (`--arch`); use
-  `make build-recovery` / a CI matrix to fan out all targets.
-- Recovery tier: produces the **Tier 1** binaries.
-- Reproducibility: yes — `cross_build` pins `SOURCE_DATE_EPOCH`; the
-  Makefile strips build-id and absolute paths.
-
-**Test coverage:**
-
-- The cross-build path is exercised in CI by the recovery-build /
-  audit-gate workflows (zig cc, with qemu/wine checks for the
-  non-host targets); see `docs/development/recovery/READINESS_CHECKLIST.txt` in the source repository.
-- C-side behaviour is covered by `make -C recovery test`
-  (see [`recovery test`](#lcsas-recovery-test--run-the-recovery-test-suite)).
+**Test coverage:** `tests/integration/test_recovery_orchestration.py`;
+C-side behaviour is covered by `make -C recovery test`
+(see [`recovery test`](#lcsas-recovery-test--run-the-recovery-test-suite)).
 
 **Source refs:** `cmd_recovery` (`src/lcsas/cli/commands/recovery.py`);
-`RecoveryBuilder.build_host` / `RecoveryBuilder.cross_build`
-(`src/lcsas/recovery/build.py`); `recovery/Makefile` (`all:` +
-per-arch `bin/<arch>/lcsas-*` rules); `recovery/docs/BUILD.txt`.
+`RecoveryBuilder.build_host` (`src/lcsas/recovery/build.py`);
+`recovery/Makefile` (`all:`); `recovery/docs/BUILD.txt`.
 
 ---
 
@@ -492,7 +462,7 @@ the full `(OS, machine)` matrix and explicit rejections.
 
 | Workflow                  | Arch axis        | Tier axis      | Reproducibility |
 |---------------------------|------------------|----------------|-----------------|
-| `lcsas recovery build`    | one (`--arch`)   | builds T1      | yes             |
+| `lcsas recovery build`    | host arch        | builds T1      | yes             |
 | `lcsas recovery test`     | host arch        | T1 + bare path | n/a (behaviour) |
 | `lcsas recovery manifest` | arch-independent | audits T1 source | yes (sorted walk) |
 | `lcsas recovery verify`   | host build       | makes T1 safe  | yes (the check) |
@@ -505,7 +475,7 @@ the full `(OS, machine)` matrix and explicit rejections.
 
 | Area | Test |
 |------|------|
-| Cross-build / per-arch binaries | recovery-build + audit-gate CI (zig cc + qemu/wine checks); `docs/development/recovery/READINESS_CHECKLIST.txt` in the source repository |
+| The shipped per-target binaries | bin-parity CI (rebuilt with zig cc, bytes compared); `tests/unit/test_bin_parity_1223.py`; the qemu and wine tests in `tests/recovery_hardening/` |
 | C-side behaviour | `make -C recovery test` (`RecoveryBuilder.run_tests`) |
 | Bare (Python-free) path | `recovery/tests/test_bare_path.sh` (`make -C recovery test-bare-path`) |
 | In-house RS03 ECC (FMT-01) | `tests/e2e/test_ecc_selfrepair_no_dvdisaster.py` + cross-conformance vs dvdisaster |
@@ -521,12 +491,12 @@ the full `(OS, machine)` matrix and explicit rejections.
 - `cmd_recovery` (`src/lcsas/cli/commands/recovery.py`) — `recovery` subparser +
   dispatch for `build`/`test`/`manifest`/`verify`.
 - `RecoveryBuilder` (`src/lcsas/recovery/build.py`) — `build_host`,
-  `cross_build`, `run_tests`, `write_manifest`, `SUPPORTED_ARCHES`,
-  `_DEFAULT_CC`.
-- `recovery/Makefile` — `all:` (per-arch `lcsas-restore` /
-  `lcsas-shares` / `lcsas-ecc`),
-  `test:`, `test-bare-path:`, `repro-check:`, and per-arch
-  `bin/<arch>/lcsas-*` rules.
+  `run_tests`, `write_manifest`.
+- `recovery/scripts/bin_parity.py` — `TARGETS`, the one table of the
+  shipped binaries and how each is built.
+- `recovery/Makefile` — `all:` (`lcsas-restore` / `lcsas-shares` /
+  `lcsas-ecc`), `test:`, `test-bare-path:`, `repro-check:`,
+  `bin-parity:` and `tier1-bins:`.
 - `recovery/VENDORED.sha256` — pinned vendored sqlite + zstd source hashes.
 - `recovery/UPSTREAM.sha256` — pinned upstream rustic + CPython hashes.
 - `recovery/scripts/restore.sh` / `restore.bat` — the on-disc tier

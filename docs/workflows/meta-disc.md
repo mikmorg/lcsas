@@ -166,10 +166,9 @@ else is refused, and nothing in it is removed: the root
 - Optional `--config TOML` so survivability fields populate
   `START_HERE.txt`, `PASSWORD_INFO.txt`, and `CONFIG_SUMMARY.txt`.
 - Optional `--catalog` (or `config.db_path`) to seed the repository metadata.
-- The cross-built recovery binaries under `recovery/bin/<arch>/` and the
-  pinned upstream cache (run `make build-recovery` — which also runs the
-  keyshare cross-builds — and `sh recovery/scripts/fetch_upstream.sh`) for a
-  *complete* build —
+- The committed recovery binaries under `recovery/bin/<arch>/` (part of
+  the checkout) and the pinned upstream cache (run
+  `sh recovery/scripts/fetch_upstream.sh`) for a *complete* build —
   otherwise the RST-05 completeness gate fails loud unless
   `--allow-incomplete` is given.
 
@@ -383,9 +382,6 @@ verify/repair tool (FMT-01). `required_meta_paths()`
 **Workflow:**
 
 ```bash
-make build-recovery               # cross-build tier-1 lcsas-* per arch (zig cc)
-make -C recovery keyshare-arches  # cross-build the keyshare combiner
-                                  # (also run as part of build-recovery)
 sh recovery/scripts/fetch_upstream.sh   # pinned rustic + CPython cache
 lcsas meta build --output ./meta  # bundle every target with a cached binary
 ```
@@ -403,11 +399,10 @@ matrix and the explicit rejections, and
 [`docs/workflows/recovery-toolchain.md`](recovery-toolchain.md) for how the
 binaries are built.
 
-**Building the tier-1 binaries** is `lcsas recovery build --arch <arch>`
-(see the recovery-toolchain doc); `lcsas meta build` then picks the
-results up from `recovery/bin/<arch>/` automatically.
-`RecoveryBuilder.SUPPORTED_ARCHES` names only the six approved targets of the
-required-contents contract. See
+**The tier-1 binaries** are the committed files in `recovery/bin/<arch>/`:
+what `lcsas meta build` bundles. After a C change, take new ones from the
+bin-parity run's artifact or `make -C recovery tier1-bins` (see the
+recovery-toolchain doc), and commit them. See
 [`../history/CROSS_PLATFORM_META_RFC.md`](../history/CROSS_PLATFORM_META_RFC.md) §6 Q6.
 
 **Source refs:** `APPROVED_TARGETS` / `required_target_paths`
@@ -734,7 +729,7 @@ catalog pick and the newest-disc step in `recovery/scripts/restore.sh`;
 ## Workflow: Refresh the META disc when LCSAS source changes
 
 **Purpose:** Re-mint the META disc so it carries the latest LCSAS code,
-bumped tool versions, freshly cross-built tier-1 binaries, and (if
+bumped tool versions, that commit's tier-1 binaries, and (if
 newly-added repositories exist, and the build has a config and a catalog)
 updated repository metadata. The commands for the disc an owner keeps are in
 [The owner's META disc](#the-owners-meta-disc).
@@ -746,16 +741,16 @@ updated repository metadata. The commands for the disc an owner keeps are in
   git-tracked files under `recovery/`, so untracked files cannot reach
   the disc, but it copies tracked files as they are in the work tree,
   local edits included; a clean checkout makes the disc reproducible.
-- Same tool prerequisites as `lcsas meta build` (and the cross-built
-  `recovery/bin/<arch>/` tree + upstream cache for a complete build).
+- Same tool prerequisites as `lcsas meta build` (and the upstream cache
+  for a complete build).
 
 **Steps:**
 
 1. Update the LCSAS source tree (git pull, version bump, etc.) and run
    `make lint`, `make test-unit`, `make typecheck` to confirm the build
    inputs are healthy.
-2. Rebuild the recovery toolchain if it changed (`make build-recovery`,
-   `make keyshare-arches`, `sh recovery/scripts/fetch_upstream.sh`).
+2. Fetch the pinned upstream archives (`sh recovery/scripts/fetch_upstream.sh`).
+   The tier-1 binaries are the committed ones; nothing is built here.
 3. Run `lcsas [--config etc/lcsas.toml] [--catalog /var/lib/lcsas/catalog.db]
    meta build --output /tmp/meta-NEW` (`--config`/`--catalog` are global flags
    and must come *before* the subcommand). The full pipeline regenerates

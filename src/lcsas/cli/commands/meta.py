@@ -140,9 +140,11 @@ def cmd_meta_build(args: argparse.Namespace) -> int:
                 if root_missing:
                     logger.error("  [root] %s", ", ".join(root_missing))
                 logger.error(
-                    "Build the binaries (make build-recovery / "
-                    "make keyshare-arches, sh recovery/scripts/fetch_upstream.sh) "
-                    "or pass --allow-incomplete for a dev build."
+                    "Fetch the upstream programs (sh recovery/scripts/"
+                    "fetch_upstream.sh); the lcsas-* programs are committed "
+                    "in recovery/bin/, so one that is missing means an "
+                    "incomplete checkout. Or pass --allow-incomplete for a "
+                    "dev build."
                 )
                 gate_failed = True
                 refused.append(

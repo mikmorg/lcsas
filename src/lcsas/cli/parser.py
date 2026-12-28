@@ -120,6 +120,13 @@ _REMOVED_FLAGS: dict[tuple[str, ...], dict[str, str]] = {
         "--repo": "a burn session burns every volume it was staged "
                   "with; choose the repositories with lcsas stage --repo",
     },
+    # #1223: bin_parity.py is the one builder of the shipped binaries.
+    ("recovery", "build"): {
+        "--arch": "it builds for this computer only; the META disc's "
+                  "binaries are the committed ones in recovery/bin/, "
+                  "rebuilt with make -C recovery tier1-bins",
+        "--cc": "for another compiler, use make -C recovery CC=...",
+    },
     ("restore", "from-disc"): {
         "--skip-verify": "the Python reader checks every blob it reads; "
                          "there is no check to skip",
@@ -1371,27 +1378,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     rb = recovery_sub.add_parser(
         "build",
-        help="Build the recovery binaries for host or cross-target arch.",
-    )
-    rb.add_argument(
-        "--arch",
-        choices=(
-            "host",
-            # Linux musl targets (Phase 21.10.b + 21.11).
-            "x86_64", "aarch64", "armv7",
-            # Windows-gnu target via `zig cc` (Phase 21.10.b).
-            "x86_64-windows",
-            # macOS targets via `zig cc -target X-macos` (Phase 21.12).
-            "x86_64-macos", "aarch64-macos",
+        help="Build the recovery binaries for this computer.",
+        description=(
+            "Build the recovery binaries for this computer into "
+            "recovery/build/. The binaries a META disc carries are the "
+            "ones in recovery/bin/, which only "
+            "recovery/scripts/bin_parity.py writes."
         ),
-        default="host",
-        help="Target architecture (default: host).  Must be one of "
-             "`RecoveryBuilder.SUPPORTED_ARCHES`.",
-    )
-    rb.add_argument(
-        "--cc", type=str, default=None,
-        help="Override C compiler (default: cc for host, "
-             "<arch>-linux-musl-gcc for cross).",
     )
     # #1096: SUPPRESS, so the sub-flag does not overwrite the top-level
     # `lcsas -v recovery build` with False when it is not given here.

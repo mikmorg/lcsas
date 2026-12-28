@@ -20,8 +20,7 @@ deliberately want to ship a partial meta disc can list missing arches
 in `OPTIONAL_TARGETS` below to silence the gate.
 
 What it catches:
-  - Forgetting to run `lcsas recovery build --arch <X>` before
-    `lcsas meta build`.
+  - A committed binary missing from `recovery/bin/<short>/`.
   - A future Phase that adds a new approved target without building
     its binary in CI.
   - Accidental deletion / rename of `recovery/bin/<short>/lcsas-restore`.
@@ -118,17 +117,14 @@ def test_tier1_source_binary_present(
     if rust_triple in OPTIONAL_TARGETS:
         pytest.skip(
             f"{rust_triple} is OPTIONAL on this host; build with "
-            f"`lcsas recovery build --arch {short_arch}` to enable."
+            f"`make -C recovery tier1-bins ONLY={short_arch}` to enable."
         )
     src_bin = RECOVERY_BIN / short_arch / exe
     assert src_bin.is_file(), (
         f"approved tier-1 target {rust_triple} has no pre-built "
         f"binary at {src_bin}.  `lcsas meta build` will silently "
         f"omit it from the meta disc.  Build it with:\n\n"
-        f"    lcsas recovery build --arch {short_arch}\n\n"
-        f"(or, for cross-targets without a host toolchain:\n"
-        f"    lcsas recovery build --arch {short_arch} "
-        f"--cc 'zig cc -target {rust_triple}'  )."
+        f"    make -C recovery tier1-bins ONLY={short_arch}\n"
     )
 
 
@@ -241,7 +237,7 @@ def test_lcsas_ecc_source_binary_present(
         f"approved target {rust_triple} has no pre-built lcsas-ecc at "
         f"{src_bin}; the meta disc would lack the in-house RS03 repair "
         f"tool for this arch.  Build it with `make -C recovery "
-        f"ecc-arches`."
+        f"tier1-bins ONLY={short_arch}`."
     )
 
 
@@ -435,7 +431,7 @@ def test_built_meta_volume_satisfies_required_contents() -> None:
         "BUILT meta-volume at "
         f"{built} is missing required-contents artifacts:\n"
         + "\n".join(f"  ABSENT {p}" for p in absent)
-        + "\n\nRun `make fetch-recovery build-recovery` and rebuild, or "
+        + "\n\nRun `make fetch-recovery` and rebuild, or "
         "see `make meta-gate`."
     )
 

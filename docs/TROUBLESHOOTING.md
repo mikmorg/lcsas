@@ -84,7 +84,7 @@ commit `5b045bd` (falls back to `ZSTD_decompressBound`).
 with:
 
 ```sh
-lcsas recovery build --arch host
+lcsas recovery build
 ```
 
 or use a fresher META disc.  The fix has been in master since

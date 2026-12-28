@@ -43,7 +43,7 @@ def _find_restore_bin() -> Path:
             return p
     pytest.skip(
         "no lcsas-restore binary built; run "
-        "`lcsas recovery build --arch host` first"
+        "`lcsas recovery build` first"
     )
 
 
