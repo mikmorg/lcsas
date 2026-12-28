@@ -444,8 +444,8 @@ def _builder_refused_tree() -> BuilderTree:
 
 
 def _builder_surrogate_pairs() -> BuilderTree:
-    """A name and a link target with a character above U+FFFF, and a link
-    target that is half of such a pair (no character)."""
+    """A name and a link target with a character above U+FFFF, and a name
+    and a link target with half of such a pair (no character)."""
     from tests.unit.tier3_repo_builder import RawNode
 
     def link(target: str) -> RawNode:
@@ -453,6 +453,7 @@ def _builder_surrogate_pairs() -> BuilderTree:
                         "linktarget": target})
 
     return {
+        "half \ud83d.txt": b"half a pair\n",
         "link": link("\U0001f600"),
         "link-half": link("\ud83d"),
         "photo \U0001f600.jpg": b"photo\n",
@@ -650,6 +651,8 @@ CASES: list[Case] = [
             restored={"photo \U0001f600.jpg".encode(): File(b"photo\n"),
                       b"link": Link("\U0001f600".encode())},
             failures=(
+                ("half \\ud83d.txt",
+                 "name refused: the name cannot be decoded"),
                 ("link-half",
                  "link refused: the link target cannot be decoded"),
             ),

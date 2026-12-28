@@ -339,7 +339,12 @@ decode_node_name(const char *src, const lcsas_json_tok *tok,
                                      sizeof g_stored_name);
     }
     if (n < 0) {
-        why = "the name is too long or badly stored";
+        /* Text that fits the buffer failed to decode (half a surrogate
+         * pair): tier 3 gives the same two reasons. */
+        why = tok && tok->type == LCSAS_JSON_STRING
+                  && tok->end - tok->start < sizeof g_stored_name
+            ? "the name cannot be decoded"
+            : "the name is too long or badly stored";
         if (tok) {
             shown = src + tok->start;
             shown_len = tok->end > tok->start ? tok->end - tok->start : 0;

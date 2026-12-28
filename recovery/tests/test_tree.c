@@ -633,7 +633,8 @@ static void test_escaped_names(void)
         "{\"name\":\"latin\\\\xe9\",\"type\":\"file\",\"mode\":420,\"content\":[]}",
         "{\"name\":\"esc\\u001bx\",\"type\":\"file\",\"mode\":420,\"content\":[]}",
         /* refused: decodes to "..", to "/", holds NUL, bad escape,
-         * ".", empty, a name that is not a JSON string */
+         * ".", empty, a name that is not a JSON string, half of a
+         * surrogate pair */
         "{\"name\":\"\\\\x2e\\\\x2e\",\"type\":\"dir\",\"mode\":493,\"subtree\":\"" TREE_ID "\"}",
         "{\"name\":\"a\\\\x2fb\",\"type\":\"file\",\"mode\":420,\"content\":[]}",
         "{\"name\":\"n\\\\x00ul\",\"type\":\"file\",\"mode\":420,\"content\":[]}",
@@ -641,6 +642,7 @@ static void test_escaped_names(void)
         "{\"name\":\".\",\"type\":\"dir\",\"mode\":493}",
         "{\"name\":\"\",\"type\":\"file\",\"mode\":420,\"content\":[]}",
         "{\"name\":7,\"type\":\"file\",\"mode\":420,\"content\":[]}",
+        "{\"name\":\"half\\ud83d\",\"type\":\"file\",\"mode\":420,\"content\":[]}",
         /* a directory after the refused ones still restores */
         "{\"name\":\"d\\\\tir\",\"type\":\"dir\",\"mode\":493,\"subtree\":\"" TREE_ID "\"}"
     };
@@ -680,15 +682,24 @@ static void test_escaped_names(void)
         fails++;
     }
     /* Nothing else: no escaped spelling, no refused node; only the
-     * list of the 7 refused ones (#783). */
+     * list of the 8 refused ones (#783). */
     if (count_entries(target) != 7) {
         fprintf(stderr, "FAIL escaped_names: %d entries, want 7\n",
                 count_entries(target));
         fails++;
     }
-    if (failure_rows(target) != 7 || !failures_has(target, "name refused")) {
-        fprintf(stderr, "FAIL escaped_names: %d rows in %s, want 7\n",
+    if (failure_rows(target) != 8 || !failures_has(target, "name refused")) {
+        fprintf(stderr, "FAIL escaped_names: %d rows in %s, want 8\n",
                 failure_rows(target), FAILURES);
+        fails++;
+    }
+    /* The reasons are tier 3's (#1226). */
+    if (!failures_has(target, "half\\ud83d\t"
+                              "name refused: the name cannot be decoded\t")
+            || !failures_has(target, "name refused: the name is too long or "
+                                     "badly stored\t")) {
+        fprintf(stderr, "FAIL escaped_names: a reason is wrong:\n%s\n",
+                g_list);
         fails++;
     }
     if (path_exists(target, "a") || path_exists(target, "n")) {
@@ -718,6 +729,10 @@ static void test_long_name_refused(void)
     /* Only the list of items not restored (#783). */
     if (count_entries(target) != 1 || !path_exists(target, FAILURES)) {
         fprintf(stderr, "FAIL long_name: something was written\n");
+        fails++;
+    }
+    if (!failures_has(target, "the name is too long or badly stored")) {
+        fprintf(stderr, "FAIL long_name: the reason is wrong:\n%s\n", g_list);
         fails++;
     }
     rmrf(target);
