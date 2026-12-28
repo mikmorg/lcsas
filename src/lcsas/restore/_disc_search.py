@@ -1578,8 +1578,10 @@ class DiscSearch:
                 cat_result = (offered, cat_result[1])
             self._print_swap_prompt(pack_id, cat_result)
             line = self._prompt_in()
-            # Tier 1 reads the answer's first character: 's', "skip".
-            if line[:1] in ("s", "S"):
+            # #1219: the first character that is not blank is the answer,
+            # as in tier 1 (read_response): "quit" and " s" count too.
+            answer = line.strip()[:1].lower()
+            if answer == "s":
                 self.skipped_misses += 1
                 setattr(not_found, SKIPPED_ATTR, True)
                 if not offered:
@@ -1594,7 +1596,7 @@ class DiscSearch:
                         f"[lcsas-restore] skipping disc {lbl}; the files "
                         "that need it are listed at the end.\n")
                 raise self._gave_up(not_found)
-            if not line or line.strip().lower() == "q":
+            if not line or answer == "q":
                 # #1008: a blank line, then the reader says the restore
                 # stopped (tier 1: main.c), and the script how to carry
                 # on (resume.sh).

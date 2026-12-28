@@ -360,6 +360,27 @@ def _disc_prompt(name: str, vols: tuple[Vol, ...],
     )
 
 
+def _prompt_answer(name: str, answers: bytes, *, stops: bool) -> Case:
+    """#1219: the answer at the disc prompt is the line's first character
+    that is not blank.  *answers* go on after the line tested, so a
+    reader that takes it for ENTER ends otherwise: with the skip that
+    follows a line that should stop, or at the end of the input."""
+    return Case(
+        name=f"disc prompt answer: {name}",
+        before=_MISSING_PACK_BEFORE,
+        tree=_MISSING_PACK_TREE,
+        faults=Faults(missing=(b"b",), answers=answers),
+        expect=Outcome(
+            exit=(ReaderExit.READER_QUIT if stops
+                  else ReaderExit.NOT_ALL_RESTORED),
+            restored={b"a": File(b"alpha\n")},
+            failures=() if stops else (("b", _PACK_NOT_FOUND),),
+            discs=NO_CATALOG,
+        ),
+        replaces="new (#1219)",
+    )
+
+
 _T1 = "LCSAS_TEST_TINY_2026_0001"
 _T2 = "LCSAS_TEST_TINY_2026_0002"
 _T3 = "LCSAS_TEST_TINY_2026_0003"
@@ -870,6 +891,10 @@ CASES: list[Case] = [
         ),
         replaces="new (#949)",
     ),
+    _prompt_answer("quit", b"quit\ns\n", stops=True),
+    _prompt_answer("a blank, then Q", b" \tQ\ns\n", stops=True),
+    _prompt_answer("a blank, then s", b" s\n", stops=False),
+    _prompt_answer("only blanks are ENTER", b"  \nskip\n", stops=False),
     Case(
         name="two packs on skipped discs, one s",
         repo="builder", pack_per_blob=True,

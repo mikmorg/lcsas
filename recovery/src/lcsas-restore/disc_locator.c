@@ -2000,7 +2000,8 @@ next_answer_char(lcsas_disc_locator *l, int fd)
  * Read one line of the heir's answer (see next_answer_char for
  * `fd`).  Returns 0 if the heir pressed Enter, ANSWER_SKIP if they
  * typed 's'/'S' (#949), -1 if they typed 'q'/'Q' to abort, or -1 on
- * EOF.
+ * EOF.  #1219: the answer is the line's first character that is not
+ * blank (tier 3: _disc_search.py).
  */
 static int
 read_response(lcsas_disc_locator *l, int fd)
@@ -2009,7 +2010,9 @@ read_response(lcsas_disc_locator *l, int fd)
     int answer = 0;
     l->mid_prompt_line = 0;   /* the answer's newline ends the line */
     if (l->prompt_in == NULL) return -1;
-    c = next_answer_char(l, fd);
+    do {
+        c = next_answer_char(l, fd);
+    } while (c == ' ' || c == '\t');
     if (c == EOF) return -1;
     if (c == 'q' || c == 'Q') answer = -1;
     if (c == 's' || c == 'S') answer = ANSWER_SKIP;
