@@ -7,7 +7,9 @@ This page is for an owner whose archive has this shape:
   ([docker-install.md](docker-install.md)), or installed.
 - a **writer computer** has the disc writer. LCSAS is installed there
   ([getting-started.md](getting-started.md), step 1), the same release as on
-  the server. It needs no config, no catalog and no password.
+  the server. It needs no config, no catalog and no password. The package
+  `lcsas-burner` does steps 4 to 6 below with two commands
+  ([debian-packages.md](debian-packages.md#use-it)).
 - two **collections** hold the same backup sets at two locations, on two media
   types: here `home` (`home-shelf`, 25 GB BD-R) and `offsite` (`offsite`,
   100 GB M-DISC, at least half full). Each one restores on its own.

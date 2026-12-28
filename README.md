@@ -109,6 +109,9 @@ Both repositories write to 100 GB M-Discs. Each burn cycle produces two discs of
 pip install -e .
 ```
 
+On Ubuntu 24.04 you can build and install Debian packages instead:
+[docs/guides/debian-packages.md](docs/guides/debian-packages.md).
+
 The master catalog is created in step 5, after the config is written:
 `lcsas init` reads the config.
 
@@ -964,5 +967,10 @@ Monday it calls the slow canaries (bin-parity, the ECC repair proof, the
 macOS and Windows restore journeys, the upstream and format canaries, the
 live-USB drill, the Docker image smoke test and the opt-in hardening gates in
 `opt-in-gates.yml`) and files an issue for each one that goes red.
+
+`.github/workflows/packages.yml` runs on a pull request that touches the
+Debian packages (`packaging/`, in the source repository): it builds them and
+installs them in clean Debian 12 and Ubuntu 24.04 containers. It publishes
+nothing.
 
 The e2e blind-restore suite is intentionally excluded from CI (cdemu/vhba unavailable on GitHub runners). Run it locally before cutting a release.
