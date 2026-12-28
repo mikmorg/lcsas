@@ -434,10 +434,12 @@ LCSAS_TOOLS_DIR
             resume.sh live there too.  resume.sh (mode 700) carries a
             stopped restore on with no META disc; it holds the set's id,
             the target and the settings, NEVER the password.
-            The folder is removed after a restore that succeeds, once
-            the reader declines another set, and kept after any other
-            exit: a wrong password, q at the disc prompt (exit 75),
-            Ctrl-C (130) or TERM (143).  The next run
+            The folder is removed after a restore that has finished
+            (exit 0 or 4), once the reader declines another set.
+            After exit 4 it stays only when a data disc was not there
+            ("pack not found" in RESTORE_FAILURES.txt).  After any
+            other exit it stays: a wrong password, q at the disc
+            prompt (exit 75), Ctrl-C (130) or TERM (143).  The next run
             from the same META disc reuses the copy; a copy made by a
             different restore.sh is replaced (its pack cache is kept
             only when both come from the same build).  restore.sh
@@ -466,11 +468,13 @@ LCSAS_TOOLS_DIR
             RESTORE_WINDOWS.txt, the backup sets' metadata, a copy of
             the catalog, the pack cache, resume.cfg and "Resume LCSAS
             restore.bat" (also put on the Desktop).  The folder stays
-            until a restore has finished (exit 0) and the reader says
-            no to another set, and is then deleted
-            with the Desktop launcher; after a stop (exit 75, q at a
-            disc box) or any other failure it stays, and the launcher
-            carries the restore on with no META disc.  resume.cfg
+            until a restore has finished (exit 0 or 4) and the reader
+            says no to another set, and is then deleted with the
+            Desktop launcher.  After exit 4 it stays only when a data
+            disc was not there ("pack not found" in
+            RESTORE_FAILURES.txt).  After a stop (exit 75, q at a disc
+            box) or any other failure it stays.  Whenever it stays, the
+            launcher carries the restore on with no META disc.  resume.cfg
             names the backup set, the restore folder and the drive
             letters, never the password.  A folder made by the very
             same restore.bat (compared with fc /b) from the very same

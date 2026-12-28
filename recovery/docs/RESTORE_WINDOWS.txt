@@ -1447,9 +1447,10 @@ same as for restore.sh; see RESTORE.txt):
         share card
   Any other code is the one lcsas-restore.exe stopped with (its 2,
   a usage error, is reported as 1); the message above says how to
-  carry on.  After any exit but 0 the
-  tools folder stays, so the restore can carry on.  Once a backup
-  set is restored, Q at the menu or the folder question for the next
+  carry on.  The tools folder goes after exit 0.  After exit 4 it
+  stays only when a data disc was not there ("pack not found" in
+  RESTORE_FAILURES.txt).  After any other exit it stays, so the
+  restore can carry on.  Once a backup set is restored, Q at the menu or the folder question for the next
   set ends the run with 0, and the tools folder goes.
 
 ────────────────────────────────────────────────────────────────────

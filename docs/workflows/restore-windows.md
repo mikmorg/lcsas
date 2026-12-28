@@ -574,13 +574,15 @@ layout) or several.
 16. **The end** (`:all_done`). The pack cache goes if this run chose
     it, and the Desktop launcher goes. Relocated, the copy writes `.done`
     and the relaunch line (step 5) or the launcher deletes `TOOLS` once
-    the copy has returned. Exit 0.
+    the copy has returned. Exit 0, or 4 after a restore that finished
+    without some items (`:restore_partial`).
 
 **Expected outcome:** Files materialise under
 `%USERPROFILE%\Documents\restored` (or the chosen folder), byte-equal
 to the original snapshot. The `%TEMP%` password file is deleted on
-every exit path; the tools folder is gone after exit 0, and stays after
-any other exit.
+every exit path. The tools folder is gone after exit 0. After exit 4 it
+stays only when a data disc was not there ("pack not found" in
+`RESTORE_FAILURES.txt`). After any other exit it stays.
 
 ## Carrying on a restore that stopped
 
@@ -606,7 +608,8 @@ disc and the whole copy again.
    share cards again when the set's password is split.
 4. Tier 1 skips every file that is already complete (#92), and the
    pack cache keeps the discs already read.
-5. After exit 0 the launcher deletes itself and `TOOLS` (when `.done`
+5. After exit 0, or 4 with no "pack not found" row, the launcher deletes
+   itself and `TOOLS` (when `.done`
    and `.lcsas-tools` are there).
 
 Running `restore.bat` from the META disc again works too: it asks the
@@ -620,8 +623,8 @@ after a failed copy) still needs a pack cache, a catalog copy and,
 after the newest-disc step, a merged `metadata\`. It keeps them in
 `TOOLS\in-place\` (section "A run that does not relocate"), never in
 `TOOLS` itself, so a stopped restore waiting in `TOOLS` for its
-launcher is left as it is. `in-place\` is removed after exit 0, and
-`TOOLS` too if nothing else remains (`:all_done_in_place`). Such runs
+launcher is left as it is. `in-place\` is removed after exit 0 (or 4,
+as above), and `TOOLS` too if nothing else remains (`:all_done_in_place`). Such runs
 write no `resume.cfg` and no launcher; to carry on, run `restore.bat`
 again and choose the same folder.
 
