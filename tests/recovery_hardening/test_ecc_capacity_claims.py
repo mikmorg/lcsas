@@ -85,8 +85,8 @@ def test_the_figure_and_where_to_read_it(path: Path) -> None:
     assert re.search(rf"\b{STATED_ROOTS} of (?:its|the) 255 sectors", text)
     # The number for one disc: "nroots", never the "redundancy" line,
     # which is a share of the data only (13.4% on a full disc).
-    assert re.search(r'lcsas-ecc info IMAGE" prints the number [^.]*"nroots"',
-                     text)
+    assert re.search(r'lcsas-ecc info IMAGE(?:" prints the number [^.]*| and '
+                     r'read its line )"nroots"', text)
 
 
 @pytest.mark.parametrize("name", [
