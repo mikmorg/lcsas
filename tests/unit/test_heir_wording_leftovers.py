@@ -5,8 +5,9 @@ and #1019 (#1018) reported and left as it was.
   its SHARE CARDS section and examples still used ``~/repo.key`` and
   ``--restore-folder ~/restored`` where the cards and ``START_HERE.txt``
   give the bare start command (the script asks for the folder).
-- ``docs/RECOVERY_GUIDE.md`` Appendix C sent the reader to
-  "START_HERE.txt on any disc" with the old command.
+- ``docs/RECOVERY_GUIDE.md`` Appendix C, a second card to print, sent
+  the reader to "START_HERE.txt on any disc" with the old command.  The
+  card is gone (#1224); the estate card is the one to print.
 - A data disc's ``RESTORE_INSTRUCTIONS.txt`` said "repository" for what
   the heir restores (a backup set, ``CONTEXT.md``).
 - The scripts' retired-set sentence named one disc, which since #1019
@@ -131,25 +132,18 @@ def test_restore_txt_retired_example_is_what_the_scripts_print() -> None:
     assert re.fullmatch(_RETIRED_SENTENCE, example), example
 
 
-# ── RECOVERY_GUIDE.md Appendix C ────────────────────────────────────
+# ── RECOVERY_GUIDE.md: no card of its own ───────────────────────────
 
 
-def test_recovery_guide_quick_reference_card() -> None:
+def test_recovery_guide_has_no_second_card() -> None:
+    """#1224 (meta-heir-docs-12): Appendix C was a hand-written card
+    beside the estate card, and named pages an heir cannot open with the
+    discs alone."""
     text = GUIDE.read_text(encoding="utf-8")
-    card = text[text.index("## Appendix C"):]
-    card = card[card.index("```\n") + 4:]
-    card = card[:card.index("```")]
-    lines = card.splitlines()
-    # The box stays a box.
-    assert len({len(ln) for ln in lines}) == 1, [ln for ln in lines if len(ln) != len(lines[0])]
-    flat = _flat(card.replace("│", " "))
-    assert "on any disc" not in flat
-    assert "START_HERE.txt on the META disc" in flat
-    assert LINUX_START in flat
-    assert "sudo mount /dev/sr0 /mnt sh /mnt/restore.sh" in flat
-    assert "--restore-folder" not in flat
-    assert "repositor" not in flat.lower()
-    assert "the folder to restore into (ENTER: ~/restored)" in flat
+    assert "Appendix C" not in text and "┌" not in text
+    card = _flat(text[text.index("## A Card to Print"):])
+    assert "`lcsas estate card --output FILE`" in card
+    assert "`RESTORE_INSTRUCTIONS.txt` on any data disc" in card
 
 
 # ── RESTORE_INSTRUCTIONS.txt ────────────────────────────────────────

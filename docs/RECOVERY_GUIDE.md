@@ -56,7 +56,7 @@ Pick the row that matches your situation, then follow the linked doc.
 
 | Your computer | Your starting state | Walkthrough |
 |---|---|---|
-| Linux (any distro) | You have the discs + the META disc + a working OS | [docs/guides/recovery-runbook.md](guides/recovery-runbook.md) |
+| Linux (any distro) | You have the discs + the META disc + a working OS | [recovery/docs/RESTORE.txt](../recovery/docs/RESTORE.txt) |
 | macOS (Intel or Apple Silicon) | You have the discs + the META disc + a working OS | [docs/workflows/restore-host-macos.md](workflows/restore-host-macos.md) |
 | Windows | You have the discs + the META disc + a working OS | [docs/workflows/restore-windows.md](workflows/restore-windows.md) |
 | No working OS | Lost the host machine entirely | [docs/workflows/restore-live-usb.md](workflows/restore-live-usb.md) (use another computer or a live-Linux USB — the discs are NOT bootable) |
@@ -82,9 +82,6 @@ cards), and then for each further data disc it needs, by its label. The
 exact commands, the questions it asks, and how to resume a
 stopped restore are in `recovery/docs/RESTORE.txt` (Linux and macOS) and
 `recovery/docs/RESTORE_WINDOWS.txt` (Windows). Follow those.
-
-[recovery-runbook.md](guides/recovery-runbook.md) adds owner-side context
-for Linux restores.
 
 ---
 
@@ -137,9 +134,13 @@ records where each disc is).
 
 The META disc ships per-target binaries
 (see the original design RFC (historical) [`docs/history/CROSS_PLATFORM_META_RFC.md`](history/CROSS_PLATFORM_META_RFC.md)
-for the supported matrix).  If none works on your CPU/OS, the
-script automatically falls back to tier 3, the Python reader
-(`python_reader.py`), which needs only Python 3.10+.
+for the supported matrix).  When LCSAS's own program (tier 1) does not
+run on your computer, `restore.sh` goes on by itself: first to rustic
+(tier 2), then to restic or rustic if one is installed (tier 2b), and
+last to the Python reader (tier 3, `python_reader.py`), which needs only
+Python 3.10 or newer and is slow.  `restore.bat` on Windows tries rustic
+only; see [restore-windows.md](workflows/restore-windows.md) for the
+Python reader there.
 
 ### Tier 3 (the Python reader) is very slow
 
@@ -169,7 +170,7 @@ If you don't have a Linux computer, the easiest path:
 2. **Create a bootable USB** using Rufus (Windows) or balenaEtcher (any OS)
 3. **Boot from the USB** — you can "Try Ubuntu" without installing it
 4. Open a terminal (Ctrl+Alt+T) and follow
-   [recovery-runbook.md](guides/recovery-runbook.md)
+   [RESTORE.txt](../recovery/docs/RESTORE.txt)
 
 Alternatively, use a virtual machine:
 
@@ -240,43 +241,9 @@ x86_64).  See the original design RFC (historical): [`docs/history/CROSS_PLATFOR
 
 ---
 
-## Appendix C — Quick Reference Card
+## A Card to Print
 
-Print this and tape it to the inside of your disc binder:
-
-```
-┌─────────────────────────────────────────────────────────┐
-│          LCSAS BACKUP DISC — QUICK RESTORE              │
-│                                                         │
-│  1. Find the encryption password                        │
-│     (USB / paper / password manager — see               │
-│      START_HERE.txt on the META disc)                   │
-│                                                         │
-│  2. Find the newest META disc (labeled "LCSAS_META")    │
-│                                                         │
-│  3. On a Linux computer, insert META and run:           │
-│                                                         │
-│     sh /media/$USER/LCSAS_META/restore.sh               │
-│                                                         │
-│     If the disc does not open by itself, type:          │
-│     sudo mount /dev/sr0 /mnt                            │
-│     sh /mnt/restore.sh                                  │
-│                                                         │
-│  4. When asked, swap META for the data disc with the    │
-│     newest label (latest year, then highest number).    │
-│                                                         │
-│  5. Choose the backup set and the folder to restore     │
-│     into (ENTER: ~/restored), then type its password.   │
-│     When asked, eject + insert the named data disc,     │
-│     press Enter.  Repeat per disc.                      │
-│                                                         │
-│  6. Files appear in the folder you chose.               │
-│                                                         │
-│  On macOS or Windows?  See RECOVERY_GUIDE.md "Which     │
-│  walkthrough should I follow?" table.                   │
-│                                                         │
-│  No META disc?  See restore-disc-only.md (Python tier). │
-│  No working OS?  See restore-live-usb.md (live USB).    │
-│  Confused?  Take discs + password to any IT pro.        │
-└─────────────────────────────────────────────────────────┘
-```
+The card to print and keep with the discs is the **estate card**. The owner
+makes it with `lcsas estate card --output FILE`
+([getting-started.md](guides/getting-started.md#then-for-both-choices)). With
+no META disc, read `RESTORE_INSTRUCTIONS.txt` on any data disc.

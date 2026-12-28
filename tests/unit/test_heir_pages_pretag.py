@@ -170,11 +170,30 @@ def test_restore_disc_only_lists_the_share_combiner_files() -> None:
         assert name in rows[0], name
 
 
-def test_runbook_waits_for_the_closing_line() -> None:
-    text = _read(REPO_ROOT / "docs" / "guides" / "recovery-runbook.md")
-    assert "## Step 4 — Wait for `restore complete`" not in text
-    assert "## Step 4 — Wait for \"The restore is finished\"" in text
+def test_restore_txt_ends_at_the_closing_line() -> None:
+    text = _read(RECOVERY_DOCS / "RESTORE.txt")
     assert FINISHED in text
+    asks = text[text.index("\nWHAT restore.sh ASKS\n"):
+                text.index("\nCASCADE DETAILS\n")]
+    at = asks.index("A run that ends after a complete restore says so last of all:")
+    assert FINISHED in asks[at:]
+
+
+def test_one_linux_walkthrough() -> None:
+    """#1224 (owner-docs-10): guides/recovery-runbook.md told the steps of
+    RESTORE.txt a second time and had drifted from it."""
+    assert not (REPO_ROOT / "docs" / "guides" / "recovery-runbook.md").exists()
+    [linux] = [ln for ln in _read(GUIDE).splitlines()
+               if ln.startswith("| Linux (any distro) |")]
+    assert "(../recovery/docs/RESTORE.txt)" in linux
+
+
+def test_recovery_guide_names_every_tier_before_the_python_reader() -> None:
+    text = _read(GUIDE)
+    wont_run = text[text.index("### The bundled binary won't run"):
+                    text.index("### Tier 3 (the Python reader)")]
+    at = [wont_run.index(w) for w in ("tier 2)", "tier 2b)", "tier 3,")]
+    assert at == sorted(at)
 
 
 # ── D6-2: FORMAT.txt ────────────────────────────────────────────────

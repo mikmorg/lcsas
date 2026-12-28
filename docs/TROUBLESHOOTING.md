@@ -198,6 +198,30 @@ mv ~/restored/var/lib/foo/* /var/lib/foo/
 
 ---
 
+## The discs are ISO image files on this computer
+
+If you have the discs as `.iso` files (copied from the discs, or kept by
+the owner), open them all at once.  Then no disc has to be changed.  On
+Linux:
+
+```sh
+n=0
+for iso in /path/to/the/iso/files/*.iso; do
+    n=$((n + 1))
+    sudo mkdir -p "/mnt/iso$n"
+    sudo mount -o ro,loop "$iso" "/mnt/iso$n"
+done
+ls /mnt/iso*/restore.sh              # the META disc is the one listed
+sh /mnt/isoN/restore.sh              # N from the line above
+```
+
+The script finds every disc under `/mnt`, `/media` and `/run/media`, and
+in the folders directly inside them.  A disc opened anywhere else (a
+folder under `/tmp`, say) is not found: use one of those places, or set
+`LCSAS_MOUNT_DIRS` to the folder that holds them.
+
+---
+
 ## Manual pack assembly (last-resort tier-3 fallback)
 
 If `restore.sh` is broken in some way you can't fix and you have

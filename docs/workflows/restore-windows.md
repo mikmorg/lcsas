@@ -138,9 +138,8 @@ share cards itself and rebuilds the password with
 When only `PASSWORD_INFO.txt` says the password is split (an older
 disc, or a split that was never recorded), the heir rebuilds it first
 by hand; the .bat prints that hint at the password prompt. See
-`recovery/docs/RESTORE_WINDOWS.txt` ("SHARE CARDS (SPLIT PASSWORDS)"),
-[`docs/SHARE_FORMAT.md`](../SHARE_FORMAT.md), and
-[`docs/guides/recovery-runbook.md`](../guides/recovery-runbook.md).
+`recovery/docs/RESTORE_WINDOWS.txt` ("SHARE CARDS (SPLIT PASSWORDS)") and
+[`docs/SHARE_FORMAT.md`](../SHARE_FORMAT.md).
 
 Architecture detection (section "Detect target (arch + OS)") maps
 `PROCESSOR_ARCHITECTURE` (`AMD64`/`x86`/`ARM64`) and

@@ -49,10 +49,11 @@ Task-oriented walkthroughs for running an archive and restoring from it:
   afterwards: the monthly and yearly checks, a new repository or location,
   a damaged or lost disc, a password change, a lost master catalog, a lost
   mirror, a lost computer, consolidation, a new META disc.
-- [guides/recovery-runbook.md](guides/recovery-runbook.md) — owner-side Linux
-  restore context. The heir's steps are `recovery/docs/RESTORE.txt`.
-- [TROUBLESHOOTING.md](TROUBLESHOOTING.md) — diagnosing and
-  fixing common failures.
+- [../recovery/docs/RESTORE.txt](../recovery/docs/RESTORE.txt) and
+  [RESTORE_WINDOWS.txt](../recovery/docs/RESTORE_WINDOWS.txt) — the heir's
+  steps for a restore, also on the META disc.
+- [TROUBLESHOOTING.md](TROUBLESHOOTING.md) — when a restore stops with an
+  error.
 - [RECOVERY_GUIDE.md](RECOVERY_GUIDE.md) — emergency router to the OS-specific
   restore path (Linux, macOS, Windows, live USB, disc-only fallback).
 - [ESTATE_PLANNING.md](ESTATE_PLANNING.md) — handing the archive to an heir.
