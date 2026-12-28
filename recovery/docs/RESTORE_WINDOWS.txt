@@ -987,6 +987,56 @@ RESTORE FOLDER NOTES
     release restored writes those files once more.
 
 ────────────────────────────────────────────────────────────────────
+ITEMS NOT RESTORED
+────────────────────────────────────────────────────────────────────
+
+A restore can finish with some items not restored: "The restore
+finished, but some entries could not be restored." (exit code 4).
+Everything else is restored.  Open RESTORE_FAILURES.txt in the folder
+you restored into: it has one line per item, with its path and the
+reason.  A line can be a whole folder.  Most reasons do not call for a
+new restore of everything:
+
+  * "pack not found": a data disc was not in a drive.  Run the same
+    restore again, into the same folder, with "Resume LCSAS
+    restore.bat" on your Desktop, and put the disc in when the script
+    asks for it.  The files already restored are skipped.
+  * "pack damaged" or "pack unreadable": a disc could not be read
+    correctly.  Clean it, or find another disc with the same label,
+    then run restore.bat again from the META disc into the same
+    folder.
+  * "the file could not be written" or "the folder could not be made":
+    Windows did not let the restore write the item, often because of an
+    antivirus program.  Run restore.bat again from the META disc into
+    the same folder.  If the same items fail again, restore into a
+    folder on another drive.
+  * "the file is too big for the target file system", "the name is too
+    long for the target file system" or "the target file system cannot
+    hold this name": the drive is FAT32 or exFAT, as USB sticks often
+    are.  Restore into a folder on an NTFS drive (your C: drive is
+    one).
+  * "a folder with this name is already there": the folder holds an
+    earlier restore.  Restore into a new, empty folder.  When the
+    reason ends in a name that starts with .lcsas-, delete that
+    leftover instead and restore into the same folder again.
+  * "name refused", "link refused", or two names in one folder that
+    Windows takes for one: Windows cannot hold the item.  Restore the
+    backup set on Linux.
+  * "link not created" and "special file": not an error.  Windows does
+    not get these, and they hold no data of their own.
+
+RESTORE.txt, in the same folder as this guide on the META disc, has a
+section with the same name and every reason.
+
+A finished restore deletes its copies of the data discs, so another
+run reads the discs again, each one that it needs.  To keep the copies
+for one more run, name a folder for them before you start (it can grow
+to the size of the discs; delete it yourself afterwards):
+
+    set LCSAS_PACK_CACHE_DIR=E:\lcsas-packs
+    D:\restore.bat
+
+────────────────────────────────────────────────────────────────────
 WHAT IF restore.bat DOES NOT RUN?
 ────────────────────────────────────────────────────────────────────
 
@@ -1317,7 +1367,7 @@ same as for restore.sh; see RESTORE.txt):
     4   the restore finished, but some items could not be restored:
         the message names the file RESTORE_FAILURES.txt in the folder
         you restored into, which lists them and why (see "ITEMS NOT
-        RESTORED" in RESTORE.txt).  Nothing is left to carry on,
+        RESTORED" above).  Nothing is left to carry on,
         unless a disc was not there ("pack not found"): then insert
         it and carry on as the message says
     5   --check-disc only: no ECC data that lcsas-ecc can use: the

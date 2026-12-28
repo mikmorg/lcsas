@@ -2550,7 +2550,11 @@ echo  An entry can be a whole folder: the files inside it are missing too.
 echo  Everything else was restored to: !TARGET!
 echo  The items, and why, are listed in
 echo    !TARGET!\RESTORE_FAILURES.txt
-echo  See "ITEMS NOT RESTORED" in RESTORE.txt for what to do.
+REM #1219: this computer has no copy of a guide by now (the tools folder
+REM goes), so the disc is named, and what another run costs.
+echo  See "ITEMS NOT RESTORED" in RESTORE_WINDOWS.txt for what to do: it
+echo  is on the META disc, in the folder recovery\docs.
+echo  A restore into another folder reads the data discs again.
 echo ============================================================
 :restore_asked
 REM Another backup set from the same discs?  The drill restores one set,
@@ -4678,7 +4682,10 @@ echo  An entry can be a whole folder: the files inside it are missing too.
 echo  Everything else was restored to: !TARGET!
 echo  The items, and why, are listed in
 echo    !TARGET!\RESTORE_FAILURES.txt
-echo  See "ITEMS NOT RESTORED" in RESTORE.txt for what to do.
+for %%I in ("%RECOVERY%\docs") do set "TM_DOCS=%%~fI"
+echo  See "ITEMS NOT RESTORED" in RESTORE_WINDOWS.txt for what to do, in
+echo  the folder
+echo    !TM_DOCS!
 echo.
 echo  Some of them could not be read: a data disc was not in a drive
 echo  ^("pack not found" in that list^).  Insert the data disc^(s^), then

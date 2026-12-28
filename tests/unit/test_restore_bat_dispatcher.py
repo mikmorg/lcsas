@@ -1392,6 +1392,36 @@ def test_restore_bat_marker_names_the_set_and_guards_another_set():
     assert "already holds the restore of ANOTHER backup set.  Files" in "\n".join(code)
 
 
+def test_restore_bat_names_only_sections_its_guide_has():
+    """#1219 (restore-bat-9): after a restore with items left out the
+    script pointed to "ITEMS NOT RESTORED" in RESTORE.txt, a guide it
+    never copies to the computer and that is written for restore.sh.
+    Every section it names in quotes is one of RESTORE_WINDOWS.txt, and
+    no message sends the reader to RESTORE.txt."""
+    echoes = []
+    for ln in _code(RESTORE_BAT.read_text()):
+        m = re.search(r"\becho[ .(](.*)$", ln)
+        if m:
+            echoes.append(re.sub(r"\^([()&<>|])", r"\1", m.group(1)))
+    said = " ".join(" ".join(echoes).split())
+    guide = (RESTORE_BAT.parents[1] / "docs" / "RESTORE_WINDOWS.txt").read_text(
+        encoding="utf-8")
+    lines = guide.splitlines()
+    names = set(re.findall(r'"([A-Z][A-Z0-9 .,?()/-]{5,})"', said))
+    assert {"ITEMS NOT RESTORED", "SMARTSCREEN WARNING"} <= names, names
+    for name in sorted(names):
+        assert any(ln.startswith(name) for ln in lines), (
+            f"RESTORE_WINDOWS.txt has no section {name!r}")
+    assert not re.search(r"(?<![A-Z_])RESTORE\.txt", said)
+    # Each message says where that guide is.
+    code = _code(RESTORE_BAT.read_text())
+    for label, where in ((":restore_partial", "recovery\\docs"),
+                         (":restore_discs_missing", "!TM_DOCS!")):
+        body = code[code.index(label):]
+        at = next(i for i, ln in enumerate(body) if "ITEMS NOT RESTORED" in ln)
+        assert any(where in ln for ln in body[at:at + 3]), label
+
+
 def test_restore_bat_takes_password_file():
     """#953: restore.sh takes --password-file FILE; restore.bat refused
     it as an unknown argument.  It sets LCSAS_PASSWORD_FILE (a full

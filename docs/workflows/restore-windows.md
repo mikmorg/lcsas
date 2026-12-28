@@ -536,6 +536,8 @@ layout) or several.
     - 4 (finished, some items not restored): `:restore_partial`, then
       the questions of a finished set and exit 4; with a "pack not
       found" row, `:restore_discs_missing`, and the tools folder stays.
+      Both ends point to "ITEMS NOT RESTORED" in `RESTORE_WINDOWS.txt` and
+      say where that guide is (#1219).
     - 77 (wrong password): the "could not decrypt the backup set" box,
       then exit 77 from top level (`:wrong_password`; an `exit /b`
       inside a bracketed block does not reach `cmd /c`, #384).
