@@ -295,6 +295,8 @@ class Case:
     repo: Literal["rustic", "builder"] = "rustic"
     #: Builder only: each blob in a pack of its own.
     pack_per_blob: bool = False
+    #: Builder only: fields of a file's node, by its path.
+    file_fields: Mapping[str, dict[str, object]] = field(default_factory=dict)
     #: Run only as root ("root"), or only when not root ("user").
     needs: Literal["root", "user"] | None = None
     #: Known differences: reader -> the outcome it gives today.
@@ -498,6 +500,28 @@ def _builder_badly_stored_items() -> BuilderTree:
     }
 
 
+def _builder_wrong_sizes() -> BuilderTree:
+    """Files whose ``size`` is not the length of their content (#1219),
+    as rustic writes them for a file that grew or shrank while it was
+    backed up."""
+    from tests.unit.tier3_repo_builder import Blob
+
+    return {
+        "grew": [Blob(b"the start, "), Blob(b"and what came later\n")],
+        "grew-by-zeros": b"start\n" + b"\0" * 20_000,
+        "right": b"right\n",
+        "shrank": b"less\n",
+    }
+
+
+#: The ``size`` of each of them in its node.
+_WRONG_SIZES: dict[str, dict[str, object]] = {
+    "grew": {"size": 11},
+    "grew-by-zeros": {"size": 6},
+    "shrank": {"size": 30_000},
+}
+
+
 def _builder_bad_metadata() -> BuilderTree:
     """Fields that only set metadata, of the wrong JSON type (#1133,
     #1127): skipped, and the data restored."""
@@ -626,6 +650,46 @@ CASES: list[Case] = [
             summary=_NOT_ALL,
         ),
         replaces="new (#1133; tier 3: test_tier3_malformed_trees.py)",
+    ),
+    Case(
+        # #1219: tier 1 cut "grew" at 11 bytes and filled "shrank" with
+        # zeros, exit 0; tier 3 read them all again on each run.
+        name="size differs from the content",
+        repo="builder",
+        tree=_builder_wrong_sizes(),
+        file_fields=_WRONG_SIZES,
+        expect=Outcome(
+            exit=ReaderExit.OK,
+            restored={
+                b"grew": File(b"the start, and what came later\n"),
+                b"grew-by-zeros": File(_content(b"start\n" + b"\0" * 20_000)),
+                b"right": File(b"right\n"),
+                b"shrank": File(b"less\n"),
+            },
+            summary=_DONE,
+        ),
+        replaces="new (#1219)",
+    ),
+    Case(
+        name="size differs from the content, second run",
+        repo="builder", pack_per_blob=True,
+        tree=_builder_wrong_sizes(),
+        file_fields=_WRONG_SIZES,
+        # No data pack is there for the second run: every file is kept.
+        faults=Faults(first_run="latest",
+                      missing=(b"grew", b"grew-by-zeros", b"right",
+                               b"shrank")),
+        expect=Outcome(
+            exit=ReaderExit.OK,
+            restored={
+                b"grew": File(b"the start, and what came later\n"),
+                b"grew-by-zeros": File(_content(b"start\n" + b"\0" * 20_000)),
+                b"right": File(b"right\n"),
+                b"shrank": File(b"less\n"),
+            },
+            summary=_DONE,
+        ),
+        replaces="new (#1219)",
     ),
     Case(
         name="metadata fields of the wrong type",
@@ -1492,7 +1556,8 @@ def build(case: Case, work: Path) -> Built:
         layout: dict[str, list[str]] = {}
         repo = tier3_repo_builder.build_repo(
             work, dict(case.tree), pack_per_blob=case.pack_per_blob,
-            layout=layout, index_per_pack=bool(case.faults.damaged_index))
+            layout=layout, index_per_pack=bool(case.faults.damaged_index),
+            file_fields=dict(case.file_fields))
         _damage_builder_metadata(case.faults, repo, layout)
         gone: list[str] = []
         for spec in case.faults.missing:

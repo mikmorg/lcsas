@@ -507,7 +507,10 @@ content with zeros up to its size, with exit 0.
   * Re-running carries on (rc10, #729): a file already in the target
     with the size and modification time it has in the snapshot (within
     2 seconds, as FAT keeps times in 2-second steps) is kept and its
-    data is not read again, as tier 1 and rustic do.  A file a stopped
+    data is not read again, as tier 1 and rustic do.  Tiers 1 and 3
+    take the size from the file's content (#1219): a file that changed
+    while it was backed up has another number in the "size" field of
+    its snapshot, and is restored as its content is.  A file a stopped
     run left only as its partial file, or one with another size or
     time, is restored again.  ``--no-resume`` restores every file.
     Tier 1 on Windows set no file or folder times before rc15, so its

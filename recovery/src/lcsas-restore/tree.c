@@ -1010,6 +1010,42 @@ partial_path(const char *target_path)
                        g_partial + dl);
 }
 
+/* #1219: how many bytes the content of a file node has: the lengths of
+ * its blobs, from the index.  -1 when the node has no content array, or
+ * a blob of it is not in the index (or its entry is no use).  A file
+ * that grew or shrank while it was backed up has another number in its
+ * "size": what is restored is its content, as in tier 3. */
+static long long
+content_length(const char *src, const lcsas_json_tok *toks, long ntoks,
+               long node_idx, const lcsas_blob_index *ix)
+{
+    long content_idx = lcsas_json_obj_get(src, toks, node_idx, "content");
+    long long sum = 0;
+    long t;
+    if (content_idx < 0 || toks[content_idx].type != LCSAS_JSON_ARRAY)
+        return -1;
+    for (t = content_idx + 1; t < ntoks; t++) {
+        unsigned char id[32];
+        const lcsas_blob_loc *loc;
+        if (toks[t].start >= toks[content_idx].end) break;
+        if (toks[t].parent != content_idx) continue;
+        if (toks[t].type != LCSAS_JSON_STRING || toks[t].size != 64
+                || lcsas_hex_decode(src + toks[t].start, 32, id) != 0)
+            return -1;
+        loc = lcsas_blob_index_find(ix, id);
+        if (!loc) return -1;
+        if (loc->uncompressed_length > 0) {
+            sum += loc->uncompressed_length;
+        } else {
+            /* Stored as it is: 32 bytes of the entry's length are the
+             * IV and the MAC. */
+            if (loc->length < 32) return -1;
+            sum += loc->length - 32;
+        }
+    }
+    return sum;
+}
+
 /* Restore one file node to `target_path`.  The content is written to
  * the partial file (".lcsas-<hash>.partial" beside it, #1058), which
  * gets the node's owner, mode,
@@ -1063,10 +1099,10 @@ restore_file_node(const char *repo_path,
     }
 
     /* Issue #92 — idempotent resume: skip files that are already fully
-     * restored.  We compare the on-disk file size against the "size"
-     * field recorded in the snapshot tree node.  If they match we
-     * assume the file is intact and return early, exactly as rustic
-     * (tier 2) does by default.
+     * restored.  We compare the on-disk file size against the length of
+     * the node's content (#1219: content_length; its "size" when that
+     * is not known).  If they match we assume the file is intact and
+     * return early, as rustic (tier 2) does by default.
      *
      * lcsas_create_file() opens with O_TRUNC, so the check MUST come
      * before that call or we would clobber the file unconditionally.
@@ -1083,6 +1119,10 @@ restore_file_node(const char *repo_path,
                     && expected_size >= 0) {
                 struct stat st;
                 int same = 0;
+                /* The size a finished file has. */
+                long long full = content_length(src, toks, ntoks,
+                                                node_idx, ix);
+                if (full < 0) full = expected_size;
                 /* #784: lstat -- a symlink at the path is never taken
                  * for this file (the walk has removed one already). */
 #ifndef _WIN32
@@ -1091,7 +1131,7 @@ restore_file_node(const char *repo_path,
                 if (stat(target_path, &st) == 0
 #endif
                         && S_ISREG(st.st_mode)
-                        && (long long)st.st_size == expected_size) {
+                        && (long long)st.st_size == full) {
                     same = 1;
                     /* Issue #661 — size alone does not prove the file
                      * is this snapshot's file: a run of a DIFFERENT
@@ -1357,49 +1397,41 @@ restore_file_node(const char *repo_path,
 #ifndef _WIN32
     /* Issue #193 — if the last operation in the content loop was an
      * lseek past zero bytes at end-of-file, the file's logical size
-     * doesn't reflect the trailing hole.  ftruncate it to the
-     * snapshot's declared size to guarantee size parity with the
-     * original (and with tier-2's restored output).
+     * doesn't reflect the trailing hole: ftruncate makes the file end
+     * where its content ends.
      *
-     * Issue #245 — guard with rc==0.  Previously this fired even
-     * when the blob loop bailed out with rc=-1 (transient pack
-     * read failure, mid-disc-swap, etc.), padding the partial
-     * file with a sparse hole up to expected_size.  That artifact
-     * then survived because the #92 idempotent-resume check sees a
-     * file at the right size and skips it next pass.  Symptom:
-     * one random file silently restored as 130 KiB of zeros on
-     * every blind-restore run.  On failure we'd rather leave the
-     * file at its actual written length so resume re-attempts it. */
+     * #1219: not at the node's "size", as before: the two differ for a
+     * file that changed while it was backed up, and its last bytes were
+     * then cut off, or zeros added, without a word.
+     *
+     * Issue #245 — guard with rc==0: a file whose blob loop stopped is
+     * removed below, never padded to look finished. */
     if (rc == 0) {
-        long size_idx = lcsas_json_obj_get(src, toks, node_idx, "size");
-        if (size_idx >= 0 && toks[size_idx].type == LCSAS_JSON_NUMBER) {
-            long long expected_size = 0;
-            if (lcsas_json_decode_int(src, &toks[size_idx], &expected_size) == 0
-                    && expected_size >= 0) {
-                /* #1060: a size the target cannot hold (EFBIG past
-                 * 4 GiB on FAT32) used to restore a short file with
-                 * exit 0.  Check the call and the size it left: a full
-                 * disk stops the walk, anything else lists the file. */
-                struct stat fst;
-                errno = 0;
-                if (ftruncate(fd, (off_t)expected_size) != 0
-                        || fstat(fd, &fst) != 0
-                        || (long long)fst.st_size != expected_size) {
-                    int saved_errno = errno;
-                    if (saved_errno == ENOSPC || saved_errno == EDQUOT) {
-                        fprintf(stderr,
-                                "ERROR: target directory out of space "
-                                "(path=%s, errno=%d)\n",
-                                target_path, saved_errno);
-                        errno = saved_errno;
-                        rc = LCSAS_TREE_DISK_FULL;
-                    } else {
-                        why = lcsas_target_error_reason(saved_errno, 1);
-                        strcpy(reason, why ? why
-                               : "the file could not be written in full");
-                        rc = TREE_ITEM_LISTED;
-                    }
-                }
+        /* #1060: a size the target cannot hold (EFBIG past 4 GiB on
+         * FAT32) used to restore a short file with exit 0.  Check the
+         * calls and the size they left: a full disk stops the walk,
+         * anything else lists the file. */
+        struct stat fst;
+        off_t end;
+        errno = 0;
+        end = lseek(fd, 0, SEEK_CUR);
+        if (end == (off_t)-1
+                || ftruncate(fd, end) != 0
+                || fstat(fd, &fst) != 0
+                || fst.st_size != end) {
+            int saved_errno = errno;
+            if (saved_errno == ENOSPC || saved_errno == EDQUOT) {
+                fprintf(stderr,
+                        "ERROR: target directory out of space "
+                        "(path=%s, errno=%d)\n",
+                        target_path, saved_errno);
+                errno = saved_errno;
+                rc = LCSAS_TREE_DISK_FULL;
+            } else {
+                why = lcsas_target_error_reason(saved_errno, 1);
+                strcpy(reason, why ? why
+                       : "the file could not be written in full");
+                rc = TREE_ITEM_LISTED;
             }
         }
     }

@@ -88,15 +88,18 @@ static int g_call;
  * blob for it (0: -1, the walk stops). */
 static int g_fail_codes[8];
 
+/* The index entry of every blob in it (#1219: a resume reads the blob's
+ * length there; 0: not known). */
+static lcsas_blob_loc g_loc;
+
 /* An id starting ee ee is not in the index (#909). */
 const lcsas_blob_loc *
 lcsas_blob_index_find(const lcsas_blob_index *ix,
                       const unsigned char id[LCSAS_BLOB_ID_LEN])
 {
-    static lcsas_blob_loc dummy;
     (void)ix;
     if (id[0] == 0xee && id[1] == 0xee) return NULL;
-    return &dummy;
+    return &g_loc;
 }
 
 int
@@ -263,14 +266,20 @@ static char *tiny_tree_blob(int call, size_t *len_out)
 
 /* Scripted blobs: call N returns a copy of g_blobs[N] (NULL ends). */
 static const char *g_blobs[8];
+/* #1219: the zero bytes that follow g_blobs[N] in call N's blob. */
+static size_t g_zeros[8];
 
 static char *scripted_blob(int call, size_t *len_out)
 {
     char *blob;
+    size_t len;
     if (call < 0 || call >= 8 || !g_blobs[call]) return NULL;
-    blob = strdup(g_blobs[call]);
+    len = strlen(g_blobs[call]);
+    blob = (char *)malloc(len + g_zeros[call] + 1);
     if (!blob) return NULL;
-    *len_out = strlen(blob);
+    memcpy(blob, g_blobs[call], len);
+    memset(blob + len, 0, g_zeros[call] + 1);
+    *len_out = len + g_zeros[call];
     return blob;
 }
 
@@ -2227,13 +2236,14 @@ static void test_1059_write_too_big(void)
 
 static void test_1060_truncate_too_big(void)
 {
-    /* The file's size is set by ftruncate after its data (a tail of
+    /* The file's end is set by ftruncate after its data (a tail of
      * zeros is a hole).  A size the target cannot hold used to leave a
      * short file and a clean walk; now the file is listed. */
     char *target = mktarget();
     g_blobs[0] = "{\"nodes\":[" SIZED_NODE("sparse", "20000") ","
                  FILE_NODE("z", 2) "]}";
     g_blobs[1] = "A\n";
+    g_zeros[1] = 19998;
     g_blobs[2] = "Z\n";
     g_blobs[3] = NULL;
     fsize_limit(8192);
@@ -2242,6 +2252,7 @@ static void test_1060_truncate_too_big(void)
         fails++;
     }
     fsize_unlimit();
+    g_zeros[1] = 0;
     listed(target, "sparse", TOO_BIG, "1060");
     file_is(target, "z", "Z\n", "1060");
     if (path_exists(target, "sparse")) {
@@ -2249,6 +2260,89 @@ static void test_1060_truncate_too_big(void)
         fails++;
     }
     no_partial(target, "sparse", "1060");
+    rmrf(target);
+}
+
+/* ── #1219: a file whose "size" is not the length of its content ─── */
+
+static long size_of(const char *dir, const char *name)
+{
+    char p[1024];
+    struct stat st;
+    sprintf(p, "%s/%s", dir, name);
+    return lstat(p, &st) == 0 ? (long)st.st_size : -1L;
+}
+
+static void test_1219_content_length(void)
+{
+    /* The file changed while it was backed up: all of its content is
+     * restored and nothing added to it, a tail of zeros too, with a
+     * "size" that is too small, too large, or not there. */
+    char *target = mktarget();
+    g_blobs[0] = "{\"nodes\":[" FILE_NODE("grew", 3) ","
+                 FILE_NODE("shrank", 30000) "," FILE_NODE("tail", 2) ","
+                 "{\"name\":\"none\",\"type\":\"file\",\"mode\":420,"
+                 "\"content\":[\"" TREE_ID "\"]}]}";
+    g_blobs[1] = "all of it\n";
+    g_blobs[2] = "less\n";
+    g_blobs[3] = "Z\n";
+    g_blobs[4] = "N\n";
+    g_blobs[5] = NULL;
+    g_zeros[3] = g_zeros[4] = 10000;
+    if (run_scripted(target) != 0) {
+        fprintf(stderr, "FAIL 1219_length: rc != 0\n");
+        fails++;
+    }
+    g_zeros[3] = g_zeros[4] = 0;
+    file_is(target, "grew", "all of it\n", "1219_length");
+    file_is(target, "shrank", "less\n", "1219_length");
+    if (size_of(target, "shrank") != 5 || size_of(target, "tail") != 10002
+            || size_of(target, "none") != 10002) {
+        fprintf(stderr, "FAIL 1219_length: sizes %ld %ld %ld\n",
+                size_of(target, "shrank"), size_of(target, "tail"),
+                size_of(target, "none"));
+        fails++;
+    }
+    rmrf(target);
+}
+
+static void test_1219_resume_by_content(void)
+{
+    /* A finished file is known by the length of its content: with a
+     * "size" of 9 the 3 bytes of f are kept (stored as they are, then
+     * compressed), and 9 bytes are not f. */
+    static const long long lengths[2][2] = { { 35, -1 }, { 99, 3 } };
+    char *target = mktarget();
+    char p[512];
+    struct utimbuf ub;
+    int k;
+    sprintf(p, "%s/f", target);
+    ub.actime = ub.modtime = (time_t)1577836800L;
+    g_blobs[0] = "{\"nodes\":[{\"name\":\"f\",\"type\":\"file\","
+                 "\"mode\":420,\"size\":9,"
+                 "\"mtime\":\"2020-01-01T00:00:00Z\","
+                 "\"content\":[\"" TREE_ID "\"]}]}";
+    g_blobs[1] = "xyz";
+    g_blobs[2] = NULL;
+    for (k = 0; k < 2; k++) {
+        g_loc.length = lengths[k][0];
+        g_loc.uncompressed_length = lengths[k][1];
+        write_file(p, "abc", 0644);
+        (void)utime(p, &ub);
+        if (run_scripted(target) != 0 || g_call != 1) {
+            fprintf(stderr, "FAIL 1219_resume: %d: f read again\n", k);
+            fails++;
+        }
+        file_is(target, "f", "abc", "1219_resume");
+        write_file(p, "123456789", 0644);
+        (void)utime(p, &ub);
+        if (run_scripted(target) != 0) {
+            fprintf(stderr, "FAIL 1219_resume: %d: rc != 0\n", k);
+            fails++;
+        }
+        file_is(target, "f", "xyz", "1219_resume");
+    }
+    memset(&g_loc, 0, sizeof g_loc);
     rmrf(target);
 }
 
@@ -2761,6 +2855,8 @@ int main(void)
     test_1079_filetime();
     test_1079_read_file_too_big();
     test_1187_target_errors();
+    test_1219_content_length();
+    test_1219_resume_by_content();
     if (fails) {
         fprintf(stderr, "test_tree: %d FAIL\n", fails);
         return 1;

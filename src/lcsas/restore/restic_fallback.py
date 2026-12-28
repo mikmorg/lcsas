@@ -2827,7 +2827,7 @@ class PurePythonRestorer:
                     # the discs again.
                     if (inode and links > 1 and hl_key in hardlink_map
                             and not (self._resume
-                                     and _already_restored(node, node_path))):
+                                     and self._finished(node, node_path))):
                         src = hardlink_map[hl_key]
                         if _same_file(src, node_path):
                             # Already this link (an earlier run made it).
@@ -3016,7 +3016,7 @@ class PurePythonRestorer:
             with contextlib.suppress(OSError):
                 old_tmp.unlink()
 
-        if self._resume and _already_restored(node, path):
+        if self._resume and self._finished(node, path):
             self._resumed += 1
             self._progress_total_bytes = max(
                 0, self._progress_total_bytes - _node_size(node))
@@ -3098,6 +3098,11 @@ class PurePythonRestorer:
         # bytes were counted blob by blob above).
         self._progress_done_files += 1
         self._emit_progress()
+
+    def _finished(self, node: dict[str, Any], path: Path) -> bool:
+        """See ``_already_restored``."""
+        assert self._repo is not None
+        return _already_restored(node, path, self._repo.index())
 
     def _item_done(self, size: int = 0) -> None:
         """#1008: an item made that is not a folder and whose data was
@@ -3488,10 +3493,39 @@ def _summary_count(summary: dict[str, Any], key: str) -> int | None:
     return n
 
 
-def _already_restored(node: dict[str, Any], path: Path) -> bool:
+def _content_length(
+    node: dict[str, Any], index: Mapping[str, BlobLocation],
+) -> int | None:
+    """#1219: how many bytes the content of the file *node* has: the
+    lengths of its blobs, from *index*.  ``None`` when it has no content
+    list, or a blob of it is not in the index.  A file that grew or
+    shrank while it was backed up has another number in its ``size``."""
+    content = node.get("content")
+    if not isinstance(content, list):
+        return None
+    total = 0
+    for blob_id in content:
+        loc = index.get(blob_id) if isinstance(blob_id, str) else None
+        if loc is None:
+            return None
+        if loc.uncompressed_length:
+            total += loc.uncompressed_length
+        elif loc.length >= 32:
+            # Stored as it is: 32 bytes of it are the IV and the MAC.
+            total += loc.length - 32
+        else:
+            return None
+    return total
+
+
+def _already_restored(
+    node: dict[str, Any], path: Path,
+    index: Mapping[str, BlobLocation] | None = None,
+) -> bool:
     """Did an earlier run finish this file?  True when a regular file
-    (not a link) is at *path* with the node's size and an mtime within
-    ``_RESUME_MTIME_SLACK`` seconds of the node's.
+    (not a link) is at *path* with the length of the node's content
+    (``_content_length``; the node's size when that is not known) and an
+    mtime within ``_RESUME_MTIME_SLACK`` seconds of the node's.
 
     A finished file carries the node's mtime: it is set on the partial
     file before the rename.  The mtime check is what tells this file
@@ -3508,7 +3542,10 @@ def _already_restored(node: dict[str, Any], path: Path) -> bool:
         st = os.lstat(path)
     except (OSError, ValueError):
         return False
-    if not stat.S_ISREG(st.st_mode) or st.st_size != size:
+    if not stat.S_ISREG(st.st_mode):
+        return False
+    full = _content_length(node, index or {})
+    if st.st_size != (size if full is None else full):
         return False
     try:
         want = _parse_timestamp(mtime)

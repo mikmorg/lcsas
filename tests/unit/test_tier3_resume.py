@@ -195,6 +195,24 @@ def test_a_node_without_a_usable_size_or_mtime_is_never_skipped(
     )
 
 
+def test_a_finished_file_has_the_length_of_its_content(tmp_path: Path) -> None:
+    """#1219: a node's size is wrong for a file that changed while it was
+    backed up: read again on every run.  With a blob not in the index
+    the size is all there is."""
+    path = tmp_path / "f"
+    path.write_bytes(b"alpha\n")
+    os.utime(path, (_MTIME, _MTIME))
+    node = {"size": 99, "mtime": "2026-01-15T10:00:00Z",
+            "content": ["a", "b"]}
+    plain = fb.BlobLocation("p", 0, 32 + 2, "data")
+    packed = fb.BlobLocation("p", 34, 900, "data", 4)
+    assert fb._already_restored(node, path, {"a": plain, "b": packed})
+    assert not fb._already_restored(node, path, {"a": plain})
+    assert not fb._already_restored({**node, "size": 6}, path,
+                                    {"a": plain, "b": plain})
+    assert fb._already_restored({**node, "size": 6}, path, {"a": plain})
+
+
 def test_times_are_set_where_utime_cannot_leave_a_link_alone(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
