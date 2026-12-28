@@ -52,7 +52,7 @@ tests) are described in the LCSAS source code, in
 tests/recovery_hardening/README.md.  No restore program reads them.
 
 ────────────────────────────────────────────────────────────────────
-VARIABLE               DEFAULT   SINCE   WHAT IT DOES
+VARIABLE               DEFAULT   WHAT IT DOES
 ────────────────────────────────────────────────────────────────────
 
 CREDENTIALS
@@ -60,36 +60,33 @@ CREDENTIALS
 
 LCSAS_PASSWORD
   Default:  unset (prompts on stdin)
-  Since:    Phase 1
   Read by:  restore.sh and restore.bat
   What:     Password for the Rustic repository.  When set,
             restore.sh writes it to a temp file (mode 600) instead of
-            reading interactively.  When LCSAS_PASSWORD_FILE (or --password-file) is
-            set too, the file wins and this is not used.
-            A wrong one is caught before the restore starts and, when
-            a person is there (a terminal, or LCSAS_INTERACTIVE=on),
-            said plainly and the password asked on the keyboard (since
-            rc10, #627, as restore.bat).  In a script it is not
-            checked: the run stops with exit 77.  restore.sh uses it
-            for the first backup set only: the "Restore another backup
-            set?" run asks again.
-  Windows:  restore.bat honours it too (since rc6, #608), after
-            LCSAS_PASSWORD_FILE.  It writes it to a temp file in %TEMP%,
-            deleted on every way out, and tries it with
-            lcsas-restore --list-snapshots before the restore: a wrong
-            one is said plainly, and the password is then asked on the
-            keyboard.  It is used for every backup set restored in the
-            run.
+            reading interactively.  When LCSAS_PASSWORD_FILE (or
+            --password-file) is set too, the file wins and this is not
+            used.  A wrong one is caught before the restore starts
+            and, when a person is there (a terminal, or
+            LCSAS_INTERACTIVE=on), said plainly and the password asked
+            on the keyboard.  In a script it is not checked: the run
+            stops with exit 77.  restore.sh uses it for the first
+            backup set only: the "Restore another backup set?" run
+            asks again.
+  Windows:  restore.bat honours it too, after LCSAS_PASSWORD_FILE.
+            It writes it to a temp file in %TEMP%, deleted on every
+            way out, and tries it with lcsas-restore
+            --list-snapshots before the restore: a wrong one is said
+            plainly, and the password is then asked on the keyboard.
+            It is used for every backup set restored in the run.
   Why:      Opt-in — credentials must never appear in the environment
             by default.  Scripted / CI use requires explicit action.
 
 LCSAS_PASSWORD_FILE
   Default:  unset (prompts on stdin)
-  Since:    Phase 1
   Read by:  restore.sh (also as --password-file FILE) and restore.bat
   What:     Path to a file that holds the password: its first line,
             exactly.  A file that Windows saved with a mark at the start
-            (UTF-8 or UTF-16) works in tiers 1 and 3 too (#1219).
+            (UTF-8 or UTF-16) works in tiers 1 and 3 too.
             Preferred over LCSAS_PASSWORD
             in scripts because the secret stays in a file rather than
             a shell variable.  restore.sh hands the file itself to the
@@ -97,24 +94,23 @@ LCSAS_PASSWORD_FILE
             handled as for LCSAS_PASSWORD (asked on the keyboard when a
             person is there, else exit 77), and restore.sh asks again
             for the next backup set.
-  Windows:  restore.bat honours it too (since rc6, #608), before
-            LCSAS_PASSWORD: it copies the file's exact bytes (copy /b)
-            to its own temp file in %TEMP% and never deletes yours.
-            A read-only file (on a CD, a locked USB stick) is fine:
-            the copy loses the read-only mark, and is deleted on
-            every way out (a later run deletes one left by a closed
-            window).  A line break at the end is ignored.
+  Windows:  restore.bat honours it too, before LCSAS_PASSWORD: it
+            copies the file's exact bytes (copy /b) to its own temp
+            file in %TEMP% and never deletes yours.  A read-only
+            file (on a CD, a locked USB stick) is fine: the copy
+            loses the read-only mark, and is deleted on every way
+            out (a later run deletes one left by a closed window).
+            A line break at the end is ignored.
             RESTORE_WINDOWS.txt, "THE PASSWORD", shows how to write
             such a file from a hidden PowerShell prompt (Windows
-            PowerShell 5.1 is enough).  A file that cannot be read, or
-            a wrong password, falls back to the keyboard.  It is used
-            for every backup set restored in the run.
+            PowerShell 5.1 is enough).  A file that cannot be read,
+            or a wrong password, falls back to the keyboard.  It is
+            used for every backup set restored in the run.
   Why:      Opt-in — same reasoning as LCSAS_PASSWORD.
 
 LCSAS_SHARES_DIR
   Default:  unset (asks for the share cards when the set's password
             is split, else for the password)
-  Since:    rc6 (#607)
   Read by:  restore.sh and restore.bat (both hand the files to
             lcsas-shares)
   What:     A folder of share card files, one card per file (the
@@ -125,48 +121,47 @@ LCSAS_SHARES_DIR
             the rest are combined.  If they cannot rebuild it, or the
             password they rebuild is wrong, the cards (or P and the
             password) are asked on the keyboard when a person is there;
-            in a script the run stops with exit 77 (since rc10, #627).
+            in a script the run stops with exit 77.
             LCSAS_PASSWORD_FILE and LCSAS_PASSWORD come first.  restore.sh
             uses it for the first backup set only.
             Unset, restore.sh asks for exactly K cards, one per line,
-            when the set's marker (metadata/<id>/LCSAS_BACKUP_SET.txt) says
-            split=K-of-N; P at that prompt types the password instead.
+            when the set's marker (metadata/<id>/LCSAS_BACKUP_SET.txt)
+            says split=K-of-N; P at that prompt types the password
+            instead.
   Windows:  restore.bat combines the files in a new folder under
             %TEMP% that it then deletes.  It uses the folder when
             LCSAS_PASSWORD_FILE and LCSAS_PASSWORD are not set, for
-            any backup set, split or not in its marker.  A file with a
-            mistake is named and left out, and the rest are combined,
-            as in restore.sh (since rc10, #627; up to rc9 one bad file
-            failed the whole folder).  So is one it cannot read: give
-            the files names in plain letters and digits, as cmd may
-            not find a name with other letters.  If the cards do not
-            rebuild the password, it says why and asks on the keyboard
-            (the cards, or P and the password); a run whose input has
-            ended stops there with 77.
+            any backup set, split or not in its marker.  A file with
+            a mistake is named and left out, and the rest are
+            combined, as in restore.sh.  So is one it cannot read:
+            give the files names in plain letters and digits, as cmd
+            may not find a name with other letters.  If the cards do
+            not rebuild the password, it says why and asks on the
+            keyboard (the cards, or P and the password); a run whose
+            input has ended stops there with 77.
   Why:      Opt-in — the cards are secrets; scripted use needs an
-            explicit choice, like LCSAS_PASSWORD_FILE.  The folder also serves
-            a set whose marker does not say its password is split.
+            explicit choice, like LCSAS_PASSWORD_FILE.  The folder
+            also serves a set whose marker does not say its password
+            is split.
 
 DISCOVERY OVERRIDES
 ───────────────────
 
 LCSAS_BACKUP_SET
   Default:  unset (prompts when multiple repositories found)
-  Since:    Phase 14
   Read by:  restore.sh and restore.bat (both also as --backup-set NAME)
   What:     Backup set to restore, by its id (the name of its
-            metadata/<id>/ folder on the discs) or, since rc6 (#606),
-            by its name (name= in that folder's LCSAS_BACKUP_SET.txt) or its
+            metadata/<id>/ folder on the discs) or by its name (name=
+            in that folder's LCSAS_BACKUP_SET.txt) or its
             plain-letters name (name_cmd=, as restore.bat shows it).
             Skips the numbered list on archives with several sets.  A
             name two sets share matches neither: the run stops (exit
-            1); use the id.  The list itself shows each set's name (its
-            id when it has no marker).
-  Windows:  restore.bat (since rc6, #606) matches the id, then the
-            name or name_cmd, case-blind.  A name two sets share stops
-            the run with exit 1 and lists the ids, as in restore.sh
-            (since rc10, #627; up to rc9 it took the first).  A name
-            with letters outside A-Z may not match in cmd's code page;
+            1); use the id.  The list itself shows each set's name
+            (its id when it has no marker).
+  Windows:  restore.bat matches the id, then the name or name_cmd,
+            case-blind.  A name two sets share stops the run with
+            exit 1 and lists the ids, as in restore.sh.  A name with
+            letters outside A-Z may not match in cmd's code page;
             use the id or the name the menu shows.
   Why:      Opt-in — omitting it is correct and safe; it just shows an
             interactive prompt.  Setting it changes which repository's
@@ -174,7 +169,6 @@ LCSAS_BACKUP_SET
 
 LCSAS_PLATFORM
   Default:  unset (auto-detected from uname -m and uname -s)
-  Since:    Phase 21
   Read by:  restore.sh and restore.bat
   What:     Override the rust-triple used to select which lcsas-restore
             and rustic-static binaries to run (e.g.,
@@ -191,7 +185,6 @@ LCSAS_PLATFORM
 
 LCSAS_META_DISC
   Default:  unset (auto-detected via mtab / findmnt)
-  Since:    Phase 20
   Read by:  restore.sh, tier 1 and tier 3 (tiers 1 and 3 read it
             only when their own --meta-disc option is not given)
   What:     Mount point of the META disc.  Tells restore.sh
@@ -213,27 +206,25 @@ LCSAS_META_DISC
 LCSAS_MOUNT_DIRS
   Default:  unset → /Volumes:/media/<user>:/media:/mnt:
             /run/media/<user>:/run/media
-  Since:    Phase 20
   Read by:  restore.sh, tier 1 and restore_auto.sh
   What:     Colon-separated list of directories scanned for mounted
             data discs.  restore_auto.sh lists the backup sets on the
-            discs found there, as well as the META disc's (#801).  Overrides the compiled-in default list on
-            both the shell side (restore.sh) and the C side
-            (lcsas-restore), which share the same value via export.
-            Set to '' (empty string) to disable auto-scan entirely.
-            On Windows, lcsas-restore splits it on ';' (':' is in
-            every drive letter) and has no default list: it searches
-            the root of every optical drive (D:\ and so on) instead,
-            each time it looks for a disc.  restore.bat does not read
-            it: it passes its drive letters to tier 1 as
-            --mount-parent, and tier 1 reads the variable only when
-            no --mount-parent is given.  For restore.bat, give a
-            folder that holds a copy of a disc a drive letter first:
-            subst X: C:\discs\disc1 (see RESTORE_WINDOWS.txt, "FILES
-            LARGER THAN 4 GiB").
-            <user> is the person running it (tier 1 run by itself
-            takes $USER, and leaves those two folders out when it is
-            not set).
+            discs found there, as well as the META disc's.  Overrides
+            the compiled-in default list on both the shell side
+            (restore.sh) and the C side (lcsas-restore), which share
+            the same value via export.  Set to '' (empty string) to
+            disable auto-scan entirely.  On Windows, lcsas-restore
+            splits it on ';' (':' is in every drive letter) and has no
+            default list: it searches the root of every optical drive
+            (D:\ and so on) instead, each time it looks for a disc.
+            restore.bat does not read it: it passes its drive letters
+            to tier 1 as --mount-parent, and tier 1 reads the variable
+            only when no --mount-parent is given.  For restore.bat,
+            give a folder that holds a copy of a disc a drive letter
+            first: subst X: C:\discs\disc1 (see RESTORE_WINDOWS.txt,
+            "FILES LARGER THAN 4 GiB").  <user> is the person running
+            it (tier 1 run by itself takes $USER, and leaves those two
+            folders out when it is not set).
   Why:      Opt-in — the compiled-in default covers Linux, macOS, and
             BSD conventions.  Override only when discs are mounted
             under a non-standard path or in test environments that
@@ -244,7 +235,6 @@ BEHAVIOR KNOBS
 
 LCSAS_PACK_CACHE_DIR
   Default:  auto  (opt-out / default ON)
-  Since:    Phase 24
   Read by:  restore.sh, restore.bat, tier 1 and tier 3 (tiers 1
             and 3 do the copying; the scripts choose the folder)
   What:     Opportunistic pack cache directory.  Three values:
@@ -253,60 +243,52 @@ LCSAS_PACK_CACHE_DIR
                       restore carries on with the discs it already
                       read.  Without a tools folder (no $HOME), a
                       temporary folder under ${TMPDIR:-/tmp} that is
-                      removed when the run ends.  (Before rc6 it was
-                      ${TMPDIR:-/tmp}/lcsas-pack-cache.<pid>, which no
-                      run removed, #616.)
+                      removed when the run ends.
               <path>  → use that exact path (persists across runs).
               ''      (explicitly empty) → cache off.
             When active, every successful pack-file locate causes the
             rest of that disc's packs of the backup set to be copied
             into the cache.  Tier 1 copies the disc's packs of other
             backup sets too, when the drive then still has room for
-            twice the set (#1219; before rc18 always, which could fill
-            a drive that had passed the space check).  Subsequent packs from the same disc are served from
-            local storage; the disc-swap count drops from O(N_blobs)
-            to O(N_discs).  A data disc that tier 1 finds for the first
-            time is copied at once, even before one of its packs is
-            needed, so no disc has to go back in later.  The copy
-            prints how many MB are done, and is skipped when the
-            cache's drive lacks room for that copy plus 5% of the
-            drive (at most 1 GB) to spare (#634; before rc7: when the
-            drive was under 10% free).
-            Tier 3 (python_reader.py) reads the same variable
-            since rc10 (#602): unset or empty, no cache.  It copies
-            the packs of its backup set from each data disc it finds,
-            with the same free-space rule, and checks each copy
-            against its pack id.  Before rc10 tier 3 had no cache and
-            could ask for a disc about once per file.
-            Since rc16 (#1231) restore.sh itself copies a set's packs
-            into it for tiers 2 and 2b (rustic and restic need them
-            all in one place), each one's SHA-256 checked against its
-            name.  With the cache off, or with no sha256sum, shasum
-            or sha256 here, those copies go to tier2-repo/packs in the
-            tools folder instead, unchecked, never into the cache.
-  Why:      Opt-OUT.  The v3 blind run took 16 disc swaps for 3 needed
-            discs without the cache.  Forgetting this knob means the
-            heir swaps discs 3-16× more often than necessary —
-            a silent penalty that accumulates to hours of human time
-            and risks disc handling errors.  Anyone short of disk space
-            who cannot afford the cache can explicitly set
-            LCSAS_PACK_CACHE_DIR='' to turn it off.
-  Windows:  restore.bat honours it too (since rc6, #610).  Unset, it
-            uses the pack-cache folder in the tools folder (see
+            twice the set.  Subsequent packs from the same disc are
+            served from local storage; the disc-swap count drops from
+            O(N_blobs) to O(N_discs).  A data disc that tier 1 finds
+            for the first time is copied at once, even before one of
+            its packs is needed, so no disc has to go back in later.
+            The copy prints how many MB are done, and is skipped when
+            the cache's drive lacks room for that copy plus 5% of the
+            drive (at most 1 GB) to spare.  Tier 3 (python_reader.py)
+            reads the same variable: unset or empty, no cache.  It
+            copies the packs of its backup set from each data disc it
+            finds, with the same free-space rule, and checks each copy
+            against its pack id.  restore.sh itself copies a set's
+            packs into it for tiers 2 and 2b (rustic and restic need
+            them all in one place), each one's SHA-256 checked against
+            its name.  With the cache off, or with no sha256sum,
+            shasum or sha256 here, those copies go to tier2-repo/packs
+            in the tools folder instead, unchecked, never into the
+            cache.
+  Why:      Opt-OUT.  Without the cache the heir swaps discs many
+            times more often than necessary (a test restore needed 16
+            swaps for 3 discs) — a silent penalty that accumulates to
+            hours of human time and risks disc handling errors.
+            Anyone short of disk space who cannot afford the cache can
+            explicitly set LCSAS_PACK_CACHE_DIR='' to turn it off.
+  Windows:  restore.bat honours it too.  Unset, it uses the
+            pack-cache folder in the tools folder (see
             LCSAS_TOOLS_DIR), which outlives a restore that stopped,
-            so carrying it on does not ask for those discs again.  It
-            makes the folder and checks it is there before tier 1
-            starts, and removes it after a successful restore (a folder
-            you named yourself is kept).  cmd cannot hold an empty
-            variable, so the '' form does not exist there: name another
-            folder instead.  Without a working cache folder restore.bat
-            does not pass --mount-parent either, because tier 1 would
-            then open a catalog.db on a disc in place, and that disc
-            could not come out of the drive.
+            so carrying it on does not ask for those discs again.
+            It makes the folder and checks it is there before tier 1
+            starts, and removes it after a successful restore (a
+            folder you named yourself is kept).  cmd cannot hold an
+            empty variable, so the '' form does not exist there:
+            name another folder instead.  Without a working cache
+            folder restore.bat does not pass --mount-parent either,
+            because tier 1 would then open a catalog.db on a disc in
+            place, and that disc could not come out of the drive.
 
 LCSAS_INTERACTIVE
   Default:  unset → auto  (opt-in)
-  Since:    rc6 (#617)
   Only for: tests.  A person at a terminal never needs it.
   Read by:  restore.sh and restore.bat (both pass it to tier 1 as
             --interactive; restore.sh to tier 3 too)
@@ -317,23 +299,23 @@ LCSAS_INTERACTIVE
             through a pipe, as in the windows-e2e single-drive leg and
             the wine single-drive test.  off never asks: a pack that is
             on no inserted disc fails at once.  restore.sh passes it to
-            tier 1 the same way (since rc6, #617) and prints a line
+            tier 1 the same way and prints a line
             when it ignores a value.  It passes it to tier 3 (the
-            Python reader) as --interactive as well (rc10, #805);
-            unset, tier 3 gets on, as before.  restore.sh's own extra
+            Python reader) as --interactive as well;
+            unset, tier 3 gets on.  restore.sh's own extra
             questions follow it too: the newest data disc, the check
             that asks again for a wrong password (typed, or from
             LCSAS_PASSWORD, LCSAS_PASSWORD_FILE or LCSAS_SHARES_DIR; with
-            tier 1, 2, 2b or 3, #805), and "Restore another backup
+            tier 1, 2, 2b or 3), and "Restore another backup
             set?" are asked on auto only when stdin is a
             terminal, on on always (a test rig answers them through a
             pipe), never on off.  So a piped or scripted run never
             waits for them.  The question for another data disc, when
-            the one in use lists no backup of the chosen set (rc17,
-            #1313), follows it as well: with nobody to answer,
+            the one in use lists no backup of the chosen set,
+            follows it as well: with nobody to answer,
             restore.sh says so and ends with exit 1, nothing restored.
             restore.bat's own questions do not follow
-            it (kept so in rc10, #627 item 5): cmd cannot test for a
+            it: cmd cannot test for a
             console, so it asks them whatever the value
             (LCSAS_NEWEST_DISC_PROMPT=0 and LCSAS_ANOTHER_SET=0 turn
             off the two extra ones).
@@ -342,11 +324,10 @@ LCSAS_INTERACTIVE
 
 LCSAS_NEWEST_DISC_PROMPT
   Default:  unset → 1  (opt-out / default ON)
-  Since:    rc6 (#605)
   Read by:  restore.sh and restore.bat
   What:     Run off the META disc on a terminal with no data disc in
-            yet (relocated off the disc, with LCSAS_META_DISC set, or,
-            since rc10 (#627), from a copy of the META disc that can be
+            yet (relocated off the disc, with LCSAS_META_DISC set, or
+            from a copy of the META disc that can be
             written to, run where it is: a USB stick, or
             LCSAS_NO_RELOCATE=1), restore.sh first asks the reader to
             put in the NEWEST data disc, the highest-numbered one (the
@@ -354,7 +335,7 @@ LCSAS_NEWEST_DISC_PROMPT
             from the disc's VOLUME_INFO.txt, never the drive's
             16-character name for it).  With a labelled data disc
             already in, it names that disc and asks whether it is the
-            highest (since rc14, owner Q7a/Q10; ENTER keeps it).  That
+            highest (ENTER keeps it).  That
             disc's copy of each backup set it holds (its snapshots
             and index) is the one used, and refreshes the tools
             folder's copy.  0 skips the question: the discs mounted
@@ -365,34 +346,33 @@ LCSAS_NEWEST_DISC_PROMPT
             when the META disc was made after the newest data disc, its
             latest snapshot can need packs that are on no disc yet, so
             tier 1 then asks for a disc that does not exist.
-  Windows:  restore.bat, run from a META disc (or relocated from one)
-            with no data disc in any drive, first asks for the NEWEST
-            data disc: the latest year, then the highest number, read
-            from the label in its VOLUME_INFO.txt.  That disc's
-            snapshots\ and index\ then replace the META disc's copies
-            in the tools folder (keys\ from both; a set only on the
-            META disc keeps its copy), and its catalog.db is the one
-            used.  With a labelled data disc in at the start it names
-            the newest of them and asks whether it is the highest, as
-            restore.sh does (since rc14; up to rc13 it asked nothing);
-            with no input, the first (empty) answer keeps it.  The question
+  Windows:  restore.bat, run from a META disc (or relocated from
+            one) with no data disc in any drive, first asks for the
+            NEWEST data disc: the latest year, then the highest
+            number, read from the label in its VOLUME_INFO.txt.
+            That disc's snapshots\ and index\ then replace the META
+            disc's copies in the tools folder (keys\ from both; a
+            set only on the META disc keeps its copy), and its
+            catalog.db is the one used.  With a labelled data disc
+            in at the start it names the newest of them and asks
+            whether it is the highest, as restore.sh does; with no
+            input, the first (empty) answer keeps it.  The question
             is not asked when carrying on a stopped restore.  It is
             also asked from a copy of the META disc that can be
-            written to (a USB stick): its merged copies then go in the
-            tools folder's in-place\ folder.  It does not follow
+            written to (a USB stick): its merged copies then go in
+            the tools folder's in-place\ folder.  It does not follow
             LCSAS_INTERACTIVE.  S skips it, Q stops (exit 65), and
-            after five ENTERs with no data disc found it goes on with
-            the META disc's copies (cmd cannot tell an empty answer
-            from the end of the input).
+            after five ENTERs with no data disc found it goes on
+            with the META disc's copies (cmd cannot tell an empty
+            answer from the end of the input).
   Why:      Opt-OUT.  The META disc's copy can be older than the newest
             data disc, and a set added after the META disc was made is
-            not on it at all, so "latest" would quietly be older (#605).
+            not on it at all, so "latest" would quietly be older.
             The knob is for test rigs and for a reader who knows the
             META disc is current.
 
 LCSAS_ANOTHER_SET
   Default:  unset → 1  (opt-out / default ON)
-  Since:    rc6 (#609)
   Read by:  restore.sh and restore.bat
   What:     After a restore that succeeds, when the discs hold more
             than one set and someone can answer (see
@@ -400,32 +380,33 @@ LCSAS_ANOTHER_SET
             set from these discs? [y/N]".  y starts again at the set
             list, reusing the tools folder and its pack cache, and
             then asks for the folder (default <target>-2); N ends the
-            run and deletes the tools folder.  0 never asks.  restore_auto.sh sets it to 0.
-            The next set's password is asked for: LCSAS_PASSWORD,
-            LCSAS_PASSWORD_FILE (--password-file) and LCSAS_SHARES_DIR are for the
-            first set only.  Q at the next set list, or at its folder
+            run and deletes the tools folder.  0 never asks.
+            restore_auto.sh sets it to 0.  The next set's password is
+            asked for: LCSAS_PASSWORD, LCSAS_PASSWORD_FILE
+            (--password-file) and LCSAS_SHARES_DIR are for the first
+            set only.  Q at the next set list, or at its folder
             question, ends the run with 0, as N does.
   Windows:  restore.bat asks it after a good restore of an archive
-            with more than one backup set.  Yes goes back to the menu,
-            with the tools folder, the pack cache and the catalog copy
-            as they are; only no (or the end of the input) ends the
-            run and lets the tools folder be deleted.  It asks for
-            the set first and then the folder, as restore.sh does
-            (#984); its default is Documents\restored-<name>.  It
-            does not follow LCSAS_INTERACTIVE.
+            with more than one backup set.  Yes goes back to the
+            menu, with the tools folder, the pack cache and the
+            catalog copy as they are; only no (or the end of the
+            input) ends the run and lets the tools folder be
+            deleted.  It asks for the set first and then the folder,
+            as restore.sh does; its default is
+            Documents\restored-<name>.  It does not follow
+            LCSAS_INTERACTIVE.
   Why:      Opt-OUT.  Restoring a second set (documents, then photos)
             would otherwise mean the META disc and the copy again.
 
 LCSAS_TOOLS_DIR
   Default:  unset → $HOME/lcsas-tools; on Windows
             %LOCALAPPDATA%\lcsas-tools  (opt-out / default ON)
-  Since:    rc6 (#609)
   Read by:  restore.sh, restore.bat and restore_auto.sh
   What:     The tools folder restore.sh keeps a restore's own files in.
             restore_auto.sh gives each backup set its own: this
             folder's name with -<id> added, for example
             $HOME/lcsas-tools-<id>.  So a set that stopped
-            keeps its resume.sh while the next sets run (#801).
+            keeps its resume.sh while the next sets run.
             Run off the META disc, it copies there: itself, this
             computer's binaries (bin/<triple>/ only), the docs and the
             disc's metadata/ folder; then it runs from the copy, so the
@@ -447,22 +428,21 @@ LCSAS_TOOLS_DIR
             and later uses only an empty folder or one with that file.
             A folder that already holds other files is refused with
             exit 1 before anything in it changes, whether the run
-            relocates or not, as restore.bat refuses it (since rc10,
-            #627; up to rc9 restore.sh used a temporary folder
-            instead).  When the folder cannot be made (no $HOME, say),
-            restore.sh falls back to a temporary folder.  Run off the
-            META disc (relocated), that temporary folder becomes the
-            tools folder: a stopped restore carries on from it with
-            the resume.sh the script prints, until the folder is
-            cleared (most systems empty /tmp at power-off).  Run in
-            place, the run's own files go to a temporary folder that
-            is deleted when it exits, so a stopped restore cannot be
-            carried on.  Run off the META disc, the programs run from
-            the tools folder, so it must allow that (a FAT32 USB stick
-            as a desktop mounts it does not), and have room for them;
-            otherwise restore.sh falls back the same way.  On a live USB stick $HOME is in
-            RAM: the folder is lost at power-off, and restore.sh says
-            so.
+            relocates or not, as restore.bat refuses it.  When the
+            folder cannot be made (no $HOME, say), restore.sh falls
+            back to a temporary folder.  Run off the META disc
+            (relocated), that temporary folder becomes the tools
+            folder: a stopped restore carries on from it with the
+            resume.sh the script prints, until the folder is cleared
+            (most systems empty /tmp at power-off).  Run in place, the
+            run's own files go to a temporary folder that is deleted
+            when it exits, so a stopped restore cannot be carried on.
+            Run off the META disc, the programs run from the tools
+            folder, so it must allow that (a FAT32 USB stick as a
+            desktop mounts it does not), and have room for them;
+            otherwise restore.sh falls back the same way.  On a live
+            USB stick $HOME is in RAM: the folder is lost at
+            power-off, and restore.sh says so.
   Windows:  restore.bat copies itself into it from a disc, with this
             computer's programs (bin\<triple>\ only),
             RESTORE_WINDOWS.txt, the backup sets' metadata, a copy of
@@ -494,15 +474,14 @@ LCSAS_TOOLS_DIR
             in-place\ subfolder, removed after exit 0, so a stopped
             restore waiting in the folder is left as it is.
             Not %TEMP%: Disk Cleanup and Storage Sense empty it.
-  Why:      Opt-OUT.  Without it a stopped restore meant the META disc,
-            the copy and every disc again (#609).  Point it elsewhere
+  Why:      Opt-OUT.  Without it a stopped restore would need the META
+            disc, the copy and every disc again.  Point it elsewhere
             when $HOME is small or in RAM, e.g. at a USB disk, or on
             Windows when C: is short of space.
 
 LCSAS_MAX_JSON_MIB
   Default:  2048, or 256 for the ARMv7 (32-bit) program
             (opt-in override; default ceiling always active)
-  Since:    Phase 26 (T1C-01)
   Read by:  tier 1, so it works with restore.sh and restore.bat
   What:     Maximum token-buffer memory, in MiB, that tier-1 will
             allocate to parse any single JSON structure (index file,
@@ -511,15 +490,15 @@ LCSAS_MAX_JSON_MIB
             repositories never approach this ceiling: 2048 is enough for
             about 1.6 million entries in one folder, 256 on a 32-bit
             host for about 400,000.  A folder that needs more is listed
-            in RESTORE_FAILURES.txt and the restore goes on (#1219; it
-            stopped there before); an index or snapshot file that needs
-            more fails LOUD (names the file, points at tier-2).  Nothing
-            is silently skipped.  Raise it to 4096 when a folder is listed
-            for it and the computer has that much memory (more is of no
-            use: a folder's list may have 1 GiB; nor is it much use to
-            the ARMv7 program, with its 32-bit addresses).  A folder the
-            computer has no memory for is listed too, "not enough memory
-            to read what is in this folder".
+            in RESTORE_FAILURES.txt and the restore goes on; an index
+            or snapshot file that needs more fails LOUD (names the
+            file, points at tier-2).  Nothing is silently skipped.
+            Raise it to 4096 when a folder is listed for it and the
+            computer has that much memory (more is of no use: a
+            folder's list may have 1 GiB; nor is it much use to the
+            ARMv7 program, with its 32-bit addresses).  A folder the
+            computer has no memory for is listed too, "not enough
+            memory to read what is in this folder".
   Why:      Opt-IN override of an always-safe default.  The
             ceiling bounds heap growth so a pathological or malicious
             JSON blob can't exhaust a small address space; overriding it
@@ -527,7 +506,6 @@ LCSAS_MAX_JSON_MIB
 
 LCSAS_MAX_TREE_DEPTH
   Default:  1000  (opt-in override; default cap always active)
-  Since:    Phase 26 (T1C-04)
   Read by:  tier 1, so it works with restore.sh and restore.bat
   What:     Maximum directory-tree recursion depth tier-1 will walk.
             Tier-1 descends subtrees on the C stack (~6 KB per level);
@@ -537,63 +515,57 @@ LCSAS_MAX_TREE_DEPTH
             crashing with a stackless SIGSEGV.  Raise it ONLY together
             with 'ulimit -s unlimited' to restore a genuinely deeper
             layout; otherwise prefer tier-2 (rustic).
-  Why:      Opt-IN override of an always-safe default.  Before the cap a
-            ~1300+ level tree killed the process by signal with zero
-            diagnostic — indistinguishable from "the software is broken"
-            to a non-technical heir.  The cap converts that into an
-            actionable error that can be worked around.  Overriding it
+  Why:      Opt-IN override of an always-safe default.  Without the cap
+            a tree of about 1300 levels or more would kill the process
+            with no message.  The cap gives an error that says what to
+            do.  Overriding it
             is an escape hatch, not a routine knob.
 
 LCSAS_TIER_FALLBACK
   Default:  0  (opt-in / default OFF)
-  Since:    Phase 24
   Read by:  restore.sh only
   What:     0 (default) → restore.sh runs tier 1 and exits with its
             exit code; a tier-1 crash is not followed by another tier.
             (It runs tier 1 rather than exec()ing it, so its exit
-            handler can still delete the temporary password file,
-            #363.)  When a tier was killed by a crash signal (exit
-            132-139, 159: running it again would crash again, #1069),
-            the stop text says so and names this switch, and the
-            carry-on command it prints is
-            LCSAS_TIER_FALLBACK=1 sh <tools folder>/resume.sh
-            (resume.sh takes the switch from in front of it).
-            When a tier failed in another way and there is a next one,
-            the plain carry-on command comes first, and then "If it
-            stops the same way again, run:" with the same command and
-            the switch in front (since rc18, #1224).  Not after exit
-            4, 74, 75 or 77, where another tier does not help, nor
-            after Ctrl-C.
+            handler can still delete the temporary password file.)
+            When a tier was killed by a crash signal (exit 132-139,
+            159: running it again would crash again), the stop text
+            says so and names this switch, and the carry-on command it
+            prints is LCSAS_TIER_FALLBACK=1 sh <tools
+            folder>/resume.sh (resume.sh takes the switch from in
+            front of it).  When a tier failed in another way and there
+            is a next one, the plain carry-on command comes first, and
+            then "If it stops the same way again, run:" with the same
+            command and the switch in front.  Not after exit 4, 74, 75
+            or 77, where another tier does not help, nor after Ctrl-C.
             1 → run each non-last tier as a subprocess; fall through to
             the next tier (tier 2, then tier 3) on non-zero exit.
             Never after tier-1 exit 77 (wrong password) or 75 (q at
             the disc prompt): those stop the run either way.
             With no tier 1 here (missing, or it cannot run on this
-            computer; since rc16, #1231), tiers 2 and 2b fall through
+            computer), tiers 2 and 2b fall through
             whatever this says: a failed tier 2 goes on to tier 2b, a
             failed tier 2b to tier 3.
   Windows:  restore.bat does not read it.  It always tries tier 2
             after a tier-1 failure, but only for a backup set whose
-            folder holds its own data\, or (since rc16, #1231) whose
-            packs are all in one place already, the pack cache or one
-            data disc in a drive (rustic-static cannot ask for discs;
-            TIERS.txt, "ON WINDOWS"), and never after exit 4, 74,
-            75 or 77, or Ctrl-C.
-            Any other set read from the discs stops after tier 1 and
-            keeps the tools folder.
-            When lcsas-restore.exe crashed (a Windows error code such
-            as -1073741819, #1069), such a set stops with exit 1 and a
-            box that points to MANUAL PYTHON RESTORE in
-            RESTORE_WINDOWS.txt.  When lcsas-restore.exe is missing (say, quarantined by
-            antivirus), a set read from the discs stops at once, before
-            the folder and the password, with exit 64 and a message
-            that names the program and points to RESTORE_WINDOWS.txt
-            (since rc10, #631; up to rc9 it went to tier 2, which
-            failed).  A set with its own data\, or with all of its
-            packs in one place, still goes to tier 2; when that tier 2
-            does not restore a set read from the discs, the same stop
-            with exit 64.
-            restore.bat has no tier 3.
+            folder holds its own data\, or whose packs are all in
+            one place already, the pack cache or one data disc in a
+            drive (rustic-static cannot ask for discs; TIERS.txt,
+            "ON WINDOWS"), and never after exit 4, 74, 75 or 77, or
+            Ctrl-C.  Any other set read from the discs stops after
+            tier 1 and keeps the tools folder.  When
+            lcsas-restore.exe crashed (a Windows error code such as
+            -1073741819), such a set stops with exit 1 and a box
+            that points to MANUAL PYTHON RESTORE in
+            RESTORE_WINDOWS.txt.  When lcsas-restore.exe is missing
+            (say, quarantined by antivirus), a set read from the
+            discs stops at once, before the folder and the password,
+            with exit 64 and a message that names the program and
+            points to RESTORE_WINDOWS.txt.  A set with its own
+            data\, or with all of its packs in one place, still goes
+            to tier 2; when that tier 2 does not restore a set read
+            from the discs, the same stop with exit 64.  restore.bat
+            has no tier 3.
   Why:      Opt-IN.  The default (tier 1 only, its exit code returned)
             preserves the bare-minimum restore story: tier 1 IS the
             restore path, and failures must surface immediately so you
@@ -606,7 +578,6 @@ LCSAS_TIER_FALLBACK
 
 LCSAS_ALLOW_PYTHON_TIER
   Default:  1  (opt-out / default ON)
-  Since:    Phase 20
   Read by:  restore.sh only (restore.bat never starts tier 3)
   What:     1 (default) → tier 3 (the Python reader) is a reachable
             fallback when tiers 1 and 2 are both absent or failed.
@@ -618,7 +589,6 @@ LCSAS_ALLOW_PYTHON_TIER
 
 LCSAS_TIER3_AES
   Default:  auto
-  Since:    v1.0.0-rc9 (#774)
   Read by:  tier 3 only (the Python reader)
   What:     Which AES-256 decryption tier 3 uses.  auto (default)
             picks the first that passes a known-answer test: the
@@ -636,7 +606,6 @@ LCSAS_TIER3_AES
 
 LCSAS_PROGRESS
   Default:  unset → ON (opt-out / default ON)
-  Since:    Phase 22
   Read by:  tier 3 only
   What:     Controls the periodic progress output on stderr of the
             tier-3 Python reader ("N/M files, X MB of Y MB"; without
@@ -646,7 +615,7 @@ LCSAS_PROGRESS
             (including unset) enables it.  Tier 1 does not read this
             variable: lcsas-restore always prints its
             "[lcsas-restore] progress: N of M files, X of Y MB"
-            lines (the totals are the snapshot's own: #1008).
+            lines (the totals are the snapshot's own).
             Both print a line after 5 seconds, then every 30.
   Why:      Opt-OUT.  On a slow disc (~1 MB/s) a silent restore is
             indistinguishable from a frozen process.  Forgetting this
@@ -656,7 +625,6 @@ LCSAS_PROGRESS
 
 LCSAS_NO_RELOCATE
   Default:  0  (opt-in / default OFF)
-  Since:    Phase 20
   Only for: tests and development.  A restore from a disc never needs it.
   Read by:  restore.sh and restore.bat
   What:     1 → skip the relocation step.  Normally restore.sh
@@ -681,7 +649,6 @@ LCSAS_NO_RELOCATE
 
 LCSAS_ALLOW_NO_PACK_SEARCH
   Default:  0  (opt-in / default OFF)
-  Since:    Phase 23
   Only for: tests.  A restore from discs never needs it.
   Read by:  restore.sh only
   What:     1 → suppress the "no data discs detected" hard error.
@@ -699,7 +666,6 @@ LCSAS_ALLOW_NO_PACK_SEARCH
 
 LCSAS_ALLOW_TMPFS_RESTORE_FOLDER
   Default:  0  (opt-in / default OFF)
-  Since:    2026-06 audit (BOOT-05)
   Read by:  restore.sh only
   What:     1 → skip the interactive "Continue restoring into RAM
             anyway? [y/N]" confirmation when the target directory sits
@@ -713,7 +679,6 @@ LCSAS_ALLOW_TMPFS_RESTORE_FOLDER
 
 LCSAS_FORBID_TMPFS_RESTORE_FOLDER
   Default:  0  (opt-in / default OFF)
-  Since:    2026-06 audit (BOOT-05)
   Read by:  restore.sh only
   What:     1 → refuse to restore into a RAM-backed (tmpfs/ramfs,
             or a live USB session's root) target directory even when
@@ -727,13 +692,12 @@ LCSAS_FORBID_TMPFS_RESTORE_FOLDER
 
 LCSAS_SKIP_SPACE_CHECK
   Default:  0  (check ON / opt-out)
-  Since:    2026-06 audit (FMA-09)
-  Read by:  restore.sh and restore.bat (since rc8, #660)
+  Read by:  restore.sh and restore.bat
   What:     1 → skip the free-space preflight restore.sh runs before
             any password or disc prompt.  The check derives the size
             of the chosen backup set from the catalog.db it picked,
             always through the tier-1 binary's --list-pending-packs
-            --repo-id total (#798, #951: each pack counted once, however
+            --repo-id total (each pack counted once, however
             many discs hold it, so an archive kept in two places is
             not counted twice; no sqlite3 command is used, so every
             computer gets the same answer; when tier 1 knows no pack of
@@ -742,7 +706,7 @@ LCSAS_SKIP_SPACE_CHECK
             available numbers when either the target directory or the
             pack-cache filesystem is too small.  Each needs about the
             set's size, so when the two share a filesystem (the
-            default) it needs the sum (#660).  What an earlier run
+            default) it needs the sum.  What an earlier run
             wrote counts: the packs in the cache, and the files in a
             target that holds the restore marker.  The size is an
             estimate: on a terminal (LCSAS_INTERACTIVE) a short disk
@@ -752,17 +716,17 @@ LCSAS_SKIP_SPACE_CHECK
             work out the size of this restore" and goes on without the
             check.  With no catalog or no tier 1 the check silently
             skips.
-  Windows:  restore.bat makes the same check (since rc8, #660), after
-            the catalog copy and before the password, with the same
-            tier-1 size and the same words when there is none, the
-            free space from
-            `dir`; "the same filesystem" means the same drive letter.
-            A short drive always asks "Carry on anyway? [y/N]" (cmd
-            cannot tell a terminal from a pipe); the end of the input
-            stops.  A size of 100 TB or more is past what set /a can
-            count: restore.bat says it cannot check, and asks the same
-            question (#927).  Set it in a Command Prompt (set
-            LCSAS_SKIP_SPACE_CHECK=1) and run restore.bat from there.
+  Windows:  restore.bat makes the same check, after the catalog copy
+            and before the password, with the same tier-1 size and
+            the same words when there is none, the free space from
+            `dir`; "the same filesystem" means the same drive
+            letter.  A short drive always asks "Carry on anyway?
+            [y/N]" (cmd cannot tell a terminal from a pipe); the end
+            of the input stops.  A size of 100 TB or more is past
+            what set /a can count: restore.bat says it cannot check,
+            and asks the same question.  Set it in a Command Prompt
+            (set LCSAS_SKIP_SPACE_CHECK=1) and run restore.bat from
+            there.
   Why:      Opt-OUT.  Forgetting the check means discovering a
             too-small disk via ENOSPC after hours of disc swapping —
             the worst possible point.  The bypass exists for
@@ -772,7 +736,6 @@ LCSAS_SKIP_SPACE_CHECK
 
 LCSAS_CHECK_DISC_AUTOFIX
   Default:  0  (ask on a terminal; refuse without one / opt-in)
-  Since:    2026-06 audit (FMT-01, --check-disc)
   Read by:  restore.sh and restore.bat (--check-disc only)
   What:     1 → when `restore.sh --check-disc` (or `restore.bat
             --check-disc`) finds damage in a disc image, repair it
@@ -786,7 +749,6 @@ LCSAS_CHECK_DISC_AUTOFIX
 
 LCSAS_FORCE_NONEMPTY_RESTORE_FOLDER
   Default:  0  (confirm on a terminal; refuse without one / opt-in)
-  Since:    2026-06 audit (UX-07)
   Read by:  restore.sh and restore.bat
   What:     1 → skip the "target folder already contains files that
             do not look like a previous LCSAS restore" overwrite
@@ -841,9 +803,9 @@ LCSAS_ANOTHER_PASS
 LCSAS_NEXT_FOLDER
   Internal: restore.sh passes the first set's folder to its run for
   the next backup set, which asks "Folder to restore it into" after
-  its list of sets, as restore.bat does (#984).  The folder it offers
+  its list of sets, as restore.bat does.  The folder it offers
   is that one, a dash and the set's name: a NEW folder beside the
-  first, for example ~/restored-photos (#1008).  Not a knob; do not
+  first, for example ~/restored-photos.  Not a knob; do not
   set manually.
 
 LCSAS_SETS_RESTORED
@@ -874,37 +836,37 @@ LCSAS_SHELL_TRACE
 QUICK REFERENCE (knobs you may set)
 ────────────────────────────────────────────────────────────────────
 
-Variable                    Default   Opt-in/out  Typical use
-──────────────────────────  ────────  ──────────  ────────────────────
-LCSAS_PASSWORD              unset     opt-in      scripted restores
-LCSAS_PASSWORD_FILE                unset     opt-in      scripted restores
-LCSAS_SHARES_DIR            unset     opt-in      share cards, no typing
-LCSAS_BACKUP_SET                  unset     opt-in      set by name, name_cmd or id
-LCSAS_PLATFORM                unset     opt-in      unusual host arch
-LCSAS_META_DISC             unset     opt-in      unusual mount layout
-LCSAS_MOUNT_DIRS            unset     opt-in      non-standard disc mounts
-LCSAS_PACK_CACHE_DIR        auto      opt-out     set ''  to disable cache
-LCSAS_NEWEST_DISC_PROMPT    1         opt-out     set 0 to skip that step
-LCSAS_ANOTHER_SET           1         opt-out     set 0 to never ask
-LCSAS_TOOLS_DIR             (home/local) opt-out  tools folder elsewhere
-LCSAS_MAX_JSON_MIB          2048      opt-in      raise for a huge folder
-LCSAS_MAX_TREE_DEPTH        1000      opt-in      raise + 'ulimit -s unlimited'
-LCSAS_TIER_FALLBACK         0         opt-in      set 1 to walk cascade
-LCSAS_ALLOW_PYTHON_TIER     1         opt-out     set 0 to ban Python
-LCSAS_CHECK_DISC_AUTOFIX    0         opt-in      unattended ECC repair
-LCSAS_FORCE_NONEMPTY_RESTORE_FOLDER 0         opt-in      scripted overwrite ack
-LCSAS_PROGRESS              unset     opt-out     set 0 to quiet tier 3
-LCSAS_TIER3_AES             auto      opt-out     set pure on shared hosts
-LCSAS_ALLOW_TMPFS_RESTORE_FOLDER    0         opt-in      set 1 to skip RAM-target prompt
-LCSAS_FORBID_TMPFS_RESTORE_FOLDER   0         opt-in      set 1 to ban RAM targets
-LCSAS_SKIP_SPACE_CHECK      0         opt-out     set 1 to skip space preflight
+Variable                             Default       Opt-in/out  Typical use
+───────────────────────────────────  ────────────  ──────────  ────────────────────────────
+LCSAS_PASSWORD                       unset         opt-in      scripted restores
+LCSAS_PASSWORD_FILE                  unset         opt-in      scripted restores
+LCSAS_SHARES_DIR                     unset         opt-in      share cards, no typing
+LCSAS_BACKUP_SET                     unset         opt-in      set by name, name_cmd or id
+LCSAS_PLATFORM                       unset         opt-in      unusual host arch
+LCSAS_META_DISC                      unset         opt-in      unusual mount layout
+LCSAS_MOUNT_DIRS                     unset         opt-in      non-standard disc mounts
+LCSAS_PACK_CACHE_DIR                 auto          opt-out     set ''  to disable cache
+LCSAS_NEWEST_DISC_PROMPT             1             opt-out     set 0 to skip that step
+LCSAS_ANOTHER_SET                    1             opt-out     set 0 to never ask
+LCSAS_TOOLS_DIR                      (home/local)  opt-out     tools folder elsewhere
+LCSAS_MAX_JSON_MIB                   2048          opt-in      raise for a huge folder
+LCSAS_MAX_TREE_DEPTH                 1000          opt-in      raise + 'ulimit -s unlimited'
+LCSAS_TIER_FALLBACK                  0             opt-in      set 1 to walk cascade
+LCSAS_ALLOW_PYTHON_TIER              1             opt-out     set 0 to ban Python
+LCSAS_CHECK_DISC_AUTOFIX             0             opt-in      unattended ECC repair
+LCSAS_FORCE_NONEMPTY_RESTORE_FOLDER  0             opt-in      scripted overwrite ack
+LCSAS_PROGRESS                       unset         opt-out     set 0 to quiet tier 3
+LCSAS_TIER3_AES                      auto          opt-out     set pure on shared hosts
+LCSAS_ALLOW_TMPFS_RESTORE_FOLDER     0             opt-in      set 1 to skip RAM-target prompt
+LCSAS_FORBID_TMPFS_RESTORE_FOLDER    0             opt-in      set 1 to ban RAM targets
+LCSAS_SKIP_SPACE_CHECK               0             opt-out     set 1 to skip space preflight
 
 ────────────────────────────────────────────────────────────────────
 QUICK REFERENCE (test-only variables: do not set them)
 ────────────────────────────────────────────────────────────────────
 
-Variable                    Default   Only for    Typical use
-──────────────────────────  ────────  ──────────  ────────────────────
-LCSAS_INTERACTIVE           unset     tests       set on for piped test rigs
-LCSAS_NO_RELOCATE           0         tests       set 1 to run from a checkout
-LCSAS_ALLOW_NO_PACK_SEARCH  0         tests       set 1 for test rigs
+Variable                             Default       Only for    Typical use
+───────────────────────────────────  ────────────  ──────────  ────────────────────────────
+LCSAS_INTERACTIVE                    unset         tests       set on for piped test rigs
+LCSAS_NO_RELOCATE                    0             tests       set 1 to run from a checkout
+LCSAS_ALLOW_NO_PACK_SEARCH           0             tests       set 1 for test rigs

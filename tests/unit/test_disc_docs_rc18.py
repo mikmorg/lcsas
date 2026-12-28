@@ -5,6 +5,7 @@ Each test names the page that said something else.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -100,3 +101,35 @@ def test_windows_guide_says_how_long_and_where_the_copies_go() -> None:
     assert "if not defined LCSAS_PACK_CACHE_DIR (" in script
     need = text.split("You DO need:", 1)[1].split("QUICK START", 1)[0]
     assert "HOW LONG AND HOW MUCH SPACE" in need
+
+
+@pytest.mark.parametrize("page", [
+    "TIERS.txt", "ENV_VARS.txt", "BOOT.txt", "README.txt"])
+def test_the_reference_pages_say_only_what_is_true_now(page: str) -> None:
+    """#1226 (restore-sh-14): a reader of a disc cannot look up an issue
+    number, a release candidate or a phase, and has no use for what a
+    release changed.  These pages were full of all three."""
+    text = (RECOVERY_DOCS / page).read_text(encoding="utf-8")
+    found = [f"{n}: {line.strip()}"
+             for n, line in enumerate(text.splitlines(), 1)
+             if re.search(r"#\d+|\brc\d+\b|\bPhase \d|ALREADY-BURNED"
+                          r"|\bPHASE STATUS\b|HISTORICAL NOTE|^\s+Since: ", line)]
+    assert not found, "\n".join(found)
+
+
+def test_readme_lists_the_guides_and_the_sources() -> None:
+    """The README left out two of the three programs (docs sweep, doc-9)
+    and named a source file io that is called lcsas_io."""
+    text = (RECOVERY_DOCS / "README.txt").read_text(encoding="utf-8")
+    for guide in RECOVERY_DOCS.glob("*.txt"):
+        if guide.name not in ("README.txt", "SANITIZER_SUPPRESSIONS.txt"):
+            assert re.search(rf"(?m)^  {re.escape(guide.name)}\b", text), guide.name
+    layout = text.split("\nSOURCE LAYOUT\n", 1)[1].split("\n  scripts/", 1)[0]
+    parts = re.split(r"(?m)^  src/(\S+)/ ", layout)[1:]
+    listed = dict(zip(parts[::2], parts[1::2], strict=True))
+    source = REPO_ROOT / "recovery" / "src"
+    assert sorted(listed) == sorted(p.name for p in source.iterdir() if p.is_dir())
+    for name, rows in listed.items():
+        named = {word for row in re.findall(r"(?m)^    (\S.*?) +-- ", rows)
+                 for word in row.split(", ")}
+        assert named == {p.stem for p in (source / name).glob("*.c")}, name

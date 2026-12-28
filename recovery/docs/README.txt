@@ -1,111 +1,62 @@
 LCSAS RECOVERY TOOLCHAIN
 =========================
 
-This directory tree contains a strict-C89 + POSIX-sh recovery
-toolchain for LCSAS archives.  It is designed for 50-year archival
-survivability: minimal dependencies, primary-source-driven crypto,
-plain-text documentation.
+This folder tree has the restore programs of an LCSAS archive, their
+source, and plain-text guides.  The programs are strict C89 and the
+scripts POSIX sh, made to work for 50 years with few dependencies.
 
-QUICK START
+To restore your files, read RESTORE.txt (macOS, Linux) or
+RESTORE_WINDOWS.txt (Windows).
 
-  # Build (host architecture):
-  make
+GUIDES
 
-  # Run tests:
-  make test
-
-  # Restore from a META disc:
-  sh scripts/restore.sh --restore-folder /path/to/folder /path/to/recovery
-
-DOCUMENTATION
-
-  BUILD.txt           -- compilation and cross-compilation
-  RESTORE.txt         -- macOS / Linux manual restore walkthrough
-  RESTORE_WINDOWS.txt -- Windows restore walkthrough
-  TIERS.txt           -- recovery tier hierarchy + Python-free guarantee
-  BOOT.txt            -- no-OS restore procedure (live-USB; the
-                         discs themselves are NOT bootable)
-  FORMAT.txt          -- on-disc data formats (restic + LCSAS)
-  CRYPTO.txt          -- cryptographic primitives with test vectors
-  ../specs/           -- bundled reference specs (FIPS, RFCs, ECMA)
+  RESTORE.txt         restore on macOS or Linux, step by step
+  RESTORE_WINDOWS.txt restore on Windows, step by step
+  RESTORE_STANDARD_TOOLS.txt
+                      restore by hand with stock restic or rustic
+  BOOT.txt            restore on a computer with no system (a live USB
+                      stick; the discs themselves are NOT bootable)
+  TIERS.txt           which restore program runs when, and exit codes
+  ENV_VARS.txt        the variables the scripts read
+  MULTI_DISC_DESIGN.txt
+                      how a restore works with many discs
+  FORMAT.txt          what is on the discs
+  CRYPTO.txt          the cryptography, with test vectors
+  BUILD.txt           how to build the programs from source
+  PHYSICAL_DISC_VALIDATION.txt
+                      a test with real, damaged discs
+  ../specs/           the standards used (FIPS, RFCs, ECMA)
 
 SOURCE LAYOUT
 
-  src/lcsas-restore/   the C89 recovery binary
-    sha256, aes, pbkdf2, poly1305, scrypt  -- crypto
-    io, b64, hex, path                     -- support
-    json_q                                  -- JSON tokenizer
-    repo                                    -- restic repository reader
-    tree                                    -- recursive restorer
-    main                                    -- CLI
+  src/lcsas-restore/   the C89 restore program (tier 1)
+    sha256, aes, pbkdf2, poly1305, scrypt  -- cryptography
+    lcsas_io, b64, hex, path               -- support
+    json_q                                 -- JSON reader
+    zstd_dec                               -- zstd decompression
+    repo                                   -- restic format reader
+    tree                                   -- writes files and folders
+    catalog                                -- reads the disc catalog
+    disc_locator                           -- finds discs, asks for them
+    main                                   -- command line
+  src/lcsas-keyshare/  lcsas-shares, which rebuilds a password from
+                       share cards
+    slip39, wordlist                       -- the share format
+    main                                   -- command line
+  src/lcsas-ecc/       lcsas-ecc, which checks and repairs a disc image
+    gf256, rs03                            -- the error correction
+    main                                   -- command line
 
-  scripts/             POSIX-sh drivers: restore.sh (the one restore
-                       driver; a META disc copies it to its root),
-                       restore_auto.sh (automation only), restore.bat
-  tests/               FIPS/RFC test vectors
-  docs/                plain-text documentation
-  vendored/            third-party source (Phase 2)
-  bin/<arch>/          prebuilt binaries (output of cross-compile)
+  scripts/             restore.sh (the one restore script; a META disc
+                       has a copy at its root), restore.bat (Windows)
+                       and restore_auto.sh (automation only)
+  tests/               tests against published test vectors
+  docs/                the guides above
+  vendored/            other people's source: sqlite and zstd
+  bin/<arch>/          the prebuilt programs
 
-  (The former boot/ live-boot scaffolding was dropped -- never
-  bootable, never built -- and deleted in 2026.  The LCSAS
-  source code keeps it only at the tag archive/pre-1.0-history.
-  It does not ship on discs.)
+WHAT IT RUNS ON
 
-DESIGN DECISIONS
-
-The full design plans were removed from the LCSAS source code in
-2026; they remain at the tag archive/pre-1.0-history.
-Summary:
-
-  Architectures:   six approved targets: Linux x86_64 / aarch64 / armv7
-                   (musl), Windows x86_64-gnu, macOS x86_64 / arm64.
-                   riscv64 is not shipped (no upstream rustic or
-                   CPython artifact yet; see docs/development/
-                   roadmap.md in the source repository).
-  Bootstrap:       prebuilt + source; no compiler bundled
-  Userland:        none vendored (BusyBox was planned, never added;
-                   the boot stack was dropped)
-  Kernel:          none built (Linux LTS 6.6 + FreeBSD 13.4 were
-                   planned; configs deleted with the boot stack)
-  Language:        strict C89 + POSIX sh (no bashisms)
-
-PHASE STATUS
-
-  Phase 1 (MVP):  COMPLETE
-    - All cryptographic primitives implemented and tested.
-    - Restic v1 repository restore working.
-    - POSIX-sh driver scripts.
-    - Plain-text docs.
-
-  Phase 2 (Hardening): COMPLETE
-    - zstd 1.5.6 vendored; restic v2 (compressed) repositories restore
-      round-trip.
-    - SQLite 3.46.0 vendored; disc catalog query module (catalog.c).
-    - lcsas-iso9660 mini-reader.  (Removed in v1.0.0, #1078: it read
-      neither Rock Ridge nor Joliet names, so it could not open the
-      packs on an LCSAS disc, and no script used it.)
-    - lcsas-init C89 init for the live-boot initramfs.  (Never used:
-      no userland or kernel was ever built.  The init source was
-      deleted with the live-boot stack -- see the Phase 3 note.)
-    - Reproducible-build verification (make repro-check).
-    - End-to-end integration test against a Python-built synthetic
-      restic repository, covering both v1 and v2 layouts.
-
-  Phase 3 (Multi-arch + FreeBSD): SOURCE COMPLETE
-    - Cross-compile Makefile targets for aarch64 / riscv64 (using
-      musl-cross or zig cc).  (The riscv64 target was removed in
-      2026; it was never one of the six approved targets.)
-    - Linux 6.6 LTS kernel configs for all three arches.
-    - FreeBSD 13.4 kernel config and bootloader configuration.
-    - Boot menus (isolinux.cfg / grub.cfg) wired for all four boot
-      paths: Linux primary, FreeBSD alternate, shell, direct restore.
-    - Initramfs assembly script + manifest (reproducible cpio.gz).
-
-    The live-boot items above (kernel configs, boot menus, initramfs
-    assembly) were DROPPED in 2026: the boot stack was never built
-    and no LCSAS disc was ever bootable.  The scaffolding was
-    deleted; the source repository keeps it only at the tag
-    archive/pre-1.0-history.  The no-OS restore path is now a
-    current live-Linux USB stick.
-    See docs/BOOT.txt.
+  Linux x86_64, aarch64 and armv7; Windows x86_64; macOS x86_64 and
+  arm64.  The disc has the programs and their source, but no compiler,
+  operating system or kernel.
