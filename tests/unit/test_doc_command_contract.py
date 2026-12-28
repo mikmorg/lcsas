@@ -1023,7 +1023,7 @@ def test_label_examples_match_the_generator() -> None:
 
 
 def test_session_list_status_help_names_the_schema_statuses() -> None:
-    """``lcsas session list --status`` help must name exactly the burn
+    """``lcsas session list --status`` must take exactly the burn
     session statuses the schema allows, and the session-list line in
     stage-and-burn.md must match it.
 
@@ -1043,9 +1043,9 @@ def test_session_list_status_help_names_the_schema_statuses() -> None:
     session_sub = _subparsers_of(root_sub.choices["session"])
     assert session_sub is not None
     sess_list = session_sub.choices["list"]
-    help_text = next(a.help for a in sess_list._actions if "--status" in a.option_strings)
-    named = re.findall(r"\b[A-Z]{4,}\b", help_text.split(".")[0])
-    assert named == statuses, f"--status help names {named}, schema allows {statuses}"
+    named = next(list(a.choices) for a in sess_list._actions
+                 if "--status" in a.option_strings)
+    assert named == statuses, f"--status takes {named}, schema allows {statuses}"
 
     doc = (REPO_ROOT / "docs" / "workflows" / "stage-and-burn.md").read_text(encoding="utf-8")
     line = re.search(r"`lcsas session list \[--status <([A-Z|]+)>\]`", doc)
