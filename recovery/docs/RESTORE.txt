@@ -1224,7 +1224,8 @@ data disc in reach.  Three things can go wrong, and the script says so:
     script names it and asks for another data disc (see question 2
     of "WHAT restore.sh ASKS").
   * A disc of ANOTHER LCSAS archive (none of its backup sets is this
-    archive's): it is refused, its backup sets are not listed and its
+    archive's, and its metadata/RETIRED_SETS.txt names none that is):
+    it is refused, its backup sets are not listed and its
     catalog is not used.  Take it out and put in a disc of this
     archive.  If every data disc you have is refused so, it is the
     META disc that is another archive's: use the one that was kept

@@ -565,6 +565,10 @@ class Altered:
       recovery tier can run.  All a script can still do is what it
       decides from the files on the discs alone, before it chooses a
       tier: the set-id rule (#1160 R1);
+    - "META disc from before the retirement": for "a retired set's
+      disc", the META disc a copy with the metadata of the first data
+      disc, as one built then has it: it knows only the set retired
+      since, and its retired-set list names none (#1218);
     - "rustic as tier 2": the META disc a copy with no Linux tier 1
       (``lcsas-restore`` of :data:`_HOST_TRIPLE`) and the host's rustic
       as its rustic-static, so restore.sh restores with tier 2 (#1231);
@@ -581,6 +585,8 @@ class Altered:
 #: restore program on the META disc (:class:`Altered`).
 NO_TIER_FOREIGN = "two sessions, another archive's disc, no restore program"
 NO_TIER_RETIRED = "a retired set's disc, no restore program"
+#: #1218: every set of the META disc was retired after it was built.
+OLD_META = "a retired set's disc, a META disc from before"
 #: The restore programs, one a tier (1, 2, 2b, 3), as a META disc has
 #: them in ``recovery/bin/<target>/`` (``.exe`` on Windows; ``python``
 #: is a folder).
@@ -593,6 +599,8 @@ ALTERED: dict[str, Altered] = {
     NO_TIER_FOREIGN: Altered("two sessions, another archive's disc",
                              "no restore program"),
     NO_TIER_RETIRED: Altered("a retired set's disc", "no restore program"),
+    OLD_META: Altered("a retired set's disc",
+                      "META disc from before the retirement"),
     # #1231: tiers 2 and 2b on LCSAS discs.
     "one set, rustic as tier 2": Altered("one set", "rustic as tier 2"),
     "two sets, rustic as tier 2": Altered("two sets", "rustic as tier 2"),
@@ -678,6 +686,8 @@ def alter_archive(base: Archive, how: str, workdir: Path) -> Archive:
 
     if how == "no restore program":
         return _without_restore_programs(base, workdir)
+    if how == "META disc from before the retirement":
+        return _meta_before_retirement(base, workdir)
     if how in ("rustic as tier 2", "no tiers 1 and 2"):
         return _without_linux_tier1(base, how, workdir)
     discs: dict[str, Path] = {}
@@ -702,6 +712,27 @@ def alter_archive(base: Archive, how: str, workdir: Path) -> Archive:
     for d in discs.values():
         _read_only(d)
     return replace(base, discs=discs)
+
+
+def _meta_before_retirement(base: Archive, workdir: Path) -> Archive:
+    """``base`` with the META disc its owner had before the set of the
+    first data disc was retired (#1218): a copy whose ``metadata/`` is
+    that disc's.  Its retired-set list is there, and names no set."""
+    old = base.disc("oldest") / "metadata"
+    meta = workdir / "meta" / base.meta.name
+    shutil.copytree(base.meta, meta, symlinks=True)
+    writable(meta)
+    shutil.rmtree(meta / "metadata")
+    shutil.copytree(old, meta / "metadata")
+    writable(meta)
+    ids = {p.parent.name for p in (meta / "metadata").glob("*/keys")}
+    newest = {p.parent.name
+              for p in (base.disc("newest") / "metadata").glob("*/keys")}
+    assert ids and not ids & newest, (ids, newest)
+    listed = (meta / "metadata" / "RETIRED_SETS.txt").read_text()
+    assert all(ln.startswith("#") for ln in listed.splitlines() if ln), listed
+    _read_only(meta)
+    return replace(base, meta=meta)
 
 
 def _without_restore_programs(base: Archive, workdir: Path) -> Archive:
@@ -2412,12 +2443,28 @@ JOURNEYS: tuple[Journey, ...] = (
                       never_says=(r"different\s+LCSAS\s+archive",)),
         differs={"bat": Differs(because=("menu by number",))},
     ),
+    # #1218: the META disc is from before its one set was retired, so
+    # the newest data disc shares no set with it.  The disc's own
+    # retired-set list names that set: the disc is this archive's, and
+    # its set is listed beside the META disc's and restored.
+    Journey(
+        name="a META disc whose sets were all retired since",
+        archive=OLD_META,
+        typed=(NEWEST, Pick(DOC), Password(DOC), "n"),
+        expect=Expect(exit=ScriptExit.OK,
+                      asked=("newest data disc", "which set", "folder",
+                             "password", "another set"),
+                      restored=DOC, tools_folder="removed",
+                      never_says=(r"different\s+LCSAS\s+archive",)),
+        differs={"bat": Differs(because=("menu by number",))},
+    ),
     # #1160 R1: the set-id rule, held with no restore program.  Whether
     # a disc is a disc of this archive (CONTEXT.md) is decided by each
     # script from the files on the disc alone: metadata/<id>/keys
     # against the META disc's sets and its RETIRED_SETS.txt (restore.sh:
-    # disc_foreign, in_archive, disc_all_retired, retired_lines;
-    # restore.bat: :disc_foreign, :df_one, :retired_line).  Each script
+    # disc_foreign, in_archive, disc_all_retired, disc_retires_ours,
+    # retired_lines; restore.bat: :disc_foreign, :df_one, :retired_line,
+    # :df_retires).  Each script
     # decides it for the discs in reach before it chooses a recovery
     # tier; whether a catalog is a catalog for this backup set is the
     # readers' question, not this one.  So the META disc here has no

@@ -319,13 +319,16 @@ _Avoid_: work dir, work folder, RAM copy
 
 **Disc of this archive**:
 A data disc that holds the repository metadata of at least one of this
-archive's repositories, a retired one included. A disc carries no archive id,
+archive's repositories, a retired one included, or whose own RETIRED_SETS.txt
+names one of them (an old meta disc may know only repositories retired since,
+#1218). A disc carries no archive id,
 so the restore scripts (restore.sh, restore.bat) decide it by the scripts'
 set-id rule: they compare the repository folders on the disc that have keys
 with those on the meta disc (or, when it has none, on the first data disc
-taken) and with the retired ones named in RETIRED_SETS.txt (restore.sh:
-disc_foreign, in_archive, disc_all_retired; restore.bat: :disc_foreign,
-:df_one, :retired_line). They read only those files, and decide for the discs
+taken) and with the retired ones named in RETIRED_SETS.txt, and then the ids
+in the disc's own RETIRED_SETS.txt with those on the meta disc (restore.sh:
+disc_foreign, in_archive, disc_all_retired, disc_retires_ours; restore.bat:
+:disc_foreign, :df_one, :retired_line, :df_retires). They read only those files, and decide for the discs
 in reach before they choose a recovery tier, so the answer does not depend on
 any tier running. With no labelled data disc in, each script asks for the
 newest data disc only when one of its own recovery tiers could read one

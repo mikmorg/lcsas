@@ -3351,6 +3351,9 @@ REM accepted defines the archive, as its sets are merged.
 REM A retired set (#992) is this archive's too: its id is in the
 REM retired-set list (:retired_file).  DF_ALLRET = 1 when every set on the
 REM disc is a retired one.
+REM And a disc whose own retired-set list names one of this archive's sets
+REM is this archive's (#1218): with an old META disc whose sets were all
+REM retired since, a newer data disc shares none with it.
 set "DF_FOREIGN="
 set "DF_ANY="
 set "DF_OURS="
@@ -3365,6 +3368,19 @@ for /f "delims=" %%T in ('dir /ad /b "%~1metadata" 2^>nul ^<nul') do call :df_on
 if defined DF_RET if not defined DF_LIVE set "DF_ALLRET=1"
 if defined DF_OURS goto :eof
 if defined DF_ANY set "DF_FOREIGN=1"
+if not defined DF_FOREIGN goto :eof
+if not exist "%~1metadata\RETIRED_SETS.txt" goto :eof
+for /f "delims=" %%T in ('dir /ad /b "%DISC_ROOT_S%metadata" 2^>nul ^<nul') do if exist "%DISC_ROOT_S%metadata\%%T\keys\" call :df_retires "%~1" "%%T"
+if defined METADATA_SET_HERE for /f "delims=" %%T in ('dir /ad /b "%TOOLS%\metadata" 2^>nul ^<nul') do if exist "%TOOLS%\metadata\%%T\keys\" call :df_retires "%~1" "%%T"
+goto :eof
+:df_retires
+REM %~1 = a disc root, %~2 = the id of one of this archive's sets: not
+REM foreign when a line of the disc's list starts with that id.  Read as
+REM :retired_line reads this archive's own list.
+for /f "tokens=1 delims=|" %%A in ('findstr /c:"%~2|" "%~1metadata\RETIRED_SETS.txt" 2^>nul ^<nul') do (
+    set "DF_A=%%A"
+    if "!DF_A!"=="%~2" set "DF_FOREIGN="
+)
 goto :eof
 :df_one
 REM %~1 = a disc root, %~2 = a folder in its metadata\.

@@ -890,7 +890,8 @@ not exist.  When the backups the disc lacks are only on another
 location's discs (its own location's discs are behind), the newer
 disc to put in is the highest-numbered disc kept at the other
 location.  A disc of ANOTHER LCSAS archive, none of whose backup
-sets is this archive's, is refused: its sets are not listed.  If every
+sets is this archive's and whose metadata\RETIRED_SETS.txt names none
+that is, is refused: its sets are not listed.  If every
 data disc you have is refused so, it is the META disc that is another
 archive's: use the one that was kept with these discs.  A disc
 whose sets were all retired (the META disc's

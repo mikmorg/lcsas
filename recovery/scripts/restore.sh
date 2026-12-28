@@ -2058,7 +2058,8 @@ key_newer() {
 # An archive is known by its backup sets' ids, which every disc carries
 # as metadata/<id>/: ARCHIVE_SETS are the META disc's (the tools
 # folder's .lcsas-sets, else the META disc's metadata/).  A data disc
-# none of whose sets is among them belongs to another archive: its sets
+# none of whose sets is among them, and whose own list of retired sets
+# names none of them, belongs to another archive: its sets
 # are not listed, its metadata is not copied and its catalog is not
 # taken.  With a META disc that carries no sets there is nothing to
 # compare with: the first data disc accepted defines the archive (below).
@@ -2158,8 +2159,23 @@ say_retired_disc() {
     done
 }
 
+# disc_retires_ours DIR: 0 when the retired-set list of the data disc at
+# DIR names one of ARCHIVE_SETS (#1218): with an old META disc whose sets
+# were all retired since, a newer data disc shares none with it, but
+# says that they were this archive's.
+disc_retires_ours() {
+    [ -f "$1/metadata/RETIRED_SETS.txt" ] || return 1
+    while IFS= read -r _dn; do
+        case "$NL$ARCHIVE_SETS$NL" in *"$NL${_dn%%|*}$NL"*) return 0 ;; esac
+    done <<EOF
+$(retired_lines "$1/metadata/RETIRED_SETS.txt")
+EOF
+    return 1
+}
+
 # disc_foreign DIR: 0 when the data disc at DIR holds backup sets and
-# none of them is this archive's (a retired set is, #992).
+# none of them is this archive's (a retired set is, #992), nor does its
+# own retired-set list name one that is.
 disc_foreign() {
     [ -n "$ARCHIVE_SETS" ] || return 1
     _df_any=0
@@ -2168,7 +2184,8 @@ disc_foreign() {
         _df_any=1
         if in_archive "${_df##*/}"; then return 1; fi
     done
-    [ "$_df_any" = 1 ]
+    [ "$_df_any" = 1 ] || return 1
+    ! disc_retires_ours "$1"
 }
 
 # foreign_discs: the folders under the mount directories that hold a
