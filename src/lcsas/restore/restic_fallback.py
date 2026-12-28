@@ -909,8 +909,8 @@ def _make_folder(folder: Path, node: Mapping[str, Any]) -> None:
         folder.mkdir(exist_ok=True)
         return
     folder.mkdir(mode=0o700, exist_ok=True)
-    mode = node.get("mode")
-    mode = _mode_from_go(mode) if _plain_int(mode) else 0o755
+    raw = node.get("mode")
+    mode = _mode_from_go(int(raw)) if raw is not None and _plain_int(raw) else 0o755
     with contextlib.suppress(OSError):
         if stat.S_ISDIR(os.lstat(folder).st_mode):
             os.chmod(folder, mode & 0o7777 | 0o700)

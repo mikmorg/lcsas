@@ -390,7 +390,8 @@ def retired_backup_sets(
     location of a volume being staged) but none of the set.
     """
     from lcsas.db.label_mark import label_seq
-    from lcsas.db.queries import DURABLE_VOLUME_STATUSES, get_lost_volume_ids
+    from lcsas.db.pack_copies import DURABLE_VOLUME_STATUSES
+    from lcsas.db.queries import get_lost_volume_ids
 
     try:
         lost = get_lost_volume_ids(conn)
