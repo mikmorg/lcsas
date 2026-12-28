@@ -35,6 +35,7 @@ from lcsas.staging.builder import (
 )
 from lcsas.utils.fs import hardlink_or_copy
 from tests.unit.test_stage_cli_checks import _fake_create_iso, _setup
+from tests.unit.unverified_stage import STAGE
 
 _real_link = os.link
 
@@ -165,7 +166,7 @@ def test_the_cli_reports_it_as_a_refusal(tmp_path, caplog) -> None:
                side_effect=OSError(errno.EXDEV, "Invalid cross-device link")), \
          patch("lcsas.utils.fs.shutil.copy2",
                side_effect=OSError(errno.ENOSPC, "No space left on device")):
-        rc = main(["--config", str(cfg), "stage"])
+        rc = main(["--config", str(cfg), *STAGE])
     assert rc == 1
     assert "could not be put into the staging area" in caplog.text
     assert "Unexpected error" not in caplog.text

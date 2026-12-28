@@ -5,7 +5,7 @@
 # The image bundles rustic v0.11.2 (static musl), the same artifact
 # recovery/UPSTREAM.sha256 pins as the tier-2 recovery reader.  Using it to
 # WRITE the mirror keeps the writer aligned with the pinned recovery readers,
-# which matters because allow_unverified_repo_format defaults to false: burn
+# which matters because, without --allow-unverified-repo-format, stage
 # refuses to master discs from a repository it cannot prove those readers can open.
 #
 # Paths are mounted at identical locations inside the container, so every path

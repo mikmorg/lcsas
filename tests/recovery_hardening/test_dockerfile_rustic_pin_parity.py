@@ -8,8 +8,8 @@ no gate.
 
 The agreement is load-bearing, not cosmetic.  The Dockerfile's own comment
 says why: host-A writes the mirror with the *same* rustic the tier-2
-recovery reader is bundled with, because the config default
-``allow_unverified_repo_format=false`` makes ``lcsas burn`` refuse to
+recovery reader is bundled with, because
+``lcsas stage`` (without ``--allow-unverified-repo-format``) refuses to
 master a disc from a repo it cannot prove readable by the pinned readers.
 Bump ``UPSTREAM.sha256`` alone and the drift is silent at image-build time
 and surfaces at recovery time — the worst possible moment.

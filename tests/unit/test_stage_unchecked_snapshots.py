@@ -25,7 +25,7 @@ def test_no_password_file_names_the_config_table() -> None:
         "Repository 'Photos' has no password_file in [repos.photos], so "
         "stage cannot check which of its snapshots")
     assert "Set password_file in [repos.photos]" in msg
-    assert "allow_unverified_repo_format = true in [defaults]" in msg
+    assert "add --allow-unverified-repo-format" in msg
     assert "NOT recommended" in msg
 
 
@@ -42,12 +42,13 @@ def test_no_config_table() -> None:
     msg = _unchecked_message("photos", None, None)
     assert "has no [repos.<name>] table in the config" in msg
     assert "Add a [repos.<name>] table for 'photos'" in msg
+    assert "add --allow-unverified-repo-format" in msg
 
 
 # ---------------------------------------------------------------------------
 # #1082: the snapshot check raises (a tree or index that cannot be read).
 # It used to log a warning and copy every snapshot file; now the stage
-# stops, as #994 does, unless allow_unverified_repo_format is set.
+# stops, as #994 does, unless --allow-unverified-repo-format is given.
 # ---------------------------------------------------------------------------
 
 def _raising_env(tmp_path, monkeypatch, *, allow: bool):
@@ -75,7 +76,7 @@ def test_a_failing_snapshot_check_stops_the_stage(tmp_path, monkeypatch) -> None
     assert msg.startswith("Repository 'Family': stage could not check")
     assert "(KeyError: 'tree 5f3a not in any index')" in msg
     assert "let it finish, then stage again" in msg
-    assert "allow_unverified_repo_format = true in [defaults]" in msg
+    assert "add --allow-unverified-repo-format" in msg
     # Refused before any side effect: no session, no volume, no folder.
     assert conn.execute("SELECT COUNT(*) FROM burn_sessions").fetchone()[0] == 0
     assert conn.execute("SELECT COUNT(*) FROM volumes").fetchone()[0] == 0

@@ -76,7 +76,7 @@ def cmd_config_check(args: argparse.Namespace) -> int:
     join = _config_check_join(args, config)
     if join is not None:
         _warn_repo_names(join, config)
-        errors.extend(_config_check_repo_tables(join, config))
+        errors.extend(_config_check_repo_tables(join))
     # #960, #1009: the owner text goes on every disc; meet each problem
     # here, not at the first stage.
     from lcsas.config.owner_text import owner_text_report
@@ -241,14 +241,10 @@ def _warn_repo_names(join: TableJoin, config: LCSASConfig) -> None:
             )
 
 
-def _config_check_repo_tables(
-    join: TableJoin, config: LCSASConfig,
-) -> list[str]:
+def _config_check_repo_tables(join: TableJoin) -> list[str]:
     """``config check`` errors for a catalog repository the config has no
     ``[repos.<name>]`` table for, or no password_file in it (#1009): scan
-    skips it and stage refuses it, so the config is not valid.  With
-    ``allow_unverified_repo_format`` stage goes on, so only a warning.
-    Retired repositories are left out.  A table the config join refuses
+    skips it and stage refuses it, so the config is not valid.  Retired repositories are left out.  A table the config join refuses
     is an error too: stage and meta build refuse it (#1160 decision 4).
     So is a table no catalog repository is joined to (never registered
     with ``repo add``, #1184: no disc holds it), and a table whose name is
@@ -264,13 +260,7 @@ def _config_check_repo_tables(
     for gap in gaps:
         base = (f"repository '{gap.name}' is registered in the catalog, "
                 f"but {gap.what()}")
-        if config.allow_unverified_repo_format:
-            logger.warning(
-                "%s: allow_unverified_repo_format is set, so 'lcsas stage' "
-                "stages it without checking it. %s", base, gap.fix())
-        else:
-            errors.append(f"{base}: 'lcsas stage' refuses to stage. "
-                          f"{gap.fix()}")
+        errors.append(f"{base}: 'lcsas stage' refuses to stage. {gap.fix()}")
     return errors
 
 

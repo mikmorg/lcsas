@@ -32,6 +32,7 @@ from lcsas.db.locations import create_location
 from lcsas.db.packs import register_pack
 from lcsas.db.repos import register_repo, set_repo_status
 from lcsas.db.schema import create_all
+from tests.unit.unverified_stage import STAGE
 
 #: Catalog IDs whose order (photos, videos, documents) is not the order
 #: of the names (documents, photos, videos).
@@ -91,10 +92,11 @@ class Archive:
         return int(main(["--config", str(self.cfg), *argv]))
 
     def stage(self, *argv: str) -> int:
-        """``lcsas stage`` with a fake xorriso."""
+        """``lcsas stage`` with a fake xorriso, and with the opt-out for
+        mirrors no password opens (#1302)."""
         with patch("lcsas.iso.xorriso.SubprocessXorrisoRunner.create_iso",
                    _fake_create_iso):
-            return self.run("stage", *argv)
+            return self.run(*STAGE, *argv)
 
     def sql(
         self, query: str, params: tuple[object, ...] = (),
@@ -209,7 +211,7 @@ def archive(
         f"{owner}"
         '[defaults]\nmedia_type = "TEST_TINY"\nlocation = "Home"\n'
         'metadata_reserve_mb = 0\nlabel_prefix = "T"\n'
-        f"allow_unverified_repo_format = true\n{defaults}{tables}")
+        f"{defaults}{tables}")
     return Archive(root, cfg, db, repos)
 
 

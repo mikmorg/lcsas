@@ -35,6 +35,7 @@ from lcsas.db.repos import register_repo
 from lcsas.db.schema import create_all
 from lcsas.utils import fs
 from lcsas.utils.fs import MIRROR_PROBE_TIMEOUT_S
+from tests.unit.unverified_stage import STAGE
 
 KA = "a" * 64
 KD = "d" * 64
@@ -449,7 +450,6 @@ password_hints = "Test hint: sealed envelope"
 media_type = "TEST_TINY"
 metadata_reserve_mb = 0
 label_prefix = "T"
-allow_unverified_repo_format = true
 
 [repos.{table}]
 mirror_path = "{photos_at}"
@@ -526,7 +526,7 @@ def test_stage_refuses_the_table_and_writes_nothing(
     with patch("lcsas.iso.xorriso.SubprocessXorrisoRunner.create_iso",
                _fake_create_iso), \
             caplog.at_level(logging.INFO, logger="lcsas"):
-        rc = main(["--config", str(cfg), "stage", *extra])
+        rc = main(["--config", str(cfg), *STAGE, *extra])
     # rc 1 alone does not tell master from this: master's
     # '--repo photos --dry-run' exits 1 too (its plan leaves photos'
     # unregistered packs out, so nothing needs staging).  The sentence
@@ -590,12 +590,12 @@ def test_stage_stages_as_before(
 ) -> None:
     cfg, db, staging = _archive(tmp_path, state)
     with caplog.at_level(logging.INFO, logger="lcsas"):
-        assert main(["--config", str(cfg), "stage", "--dry-run"]) == 0, (
+        assert main(["--config", str(cfg), *STAGE, "--dry-run"]) == 0, (
             caplog.text)
     with patch("lcsas.iso.xorriso.SubprocessXorrisoRunner.create_iso",
                _fake_create_iso), \
             caplog.at_level(logging.INFO, logger="lcsas"):
-        rc = main(["--config", str(cfg), "stage"])
+        rc = main(["--config", str(cfg), *STAGE])
     assert rc == 0, caplog.text
     packs, keys, sessions, staged = _written(db, staging)
     assert packs == {"A": 3, "D": 4}

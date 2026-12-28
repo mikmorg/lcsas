@@ -24,6 +24,7 @@ from lcsas.db.schema import create_all
 from lcsas.db.volume_copies import add_volume_copy
 from lcsas.db.volume_packs import bulk_link_packs
 from lcsas.db.volumes import create_volume
+from tests.unit.unverified_stage import ALLOW
 
 PACK_BYTES = 300_000
 PACKS = 4
@@ -84,7 +85,6 @@ def _archive(tmp_path: Path) -> tuple[str, Path]:
         'label_prefix = "NEW"\n'
         'location = "Home"\n'
         "metadata_reserve_mb = 0\n"
-        "allow_unverified_repo_format = true\n"
         "\n"
         "[repos.test]\n"
         f'mirror_path = "{mirror}"\n'
@@ -99,7 +99,7 @@ def _consolidate(cfg: str, *extra: str) -> int:
               _fake_create_iso),
     ):
         return main(["--config", cfg, "consolidate", "OLD_0", "OLD_1",
-                     "--media-type", "TEST_TINY", *extra])
+                     "--media-type", "TEST_TINY", ALLOW, *extra])
 
 
 def test_preview_volume_count_is_what_execute_stages(tmp_path, caplog):

@@ -22,6 +22,7 @@ from lcsas.db.schema import create_all
 from lcsas.db.sessions import get_latest_session, get_session_volumes
 from lcsas.db.volume_packs import get_pack_ids_for_volume
 from lcsas.packs.stage_sync import sync_unscanned_packs
+from tests.unit.unverified_stage import STAGE
 
 
 def _pack(data_dir: Path, i: int, size: int = 64) -> str:
@@ -57,7 +58,6 @@ password_hints = "Test hint: sealed envelope"
 media_type = "TEST_TINY"
 metadata_reserve_mb = 0
 label_prefix = "T"
-allow_unverified_repo_format = true
 
 [repos.fam]
 mirror_path = "{mirror}"
@@ -87,7 +87,7 @@ def test_stage_registers_unscanned_packs_and_stages_them(tmp_path, caplog):
     with patch("lcsas.iso.xorriso.SubprocessXorrisoRunner.create_iso",
                _fake_create_iso), \
             caplog.at_level(logging.INFO, logger="lcsas"):
-        rc = main(["--config", str(cfg), "stage"])
+        rc = main(["--config", str(cfg), *STAGE])
     assert rc == 0, caplog.text
     assert "registered 2 pack file(s)" in caplog.text
 
@@ -107,7 +107,7 @@ def test_stage_dry_run_reports_but_does_not_register(tmp_path, caplog):
     cfg, db, _data = _setup(tmp_path)
     caplog.clear()
     with caplog.at_level(logging.INFO, logger="lcsas"):
-        rc = main(["--config", str(cfg), "stage", "--dry-run"])
+        rc = main(["--config", str(cfg), *STAGE, "--dry-run"])
     assert rc == 0
     assert "2 pack file(s) in the mirror are not in the catalog" in caplog.text
     assert "this plan leaves them out" in caplog.text
@@ -128,7 +128,7 @@ def test_stage_stops_naming_scan_when_mirror_unreadable(tmp_path, caplog):
     caplog.clear()
     with patch("lcsas.packs.stage_sync.scan_mirror_packs", _partial), \
             caplog.at_level(logging.INFO, logger="lcsas"):
-        rc = main(["--config", str(cfg), "stage"])
+        rc = main(["--config", str(cfg), *STAGE])
     assert rc == 1
     assert "lcsas scan" in caplog.text
     assert "Refusing to stage" in caplog.text

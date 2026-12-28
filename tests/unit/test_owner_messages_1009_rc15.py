@@ -139,15 +139,19 @@ def test_config_check_is_not_valid_for_a_repository_with_no_table(
     assert "[repos.music]" in text
 
 
-def test_config_check_with_the_override_only_warns(tmp_path, caplog):
+def test_the_old_config_key_names_the_flag(tmp_path, caplog):
+    """#1302: a lasting switch in lcsas.toml turned the check off for
+    good, and 'config check' then called the config valid."""
     inst = _install(tmp_path,
                     defaults="allow_unverified_repo_format = true\n")
-    caplog.clear()
-    assert main(["--config", str(inst["cfg"]), "config", "check"]) == 0
-    text = _messages(caplog)
-    assert ("allow_unverified_repo_format is set, so 'lcsas stage' stages "
-            "it without checking it.") in text
-    assert "Configuration is valid." in text
+    for argv in (["config", "check"], ["stage"]):
+        caplog.clear()
+        assert main(["--config", str(inst["cfg"]), *argv]) == 1
+        text = _messages(caplog)
+        assert ("[defaults] allow_unverified_repo_format was removed: "
+                "delete the line.") in text
+        assert "--allow-unverified-repo-format" in text
+        assert "Configuration is valid." not in text
 
 
 def test_config_check_leaves_a_retired_repository_out(tmp_path, caplog):

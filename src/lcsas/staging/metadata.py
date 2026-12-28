@@ -417,7 +417,7 @@ def split_view(
 
     Beside the tables, the active catalog repositories with no table
     (:func:`untabled_sets`; stage allows one only with
-    ``allow_unverified_repo_format``), each by its catalog name with its
+    ``--allow-unverified-repo-format``), each by its catalog name with its
     stated split, as its marker names it (#1261).  One K/N for the whole
     archive only when exactly one set is listed and it is split
     (#1288): several sets split alike are each listed by name.
@@ -465,7 +465,7 @@ def untabled_sets(
     name, when *config* has tables (#1261); none when it has none.
 
     Stage allows such a repository only with
-    ``allow_unverified_repo_format``.  Its backup set marker is on every
+    ``--allow-unverified-repo-format``.  Its backup set marker is on every
     disc (every active repository's is), so the pages that list the
     backup sets list it too, by its catalog name (``state.name``), as
     its marker names it.  A config with no table at all is

@@ -21,6 +21,7 @@ from lcsas.cli.main import main
 from lcsas.db.connection import get_connection
 from lcsas.utils.fs import safe_remove_tree
 from tests.unit.test_stage_cli_checks import _fake_create_iso, _setup
+from tests.unit.unverified_stage import STAGE
 
 
 def _mirror_packs(tmp_path: Path) -> list[Path]:
@@ -68,7 +69,7 @@ def test_session_abort_keeps_the_mirror_packs_read_only(
 
     with patch("lcsas.iso.xorriso.SubprocessXorrisoRunner.create_iso",
                _fake_create_iso):
-        assert main(["--config", str(cfg), "stage"]) == 0, caplog.text
+        assert main(["--config", str(cfg), *STAGE]) == 0, caplog.text
     # The staged packs are the mirror's inodes (same file system).
     staged = [p for p in (tmp_path / "staging").rglob("*")
               if p.is_file() and p.name in {q.name for q in packs}]

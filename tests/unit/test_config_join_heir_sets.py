@@ -35,6 +35,7 @@ from tests.unit.password_state_archive import (
     archive,
     stdout_of,
 )
+from tests.unit.unverified_stage import with_password_files
 
 
 def _config(tmp_path: Path, **tables: str) -> LCSASConfig:
@@ -130,11 +131,9 @@ def test_a_table_named_by_the_catalog_id_is_shown_by_the_catalog_name(
     Discs and cards then named the backup set by that UUID, which no heir
     can tell from another.  They name it by its catalog name, and its
     split, read by the table name, is still found."""
-    pw = tmp_path / "pw"
-    pw.write_text("a long enough password for the test\n")
     a = archive(tmp_path, [
         Repo("photos", key=PHOTOS, record=(2, 3, 7),
-             table=f'password_file = "{pw}"\n{SPLIT_2_OF_3}'),
+             table=SPLIT_2_OF_3),
         Repo("documents", table=NOT_SPLIT)])
     caplog.clear()
     with caplog.at_level(logging.WARNING):
@@ -152,9 +151,8 @@ def test_a_table_named_by_the_catalog_id_is_shown_by_the_catalog_name(
     assert "  Backup sets on these discs: documents, photos\n" in start
     assert "  Backup sets : documents, photos\n" in card
     at = info.splitlines().index("Backup set: photos")
-    assert info.splitlines()[at + 1:at + 3] == [
-        "  The owner's password file (not on these discs): pw",
-        "  Password: SPLIT into 3 share cards (any 2 rebuild it)"]
+    assert info.splitlines()[at + 1] == (
+        "  Password: SPLIT into 3 share cards (any 2 rebuild it)")
     at = summary.splitlines().index("BACKUP SETS")
     assert summary.splitlines()[at + 2:at + 5] == [
         "  documents", "  photos", ""]
@@ -162,6 +160,7 @@ def test_a_table_named_by_the_catalog_id_is_shown_by_the_catalog_name(
     assert "\nname=photos\n" in marker.read_text(encoding="utf-8")
 
     # The restore asks for the set by that name, so its cards have it too.
+    with_password_files(a.cfg, tmp_path)
     rc, card = stdout_of(a, "password", "card", "--repo", PHOTOS,
                          "--no-verify-repo")
     assert rc == 0
@@ -180,7 +179,7 @@ def test_a_table_named_by_the_catalog_id_keeps_it_when_the_name_is_taken(
     or it is retired under it), so the first keeps its ID: two sets
     never share one name."""
     from lcsas.db.password_state import password_states
-    from lcsas.staging.metadata import backup_set_names
+    from lcsas.staging.metadata import _page_sets, backup_set_names
     from lcsas.staging.repo_marker import repo_markers
 
     def shown(other: str, table: str | None, *, retired: bool) -> list[str]:
@@ -194,7 +193,10 @@ def test_a_table_named_by_the_catalog_id_keeps_it_when_the_name_is_taken(
             "id-1": "/m/1", **({table: "/m/2"} if table else {})})
         join = TableJoin.of(conn, config, reads=Reads.NONE)
         states = password_states(conn, config, join)
-        names = backup_set_names(join.heir_config(config), states)
+        heir = join.heir_config(config)
+        names = backup_set_names(heir, states)
+        # Each name still finds its own table (its password file).
+        assert config.repositories["id-1"] in _page_sets(heir, states).values()
         marker = repo_markers(conn, ["id-1"], config=config,
                               config_names=join.config_names())["id-1"]
         assert marker.name in names
@@ -229,6 +231,7 @@ def test_config_check_names_a_table_never_registered(
 
     # Registered as it says: valid.
     assert a.run("repo", "add", "newset", str(mirror)) == 0
+    with_password_files(a.cfg, tmp_path)
     caplog.clear()
     with caplog.at_level(logging.INFO):
         assert a.run("config", "check") == 0
@@ -434,6 +437,7 @@ def test_config_check_refuses_two_backup_sets_of_one_name(
     # retired repository now says): one backup set per name.
     a.cfg.write_text(a.cfg.read_text().replace("[repos.photos]",
                                                "[repos.photos2]"))
+    with_password_files(a.cfg, tmp_path)
     caplog.clear()
     with caplog.at_level(logging.INFO):
         assert a.run("config", "check") == 0

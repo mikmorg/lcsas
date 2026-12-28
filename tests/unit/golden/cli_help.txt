@@ -228,7 +228,7 @@ usage: lcsas stage [-h] [--media MEDIA] [--for-location FOR_LOCATION]
                    [--max-volumes N] [--partial] [--fill | --no-fill]
                    [--clean] [--session SESSION] [--dry-run]
                    [--allow-split-drift] [--allow-no-password-hint]
-                   [--allow-low-redundancy]
+                   [--allow-low-redundancy] [--allow-unverified-repo-format]
 
 options:
   -h, --help            show this help message and exit
@@ -282,6 +282,11 @@ options:
                         be below the 5% floor, or its content exceeds the
                         medium's usable bytes. Recorded as a volume event. NOT
                         recommended.
+  --allow-unverified-repo-format
+                        Stage even though a repository cannot be checked: it
+                        has no password_file, or its snapshots cannot be read.
+                        The discs may then hold backups that no restore can
+                        read. NOT recommended.
 
 Staging reads every selected pack in full and verifies its SHA-256 against the
 catalog before mastering (corrupt mirror packs abort the stage). Expect one
@@ -756,7 +761,9 @@ options:
 ===== lcsas consolidate --help =====
 usage: lcsas consolidate [-h] [--all] [--media-type TYPE] [--execute]
                          [--deprecate] [--yes] [--location LOCATION]
-                         [--allow-no-password-hint] [--allow-fewer-locations]
+                         [--allow-no-password-hint]
+                         [--allow-unverified-repo-format]
+                         [--allow-fewer-locations]
                          [VOLUME ...]
 
 positional arguments:
@@ -790,6 +797,10 @@ options:
                         With --execute: stage even though [survivability]
                         password_hints is missing, empty or a placeholder.
                         Recorded as a volume event.
+  --allow-unverified-repo-format
+                        With --execute: stage even though a repository cannot
+                        be checked (it has no password_file, or its snapshots
+                        cannot be read). NOT recommended.
   --allow-fewer-locations
                         With --deprecate: deprecate even though a location
                         where a source volume has a disc would then hold some

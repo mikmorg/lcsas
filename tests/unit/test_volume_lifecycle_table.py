@@ -75,6 +75,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from tests.unit.unverified_stage import ALLOW
+
 REPO = Path(__file__).resolve().parents[2]
 SRC = REPO / "src" / "lcsas"
 
@@ -292,7 +294,6 @@ def _write_cfg(root: Path, config: Any) -> None:
         'label_prefix = "TEST"\n'
         'location = "Home"\n'
         "metadata_reserve_mb = 1\n"
-        "allow_unverified_repo_format = true\n"
         f"[repos.{name}]\n"
         f'mirror_path = "{repo.mirror_path}"\n'
     )
@@ -772,7 +773,7 @@ EVENTS: dict[str, Event] = {
     "consolidation starts": Event(
         "lcsas consolidate L --media-type TEST_TINY --execute",
         lambda env: _main("--config", env.cfg, "consolidate", env.label,
-                          "--media-type", "TEST_TINY", "--execute")),
+                          "--media-type", "TEST_TINY", "--execute", ALLOW)),
     "consolidation finishes (packs on another volume too)": Event(
         "lcsas consolidate L --media-type TEST_TINY --deprecate --yes",
         lambda env: _main("--config", env.cfg, "consolidate", env.label,

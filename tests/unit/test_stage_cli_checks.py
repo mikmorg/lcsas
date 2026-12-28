@@ -21,6 +21,7 @@ from lcsas.db.locations import create_location
 from lcsas.db.packs import register_pack
 from lcsas.db.repos import register_repo
 from lcsas.db.schema import create_all
+from tests.unit.unverified_stage import STAGE
 
 
 def _setup(tmp_path: Path, *, key_split: bool = False) -> tuple[Path, Path]:
@@ -51,7 +52,6 @@ password_hints = "Test hint: sealed envelope"
 media_type = "TEST_TINY"
 metadata_reserve_mb = 0
 label_prefix = "T"
-allow_unverified_repo_format = true
 {split}
 [repos.fam]
 mirror_path = "{mirror}"
@@ -98,7 +98,7 @@ def test_unknown_for_location_is_refused(tmp_path, caplog, dry_run):
     cfg, db = _setup(tmp_path)
     caplog.clear()
     with caplog.at_level(logging.INFO, logger="lcsas"):
-        rc = main(["--config", str(cfg), "stage", "--for-location", "Hoem",
+        rc = main(["--config", str(cfg), *STAGE, "--for-location", "Hoem",
                    *(["--dry-run"] if dry_run else [])])
     assert rc == 1
     assert ("--for-location: location 'Hoem' is not registered "
@@ -116,7 +116,7 @@ def test_unknown_for_location_with_no_location_registered(tmp_path, caplog):
     conn.commit()
     conn.close()
     caplog.clear()
-    rc = main(["--config", str(cfg), "stage", "--for-location", "Home"])
+    rc = main(["--config", str(cfg), *STAGE, "--for-location", "Home"])
     assert rc == 1
     assert "No location is registered yet." in caplog.text
     assert _counts(db) == (0, 0)
@@ -126,7 +126,7 @@ def test_registered_for_location_stages(tmp_path, caplog):
     cfg, db = _setup(tmp_path)
     with patch("lcsas.iso.xorriso.SubprocessXorrisoRunner.create_iso",
                _fake_create_iso):
-        rc = main(["--config", str(cfg), "stage", "--for-location", "Home"])
+        rc = main(["--config", str(cfg), *STAGE, "--for-location", "Home"])
     assert rc == 0, caplog.text
     conn = get_connection(db)
     try:
@@ -145,7 +145,7 @@ def test_dry_run_refuses_on_escrow_drift_like_the_real_run(tmp_path, caplog):
     cfg, db = _setup(tmp_path, key_split=True)
     caplog.clear()
     with caplog.at_level(logging.INFO, logger="lcsas"):
-        rc = main(["--config", str(cfg), "stage", "--dry-run"])
+        rc = main(["--config", str(cfg), *STAGE, "--dry-run"])
     assert rc == 1
     assert "password split drift for repository 'fam'" in caplog.text
     assert "Pass --allow-split-drift to override" in caplog.text
@@ -155,7 +155,7 @@ def test_dry_run_refuses_on_escrow_drift_like_the_real_run(tmp_path, caplog):
     caplog.clear()
     with patch("lcsas.iso.xorriso.SubprocessXorrisoRunner.create_iso",
                _fake_create_iso):
-        assert main(["--config", str(cfg), "stage"]) == 1
+        assert main(["--config", str(cfg), *STAGE]) == 1
     assert "password split drift for repository 'fam'" in caplog.text
     assert _counts(db)[0] == 0
 
@@ -164,7 +164,7 @@ def test_dry_run_with_allow_escrow_drift_warns_and_plans(tmp_path, caplog):
     cfg, db = _setup(tmp_path, key_split=True)
     caplog.clear()
     with caplog.at_level(logging.INFO, logger="lcsas"):
-        rc = main(["--config", str(cfg), "stage", "--dry-run",
+        rc = main(["--config", str(cfg), *STAGE, "--dry-run",
                    "--allow-split-drift"])
     assert rc == 0, caplog.text
     assert "password split drift for repository 'fam'" in caplog.text
@@ -177,7 +177,7 @@ def test_dry_run_without_drift_plans(tmp_path, caplog):
     cfg, db = _setup(tmp_path)
     caplog.clear()
     with caplog.at_level(logging.INFO, logger="lcsas"):
-        rc = main(["--config", str(cfg), "stage", "--dry-run"])
+        rc = main(["--config", str(cfg), *STAGE, "--dry-run"])
     assert rc == 0, caplog.text
     # The dry run names the staging folder (#965), whose tmp_path holds
     # this test's name: look for the drift message, not the word.

@@ -240,9 +240,8 @@ def _check_failed_message(repo_name: str, exc: BaseException) -> str:
         f"snapshots off the new discs unnoticed. If a backup of this "
         f"repository (or the copy to its mirror) is still running, let it "
         f"finish, then stage again. Otherwise check the repository with "
-        f"'rustic check' and make its mirror whole. To stage anyway, set "
-        f"allow_unverified_repo_format = true in [defaults] of lcsas.toml "
-        f"(NOT recommended)."
+        f"'rustic check' and make its mirror whole. To stage anyway, add "
+        f"--allow-unverified-repo-format (NOT recommended)."
     )
 
 
@@ -260,9 +259,8 @@ def _unchecked_message(
             f"all their packs on discs. "
             f"{MissingRepoTable(repo_name, mirror, None).fix()}\n"
             f"If it is no longer backed up, retire it instead ('lcsas repo "
-            f"retire {repo_name}'). To stage anyway, set "
-            f"allow_unverified_repo_format = true in [defaults] of lcsas.toml "
-            f"(NOT recommended)."
+            f"retire {repo_name}'). To stage anyway, add "
+            f"--allow-unverified-repo-format (NOT recommended)."
         )
     if password_file is None:
         why = f"has no password_file in [repos.{repo_cfg.name}]"
@@ -275,9 +273,9 @@ def _unchecked_message(
         f"its snapshots have all their packs on discs. Every snapshot "
         f"file would go on these discs, including any whose packs are on "
         f"no disc, and a staged session waiting to be burned could leave "
-        f"its newest snapshots off the new discs unnoticed. {fix}, or set "
-        f"allow_unverified_repo_format = true in [defaults] of lcsas.toml "
-        f"to stage anyway (NOT recommended)."
+        f"its newest snapshots off the new discs unnoticed. {fix}, or add "
+        f"--allow-unverified-repo-format to stage anyway (NOT "
+        f"recommended)."
     )
 
 
@@ -614,7 +612,7 @@ class StageResult:
     snapshots_left_out_at: dict[str, str] = field(default_factory=dict)
     # #657: repositories whose snapshots could not be checked (no
     # password_file, or the walk failed); every snapshot was copied.
-    # Only with allow_unverified_repo_format, or a retired repository:
+    # Only with --allow-unverified-repo-format, or a retired repository:
     # otherwise stage refuses (#994, #1082).
     snapshots_unchecked: dict[str, str] = field(default_factory=dict)
     # #1191: per repository name, the newest snapshot on these discs and
@@ -1594,9 +1592,10 @@ class BurnOrchestrator:
 
         A repository with no ``password_file`` configured cannot be
         decode-proven; it is refused unless ``allow_unverified_repo_format``
-        is set.  The catalog's repository is matched to its
-        ``RepositoryConfig`` by the config join (:meth:`_join`): the
-        catalog ``name`` may be title-cased / differ from the config key.
+        is set (``--allow-unverified-repo-format``, #1302).  The catalog's
+        repository is matched to its ``RepositoryConfig`` by the config
+        join (:meth:`_join`): the catalog ``name`` may be title-cased /
+        differ from the config key.
         """
         from lcsas.burn.format_preflight import (
             FormatDriftError,
@@ -1620,7 +1619,7 @@ class BurnOrchestrator:
                 )
                 if self._config.allow_unverified_repo_format:
                     _logger.warning(
-                        "%s Burning anyway (allow_unverified_repo_format=true) "
+                        "%s Staging anyway (--allow-unverified-repo-format) "
                         "— NOT recommended.", msg,
                     )
                     continue
@@ -3351,7 +3350,7 @@ class BurnOrchestrator:
                 # would go on these discs, some perhaps with packs on no
                 # disc (#657), and the #946 gap check could not run.
                 # Refused like an unproven format (FMT-03), unless the
-                # owner chose allow_unverified_repo_format.  A retired
+                # owner chose --allow-unverified-repo-format.  A retired
                 # repository is never staged again (#1020) and may have
                 # lost its table: its snapshot files are copied as before.
                 if (not self._config.allow_unverified_repo_format

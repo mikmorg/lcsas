@@ -257,7 +257,6 @@ The other keys a config may hold, none of which you need now:
 | `[defaults] fill_last_volume` | `true` when left out: the room left on the last disc of a stage is filled with extra copies of packs already on other discs at that location, so that one bad disc costs less. `false` leaves it blank. The same key in a `[collections.NAME]` table decides for that collection. |
 | `[defaults] ecc_redundancy_pct` | Ignored. Old configs had it. |
 | `[paths] mirror_base` | Not read once there is a `[repos.NAME]` table. Old configs had it. |
-| `[defaults] allow_unverified_repo_format` | Leave it out. It turns off a check that `lcsas stage` makes on each mirror. |
 
 ## 6. Check the config
 

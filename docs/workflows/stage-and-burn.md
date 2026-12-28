@@ -385,6 +385,10 @@ machines, or when staging in advance for an unattended burn.
    redundancy would be below 5 %, or its content exceeds the medium's
    usable bytes (#674). The percentage is recorded as a `NOTE` event on
    the volume. Not recommended.
+   `--allow-unverified-repo-format` — stage although a repository cannot
+   be checked: it has no `password_file`, or its snapshots cannot be read
+   (#994, #1082). It holds for this one run; there is no config key for it
+   (#1302). `lcsas consolidate --execute` takes it too. Not recommended.
 8. `--clean --session <id|latest>` — clean up a staged session rather than
    staging anything new (see "Cleaning a session" below).
 9. Internally: `orch.stage(...)` → `_gather_packs_for_staging` →

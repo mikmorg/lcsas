@@ -22,6 +22,7 @@ from lcsas.db.locations import create_location
 from lcsas.db.packs import bulk_mark_pruned, list_packs
 from lcsas.db.repos import list_repos
 from lcsas.db.schema import create_all
+from tests.unit.unverified_stage import STAGE
 
 KEY_OLD, KEY_NEW = "a1" * 32, "b2" * 32
 SNAP_OLD, SNAP_NEW = "c3" * 32, "d4" * 32
@@ -73,7 +74,6 @@ class _Archive:
             f'staging = "{self.root / "staging"}"\ncatalog = "{self.db}"\n'
             '[survivability]\npassword_hints = "In the fire safe"\n'
             '[defaults]\nmedia_type = "TEST_TINY"\nmetadata_reserve_mb = 0\n'
-            "allow_unverified_repo_format = true\n"
             f'[repos.{name}]\nmirror_path = "{mirror}"\n'
             + "".join(
                 f'[collections.{c}]\nlocation = "Home_Shelf"\n'
@@ -127,7 +127,7 @@ def test_a_mirror_made_again_is_refused(
     capsys.readouterr()
     for command in (["scan", "--no-snapshots"],
                     ["scan", "--no-snapshots", "--yes-prune"],
-                    ["stage"], ["stage", "--dry-run"]):
+                    [*STAGE], [*STAGE, "--dry-run"]):
         assert archive.run(*command) == 1, command
         out = " ".join(capsys.readouterr().out.split())
         assert "is not repository 'photos' any more" in out, command
@@ -155,7 +155,7 @@ def test_the_refusal_names_the_collections_that_list_it(
              "[collections.a], [collections.b] and [collections.c]")):
         archive.configure(archive.mirror, collections=collections)
         for command in (["scan", "--no-snapshots"],
-                        ["stage", "--collection", collections[0]]):
+                        [*STAGE, "--collection", collections[0]]):
             assert archive.run(*command) == 1, command
             out = " ".join(capsys.readouterr().out.split())
             assert (
@@ -241,7 +241,7 @@ def test_the_same_repository_is_not_refused(
     change(archive)
     capsys.readouterr()
     assert archive.scan("--yes-prune") == 0
-    archive.run("stage", "--dry-run")  # may have nothing to stage
+    archive.run(*STAGE, "--dry-run")  # may have nothing to stage
     assert "any more" not in capsys.readouterr().out
 
 

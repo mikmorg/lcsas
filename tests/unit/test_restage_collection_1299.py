@@ -42,6 +42,7 @@ from lcsas.db.volume_copies import add_volume_copy
 from lcsas.db.volume_packs import bulk_link_packs
 from lcsas.db.volumes import create_volume, list_volumes
 from tests.unit.test_collections import _BANK, _setup, _stage
+from tests.unit.unverified_stage import STAGE
 
 
 def _config(tmp_path: Path, **kept: str) -> LCSASConfig:
@@ -143,7 +144,7 @@ def test_a_stage_that_bypasses_a_collection_says_so(
     args: list[str], warned: str | None,
 ) -> None:
     cfg, _db = _setup(tmp_path, _BANK, locations=("Bank_Box", "Attic"))
-    assert main(["--config", str(cfg), "stage", "--dry-run", *args]) == 0
+    assert main(["--config", str(cfg), *STAGE, "--dry-run", *args]) == 0
     text = capsys.readouterr().out
     found = re.search(r"this stage uses no collection.*run: (.*)", text)
     assert (found.group(1) if found else None) == warned
@@ -153,7 +154,7 @@ def test_a_config_without_collections_does_not_warn(
     tmp_path: Path, capsys: pytest.CaptureFixture[str],
 ) -> None:
     cfg, _db = _setup(tmp_path)
-    assert main(["--config", str(cfg), "stage", "--dry-run"]) == 0
+    assert main(["--config", str(cfg), *STAGE, "--dry-run"]) == 0
     assert "uses no collection" not in capsys.readouterr().out
 
 

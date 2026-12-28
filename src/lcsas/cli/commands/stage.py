@@ -291,6 +291,7 @@ def cmd_stage(args: argparse.Namespace) -> int:
     """Stage ISOs for deferred burning."""
     from lcsas.burn.orchestrator import BurnOrchestrator
     from lcsas.config.media import MediaType
+    from lcsas.config.settings import allow_unverified_formats
     from lcsas.ecc.dvdisaster import SubprocessDVDisasterRunner
     from lcsas.iso.xorriso import SubprocessXorrisoRunner
 
@@ -298,6 +299,8 @@ def cmd_stage(args: argparse.Namespace) -> int:
     if config is None:
         _log_no_config("stage")
         return 1
+    config = allow_unverified_formats(
+        config, getattr(args, "allow_unverified_repo_format", False))
     if not _validate_config_or_exit(config):
         return 1
     try:

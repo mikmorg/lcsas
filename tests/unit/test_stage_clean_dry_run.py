@@ -19,12 +19,13 @@ from unittest.mock import patch
 from lcsas.cli.main import main
 from lcsas.db.connection import get_connection
 from tests.unit.test_stage_cli_checks import _fake_create_iso, _setup
+from tests.unit.unverified_stage import STAGE
 
 
 def _stage(cfg: Path) -> str:
     with patch("lcsas.iso.xorriso.SubprocessXorrisoRunner.create_iso",
                _fake_create_iso):
-        assert main(["--config", str(cfg), "stage"]) == 0
+        assert main(["--config", str(cfg), *STAGE]) == 0
     conn = get_connection(cfg.parent / "catalog.db")
     try:
         (sid,) = [r[0] for r in conn.execute(
@@ -115,11 +116,11 @@ def test_session_without_clean_is_named_and_force_is_refused(
 ) -> None:
     cfg, _db = _setup(tmp_path)
     caplog.clear()
-    rc = main(["--config", str(cfg), "stage", "--dry-run",
+    rc = main(["--config", str(cfg), *STAGE, "--dry-run",
                "--session", "sessA"])
     assert rc == 0, caplog.text
     assert "--session is ignored without --clean" in caplog.text
     capsys.readouterr()
-    rc = main(["--config", str(cfg), "stage", "--dry-run", "--force"])
+    rc = main(["--config", str(cfg), *STAGE, "--dry-run", "--force"])
     assert rc == 2
     assert capsys.readouterr().err.strip() == _FORCE_REFUSED

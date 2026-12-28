@@ -6,7 +6,7 @@ import logging
 import math
 import os
 import tomllib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -64,11 +64,13 @@ class LCSASConfig:
     key_split: bool = False
 
     # ── Format-drift gate (FMT-03) ───────────────────────────────
-    # Burn refuses to master discs from a repository it cannot prove
+    # Stage refuses to master discs from a repository it cannot prove
     # restorable by the pinned recovery readers (config version 1-2 + an
-    # in-process decode proof).  Set true to burn anyway when a repository
-    # has no password_file configured — strongly discouraged: such discs are
-    # unproven at burn time and may be unrestorable.
+    # in-process decode proof).  True stages anyway when a repository has
+    # no password_file configured — strongly discouraged: such discs are
+    # unproven at burn time and may be unrestorable.  Not a config key
+    # (#1302): --allow-unverified-repo-format sets it for one run
+    # (allow_unverified_formats).
     allow_unverified_repo_format: bool = False
 
     # #1322: ``lcsas stage`` fills the space left on its last volume with
@@ -198,6 +200,13 @@ _RETIRED_REPO_KEYS = (
     ("key_shares", "split_shares"),
 )
 # Config keys removed before v1.0.0, with what to do instead.
+_REMOVED_KEYS = (
+    # #1302: a config that has it switched the check off for good.
+    ("defaults", "allow_unverified_repo_format",
+     "delete the line. To stage a repository without the check, give that "
+     "one 'lcsas stage' or 'lcsas consolidate --execute' "
+     "--allow-unverified-repo-format"),
+)
 _REMOVED_REPO_KEYS = (
     # #1222: no command read it; the catalog records the key file itself.
     ("encryption_key_id", "delete the line"),
@@ -213,6 +222,10 @@ def retired_toml_key_errors(raw: dict[str, Any]) -> list[str]:
         table = raw.get(section, {})
         if isinstance(table, dict) and old in table:
             found.append(f"[{section}] {old} was renamed: use {new}")
+    for section, old, instead in _REMOVED_KEYS:
+        table = raw.get(section, {})
+        if isinstance(table, dict) and old in table:
+            found.append(f"[{section}] {old} was removed: {instead}")
     repos = raw.get("repos", {})
     if isinstance(repos, dict):
         for name, cfg in repos.items():
@@ -245,7 +258,7 @@ def unknown_toml_keys(raw: dict[str, Any]) -> list[str]:
         "media_type", "ecc_redundancy_pct", "location",
         "optical_device", "label_prefix", "metadata_reserve_mb",
         "split_threshold", "split_shares", "split",
-        "allow_unverified_repo_format", "fill_last_volume",
+        "fill_last_volume",
     }
     known_survive = {
         "archive_owner", "archive_description",
@@ -307,7 +320,7 @@ _DEFAULTS_TYPES = {
     "optical_device": "str", "label_prefix": "str",
     "metadata_reserve_mb": "number", "split_threshold": "int",
     "split_shares": "int", "split": "bool",
-    "allow_unverified_repo_format": "bool", "fill_last_volume": "bool",
+    "fill_last_volume": "bool",
 }
 _SURVIVE_TYPES = {
     "archive_owner": "str", "archive_description": "str",
@@ -603,9 +616,6 @@ def load_config(config_path: Path) -> LCSASConfig:  # noqa: C901
         key_threshold=defaults.get("split_threshold", 2),
         key_shares=defaults.get("split_shares", 5),
         key_split=bool(defaults.get("split", False)),
-        allow_unverified_repo_format=bool(
-            defaults.get("allow_unverified_repo_format", False)
-        ),
         fill_last_volume=bool(defaults.get("fill_last_volume", True)),
         repositories=repos,
         collections=collections,
@@ -788,14 +798,21 @@ def no_collection_warning(name: str) -> str:
     )
 
 
+def allow_unverified_formats(config: LCSASConfig, allow: bool) -> LCSASConfig:
+    """*config* for one run of ``stage`` or ``consolidate`` (#1302):
+    *allow* is its ``--allow-unverified-repo-format``."""
+    return (replace(config, allow_unverified_repo_format=True) if allow
+            else config)
+
+
 def collection_password_errors(
     config: LCSASConfig, names: list[str] | None = None,
 ) -> list[str]:
     """Collection repositories without a readable password file (#701).
 
     A burn proves each repository restorable with its password file
-    (FMT-03), so a collection repository needs one unless
-    ``allow_unverified_repo_format`` is set.  A file that does not exist
+    (FMT-03), so a collection repository needs one unless ``stage`` was
+    given ``--allow-unverified-repo-format``.  A file that does not exist
     is already reported by validate_config.  *names* limits the check to
     those collections.
     """
