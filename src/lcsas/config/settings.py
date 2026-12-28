@@ -508,6 +508,8 @@ def load_config(config_path: Path) -> LCSASConfig:  # noqa: C901
 
     repos: dict[str, RepositoryConfig] = {}
     for repo_name, repo_cfg in raw.get("repos", {}).items():
+        if not repo_name.strip():  # #1221: no command could name it
+            raise ValueError(f'[repos."{repo_name}"] has no name')
         # Named errors, not a bare KeyError from repo_cfg["mirror_path"]
         # ("Unexpected error: 'mirror_path'", #515).  _load_config_opt
         # turns the ValueError into an actionable ConfigError.
@@ -630,6 +632,9 @@ def _load_collections(
     collections: dict[str, CollectionConfig] = {}
     for name, cfg in raw.items():
         where = f"[collections.{name}]"
+        if not name.strip():  # #1221: no command could name it
+            errors.append(f'[collections."{name}"] has no name')
+            continue
         location = cfg.get("location", "")
         if not location:
             errors.append(f"{where} has no location (required)")
