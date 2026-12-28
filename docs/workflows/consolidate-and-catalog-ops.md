@@ -1134,6 +1134,7 @@ each event does from every start state is pinned by
 | `consolidation_finished`      | `lcsas consolidate --deprecate`                    | `VERIFIED`/`CONSOLIDATING → DEPRECATED`, and its discs in service deprecated (#1009); any other status, a pack relying on a disc that has not passed its check, or a location left without some of its packs (unless `--allow-fewer-locations`) is refused with a one-line reason, and no volume of the command changes (#905, #1178, #1179) |
 | `consolidation_abandoned`     | `lcsas session abort` of the consolidation's burn session (#817) | `CONSOLIDATING → VERIFIED` |
 | `never_burned_deleted`        | `lcsas session abort [--volume]`, `catalog reconcile --fix` | the volume is deleted when `may_delete` allows it |
+| `burn_state_not_known`        | `lcsas catalog rebuild`, when no disc read shows whether the volume was burned (#758) | none; sets `volumes.burn_unknown`, with a note |
 | `own_disc_read_in_rebuild`    | `lcsas catalog rebuild`, reading the volume's own disc | `STAGING`/`BURNING → BURNED` (#678), no note |
 
 A check of the ISO image (`lcsas verify <label> --iso`, `lcsas verify --all --iso`)
