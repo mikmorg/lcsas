@@ -419,7 +419,7 @@ def test_restore_bat_disk_full_names_the_pack_cache():
     code = _code(RESTORE_BAT.read_text())
     body = code[code.index(":tier1_stopped"):]
     at = body.index('if not "%RC%"=="74" goto :cache_room_said')
-    assert body[at + 1:at + 11] == [
+    assert body[at + 1:at + 12] == [
         "if not defined CACHE_OK goto :cache_room_said",
         'for %%I in ("%TARGET%") do set "SP_TDRV=%%~dI"',
         'for %%I in ("%LCSAS_PACK_CACHE_DIR%") do set "SP_CDRV=%%~dI"',
@@ -429,7 +429,10 @@ def test_restore_bat_disk_full_names_the_pack_cache():
         "echo    !LCSAS_PACK_CACHE_DIR!",
         "echo  What is in it can be deleted to make room; the restore then",
         "echo  asks for those discs again.",
-        ":cache_room_said"]
+        ":cache_room_said",
+        "echo."]
+    # The label once: a second one behind it would print the lines anyway.
+    assert code.count(":cache_room_said") == 1
 
 
 def test_restore_bat_check_disc_says_a_repair_takes_hours():
