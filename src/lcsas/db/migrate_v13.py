@@ -296,8 +296,9 @@ def name_splits_by_id(conn: sqlite3.Connection, say: Say) -> None:
 
 
 def _build_again(conn: sqlite3.Connection, table: str, text: str) -> None:
-    """Build *table* again as *text* says, with every row, its number and
-    the counter of the numbers: the new one under another name, the rows
+    """Build *table* again as *text* says, with every row, its number (the
+    rowid, also where no declared column holds it) and the counter of the
+    numbers: the new one under another name, the rows
     copied, the old one dropped, the new one renamed (never the live table
     first: SQLite would point the other tables at the old one, #822).  A
     column the new table does not have is dropped, a new one gets its
@@ -308,9 +309,12 @@ def _build_again(conn: sqlite3.Connection, table: str, text: str) -> None:
     # One cursor, as the older steps use: a test watches it (#822).
     cur = conn.cursor()
     cur.execute(made)
-    shared = ", ".join(
-        str(r[1]) for r in cur.execute(f"PRAGMA table_info({new})").fetchall()
-        if str(r[1]) in old)
+    info = cur.execute(f"PRAGMA table_info({new})").fetchall()
+    names = [str(r[1]) for r in info if str(r[1]) in old]
+    # A key of one INTEGER column is the rowid itself and is in *names*.
+    if [str(r[2]).upper() for r in info if r[5]] != ["INTEGER"]:
+        names.insert(0, "rowid")
+    shared = ", ".join(names)
     counter = None
     if "AUTOINCREMENT" in text:
         counter = cur.execute(
