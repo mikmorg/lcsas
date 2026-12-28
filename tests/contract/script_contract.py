@@ -422,19 +422,18 @@ SCRIPT_CASES: tuple[ScriptCase, ...] = (
         bat=None, bat_why="restore.bat runs no tier 3",
     ),
     ScriptCase(
-        # Exit 2 is the usage error, whatever the reader said (#1228:
-        # restore.sh read it as "finished" for a reader older than rc10,
-        # which is never on the same disc as this restore.sh).
-        name="tier 3 usage error, with a list",
+        # A Python reader on a disc made before rc10 (#875) said
+        # "finished, not all restored" with exit 2, its usage error too.
+        # Those discs are burned, so the words decide (owner, #887).
+        name="tier 3 of an older disc, exit 2 with its words and a list",
         tier="3", reader_exit=2,
         reader_says=("[lcsas-restore] ERROR: 2 item(s) were NOT restored.",
                      "[lcsas-restore] 2 item(s) could NOT be restored. See x"),
         failures=_FINISHED,
-        sh=ScriptOutcome(exit=ScriptExit.FAILED,
-                         says=r"\[tier 3\] FAILED \(rc=2\)",
-                         not_says=r"some entries could not be restored",
-                         resume_advice=True, tools_kept=True,
-                         another_set=False, log="failed-2"),
+        sh=ScriptOutcome(exit=ScriptExit.NOT_ALL_RESTORED, says=_SH_FINISHED,
+                         not_says=r"\[tier 3\] FAILED|stopped before it finished",
+                         resume_advice=False, tools_kept=False,
+                         another_set=True, log="not-all-restored"),
         bat=None, bat_why="restore.bat runs no tier 3",
     ),
     ScriptCase(

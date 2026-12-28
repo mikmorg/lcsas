@@ -6647,6 +6647,17 @@ tier_ended() {
             if [ "$_te_rc" -eq "$EXIT_NOT_ALL_RESTORED" ]; then
                 not_all_restored "$1"
             fi
+            # Only for an older disc's tier 3 (before rc10, #875): it
+            # said the same with exit 2, which is also its usage error,
+            # so its words and this run's list (drop_old_failures) must
+            # be there too.
+            if [ -f "$FAILURES_FILE" ]; then
+                if [ "$2" = python ] && [ "$_te_rc" -eq 2 ] \
+                   && { tier_said "item(s) were NOT restored." \
+                        || tier_said "could NOT be restored"; }; then
+                    not_all_restored "$1"
+                fi
+            fi
             ;;
         rustic|restic)
             # #805: rustic and restic say "wrong password" in their own
@@ -6713,7 +6724,8 @@ tier_exit() {
 
 # tier_err_file: a new file for the copy of a tier's messages, in
 # TIER_ERR; none when no temporary file can be made (then the messages
-# are only shown).
+# are only shown, and a restore that finished without some items is
+# reported as a failure).
 tier_err_file() {
     [ -z "$TIER_ERR" ] || rm -f "$TIER_ERR"
     TIER_ERR="$(tmp_file lcsas-tier-err)" || TIER_ERR=""
@@ -6728,6 +6740,13 @@ tier_err_file() {
 tier3_replay() {
     case "$TIER_RC" in 0|4|74|75|77) return 0 ;; esac
     [ -n "$TIER_ERR" ] && [ -s "$TIER_ERR" ] || return 0
+    # An older disc's tier 3 said "finished, not all restored" with
+    # exit 2 (before rc10, #875); see tier_ended.
+    if [ "$TIER_RC" -eq 2 ] && [ -f "$FAILURES_FILE" ] \
+       && { tier_said "item(s) were NOT restored." \
+            || tier_said "could NOT be restored"; }; then
+        return 0
+    fi
     printf '\n[tier 3] FAILED (rc=%d)\n' "$TIER_RC" >&2
     printf '[tier 3] -------------- captured stderr --------------\n' >&2
     sed 's/^/[tier 3] /' "$TIER_ERR" >&2
