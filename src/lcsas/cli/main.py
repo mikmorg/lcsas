@@ -189,7 +189,7 @@ def _check_code(password: bytes) -> str:
     Lets an owner (and later an heir) confirm a hand-copied password was
     transcribed correctly without printing the password itself.  Discloses
     ~16 bits of an oracle on the password — negligible against a
-    high-entropy password but stated honestly on the card.
+    high-entropy password, and said in ``lcsas password card --help``.
     """
     import hashlib
 
@@ -230,8 +230,8 @@ def _recovery_card_text(
         "THE PASSWORD (write it here by hand — do NOT type it into a",
         "computer to print this card)",
         "  ┌────────────────────────────────────────────────────┐",
-        "  │                                                      │",
-        "  │                                                      │",
+        "  │                                                    │",
+        "  │                                                    │",
         "  └────────────────────────────────────────────────────┘",
         "",
         "WHERE COPIES ARE KEPT",
@@ -249,12 +249,11 @@ def _recovery_card_text(
     if check_code is not None:
         lines += [
             f"  Check code         : {check_code}",
-            "  After writing the password, save it to a file and run:",
+            "  To check what you wrote, type it into a new file, run",
             "      lcsas password card --check <file> --code "
             f"{check_code}",
+            "  then delete the file.",
             "  MATCH means you copied it correctly; MISMATCH means a typo.",
-            "  (The code is the first 4 hex of SHA-256(password). It leaks",
-            "  ~16 bits of an oracle — negligible for a strong password.)",
         ]
     lines.append("===================================================")
     return "\n".join(lines) + "\n"

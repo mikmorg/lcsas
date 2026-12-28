@@ -272,3 +272,59 @@ def test_no_heir_page_says_that_too_few_cards_reveal_nothing() -> None:
                  "docs/DISC_CONFIDENTIALITY.md"):
         flat = " ".join((root / path).read_text(encoding="utf-8").split())
         assert "except roughly how long it is" in flat, path
+
+
+# ── #1220 cli-keys-estate-cmds-10: the password card's box and check ─
+
+
+def _template() -> str:
+    from pathlib import Path
+
+    return (Path(__file__).resolve().parents[2] / "docs"
+            / "PASSWORD_CARD.txt").read_text(encoding="utf-8")
+
+
+def test_the_password_box_has_straight_sides() -> None:
+    """The side lines were two columns wider than the top and bottom."""
+    for name, text in (("card", _password_card()), ("template", _template())):
+        box = [ln for ln in text.splitlines() if ln.strip()[:1] in "┌│└"
+               and ln.strip()]
+        assert len(box) == 4, (name, box)
+        assert len({len(ln) for ln in box}) == 1, (name, [len(ln) for ln in box])
+
+
+def test_the_password_card_says_how_to_check_and_nothing_of_leaks() -> None:
+    card = _password_card()
+    flat = " ".join(card.split())
+    assert ("To check what you wrote, type it into a new file, run lcsas "
+            "password card --check <file> --code fdcc then delete the "
+            "file.") in flat
+    assert "leak" not in card.lower() and "oracle" not in card.lower()
+
+
+@pytest.mark.parametrize("data", [
+    b"correct horse battery staple", b"correct horse battery staple\n",
+    b"correct horse battery staple\r\n", b"first line\nsecond line\n",
+    b"two\r\r\n", b"trailing blank \n\n"])
+def test_the_template_one_liner_gives_the_code_of_the_card(
+    data: bytes, tmp_path,
+) -> None:
+    """It stripped line ends from the whole file, so a file saved on
+    Windows, or one of two lines, got another code than ``password card
+    --check`` computes."""
+    import shlex
+    import subprocess
+    import sys
+
+    from lcsas.cli.main import _check_code
+    from lcsas.restore.restic_fallback import password_from_file_bytes
+
+    (line,) = [ln.strip() for ln in _template().splitlines()
+               if ln.strip().startswith("python3 -c")]
+    argv = shlex.split(line)
+    assert argv[0] == "python3" and argv[-1] == "PASSWORD_FILE"
+    typed = tmp_path / "typed.pw"
+    typed.write_bytes(data)
+    out = subprocess.run([sys.executable, *argv[1:-1], str(typed)],
+                         capture_output=True, text=True, check=True).stdout
+    assert out.strip() == _check_code(password_from_file_bytes(data))
