@@ -131,11 +131,11 @@ def test_a_mirror_made_again_is_refused(
                     ["scan", "--no-snapshots", "--yes-prune"],
                     [*STAGE], [*STAGE, "--dry-run"]):
         assert archive.run(*command) == 1, command
-        out = " ".join(capsys.readouterr().out.split())
-        assert "is not repository 'photos' any more" in out, command
-        assert "lcsas repo retire photos" in out
-        assert "lcsas repo add <new name> <new folder>" in out
-        assert "--yes-prune" not in out
+        err = " ".join(capsys.readouterr().err.split())
+        assert "is not repository 'photos' any more" in err, command
+        assert "lcsas repo retire photos" in err
+        assert "lcsas repo add <new name> <new folder>" in err
+        assert "--yes-prune" not in err
         assert archive.rows() == before, command
 
 
@@ -148,7 +148,7 @@ def test_the_refusal_names_the_collections_that_list_it(
     _repository(archive.mirror, KEY_NEW, SNAP_NEW, b"three" * 9)
     capsys.readouterr()
     assert archive.run("scan", "--no-snapshots") == 1
-    assert "repos list of" not in capsys.readouterr().out
+    assert "repos list of" not in capsys.readouterr().err
 
     for collections, named in (
             (("bank",), "[collections.bank]"),
@@ -159,13 +159,13 @@ def test_the_refusal_names_the_collections_that_list_it(
         for command in (["scan", "--no-snapshots"],
                         [*STAGE, "--collection", collections[0]]):
             assert archive.run(*command) == 1, command
-            out = " ".join(capsys.readouterr().out.split())
+            err = " ".join(capsys.readouterr().err.split())
             assert (
                 "replace the [repos.photos] table with one of a new name "
                 "for that folder, put the new name in place of 'photos' in "
                 f"the repos list of {named}, and run 'lcsas repo add <new "
                 "name> <new folder>'."
-            ) in out, command
+            ) in err, command
 
 
 def test_the_way_out_it_names_works(archive: _Archive) -> None:
@@ -244,7 +244,7 @@ def test_the_same_repository_is_not_refused(
     capsys.readouterr()
     assert archive.scan("--yes-prune") == 0
     archive.run(*STAGE, "--dry-run")  # may have nothing to stage
-    assert "any more" not in capsys.readouterr().out
+    assert "any more" not in capsys.readouterr().err
 
 
 def test_a_first_scan_after_a_password_change_is_not_refused(
@@ -294,9 +294,9 @@ def test_password_split_refuses_a_mirror_made_again(
     assert archive.run("password", "split", "--repo", "photos", "--output",
                        str(cards),
                        *(["--allow-unchecked-password"] if no_check else [])) == 1
-    out = " ".join(capsys.readouterr().out.split())
-    assert "is not repository 'photos' any more" in out
-    assert out.endswith("No shares were written.")
+    err = " ".join(capsys.readouterr().err.split())
+    assert "is not repository 'photos' any more" in err
+    assert err.endswith("No shares were written.")
     assert not cards.exists()
     assert (archive.rows(), _split(archive)) == (before, None)
     assert archive.scan() == 1  # still refused
@@ -322,9 +322,9 @@ def test_record_existing_refuses_a_mirror_made_again(
         assert archive.run(
             "password", "split", "--record-existing", "--repo", "photos",
             *(w for c in given for w in ("--share-file", str(c)))) == 1
-        out = " ".join(capsys.readouterr().out.split())
-        assert "is not repository 'photos' any more" in out
-        assert out.endswith("Nothing was recorded.")
+        err = " ".join(capsys.readouterr().err.split())
+        assert "is not repository 'photos' any more" in err
+        assert err.endswith("Nothing was recorded.")
         assert (archive.rows(), _split(archive)) == (before, None)
 
 

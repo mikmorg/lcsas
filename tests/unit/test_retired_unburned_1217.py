@@ -53,20 +53,23 @@ def _archive(tmp_path: Path, burned: tuple[str, ...] = ("fam",),
     return cfg, db
 
 
-def _run(cfg: Path, capsys: pytest.CaptureFixture[str], *argv: str) -> str:
+def _run(cfg: Path, capsys: pytest.CaptureFixture[str],
+         *argv: str) -> tuple[str, str]:
+    """What it said on stdout and on stderr."""
     capsys.readouterr()
     assert main(["--config", str(cfg), *argv]) == 0
-    return capsys.readouterr().out
+    got = capsys.readouterr()
+    return got.out, got.err
 
 
 def test_status_warns_and_does_not_say_nothing_waits(
         tmp_path, capsys) -> None:
     cfg, _db = _archive(tmp_path)
-    out = _run(cfg, capsys, "status")
-    assert _SAID in out
+    out, err = _run(cfg, capsys, "status")
+    assert _SAID in err
     assert "Nothing waits to be staged or burned" not in out
-    assert "stage them with" not in out  # no stage takes them
-    doc = json.loads(_run(cfg, capsys, "status", "--json"))
+    assert "stage them with" not in out + err  # no stage takes them
+    doc = json.loads(_run(cfg, capsys, "status", "--json")[0])
     assert doc["packs_to_stage"] == 0
     assert doc["retired_packs_on_no_disc"] == [
         {"repository": "work", "packs": 1, "bytes": 64}]
@@ -75,8 +78,8 @@ def test_status_warns_and_does_not_say_nothing_waits(
 def test_a_retired_set_that_is_on_discs_says_nothing(
         tmp_path, capsys) -> None:
     cfg, _db = _archive(tmp_path, burned=("fam", "work"))
-    out = _run(cfg, capsys, "status")
-    assert "of the retired repository" not in out
+    out, err = _run(cfg, capsys, "status")
+    assert "of the retired repository" not in err
     assert "Nothing waits to be staged or burned" in out
 
 
@@ -112,13 +115,13 @@ def test_status_never_looks_at_the_retired_mirror(
         return real(path, *args, **kwargs)
 
     monkeypatch.setattr(os, "stat", stat)
-    assert _SAID in _run(cfg, capsys, "status")
+    assert _SAID in _run(cfg, capsys, "status")[1]
 
 
 def test_scan_says_it_too(tmp_path, capsys) -> None:
     cfg, _db = _archive(tmp_path)
     with_password_files(cfg, tmp_path)
-    assert _SAID in _run(cfg, capsys, "scan", "--no-snapshots")
+    assert _SAID in _run(cfg, capsys, "scan", "--no-snapshots")[1]
     # A scan of another repository does not speak of this one.
     assert "of the retired repository" not in _run(
-        cfg, capsys, "scan", "--no-snapshots", "--repo", "fam")
+        cfg, capsys, "scan", "--no-snapshots", "--repo", "fam")[1]

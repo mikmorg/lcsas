@@ -63,8 +63,8 @@ class TestCmdStagingClean:
     def test_staging_clean_requires_config(self, capsys):
         result = main(["staging", "clean"])
         assert result == 1
-        out = capsys.readouterr().out
-        assert "required" in out.lower()
+        err = capsys.readouterr().err
+        assert "required" in err.lower()
 
     def test_staging_clean_rechecks_after_prompt(
         self, tmp_path, capsys, monkeypatch
@@ -129,9 +129,9 @@ class TestCmdStagingClean:
         result = main(["--config", str(cfg), "staging", "clean"])
         assert result == 1
         assert orphan.exists()
-        out = capsys.readouterr().out
-        assert "No terminal available" in out
-        assert "Unexpected error" not in out
+        err = capsys.readouterr().err
+        assert "No terminal available" in err
+        assert "Unexpected error" not in err
 
     def test_staging_clean_reports_but_keeps_unmanaged(self, tmp_path, capsys):
         cfg = _write_config(tmp_path)

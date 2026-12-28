@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import logging
 import sqlite3
 from collections import Counter
 from pathlib import Path
@@ -119,7 +120,8 @@ def _check_disc_for_volume(
         return "NO_DISC"
     if found in (Found.NO_HASH_READ_OK, Found.NO_HASH_READ_FAILED):
         ok = found is Found.NO_HASH_READ_OK
-        logger.info(f"  Disc verify (check_media): {'PASS' if ok else 'FAIL'}")
+        logger.log(logging.INFO if ok else logging.ERROR,
+                   "  Disc verify (check_media): %s", "PASS" if ok else "FAIL")
         if not ok:
             return "FAIL"
         logger.warning(
@@ -141,7 +143,8 @@ def _check_disc_for_volume(
         logger.error(f"  Device hash verify: FAIL (read error: {check.error})")
         return "FAIL"
     ok = found is Found.MATCH
-    logger.info(f"  Device hash verify: {'PASS' if ok else 'FAIL'}")
+    logger.log(logging.INFO if ok else logging.ERROR,
+               "  Device hash verify: %s", "PASS" if ok else "FAIL")
     if not ok:
         expected = (check.image.sha256 if check.image else None) or ""
         device_hash = check.device_sha256 or ""
@@ -725,9 +728,10 @@ def cmd_verify(args: argparse.Namespace) -> int:
                 logger.error(_no_disc_read(read_disc))
                 return 1
             ok = verdict
-            logger.info(f"  {iso_how} verify: {'PASS' if ok else 'FAIL'}")
-            if why:
-                logger.info(f"  {why}")
+            logger.log(logging.INFO if ok else logging.ERROR,
+                       "  %s verify: %s", iso_how, "PASS" if ok else "FAIL")
+            if why:  # only of an image that is not good
+                logger.error(f"  {why}")
             if not ok:
                 passed = False
 
@@ -878,10 +882,10 @@ def _verify_all(conn: sqlite3.Connection, args: argparse.Namespace, config: Any)
                                                 ecc_runner)
         if ok is None:
             # Never a silent pass: its integrity is unknown.
-            logger.info(f"  {vol.label}: {why} Skipped.")
+            logger.warning(f"  {vol.label}: {why} Skipped.")
             continue
-        if why:
-            logger.info(f"  {vol.label}: {why}")
+        if why:  # only of an image that is not good
+            logger.error(f"  {vol.label}: {why}")
         # #1183: an ISO image check, never a disc's verify result; #1202:
         # the ISO's file name only.
         add_event(conn, vol.volume_id, "CONDITION_CHECK",
@@ -895,7 +899,7 @@ def _verify_all(conn: sqlite3.Connection, args: argparse.Namespace, config: Any)
             logger.info(f"  {vol.label}: PASS")
         else:
             failed_count += 1
-            logger.info(f"  {vol.label}: FAIL")
+            logger.error(f"  {vol.label}: FAIL")
 
     logger.info(f"Verification complete: {passed_count} passed, {failed_count} failed, "
                 f"{len(candidates) - passed_count - failed_count} skipped")

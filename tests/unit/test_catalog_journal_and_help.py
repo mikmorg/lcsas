@@ -80,7 +80,7 @@ def test_a_newer_master_is_still_refused_for_writing(
 ) -> None:
     assert main(["--catalog", str(newer_delete_mode_master), "pack",
                  "unprune", "ab"]) == 1
-    assert "Catalog schema is v99" in capsys.readouterr().out
+    assert "Catalog schema is v99" in capsys.readouterr().err
 
 
 def test_a_current_master_is_still_put_in_wal_mode(tmp_path: Path) -> None:

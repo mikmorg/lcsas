@@ -1740,5 +1740,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
         # 'repo retire' print, again here for an owner who did not print
         # the card then.  Last, as there.
         logger.warning("%s", card_line)
-        logger.info("%s", estate_card_reminder(args, "so it matches the archive"))
+        # On stderr with the line above: they are read together.
+        logger.warning("%s", estate_card_reminder(
+            args, "so it matches the archive"))
     return 0

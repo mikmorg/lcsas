@@ -85,9 +85,9 @@ def test_the_recipe_for_a_volume_of_two_locations(
     # --all leaves the volume of both locations out and names it.
     capsys.readouterr()
     assert ins.lcsas("consolidate", "--all", "--collection", "home") == 0
-    out = capsys.readouterr().out
-    assert f"Source volumes: {newer}\n" in out
-    assert f"{old} ({OFFSITE})" in out
+    got = capsys.readouterr()
+    assert f"Source volumes: {newer}\n" in got.out
+    assert f"{old} ({OFFSITE})" in got.err
 
     # For Offsite: the newer backup's packs are on Home's discs only, so
     # the new disc does not name that backup.
@@ -101,7 +101,7 @@ def test_the_recipe_for_a_volume_of_two_locations(
     # Home's own run is refused, with the way on.
     assert ins.lcsas("consolidate", old, "--collection", "home",
                      "--execute", "--yes") == 1
-    assert "--allow-fewer-locations" in capsys.readouterr().out
+    assert "--allow-fewer-locations" in capsys.readouterr().err
 
     assert ins.lcsas("consolidate", "--deprecate", old,
                      "--allow-fewer-locations", "--yes") == 0
@@ -128,4 +128,5 @@ def test_the_recipe_for_a_volume_of_two_locations(
         assert named <= set(_at(ins, location)) | {old}, label
     capsys.readouterr()
     assert ins.lcsas("status") == 0
-    assert "is behind" not in capsys.readouterr().out
+    got = capsys.readouterr()
+    assert "is behind" not in got.out + got.err

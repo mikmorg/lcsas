@@ -37,8 +37,9 @@ catalog = "{catalog or tmp_path / 'catalog.db'}"
     return cfg
 
 
-def _out(capsys: pytest.CaptureFixture[str]) -> str:
-    return " ".join(capsys.readouterr().out.split())
+def _refusal(capsys: pytest.CaptureFixture[str]) -> str:
+    """What the command said on stderr, on one line."""
+    return " ".join(capsys.readouterr().err.split())
 
 
 # -- main(): what an error is called ------------------------------------------
@@ -56,9 +57,9 @@ def test_an_expected_failure_is_worded(
         raise error
     monkeypatch.setattr("lcsas.cli.main.dispatch", _fail)
     assert main(["--config", str(_config(tmp_path)), "status"]) == 1
-    out = _out(capsys)
-    assert said in out
-    assert "Unexpected error" not in out
+    err = _refusal(capsys)
+    assert said in err
+    assert "Unexpected error" not in err
 
 
 def test_every_refusal_class_is_worded() -> None:
@@ -93,9 +94,9 @@ def test_a_folder_as_the_catalog(tmp_path, capsys) -> None:
     folder.mkdir()
     cfg = _config(tmp_path, catalog=str(folder))
     assert main(["--config", str(cfg), "status"]) == 1
-    assert f"{folder} is a folder" in _out(capsys)
+    assert f"{folder} is a folder" in _refusal(capsys)
     assert main(["--config", str(cfg), "config", "check"]) == 1
-    assert "[paths] catalog must name the catalog file" in _out(capsys)
+    assert "[paths] catalog must name the catalog file" in _refusal(capsys)
 
 
 def test_a_wedged_catalog_is_not_a_missing_one(
@@ -114,9 +115,9 @@ def test_a_wedged_catalog_is_not_a_missing_one(
     assert main(["--config", str(cfg), "password", "split", "--repo", "a",
                  "--allow-unchecked-password", "-k", "2", "-n", "3",
                  "--output", str(tmp_path / "cards")]) == 1
-    out = _out(capsys)
-    assert "leftover table(s): volumes_old" in out
-    assert "No catalog at" not in out
+    err = _refusal(capsys)
+    assert "leftover table(s): volumes_old" in err
+    assert "No catalog at" not in err
     assert not (tmp_path / "cards").exists()
 
 
@@ -155,9 +156,9 @@ def test_a_section_that_is_no_table(tmp_path, capsys) -> None:
     cfg = tmp_path / "lcsas.toml"
     cfg.write_text('defaults = "BD25"\n')
     assert main(["--config", str(cfg), "status"]) == 1
-    out = _out(capsys)
-    assert "[defaults] must be a table" in out
-    assert "Unexpected error" not in out
+    err = _refusal(capsys)
+    assert "[defaults] must be a table" in err
+    assert "Unexpected error" not in err
 
 
 def test_config_check_tries_each_collection_s_disc_type(tmp_path) -> None:
@@ -244,7 +245,7 @@ def test_a_command_typed_wrong_exits_2(tmp_path, capsys, argv, said) -> None:
     conn.close()
     before = (tmp_path / "catalog.db").read_bytes()
     assert main(["--config", str(cfg), *argv]) == 2
-    assert said in _out(capsys)
+    assert said in _refusal(capsys)
     assert (tmp_path / "catalog.db").read_bytes() == before
 
 

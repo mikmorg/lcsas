@@ -288,11 +288,11 @@ class TestPruneSyncGuards:
                      "scan", "--no-snapshots"]) == 75
         monkeypatch.undo()
 
-        out = capsys.readouterr().out
-        assert "INCOMPLETE" in out
-        assert "prune-sync skipped" in out
-        assert "The scan of family was incomplete" in out
-        assert "Next: stage" not in out
+        got = capsys.readouterr()
+        assert "INCOMPLETE" in got.err
+        assert "prune-sync skipped" in got.err
+        assert "The scan of family was incomplete" in got.err
+        assert "Next: stage" not in got.out
 
         conn = get_connection(db_path)
         active = list_packs(conn, include_pruned=False)
@@ -319,11 +319,11 @@ class TestPruneSyncGuards:
         # 2026-12-08) exit 75 with no "Next: stage" line.
         assert main(["--config", str(config_path), "--catalog", str(db_path),
                      "scan", "--no-snapshots"]) == 75
-        out = capsys.readouterr().out
-        assert "Refusing to mark 99/100" in out
-        assert "--yes-prune" in out
-        assert "were NOT recorded as pruned" in out
-        assert "Next: stage" not in out
+        got = capsys.readouterr()
+        assert "Refusing to mark 99/100" in got.err
+        assert "--yes-prune" in got.err
+        assert "were NOT recorded as pruned" in got.err
+        assert "Next: stage" not in got.out
 
         conn = get_connection(db_path)
         assert len(list_packs(conn, include_pruned=False)) == 100
@@ -365,10 +365,10 @@ class TestPruneSyncGuards:
         monkeypatch.setattr(scanner_mod.os, "scandir", fake_scandir)
         assert main(["--config", str(config_path), "--catalog", str(db_path),
                      "scan", "--no-snapshots", "--no-prune-sync"]) == 75
-        out = capsys.readouterr().out
-        assert "INCOMPLETE" in out
-        assert "prune-sync skipped" not in out
-        assert "Next: stage" not in out
+        got = capsys.readouterr()
+        assert "INCOMPLETE" in got.err
+        assert "prune-sync skipped" not in got.err
+        assert "Next: stage" not in got.out
 
     def test_unmounted_mirror_exits_75(self, tmp_path, capsys):
         """#1089: a mirror that shows no pack while the catalog knows
@@ -388,9 +388,9 @@ class TestPruneSyncGuards:
         shutil.rmtree(mirror / "data")  # what an unmounted share looks like
         assert main(["--config", str(config_path), "--catalog", str(db_path),
                      "scan", "--no-snapshots"]) == 75
-        out = capsys.readouterr().out
-        assert "The scan of family was incomplete" in out
-        assert "Next: stage" not in out
+        got = capsys.readouterr()
+        assert "The scan of family was incomplete" in got.err
+        assert "Next: stage" not in got.out
         conn = get_connection(db_path)
         assert len(list_packs(conn, include_pruned=False)) == 1
         conn.close()
@@ -418,7 +418,7 @@ class TestPruneSyncGuards:
         capsys.readouterr()
         assert main(["--config", str(config_path), "--catalog", str(db_path),
                      "scan", "--no-snapshots"]) == 0
-        assert "was incomplete" not in capsys.readouterr().out
+        assert "was incomplete" not in capsys.readouterr().err
 
     def test_damage_exit_1_wins_over_75(self, tmp_path, capsys, monkeypatch):
         """#1089: an exit-1 finding (here mirror damage, #947) is not
@@ -450,9 +450,9 @@ class TestPruneSyncGuards:
         )
         assert main(["--config", str(config_path), "--catalog", str(db_path),
                      "scan", "--no-snapshots"]) == 1
-        out = capsys.readouterr().out
-        assert "Refusing to mark" in out
-        assert "is damaged" in out
+        err = capsys.readouterr().err
+        assert "Refusing to mark" in err
+        assert "is damaged" in err
 
     def test_small_prune_still_automatic(self, tmp_path, capsys):
         """BURN-09: a small prune (≤ threshold) needs no confirmation."""
@@ -472,9 +472,9 @@ class TestPruneSyncGuards:
 
         assert main(["--config", str(config_path), "--catalog", str(db_path),
                      "scan", "--no-snapshots"]) == 0
-        out = capsys.readouterr().out
-        assert "Pruned packs:   2" in out
-        assert "Refusing" not in out
+        got = capsys.readouterr()
+        assert "Pruned packs:   2" in got.out
+        assert "Refusing" not in got.err
 
         conn = get_connection(db_path)
         assert len(list_packs(conn, include_pruned=False)) == 98
@@ -521,8 +521,8 @@ class TestPackUnprune:
 
         rc = main(["--catalog", str(db_path), "pack", "unprune", "ab"])
         assert rc == 1
-        out = capsys.readouterr().out
-        assert "ambiguous" in out
+        err = capsys.readouterr().err
+        assert "ambiguous" in err
 
         conn = get_connection(db_path)
         active = list_packs(conn, include_pruned=False)
@@ -534,8 +534,8 @@ class TestPackUnprune:
 
         rc = main(["--catalog", str(db_path), "pack", "unprune", "ff" * 32])
         assert rc == 1
-        out = capsys.readouterr().out
-        assert "No pack matches" in out
+        err = capsys.readouterr().err
+        assert "No pack matches" in err
 
 
 def _write_config_comp(tmp_path: Path, extra: str = "") -> Path:
@@ -596,9 +596,9 @@ class TestCmdScanFromConfig:
             "--no-snapshots",
         ])
         assert result == 1
-        out = capsys.readouterr().out
-        assert "not found in config" in out
-        assert "Configured repositories:" in out
+        err = capsys.readouterr().err
+        assert "not found in config" in err
+        assert "Configured repositories:" in err
 
 
 # ---------------------------------------------------------------------------
@@ -717,9 +717,9 @@ class TestNoPruneSync:
 
         assert env.scan("--no-snapshots", "--no-prune-sync") == 0
 
-        out = capsys.readouterr().out
-        assert "Pruned packs" not in out
-        assert "Refusing" not in out
+        got = capsys.readouterr()
+        assert "Pruned packs" not in got.out
+        assert "Refusing" not in got.err
         assert len(env.active_packs()) == 100  # nothing flipped to is_pruned
 
     def test_control_same_setup_without_flag_does_prune(self, tmp_path, capsys):
@@ -752,8 +752,8 @@ class TestNoPruneSync:
         env = _Env(tmp_path, on_disk=shas[:1], known_in_db=shas)  # 99% "pruned"
 
         assert env.scan("--no-snapshots", "--no-prune-sync") == 0
-        out = capsys.readouterr().out
-        assert "Refusing" not in out
+        err = capsys.readouterr().err
+        assert "Refusing" not in err
         assert len(env.active_packs()) == 100
 
         assert env.scan("--no-snapshots", "--no-prune-sync", "--yes-prune") == 0
@@ -855,7 +855,7 @@ class TestNoSnapshots:
             assert env.scan() == 1
 
         runner_cls.assert_not_called()
-        assert "rustic 0.8.0 is too old" in capsys.readouterr().out
+        assert "rustic 0.8.0 is too old" in capsys.readouterr().err
         assert env.snapshots() == []
 
     def test_repo_without_password_file_is_skipped_even_without_flag(self, tmp_path):
@@ -1078,17 +1078,17 @@ class TestBulkRegisterSizeMismatch:
         (env.mirror / "data" / sha[:2] / sha).write_bytes(b"y" * 7)
         assert env.scan("--no-snapshots") == 0
 
-        out = capsys.readouterr().out
-        assert "size mismatch" in out
-        assert sha[:16] in out
-        assert out.count("size mismatch") == 1
+        err = capsys.readouterr().err
+        assert "size mismatch" in err
+        assert sha[:16] in err
+        assert err.count("size mismatch") == 1
 
     def test_rescan_with_unchanged_sizes_does_not_warn(self, tmp_path, capsys):
         env = _Env(tmp_path, on_disk=[_sha(7), _sha(8)])
         assert env.scan("--no-snapshots") == 0
         assert env.scan("--no-snapshots") == 0
 
-        assert "size mismatch" not in capsys.readouterr().out
+        assert "size mismatch" not in capsys.readouterr().err
 
 
 class TestForgottenSnapshots:
@@ -1163,10 +1163,10 @@ class TestForgottenSnapshots:
         capsys.readouterr()  # the setup's scan
         for _ in range(2):
             assert self._scan(env, [self.OLD]) == 0
-            out = capsys.readouterr().out
-            assert "(snapshot kept2222 of 2026-02-02)" in out
-            assert "Was the mirror put back from an older copy?" in out
-            assert "Next: stage" not in out  # a backup comes first
+            got = capsys.readouterr()
+            assert "(snapshot kept2222 of 2026-02-02)" in got.err
+            assert "Was the mirror put back from an older copy?" in got.err
+            assert "Next: stage" not in got.out  # a backup comes first
         # The same backup under a new ID (rustic tag), before and after
         # the old ID by name; then a newer backup.
         for sid, time in (("aaaa3333", self.KEPT.timestamp),
@@ -1174,9 +1174,9 @@ class TestForgottenSnapshots:
                           ("newer555", "2026-02-03T03:04:05Z")):
             again = SnapshotInfo(sid, time, "nas", ["/d"], [])
             assert self._scan(env, [self.OLD, again]) == 0
-            out = capsys.readouterr().out
-            assert "put back" not in out
-            assert "Next: stage" in out
+            got = capsys.readouterr()
+            assert "put back" not in got.err
+            assert "Next: stage" in got.out
 
     def test_a_retired_repository_asks_for_no_backup(self, tmp_path, capsys):
         env = self._env(tmp_path)
@@ -1187,7 +1187,7 @@ class TestForgottenSnapshots:
         conn.close()
         capsys.readouterr()
         self._scan(env, [self.OLD])
-        assert "put back" not in capsys.readouterr().out
+        assert "put back" not in capsys.readouterr().err
 
     def test_forgotten_snapshot_a_disc_may_hold_is_kept_and_noted(
         self, tmp_path, capsys,
@@ -1265,7 +1265,7 @@ class TestForgottenSnapshots:
         capsys.readouterr()
         assert self._scan(env, []) == 0
         assert set(self._rows(env)) == {"old11111", "kept2222"}
-        assert "rustic listed no snapshots" in capsys.readouterr().out
+        assert "rustic listed no snapshots" in capsys.readouterr().err
 
     def test_rows_untouched_with_no_snapshots_flag(self, tmp_path):
         env = self._env(tmp_path)

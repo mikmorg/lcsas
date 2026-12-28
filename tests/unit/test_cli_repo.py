@@ -28,11 +28,11 @@ class TestCmdRepoAdd:
         (mirror / "config").write_text("")  # looks like a rustic repository
         result = main(["--catalog", str(db), "repo", "add", "work", str(mirror)])
         assert result == 1
-        out = capsys.readouterr().out
-        assert f"No catalog at {db}" in out
-        assert "for a NEW archive, run `lcsas init`" in out
-        assert "lcsas catalog rebuild" in out
-        assert "Registered" not in out
+        got = capsys.readouterr()
+        assert f"No catalog at {db}" in got.err
+        assert "for a NEW archive, run `lcsas init`" in got.err
+        assert "lcsas catalog rebuild" in got.err
+        assert "Registered" not in got.out
         assert not db.exists()
 
 
@@ -139,9 +139,9 @@ class TestCmdRepoRemove:
 
         result = main(["--catalog", str(db), "repo", "remove", "no-such-name"])
         assert result != 0
-        out = capsys.readouterr().out
-        assert "no-such-name" in out
-        assert "not found" in out
+        err = capsys.readouterr().err
+        assert "no-such-name" in err
+        assert "not found" in err
 
     def test_repo_remove_rejects_packs_on_a_burned_volume(
         self, tmp_path, capsys
@@ -181,10 +181,10 @@ class TestCmdRepoRemove:
 
         result = main(["--catalog", str(db), "repo", "remove", repo_id])
         assert result != 0
-        out = capsys.readouterr().out
-        assert "family" in out
-        assert "1 burned volume" in out
-        assert "lcsas repo retire family" in out
+        err = capsys.readouterr().err
+        assert "family" in err
+        assert "1 burned volume" in err
+        assert "lcsas repo retire family" in err
 
         # Repo and pack are still in the catalog.
         conn = get_connection(str(db))
@@ -300,8 +300,8 @@ class TestCmdRepoRemove:
         for argv in ([], ["--with-packs"]):
             rc = main(["--catalog", str(db), "repo", "remove", "family", *argv])
             assert rc == 1, argv
-            out = capsys.readouterr().out
-            assert "1 burned volume" in out
+            err = capsys.readouterr().err
+            assert "1 burned volume" in err
         conn = get_connection(str(db))
         try:
             assert [r.name for r in list_repos(conn)] == ["family"]
@@ -317,8 +317,8 @@ class TestCmdRepoRemoveEdges:
         main(["init", "--catalog", str(db)])
         result = main(["--catalog", str(db), "repo", "remove", "nonexistent"])
         assert result == 1
-        out = capsys.readouterr().out
-        assert "not found" in out.lower()
+        err = capsys.readouterr().err
+        assert "not found" in err.lower()
 
     def test_remove_with_packs_needs_force(self, tmp_path, capsys):
         """Removing repo with active packs without --with-packs fails."""
@@ -338,5 +338,5 @@ class TestCmdRepoRemoveEdges:
         capsys.readouterr()
         result = main(["--catalog", str(db), "repo", "remove", repo_id])
         assert result == 1
-        out = capsys.readouterr().out
-        assert "force" in out.lower()
+        err = capsys.readouterr().err
+        assert "force" in err.lower()

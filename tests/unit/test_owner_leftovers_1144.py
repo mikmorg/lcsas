@@ -272,10 +272,10 @@ def test_password_card_refuses_a_placeholder_hint(tmp_path, capsys):
         "EDIT ME: who holds the password, for example: Ask my sister Ann")
     out_file = tmp_path / "card.txt"
     assert main(["--config", str(cfg), "password", "card"]) == 1
-    out = capsys.readouterr().out
-    assert "LCSAS PASSWORD CARD" not in out
-    assert "password_hints still holds a placeholder" in out
-    assert "No card was printed." in out
+    got = capsys.readouterr()
+    assert "LCSAS PASSWORD CARD" not in got.out
+    assert "password_hints still holds a placeholder" in got.err
+    assert "No card was printed." in got.err
     assert main(["--config", str(cfg), "password", "card",
                  "--output", str(out_file)]) == 1
     assert not out_file.exists()

@@ -38,7 +38,7 @@ def _none_after():
 def _status(cfg: Path, capsys: pytest.CaptureFixture[str]) -> str:
     capsys.readouterr()
     assert main(["--config", str(cfg), "status"]) == 0
-    return " ".join(capsys.readouterr().out.split())
+    return " ".join(capsys.readouterr().err.split())
 
 
 def _found(db: Path) -> list[str]:
@@ -56,9 +56,9 @@ def test_two_discs_at_home_and_none_at_the_bank(tmp_path, capsys) -> None:
     for n in (1, 2):
         _volume(db, f"T_HOME_000{n}", "Home_Shelf", ("fam", "work"), n)
     assert _found(db) == ["fam", "fam", "work"]
-    out = _status(cfg, capsys)
-    assert f"WARNING: 2 pack(s) (128 bytes) {_LINE}" in out
-    assert "exist on only one disc" not in out
+    said = _status(cfg, capsys)
+    assert f"WARNING: 2 pack(s) (128 bytes) {_LINE}" in said
+    assert "exist on only one disc" not in said
 
     _volume(db, "T_BANK_0003", "Bank_Box", ("fam",), 3)
     assert _found(db) == ["work"]
@@ -68,9 +68,9 @@ def test_two_discs_at_home_and_none_at_the_bank(tmp_path, capsys) -> None:
 def test_one_disc_is_left_to_the_other_warning(tmp_path, capsys) -> None:
     cfg, db = _setup(tmp_path, _BANK + _HOME, locations=_PLACES)
     _volume(db, "T_HOME_0001", "Home_Shelf", ("fam", "work"), 1)
-    out = _status(cfg, capsys)
-    assert _LINE not in out
-    assert "exist on only one disc" in out
+    said = _status(cfg, capsys)
+    assert _LINE not in said
+    assert "exist on only one disc" in said
 
 
 def test_without_collections_only_with_discs_at_two_places(

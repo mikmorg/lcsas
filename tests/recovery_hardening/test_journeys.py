@@ -159,7 +159,7 @@ def test_a_set_added_after_the_meta_disc_owner_side(archives: _Archives) -> None
         assert said.out.rstrip("\n").splitlines()[-1] == lead + tail, (step, said.out)
         assert said.out.count("Next: print the estate card again") == 1, said.out
     said = archive.said["stage, mirror unreadable"]
-    text = said.out + said.err
+    text = said.err
     mirror = archive.meta.parents[1] / "install" / "repos" / LETTERS
     assert said.rc == 1, said
     assert (f"The mirror of repository '{LETTERS}' at {mirror} cannot be read: "

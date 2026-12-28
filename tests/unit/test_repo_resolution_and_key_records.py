@@ -55,9 +55,9 @@ def test_repo_add_refuses_an_existing_name(tmp_path, capsys):
 
     assert _repo_add(db, "photos", tmp_path / "m2") == 1
 
-    out = capsys.readouterr().out
-    assert "name 'photos' is already registered" in out
-    assert str(tmp_path / "m1") in out  # names the existing repository
+    err = capsys.readouterr().err
+    assert "name 'photos' is already registered" in err
+    assert str(tmp_path / "m1") in err  # names the existing repository
     conn = get_connection(db)
     assert len(list_repos(conn)) == 1
     conn.close()
@@ -72,10 +72,10 @@ def test_repo_add_refuses_a_name_in_another_case(tmp_path, capsys):
 
     assert _repo_add(db, "Photos", tmp_path / "m2") == 1
 
-    out = capsys.readouterr().out
+    err = capsys.readouterr().err
     assert ("name 'photos', which differs from 'Photos' only by case, is "
-            "already registered") in out
-    assert str(tmp_path / "m1") in out
+            "already registered") in err
+    assert str(tmp_path / "m1") in err
     conn = get_connection(db)
     assert [r.name for r in list_repos(conn)] == ["photos"]
     conn.close()
@@ -88,8 +88,8 @@ def test_repo_add_refuses_an_existing_mirror_path(tmp_path, capsys):
 
     assert _repo_add(db, "pictures", tmp_path / "m1") == 1
 
-    out = capsys.readouterr().out
-    assert "mirror path" in out and "'photos'" in out
+    err = capsys.readouterr().err
+    assert "mirror path" in err and "'photos'" in err
     conn = get_connection(db)
     assert [r.name for r in list_repos(conn)] == ["photos"]
     conn.close()
@@ -113,16 +113,16 @@ def test_repo_add_refuses_a_copy_of_an_active_repository(tmp_path, capsys):
 
     assert _repo_add(db, "pictures", copy) == 1
 
-    out = capsys.readouterr().out
+    err = capsys.readouterr().err
     assert (
         f"The mirror {copy.resolve()} holds the key file the catalog "
-        f"records for repository 'photos' (id: ") in out
+        f"records for repository 'photos' (id: ") in err
     assert (
         f"mirror: {original.resolve()}), so it is that repository (or a "
         "copy of it), and it is not registered again under a new id. "
         "Nothing was registered. To join a [repos.<name>] table with this "
         "mirror to it, run 'lcsas scan' (it joins the table by its key "
-        "files), or name the table [repos.photos].") in out
+        "files), or name the table [repos.photos].") in err
     conn = get_connection(db)
     assert [r.name for r in list_repos(conn)] == ["photos"]
     conn.close()
@@ -136,7 +136,7 @@ def test_repo_add_refuses_a_copy_of_an_active_repository(tmp_path, capsys):
     assert main(["--config", str(cfg), "repo", "add", "--allow-no-repository", "pictures",
                  str(copy)]) == 1
     assert ("Nothing was registered. Its table in lcsas.toml is "
-            "[repos.pics].") in capsys.readouterr().out
+            "[repos.pics].") in capsys.readouterr().err
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads a mode-000 dir")
@@ -229,9 +229,9 @@ def test_renamed_repository_resolves_the_same_in_key_split_and_stage(
     capsys.readouterr()
     assert main(["--config", str(cfg), "stage", "--repo", "pics", "--dry-run",
                  "--allow-split-drift"]) == 0
-    out = capsys.readouterr().out
-    assert "not registered" not in out
-    assert "[DRY RUN] 1 volume(s) planned" in out
+    got = capsys.readouterr()
+    assert "not registered" not in got.err
+    assert "[DRY RUN] 1 volume(s) planned" in got.out
 
 
 # --------------------------------------------------------------------------
@@ -250,7 +250,7 @@ def test_second_split_into_a_folder_with_old_cards_is_refused(tmp_path, capsys):
 
     assert main([*base[:-1], "2", "-n", "3"]) == 1
 
-    msg = capsys.readouterr().out
+    msg = capsys.readouterr().err
     assert "alpha-share-4.txt" in msg and "alpha-share-5-card.txt" in msg
     assert "No shares were written" in msg
     assert sorted(p.name for p in out.iterdir()) == before  # untouched
@@ -286,9 +286,9 @@ def test_unsplit_clears_the_record_and_writes_an_audit_line(tmp_path, capsys):
     assert main(["--config", str(cfg), "password", "unsplit", "--repo", "pics",
                  "--yes"]) == 0
 
-    out = capsys.readouterr().out
-    assert "AUDIT" in out and "password unsplit" in out and "2-of-3" in out
-    assert repo_id in out
+    err = capsys.readouterr().err
+    assert "AUDIT" in err and "password unsplit" in err and "2-of-3" in err
+    assert repo_id in err
     conn = get_connection(db)
     assert password_states(conn).record_for(repo_id) is None
     # With the record gone, key_split=false is consistent: no drift.

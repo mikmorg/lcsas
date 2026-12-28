@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import logging
 import os
 import shlex
 import stat
@@ -793,9 +794,10 @@ def cmd_burn_iso(args: argparse.Namespace) -> int:
             # it would put the volume back in the pool while a good disc
             # of it may exist (after a burn), or count against a disc
             # that was never read (--verify-only on an empty drive).
-            logger.info("  Verify: NOT DONE")
+            logger.error("  Verify: NOT DONE")
             return 1
-        logger.info(f"  Verify: {'PASS' if verify_passed else 'FAIL'}")
+        logger.log(logging.INFO if verify_passed else logging.ERROR,
+                   "  Verify: %s", "PASS" if verify_passed else "FAIL")
 
     if out_path is not None:
         from lcsas.burn.receipt import BurnIsoCheck, BurnReceipt, receipt_now

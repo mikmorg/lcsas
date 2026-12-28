@@ -106,9 +106,9 @@ def test_catalog_validate_content_flags_corrupt_pack_on_real_iso(tmp_path, capsy
 
     # --- Content mode exits non-zero, naming the corrupt pack ---
     rc = main(["catalog", "validate", str(extracted), "--content"])
-    out = capsys.readouterr().out
+    err = capsys.readouterr().err
     assert rc != 0
-    assert bad_sha in out
-    assert "CORRUPT" in out
+    assert bad_sha in err
+    assert "CORRUPT" in err
     # The intact pack is not flagged.
-    assert f"CORRUPT: {good_sha}" not in out
+    assert f"CORRUPT: {good_sha}" not in err

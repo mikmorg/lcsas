@@ -23,8 +23,8 @@ class TestCmdVerify:
 
         result = main(["--catalog", str(db), "verify", "NONEXIST"])
         assert result == 1
-        out = capsys.readouterr().out
-        assert "not found" in out.lower()
+        err = capsys.readouterr().err
+        assert "not found" in err.lower()
 
     def test_verify_disc_calls_runner(self, tmp_path, capsys):
         db = tmp_path / "test.db"
@@ -128,8 +128,8 @@ class TestCmdVerify:
 
         result = main(["--catalog", str(db), "verify", "--all", "--iso"])
         assert result == 1
-        out = capsys.readouterr().out
-        assert "skipped" in out.lower() or "No volumes" in out
+        err = capsys.readouterr().err
+        assert "skipped" in err.lower() or "No volumes" in err
 
     def test_verify_all_location_filter_only_verifies_matching(
         self, tmp_path, capsys,
@@ -400,9 +400,9 @@ class TestVerifyAllShaFallback:
         # No verifications performed → "all skipped" exit path (rc=1
         # so operators notice).
         assert result == 1
-        out = capsys.readouterr().out
-        assert "skipped" in out.lower()
-        assert "VOL_NOHASH: No recorded ISO SHA-256" in out
+        err = capsys.readouterr().err
+        assert "skipped" in err.lower()
+        assert "VOL_NOHASH: No recorded ISO SHA-256" in err
 
 
 class TestCmdVerifyShaFallback:
@@ -493,10 +493,12 @@ class TestCmdVerifyShaFallback:
             result = main(["--catalog", str(db), "verify", "VOL_SHA", "--iso"])
 
         assert result == 1
-        out = capsys.readouterr().out
-        assert "FAIL" in out
+        got = capsys.readouterr()
+        assert "verify: FAIL" in got.err
+        assert "The ISO image is damaged" in got.err
+        assert "FAIL" not in got.out
         # #1005: a FAIL is the ISO image's too, and the last line says so.
-        assert out.rstrip().splitlines()[-1].startswith(
+        assert got.out.rstrip().splitlines()[-1].startswith(
             "Checked the ISO image in the staging area. No disc was read."
         )
 
@@ -520,10 +522,10 @@ class TestCmdVerifyShaFallback:
             result = main(["--catalog", str(db), "verify", "VOL_SHA", "--iso"])
 
         assert result == 1
-        out = capsys.readouterr().out
-        assert "No recorded ISO SHA-256 for VOL_SHA" in out
+        err = capsys.readouterr().err
+        assert "No recorded ISO SHA-256 for VOL_SHA" in err
         # #1005: nothing could be checked, and no disc was read either.
-        assert out.rstrip().splitlines()[-1] == (
+        assert err.rstrip().splitlines()[-1] == (
             "No disc was read. To read a disc back: lcsas verify VOL_SHA "
             "[--location NAME]"
         )
@@ -720,6 +722,30 @@ class TestVerifyDiscIdentityAndEvidence:
         assert get_volume_by_label(conn, "VOL_A").status == "BURNED"
         assert get_events_for_volume(conn, vol_id, "VERIFY_FAIL")
         conn.close()
+
+    @pytest.mark.parametrize("readable", [True, False])
+    def test_the_verdict_of_a_disc_with_no_hash(
+        self, tmp_path, capsys, readable,
+    ):
+        """#1221: a job that keeps only stderr sees the FAIL.  Of a disc
+        with no hash on record it was the only line that said so."""
+        db = tmp_path / "test.db"
+        self._make_burned_volume(
+            db, "VOL_A", iso_sha256=None, iso_size_bytes=None)
+        with (
+            patch("lcsas.iso.xorriso.SubprocessXorrisoRunner."
+                  "read_disc_volume_id", return_value="VOL_A"),
+            patch("lcsas.iso.xorriso.SubprocessXorrisoRunner.verify_disc",
+                  return_value=readable),
+        ):
+            rc = main(["--catalog", str(db), "verify", "VOL_A", "--disc",
+                       "--device", "/dev/null"])
+        got = capsys.readouterr()
+        said = "Disc verify (check_media): "
+        assert rc == (0 if readable else 1)
+        assert (said + "PASS" in got.out) is readable
+        assert (said + "FAIL" in got.err) is not readable
+        assert said not in (got.err if readable else got.out)
 
     def test_verify_disc_no_hash_warns_readability_only(
         self, tmp_path, caplog,
@@ -965,9 +991,11 @@ def test_verify_all_disc_iterates_copies(tmp_path, capsys):
     assert rc == 1, "one FAIL must make the batch exit non-zero"
 
     captured = capsys.readouterr()
-    out = captured.out + captured.err
-    assert "Batch disc verification results:" in out
-    assert "1 passed, 1 failed, 1 skipped" in out
+    assert "Device hash verify: PASS" in captured.out
+    assert "Device hash verify: FAIL" in captured.err
+    assert "FAIL" not in captured.out.split("Batch disc verification")[0]
+    assert "Batch disc verification results:" in captured.out
+    assert "1 passed, 1 failed, 1 skipped" in captured.out
 
     conn = get_connection(db)
     (copy_a,) = get_copies_for_volume(conn, ids["VOL_A"])

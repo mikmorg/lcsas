@@ -51,10 +51,10 @@ class TestCmdCopy:
         result = main(["--catalog", str(db), "disc", "destroy", "--yes",
                        "VOL_GONE", "Home_Shelf"])
         assert result == 0
-        out = capsys.readouterr().out
-        assert "DESTROYED" in out
-        assert "VOL_GONE is now a lost volume" in out
-        assert "stage --for-location Home_Shelf" in out
+        got = capsys.readouterr()
+        assert "DESTROYED" in got.out
+        assert "VOL_GONE is now a lost volume" in got.err
+        assert "stage --for-location Home_Shelf" in got.out
         assert self._volume_status(db, vol_id) == "DEPRECATED"
 
     def test_copy_destroy_with_surviving_copy_prints_no_hint(self, tmp_path, capsys):
@@ -65,9 +65,9 @@ class TestCmdCopy:
         result = main(["--catalog", str(db), "disc", "destroy",
                        "VOL_GONE", "Home_Shelf"])
         assert result == 0
-        out = capsys.readouterr().out
-        assert "DESTROYED" in out
-        assert "now a lost volume" not in out
+        got = capsys.readouterr()
+        assert "DESTROYED" in got.out
+        assert "now a lost volume" not in got.err
         assert self._volume_status(db, vol_id) == "VERIFIED"
 
     def test_copy_deprecate_cli(self, tmp_path, capsys):
@@ -77,9 +77,9 @@ class TestCmdCopy:
         result = main(["--catalog", str(db), "disc", "deprecate", "--yes",
                        "VOL_GONE", "Home_Shelf"])
         assert result == 0
-        out = capsys.readouterr().out
-        assert "DEPRECATED" in out
-        assert "VOL_GONE is now a lost volume" in out
+        got = capsys.readouterr()
+        assert "DEPRECATED" in got.out
+        assert "VOL_GONE is now a lost volume" in got.err
         assert self._volume_status(db, vol_id) == "DEPRECATED"
 
     def test_copy_destroy_unknown_volume_errors(self, tmp_path, capsys):
@@ -89,8 +89,8 @@ class TestCmdCopy:
         result = main(["--catalog", str(db), "disc", "destroy",
                        "NO_SUCH_VOL", "Home_Shelf"])
         assert result == 1
-        out = capsys.readouterr().out
-        assert "not found" in out
+        err = capsys.readouterr().err
+        assert "not found" in err
 
     def test_copy_destroy_unknown_location_errors(self, tmp_path, capsys):
         db = tmp_path / "test.db"
@@ -99,5 +99,5 @@ class TestCmdCopy:
         result = main(["--catalog", str(db), "disc", "destroy",
                        "VOL_GONE", "Bank_Vault"])
         assert result == 1
-        out = capsys.readouterr().out
-        assert "No disc" in out
+        err = capsys.readouterr().err
+        assert "No disc" in err

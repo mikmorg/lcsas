@@ -75,11 +75,13 @@ def _dump(db: Path) -> list[str]:
 
 def _show(db: Path, label: str, capsys: pytest.CaptureFixture[str],
           ) -> tuple[int, list[str]]:
+    """The exit code and the lines: of stderr when it was refused."""
     capsys.readouterr()
     before = _dump(db)
     rc = main(["--catalog", str(db), "volume", "show", label])
     assert _dump(db) == before, "volume show changed the catalog"
-    return rc, capsys.readouterr().out.splitlines()
+    got = capsys.readouterr()
+    return rc, (got.err if rc else got.out).splitlines()
 
 
 def test_it_shows_the_volume_its_discs_and_its_events(catalog, capsys) -> None:

@@ -347,12 +347,12 @@ class TestConfig:
             '[collections.bank]\nlocation = "Bank_Box"\nrepos = ["fam"]\n'
             + body)
         rc = main(["--config", str(cfg), "config", "check"])
-        out = capsys.readouterr().out
+        err = capsys.readouterr().err
         assert rc == 1
-        assert "[collections.bank]" in out
-        assert named in out
-        assert "Unexpected error" not in out
-        assert "Unknown [collections.bank] keys" not in out
+        assert "[collections.bank]" in err
+        assert named in err
+        assert "Unexpected error" not in err
+        assert "Unknown [collections.bank] keys" not in err
 
     def test_a_good_list_passes_config_check(self, tmp_path, capsys):
         cfg, _db = _setup(tmp_path, _MIXED + "min_fill_pct = 60\n")
@@ -367,7 +367,7 @@ class TestConfig:
         rc = main(["--config", str(cfg), "config", "check"])
         assert rc == 1
         assert "Unknown [defaults] keys: ['media_types']" in (
-            capsys.readouterr().out)
+            capsys.readouterr().err)
 
     def test_the_meta_disc_warns_for_any_listed_100_gb_type(self, tmp_path):
         """The META disc speaks for every disc: a collection that lists a
@@ -449,7 +449,7 @@ class TestStage:
         cfg, db = _setup(tmp_path, _MIXED,
                          sizes=self._sizes(_big(), _big(), _half_tiny()))
         assert _stage(cfg, "--collection", "bank") == 0
-        out = capsys.readouterr().out
+        got = capsys.readouterr()
 
         # The label and the catalog row.
         (first, first_media, _l1, _r1), (last, last_media, _l2, _r2) = (
@@ -485,10 +485,10 @@ class TestStage:
             assert media in json.dumps(info)
 
         # What the command prints.
-        assert "Staged 2 volume(s):" in out
-        assert f"{first}.iso  (" in out and "packs) on TEST_SMALL" in out
-        assert "1 packs) on TEST_TINY" in out
-        assert "Not staging" not in out and "do not restore" not in out
+        assert "Staged 2 volume(s):" in got.out
+        assert f"{first}.iso  (" in got.out and "packs) on TEST_SMALL" in got.out
+        assert "1 packs) on TEST_TINY" in got.out
+        assert "Not staging" not in got.err and "do not restore" not in got.err
 
     def test_a_last_volume_too_large_for_the_smaller_type_stays(
         self, tmp_path,
@@ -521,7 +521,7 @@ class TestStage:
     def test_the_collection_still_refuses_media(self, tmp_path, capsys):
         cfg, db = _setup(tmp_path, _MIXED)
         assert _stage(cfg, "--collection", "bank", "--media-type", "BD25") == 2
-        assert "do not also pass --media-type" in capsys.readouterr().out
+        assert "do not also pass --media-type" in capsys.readouterr().err
         assert _volumes(db) == []
 
     def test_the_dry_run_names_each_volumes_type(self, tmp_path, capsys):
@@ -556,7 +556,7 @@ class TestStage:
         assert _stage(cfg, "--collection", "bank") == 0
         assert [media for _lab, media, _loc, _r in _volumes(db)] == [
             "TEST_SMALL", "TEST_TINY"]
-        assert "Not staging" not in capsys.readouterr().out
+        assert "Not staging" not in capsys.readouterr().err
 
     @pytest.mark.parametrize("dry_run", [False, True])
     def test_a_last_volume_left_out_says_what_it_means_for_the_location(
@@ -566,18 +566,18 @@ class TestStage:
                          sizes=self._sizes(_big(), _big(), _half_tiny()))
         flags = ["--dry-run"] if dry_run else []
         assert _stage(cfg, "--collection", "bank", *flags) == 0
-        out = capsys.readouterr().out
+        got = capsys.readouterr()
         tag = "[DRY RUN] " if dry_run else ""
-        assert f"{tag}Not staging the last volume: it would hold 1 pack(s)" in out
-        assert "50.0% of a TEST_TINY volume's pack space" in out
-        assert "below the minimum fill of 60%" in out
+        assert f"{tag}Not staging the last volume: it would hold 1 pack(s)" in got.err
+        assert "50.0% of a TEST_TINY volume's pack space" in got.err
+        assert "below the minimum fill of 60%" in got.err
         assert ("Until it is staged and burned, the discs at Bank_Box do "
-                "not restore the newest backup.") in out
+                "not restore the newest backup.") in got.err
         assert ("Either wait for more data and run 'lcsas stage "
                 "--collection bank' again, or pass --partial to stage it "
-                "now: lcsas stage --collection bank --partial") in out
+                "now: lcsas stage --collection bank --partial") in got.err
         if dry_run:
-            assert "[DRY RUN] 1 volume(s) planned on TEST_SMALL\n" in out
+            assert "[DRY RUN] 1 volume(s) planned on TEST_SMALL\n" in got.out
             assert _volumes(db) == []
         else:
             # The full volume is staged; the last one waits.
@@ -597,7 +597,7 @@ class TestStage:
         assert ("run 'lcsas stage --collection bank --min-fill 60' again, "
                 "or pass --partial to stage it now: lcsas stage "
                 "--collection bank --min-fill 60 --partial"
-                ) in capsys.readouterr().out
+                ) in capsys.readouterr().err
 
     def test_a_stage_with_no_location_keeps_its_short_message(
         self, tmp_path, capsys,
@@ -606,10 +606,10 @@ class TestStage:
                           sizes=self._sizes(_big(), _big(), _half_tiny()))
         assert _stage(cfg, "--media-type", "TEST_SMALL", "--min-fill", "60",
                       "--dry-run") == 0
-        out = capsys.readouterr().out
+        err = capsys.readouterr().err
         assert ("Its packs wait for a later stage; pass --partial to stage "
-                "it now.") in out
-        assert "do not restore the newest backup" not in out
+                "it now.") in err
+        assert "do not restore the newest backup" not in err
 
     def test_partial_stages_it_on_the_smaller_type(self, tmp_path):
         cfg, db = _setup(tmp_path, _MIXED + "min_fill_pct = 60\n",

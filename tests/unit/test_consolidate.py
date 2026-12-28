@@ -97,9 +97,9 @@ class TestVolumeMerger:
         # …and the CLI report output lists them explicitly.
         rc = main(["--catalog", str(db_path), "consolidate", str(vol.volume_id)])
         assert rc == 0
-        out = capsys.readouterr().out
-        assert "Pruned left behind" in out
-        assert sha_dead in out
+        err = capsys.readouterr().err
+        assert "Pruned left behind" in err
+        assert sha_dead in err
 
     def test_deprecate_sources(self, memory_db):
         vol = create_volume(
