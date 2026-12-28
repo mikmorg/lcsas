@@ -3,13 +3,15 @@
 # Each line is a SHA256SUMS-compatible row: <hash>  <category>/<filename>
 # Categories:
 #   rustic/<target>/  → rustic upstream release artifact (extracted: rustic binary)
+#   restic/<target>/  → restic upstream release artifact (one compressed binary)
 #   python/<target>/  → python-build-standalone install_only_stripped tarball
 #   dvdisaster/src/   → dvdisaster RS03 source tarball (NOT extracted; the
 #                       archive itself is bundled on the meta-volume so a
 #                       future engineer can re-implement RS03 from the exact
 #                       source that docs/DVDISASTER_RS03_FORMAT.md transcribes)
+#   musl/<target>/    → Alpine minirootfs (only musl's loader is taken from it)
 #
-# Targets (six approved per docs/CROSS_PLATFORM_META_RFC.md §6 Q1):
+# Targets (six approved per docs/history/CROSS_PLATFORM_META_RFC.md §6 Q1):
 #   x86_64-unknown-linux-musl       Linux x86_64 (static, replaces glibc target)
 #   aarch64-unknown-linux-musl      Linux ARM64 (static; Pi 4/5, Asahi, Graviton)
 #   armv7-unknown-linux-gnueabihf   Linux 32-bit ARM (Pi 1/2/3/Zero)
@@ -18,8 +20,14 @@
 #   x86_64-pc-windows-gnu (rustic)  Windows (rustic's gnu variant)
 #   x86_64-pc-windows-msvc (python) Windows (PBS's msvc variant — they don't ship gnu)
 #
-# Source URLs (regenerate this file by running recovery/scripts/fetch_upstream.sh):
+# To change a pin: download the new file from its project, check it against
+# the hash the project publishes, run sha256sum on it, and edit its row here.
+# Then run recovery/scripts/fetch_upstream.sh, which downloads each file and
+# checks it against its row.  That script never writes this file.
+#
+# Source URLs:
 #   https://github.com/rustic-rs/rustic/releases/download/v0.11.2/
+#   https://github.com/restic/restic/releases/download/v0.19.0/
 #   https://github.com/astral-sh/python-build-standalone/releases/download/20260510/
 #   https://codeload.github.com/speed47/dvdisaster/tar.gz/refs/tags/v0.79.10-pl6
 #   https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/<arch>/
@@ -53,7 +61,7 @@ f92cf137f80ec75abbe1540f2cdd637ce05a82b6230b7b2eb6b598753222828f  python/armv7-u
 24168aff2e7d93784c6a436124c4ebb79b076a4e289bde4902c08333507b71d0  python/x86_64-pc-windows-msvc/cpython-3.12.13+20260510-x86_64-pc-windows-msvc-install_only_stripped.tar.gz
 
 # ── dvdisaster 0.79.10-pl6 source (RS03 reference; GPLv3) ─────────
-# The `lcsas burn` preflight accepts dvdisaster >= 0.79.0; this is the
+# `lcsas stage` accepts dvdisaster >= 0.79.6; this is the
 # 0.79.10 source whose rs03-common.c / dvdisaster.h define the layout
 # transcribed verbatim into docs/DVDISASTER_RS03_FORMAT.md.  Bundled —
 # not extracted — onto every meta-volume as the in-archive source of
