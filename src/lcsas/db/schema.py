@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+from collections.abc import Callable
 
 from lcsas.db.schema_history import (
     SQL_CREATE_KEY_ESCROW_V12,
@@ -17,7 +18,7 @@ from lcsas.exceptions import CatalogError, LcsasError
 
 _logger = logging.getLogger(__name__)
 
-CURRENT_SCHEMA_VERSION = 12
+CURRENT_SCHEMA_VERSION = 13
 
 #: The tables ``ANALYZE`` writes
 #: (:func:`~lcsas.db.connection.refresh_statistics`).  They hold no record of the archive: a
@@ -39,6 +40,11 @@ LAST_RELEASE_WITH_PRE_V5_STEPS = "v1.0.0-rc9"
 class SchemaVersionError(LcsasError, RuntimeError):
     """Catalog schema is newer than this LCSAS build understands, or
     older than the oldest it migrates (#822)."""
+
+
+class UnusableRowsError(CatalogError, RuntimeError):
+    """Catalog holds rows schema v13 cannot take and no upgrade can repair
+    (:func:`lcsas.db.migrate_v13.refuse_unusable_rows`)."""
 
 
 class WedgedMigrationError(CatalogError, RuntimeError):
@@ -80,7 +86,8 @@ class WedgedMigrationError(CatalogError, RuntimeError):
 # over the committed disc catalog of each release (tests/fixtures/catalogs/)
 # and over synthetic next-version ones.
 #
-# How a new version is made and rolled out (v11 was, #969; v12, #1183):
+# How a new version is made and rolled out (v11 was, #969; v12, #1183; v13,
+# #1334):
 # CURRENT_SCHEMA_VERSION goes up by one, the new DDL goes into create_all() and a
 # `current < N` step into migrate() that changes the catalog and appends the
 # row N (older rows are kept); the frozen surface stays as it is, and that
@@ -88,7 +95,9 @@ class WedgedMigrationError(CatalogError, RuntimeError):
 # test_catalogs_across_releases.py migrates the last release's catalog).  Old
 # META discs keep reading the new data discs, because nothing they read has
 # changed: v11 changed volume_copies and added meta_discs, v12 added
-# volume_events.disc_id, none of them read.
+# volume_events.disc_id, none of them read; v13 added columns at the end of
+# volumes and built packs and snapshots again with checks, with the same
+# columns in the same order.
 TIER1_FROZEN_SURFACE: dict[str, tuple[str, ...]] = {
     "schema_version": ("version",),
     "packs": ("pack_id", "sha256", "size_bytes", "repo_id"),
@@ -142,24 +151,70 @@ CREATE TABLE IF NOT EXISTS volumes (
                 )),
     created_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     closed_at   DATETIME,
-    verified_at DATETIME
+    verified_at DATETIME,
+    iso_sha256  TEXT,
+    iso_size_bytes INTEGER,
+    deprecated_cause TEXT
+                CHECK (deprecated_cause IS NULL
+                       OR (status = 'DEPRECATED' AND deprecated_cause IN (
+                           'consolidated', 'last-disc-lost'))),
+    burn_unknown INTEGER NOT NULL DEFAULT 0 CHECK (burn_unknown IN (0, 1)),
+    consolidation_session TEXT
 );
 """
 
-# NOTE: `status` deliberately carries NO CHECK constraint.  SQLite cannot
-# retro-apply a CHECK through `ALTER TABLE ... ADD COLUMN`, so a CHECK here
-# would give a freshly-created v10 catalog a constraint that a migrated
-# v9→v10 catalog silently lacks.  The enum is enforced in Python instead
-# (`lcsas.db.repos.REPO_STATUSES` / `set_repo_status`).  `volumes.status`
-# has its CHECK only because it was present in the original CREATE.
+# The columns schema v13 adds to volumes and to volume_events (#1334), as
+# ALTER TABLE ... ADD COLUMN takes them: the v12 -> v13 step adds them to an
+# existing table, and the texts of the two tables end with them.  They come
+# last, so no column a restore tier reads moves.
+#
+# - iso_sha256, iso_size_bytes: the volume's ISO image, once per volume (a
+#   volume has one ISO; up to v12 each burn session and each disc had a pair
+#   of its own).  NULL while its stage is not finished (#665).
+# - deprecated_cause: why a DEPRECATED volume is deprecated (ADR 0003 as
+#   amended).  NULL: not known, read as consolidated.
+# - burn_unknown: a catalog rebuild could not tell whether the volume was
+#   burned (#758).
+# - consolidation_session: the burn session the volume is consolidated into,
+#   while it is CONSOLIDATING (#677).
+# - from_status, to_status: the statuses a status change went between, on
+#   the NOTE that records it.
+# - from_location: where the disc of a LOCATION_MOVE was before, under that
+#   place's name of today ('location rename' and 'location merge' change it
+#   as they change every other location; the detail keeps the old name).
+#
+# Only db/lifecycle.py and db/volume_iso.py write those of volumes.
+V13_VOLUME_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("iso_sha256", "TEXT"),
+    ("iso_size_bytes", "INTEGER"),
+    ("deprecated_cause",
+     "TEXT CHECK (deprecated_cause IS NULL OR (status = 'DEPRECATED' "
+     "AND deprecated_cause IN ('consolidated', 'last-disc-lost')))"),
+    ("burn_unknown",
+     "INTEGER NOT NULL DEFAULT 0 CHECK (burn_unknown IN (0, 1))"),
+    ("consolidation_session", "TEXT"),
+)
+V13_EVENT_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("from_status", "TEXT"),
+    ("to_status", "TEXT"),
+    ("from_location", "TEXT"),
+)
+
+# ``status`` has a CHECK since schema v13, which built the table again (up
+# to v12 it was checked in Python alone).  ``key_changed_at`` (v13, #1302)
+# is when a changed key file was first recorded for the repository (its
+# password was changed): discs of volumes made before it open with the old
+# password.  NULL while no change is recorded.
 SQL_CREATE_REPOSITORIES = """
 CREATE TABLE IF NOT EXISTS repositories (
-    repo_id          TEXT PRIMARY KEY,
+    repo_id          TEXT NOT NULL PRIMARY KEY,
     name             TEXT NOT NULL,
     mirror_path      TEXT NOT NULL,
     encryption_key_id TEXT NOT NULL DEFAULT '',
     created_at       DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     status           TEXT NOT NULL DEFAULT 'active'
+                     CHECK (status IN ('active', 'retired')),
+    key_changed_at   DATETIME
 );
 """
 
@@ -169,7 +224,7 @@ CREATE TABLE IF NOT EXISTS packs (
     sha256      TEXT UNIQUE NOT NULL,
     size_bytes  INTEGER NOT NULL,
     repo_id     TEXT NOT NULL,
-    is_pruned   INTEGER NOT NULL DEFAULT 0,
+    is_pruned   INTEGER NOT NULL DEFAULT 0 CHECK (is_pruned IN (0, 1)),
     created_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (repo_id) REFERENCES repositories (repo_id)
 );
@@ -187,7 +242,7 @@ CREATE TABLE IF NOT EXISTS volume_packs (
 
 SQL_CREATE_SNAPSHOTS = """
 CREATE TABLE IF NOT EXISTS snapshots (
-    snapshot_id TEXT PRIMARY KEY,
+    snapshot_id TEXT NOT NULL PRIMARY KEY CHECK (snapshot_id != ''),
     repo_id     TEXT NOT NULL,
     hostname    TEXT NOT NULL DEFAULT '',
     timestamp   DATETIME,
@@ -200,7 +255,7 @@ CREATE TABLE IF NOT EXISTS snapshots (
 
 SQL_CREATE_LOCATIONS = """
 CREATE TABLE IF NOT EXISTS locations (
-    name        TEXT PRIMARY KEY,
+    name        TEXT NOT NULL PRIMARY KEY,
     created_at  DATETIME DEFAULT CURRENT_TIMESTAMP,
     description TEXT DEFAULT ''
 );
@@ -218,6 +273,11 @@ CREATE TABLE IF NOT EXISTS locations (
 # unknown) from one the owner destroyed: the status stays DESTROYED for
 # both (ADR 0003, Q38), so older LCSAS builds still read the value.
 # The new columns come last, after the v10 ones.
+#
+# ``retired_at`` and ``reinstated_at`` (schema v13, #1334): when the disc was
+# last recorded deprecated, destroyed or lost, and last put back in service,
+# as its NOTE events say to people.  Both stay when the other is written.
+# The ISO's hash and size are the volume's (``volumes.iso_sha256``).
 SQL_CREATE_VOLUME_COPIES = """
 CREATE TABLE IF NOT EXISTS volume_copies (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -226,13 +286,14 @@ CREATE TABLE IF NOT EXISTS volume_copies (
     status          TEXT    NOT NULL DEFAULT 'ACTIVE'
                     CHECK (status IN ('ACTIVE', 'DEPRECATED', 'DESTROYED')),
     burn_date       TEXT    NOT NULL,
-    notes           TEXT    DEFAULT '',
-    iso_sha256      TEXT,
-    iso_size_bytes  INTEGER,
+    notes           TEXT    NOT NULL DEFAULT '',
     last_verified_at DATETIME,
     media_serial    TEXT    NOT NULL DEFAULT '',
     uuid            TEXT    NOT NULL DEFAULT (lower(hex(randomblob(16)))),
-    lost            INTEGER NOT NULL DEFAULT 0,
+    lost            INTEGER NOT NULL DEFAULT 0 CHECK (lost IN (0, 1)),
+    retired_at      DATETIME,
+    reinstated_at   DATETIME,
+    CHECK (lost = 0 OR status = 'DESTROYED'),
     FOREIGN KEY (volume_id) REFERENCES volumes (volume_id) ON DELETE CASCADE,
     FOREIGN KEY (location) REFERENCES locations (name)
 );
@@ -254,18 +315,22 @@ CREATE TABLE IF NOT EXISTS meta_discs (
     lcsas_version   TEXT    NOT NULL DEFAULT '',
     notes           TEXT    NOT NULL DEFAULT '',
     uuid            TEXT    NOT NULL DEFAULT (lower(hex(randomblob(16)))),
-    lost            INTEGER NOT NULL DEFAULT 0,
+    lost            INTEGER NOT NULL DEFAULT 0 CHECK (lost IN (0, 1)),
+    CHECK (lost = 0 OR status = 'DESTROYED'),
     FOREIGN KEY (location) REFERENCES locations (name)
 );
 """
 
+# Only that a session was staged, or cleaned, is stored: how far it is in
+# between is worked out from its volumes (db/sessions.py, #1216).  Up to v12
+# PARTIAL and COMPLETE were valid too.
 SQL_CREATE_BURN_SESSIONS = """
 CREATE TABLE IF NOT EXISTS burn_sessions (
-    session_id  TEXT PRIMARY KEY,
+    session_id  TEXT NOT NULL PRIMARY KEY,
     created_at  DATETIME DEFAULT CURRENT_TIMESTAMP,
     media_type  TEXT NOT NULL,
     status      TEXT NOT NULL DEFAULT 'STAGED'
-                CHECK (status IN ('STAGED', 'PARTIAL', 'COMPLETE', 'CLEANED')),
+                CHECK (status IN ('STAGED', 'CLEANED')),
     staging_dir TEXT NOT NULL
 );
 """
@@ -275,8 +340,6 @@ CREATE TABLE IF NOT EXISTS session_volumes (
     session_id  TEXT    NOT NULL,
     volume_id   INTEGER NOT NULL,
     iso_path    TEXT    NOT NULL,
-    iso_sha256  TEXT,
-    iso_size_bytes INTEGER,
     PRIMARY KEY (session_id, volume_id),
     FOREIGN KEY (session_id) REFERENCES burn_sessions (session_id),
     FOREIGN KEY (volume_id) REFERENCES volumes (volume_id)
@@ -310,6 +373,9 @@ CREATE TABLE IF NOT EXISTS volume_events (
     location    TEXT,
     detail      TEXT NOT NULL DEFAULT '',
     disc_id     INTEGER,
+    from_status TEXT,
+    to_status   TEXT,
+    from_location TEXT,
     FOREIGN KEY (volume_id) REFERENCES volumes (volume_id) ON DELETE CASCADE,
     FOREIGN KEY (location)  REFERENCES locations (name)
 );
@@ -322,11 +388,12 @@ CREATE TABLE IF NOT EXISTS volume_events (
 # never silently drift away from the split that was really done.
 SQL_CREATE_KEY_ESCROW = """
 CREATE TABLE IF NOT EXISTS key_escrow (
-    repo_id    TEXT PRIMARY KEY,
+    repo_id    TEXT NOT NULL PRIMARY KEY,
     threshold  INTEGER NOT NULL,
     shares     INTEGER NOT NULL,
     slip39_id  INTEGER NOT NULL,
-    split_at   DATETIME NOT NULL
+    split_at   DATETIME NOT NULL,
+    CHECK (threshold BETWEEN 1 AND shares)
 );
 """
 
@@ -454,8 +521,7 @@ def create_all(conn: sqlite3.Connection) -> None:
 
     # Apply pending migrations: production reaches create_all only via
     # ensure_schema (FMA-02), but keep migrate() here too so any direct
-    # caller still upgrades long-lived catalogs (BURN-04 needs
-    # session_volumes.iso_size_bytes on upgraded v≤6 catalogs).
+    # caller still upgrades long-lived catalogs.
     # No-op on freshly created catalogs (version is already current).
     migrate(conn)
     for idx_sql in SQL_CREATE_INDICES_V11:
@@ -508,14 +574,17 @@ def _save_before_upgrade(conn: sqlite3.Connection, version: int) -> None:
     result (#969).  So the catalog as it was is saved first, under the
     catalog lock the caller holds, and the owner is told where, before
     anything changes.  A catalog this build refuses to migrate (too old,
-    or wedged) is refused here first, so it gets no copy.  When the copy
+    wedged, or with rows no upgrade can repair) is refused here first, so
+    it gets no copy.  When the copy
     cannot be made, :class:`~lcsas.db.backup.CatalogBackupError` is
     raised and the catalog is not touched.
     """
     from lcsas.db.backup import save_before_upgrade
+    from lcsas.db.migrate_v13 import refuse_unusable_rows
 
     _refuse_wedged(conn)
     refuse_too_old(conn)
+    refuse_unusable_rows(conn)
     saved = save_before_upgrade(conn, version, CURRENT_SCHEMA_VERSION)
     kept = (f" A copy of it as it is now is saved at {saved}; an older "
             "LCSAS can still open that copy." if saved is not None else "")
@@ -561,7 +630,14 @@ def ensure_schema(conn: sqlite3.Connection) -> int:
         return version
     if 0 < version < CURRENT_SCHEMA_VERSION:
         _save_before_upgrade(conn, version)
+    counted = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE name = 'sqlite_stat1'"
+    ).fetchone() is not None
     create_all(conn)  # runs migrate() on the writable catalog
+    if counted and version < CURRENT_SCHEMA_VERSION:
+        # Building a table again drops its statistics (#1225).
+        from lcsas.db.connection import refresh_statistics
+        refresh_statistics(conn)
     # #1094: a catalog from before the label mark (#676) gets one from its
     # labels.  Not a schema change: the header field only.
     from lcsas.db.label_mark import seed_label_high_water
@@ -569,8 +645,13 @@ def ensure_schema(conn: sqlite3.Connection) -> int:
     return CURRENT_SCHEMA_VERSION
 
 
-def migrate(conn: sqlite3.Connection) -> int:
+def migrate(
+    conn: sqlite3.Connection, say: Callable[[str], None] | None = None,
+) -> int:
     """Apply any pending schema migrations.  Returns the new version.
+
+    *say* gets one sentence for each row the v13 step repairs; None logs
+    it as a warning.
 
     This is safe to call on freshly-created catalogs (``create_all``
     already writes the latest version — nothing to migrate).  It is
@@ -594,13 +675,18 @@ def migrate(conn: sqlite3.Connection) -> int:
     renamed copy, which is then dropped (#822).
 
     Catalogs older than ``MIN_MIGRATABLE_SCHEMA_VERSION`` are refused
-    with :class:`SchemaVersionError` before anything is changed (#822).
+    with :class:`SchemaVersionError` before anything is changed (#822),
+    and so is one with a row that no step can repair
+    (:class:`UnusableRowsError`, #1334).
     """
+    from lcsas.db import migrate_v13
+
     _refuse_wedged(conn)
     refuse_too_old(conn)
     current = get_schema_version(conn)
     if current >= CURRENT_SCHEMA_VERSION:
         return current
+    migrate_v13.refuse_unusable_rows(conn)
 
     prior_isolation = conn.isolation_level
     conn.isolation_level = None  # commits any pending transaction
@@ -809,6 +895,22 @@ def migrate(conn: sqlite3.Connection) -> int:
                 (12,),
             )
             cursor.execute("COMMIT")
+
+        # v12 → v13: what the code assumed or read from the text of a note
+        # is stored and checked (#1334; #1226; #1302).  One transaction;
+        # see db/migrate_v13.py.
+        if current < 13:
+            conn.execute("PRAGMA foreign_keys=OFF")
+            fk_off = True
+            cursor.execute("BEGIN IMMEDIATE")
+            migrate_v13.step(conn, say or _logger.warning)
+            cursor.execute(
+                "INSERT INTO schema_version (version) VALUES (?)",
+                (13,),
+            )
+            cursor.execute("COMMIT")
+            conn.execute("PRAGMA foreign_keys=ON")
+            fk_off = False
     except BaseException:
         # A failed step must leave the catalog exactly as it was before
         # the step: roll back the open block and restore FK enforcement.

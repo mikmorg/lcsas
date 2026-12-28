@@ -122,19 +122,12 @@ def stage_unfinished(conn: sqlite3.Connection, vol: Volume) -> bool:
 
 
 def iso_hash_known(conn: sqlite3.Connection, vol: Volume) -> bool:
-    """True when an ISO hash of *vol* is on record: the one recorded at its
-    stage (#644), or one a disc record of it carries (a catalog rebuilt
-    from discs or filled in from receipts, FMA-03).  Without one, nothing
-    ties a disc to the ISO that was staged."""
-    from lcsas.db.sessions import get_staged_iso
+    """True when the hash of *vol*'s ISO is on record: from its stage
+    (#644), or from a receipt (FMA-03).  Without one, nothing ties a disc
+    to the ISO that was staged."""
+    from lcsas.db.volume_iso import volume_iso
 
-    if get_staged_iso(conn, vol.volume_id) is not None:
-        return True
-    return conn.execute(
-        "SELECT 1 FROM volume_copies WHERE volume_id = ? "
-        "AND iso_sha256 IS NOT NULL AND iso_sha256 != '' LIMIT 1",
-        (vol.volume_id,),
-    ).fetchone() is not None
+    return volume_iso(conn, vol.volume_id) is not None
 
 
 def first_disc_refusal(

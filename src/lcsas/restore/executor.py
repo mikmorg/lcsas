@@ -367,8 +367,8 @@ def verify_iso_sha256(iso_path: Path, expected_sha256: str) -> bool:
     hosts where neither ECC tool is bundled.
 
     The ``expected_sha256`` value normally comes from the
-    ``session_volumes.iso_sha256`` column written at burn time
-    (``src/lcsas/db/sessions.py``) or from a burn receipt's
+    ``volumes.iso_sha256`` column written at stage time
+    (``src/lcsas/db/volume_iso.py``) or from a burn receipt's
     JSON.  Case-insensitive compare so hex strings from different
     sources match cleanly.
     """

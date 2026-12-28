@@ -18,6 +18,7 @@ from lcsas.constants import (
     SESSION_STAGED,
 )
 from lcsas.db.models import BurnSession, SessionVolume
+from lcsas.db.volume_iso import iso_columns_sql, record_volume_iso, volume_iso
 from lcsas.utils.labels import generate_session_id
 
 
@@ -43,9 +44,9 @@ def _progress_sql(alias: str) -> str:
       another one was, or a disc of one of those failed its check.
     - STAGED: else.
 
-    A PARTIAL or COMPLETE that LCSAS v1.0.0-rc17 or older stored counts
-    as STAGED: it was written at the end of a burn or an import, and went
-    stale when a receipt, a rebuild or a second burn came after it.
+    A catalog older than schema v13 may store PARTIAL or COMPLETE: they
+    count as STAGED.  They were written at the end of a burn or an import,
+    and went stale when a receipt, a rebuild or a second burn came after.
     """
     from lcsas.db.pack_copies import disc_failed_sql
 
@@ -244,21 +245,24 @@ def add_session_volume(
     *,
     commit: bool = True,
 ) -> SessionVolume:
-    """Link a volume to a session with its ISO path."""
+    """Link a volume to a session with its ISO path.  *iso_sha256*, when
+    given, is the volume's (``""``: the ISO is not made yet)."""
     conn.execute(
-        """INSERT INTO session_volumes
-               (session_id, volume_id, iso_path, iso_sha256, iso_size_bytes)
-           VALUES (?, ?, ?, ?, ?)""",
-        (session_id, volume_id, iso_path, iso_sha256, iso_size_bytes),
+        "INSERT INTO session_volumes (session_id, volume_id, iso_path) "
+        "VALUES (?, ?, ?)",
+        (session_id, volume_id, iso_path),
     )
+    if iso_sha256 is not None:
+        record_volume_iso(conn, volume_id, iso_sha256, iso_size_bytes)
     if commit:
         conn.commit()
+    iso = volume_iso(conn, volume_id)
     return SessionVolume(
         session_id=session_id,
         volume_id=volume_id,
         iso_path=iso_path,
-        iso_sha256=iso_sha256,
-        iso_size_bytes=iso_size_bytes,
+        iso_sha256=None if iso is None else iso.sha256,
+        iso_size_bytes=None if iso is None else iso.size_bytes,
     )
 
 
@@ -268,7 +272,8 @@ def get_session_volumes(
 ) -> list[SessionVolume]:
     """Get all volumes in a session."""
     rows = conn.execute(
-        "SELECT * FROM session_volumes WHERE session_id = ? ORDER BY volume_id",
+        f"SELECT sv.*{iso_columns_sql(conn, 'sv')} FROM session_volumes sv "
+        "WHERE sv.session_id = ? ORDER BY sv.volume_id",
         (session_id,),
     ).fetchall()
     return [_row_to_session_volume(r) for r in rows]
@@ -300,14 +305,15 @@ def update_session_volume_iso(
 
     Volumes are linked into session_volumes in the same transaction that
     creates them (before the ISO exists, with iso_sha256=''); this records
-    the final hash and byte length once the ISO has been mastered.
+    the final hash and byte length once the ISO has been mastered.  An
+    empty *iso_sha256* says the ISO is being made again.
     """
     conn.execute(
-        """UPDATE session_volumes
-           SET iso_path = ?, iso_sha256 = ?, iso_size_bytes = ?
-           WHERE session_id = ? AND volume_id = ?""",
-        (iso_path, iso_sha256, iso_size_bytes, session_id, volume_id),
+        "UPDATE session_volumes SET iso_path = ? "
+        "WHERE session_id = ? AND volume_id = ?",
+        (iso_path, session_id, volume_id),
     )
+    record_volume_iso(conn, volume_id, iso_sha256, iso_size_bytes)
     conn.commit()
 
 
@@ -361,52 +367,23 @@ def retained_iso_session(
     return None
 
 
-def get_staged_iso(
-    conn: sqlite3.Connection,
-    volume_id: int,
-) -> tuple[str, int | None] | None:
-    """Return ``(iso_sha256, iso_size_bytes)`` recorded when the volume's ISO
-    was mastered, from its most recent burn session, or None if no session
-    recorded a hash for it (#644)."""
-    row = conn.execute(
-        """SELECT sv.iso_sha256, sv.iso_size_bytes
-           FROM session_volumes sv
-           JOIN burn_sessions bs USING (session_id)
-           WHERE sv.volume_id = ?
-             AND sv.iso_sha256 IS NOT NULL AND sv.iso_sha256 != ''
-           ORDER BY julianday(bs.created_at) DESC, sv.rowid DESC
-           LIMIT 1""",
-        (volume_id,),
-    ).fetchone()
-    if row is None:
-        return None
-    size = row["iso_size_bytes"]
-    return str(row["iso_sha256"]), (int(size) if size is not None else None)
-
-
 def staging_incomplete(conn: sqlite3.Connection, volume_id: int) -> bool:
     """True when the volume was staged but its ISO was never finished (#665).
 
-    ``lcsas stage`` records the ISO's hash on the session volume just
-    before the ISO gets its final name, after ECC and the size check.  A
-    never-burned (STAGING/BURNING) volume whose most recent session row
-    still has an empty hash was interrupted part-way: its ISO, if any,
-    may lack RS03 data and must not be burned or imported.  The way out
+    ``lcsas stage`` records the ISO's hash on the volume just before the
+    ISO gets its final name, after ECC and the size check.  A staged,
+    never-burned (STAGING/BURNING) volume without a hash was interrupted
+    part-way: its ISO, if any, may lack RS03 data and must not be burned or imported.  The way out
     is ``lcsas session abort`` and a new ``lcsas stage``.
 
     Burned volumes are never reported: rows from before ISO hashes were
     recorded also have an empty hash.
     """
-    row = conn.execute(
-        """SELECT v.status, sv.iso_sha256
-           FROM volumes v
-           JOIN session_volumes sv ON sv.volume_id = v.volume_id
-           JOIN burn_sessions bs ON bs.session_id = sv.session_id
-           WHERE v.volume_id = ?
-           ORDER BY julianday(bs.created_at) DESC, sv.rowid DESC
-           LIMIT 1""",
+    staged = conn.execute(
+        """SELECT 1 FROM volumes v
+           WHERE v.volume_id = ? AND v.status IN ('STAGING', 'BURNING')
+             AND EXISTS (SELECT 1 FROM session_volumes sv
+                         WHERE sv.volume_id = v.volume_id)""",
         (volume_id,),
     ).fetchone()
-    if row is None:
-        return False
-    return row["status"] in ("STAGING", "BURNING") and not row["iso_sha256"]
+    return staged is not None and volume_iso(conn, volume_id) is None

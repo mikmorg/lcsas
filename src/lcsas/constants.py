@@ -16,15 +16,25 @@ STATUS_DESTROYED = "DESTROYED"
 
 # Display-only status for a lost volume: a burned volume with no disc left
 # in service.  It is never stored: the catalog records a lost volume as
-# DEPRECATED plus a NOTE event that starts with AUTO_DEPRECATED_NOTE_PREFIX
+# DEPRECATED with the deprecated_cause CAUSE_LAST_DISC_LOST
 # (Q33, docs/adr/0003-lost-volumes-are-not-a-schema-state.md).  The one
 # predicate that decides it is lcsas.db.queries.get_lost_volume_ids.
 DISPLAY_STATUS_LOST = "LOST"
 
+# volumes.deprecated_cause (schema v13, #1334): why a DEPRECATED volume is
+# deprecated.  Its packs are on other volumes, or its last disc in service
+# went.
+CAUSE_CONSOLIDATED = "consolidated"
+CAUSE_LAST_DISC_LOST = "last-disc-lost"
+
 # Start of the NOTE event detail written when a volume's last in-service
-# disc is recorded deprecated, destroyed or lost.  Older catalogs carry
-# "auto-deprecated: last physical copy ..." so only this prefix is matched.
+# disc is recorded deprecated, destroyed or lost, and of the one a catalog
+# rebuild writes on a volume of unknown burn state (#758).  They are for
+# people; only db/old_catalogs.py reads them, in a catalog older than v13.
+# Older catalogs carry "auto-deprecated: last physical copy ..." so only
+# this prefix is matched.
 AUTO_DEPRECATED_NOTE_PREFIX = "auto-deprecated:"
+REBUILD_UNKNOWN_NOTE_PREFIX = "Catalog rebuild: burn state unknown"
 
 # Burn session statuses
 SESSION_STAGED = "STAGED"

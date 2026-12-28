@@ -361,11 +361,12 @@ def _waiting_sessions(
     from lcsas.burn.orchestrator import unfinished_stage_refusal
     from lcsas.db.first_disc import STAGED_FOR_UNKNOWN_SQL
     from lcsas.db.sessions import recorded_path
+    from lcsas.db.volume_iso import volume_iso
 
     found: dict[str, _Waiting] = {}
     refused: set[str] = set()
     for row in conn.execute(
-        f"""SELECT bs.session_id, bs.staging_dir, sv.iso_path, sv.iso_sha256,
+        f"""SELECT bs.session_id, bs.staging_dir, sv.iso_path, sv.volume_id,
                   v.label, v.location,
                   {STAGED_FOR_UNKNOWN_SQL} AS location_unknown
            FROM burn_sessions bs
@@ -379,7 +380,8 @@ def _waiting_sessions(
         sid = str(row["session_id"])
         if sid in refused:
             continue
-        if not row["iso_sha256"] or not row["iso_path"]:
+        if (not row["iso_path"]
+                or volume_iso(conn, int(row["volume_id"])) is None):
             continue
         if not Path(row["iso_path"]).is_file():
             continue

@@ -2,9 +2,9 @@
 
 ``answers.json`` in ``tests/fixtures/catalogs/schema-v10/`` and
 ``schema-v12/`` holds these answers as the last LCSAS of schema v12 gave
-them for the catalog kept there.  Every later LCSAS must give the same ones: for that catalog read as it
-is, after its migration, and rebuilt from a disc that carries it
-(``test_schema_v13.py``).
+them for the catalog kept there.  Every later LCSAS must give the same ones: for
+that catalog read as it is, after its migration, and rebuilt from a disc
+that carries it (``test_schema_v13.py``).
 """
 
 from __future__ import annotations
@@ -20,14 +20,14 @@ from lcsas.db.queries import (
     get_redundancy_report,
     get_unarchived_packs,
 )
-from lcsas.db.sessions import get_staged_iso, list_sessions
+from lcsas.db.sessions import list_sessions
 from lcsas.db.volume_copies import (
     disc_status_word,
     get_copies_for_volume,
     get_disc_retired_at,
-    get_iso_sha256_for_label,
     why_disc_not_passed,
 )
+from lcsas.db.volume_iso import get_iso_sha256_for_label, volume_iso
 
 
 def catalog_answers(conn: sqlite3.Connection) -> dict[str, Any]:
@@ -52,9 +52,14 @@ def catalog_answers(conn: sqlite3.Connection) -> dict[str, Any]:
                        for _v, d in discs},
         "disc_doubts": {str(d.id): why_disc_not_passed(conn, d)
                         for _v, d in discs},
+        # Asked only of a place with no disc of the volume in service (the
+        # receipt import, #666).
         "retired_at": {
             f"{labels[v]} at {place}": get_disc_retired_at(conn, v, place)
-            for v, place in sorted({(v, d.location) for v, d in discs})},
+            for v, place in sorted(
+                {(v, d.location) for v, d in discs}
+                - {(v, d.location) for v, d in discs
+                   if d.status == "ACTIVE"})},
         "burn_evidence": {label: lifecycle.burn_evidence(v)
                           for v, label in labels.items()},
         "burn_unknown": [label for v, label in labels.items()
@@ -65,7 +70,7 @@ def catalog_answers(conn: sqlite3.Connection) -> dict[str, Any]:
             s.session_id: [label for _v, label in found] for s in sessions
             if (found := consolidation_sources(conn, s.session_id))},
         "sessions": {s.session_id: s.status for s in sessions},
-        "iso": {label: list(get_staged_iso(conn, v) or ())
+        "iso": {label: list(volume_iso(conn, v) or ())
                 for v, label in labels.items()},
         "iso_hash": {label: get_iso_sha256_for_label(conn, label)
                      for label in labels.values()},

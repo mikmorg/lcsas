@@ -794,7 +794,7 @@ def _check_iso_image(
     Only with none on record (staged by an early version) does the ECC
     tool say whether the image is good.  The verdict is None when neither
     can tell; the text then says why."""
-    from lcsas.db.volume_copies import get_iso_sha256_for_label
+    from lcsas.db.volume_iso import get_iso_sha256_for_label
     from lcsas.restore.executor import verify_iso_sha256
 
     expected = get_iso_sha256_for_label(conn, label)

@@ -197,18 +197,10 @@
     ]
   },
   "retired_at": {
-    "LCSAS_TEST_TINY_2026_0001 at Home_Shelf": null,
     "LCSAS_TEST_TINY_2026_0003 at Loft": "2026-12-28T13:58:57.450+00:00",
     "LCSAS_TEST_TINY_2026_0004 at Home_Shelf": "2026-12-28T13:58:57.533+00:00",
-    "LCSAS_TEST_TINY_2026_0005 at Home_Shelf": null,
-    "LCSAS_TEST_TINY_2026_0006 at Bank": "2026-12-28T13:58:57.571+00:00",
-    "LCSAS_TEST_TINY_2026_0007 at Home_Shelf": null,
     "LCSAS_TEST_TINY_2026_0009 at Loft": "2026-12-28T13:58:57.700+00:00",
-    "LCSAS_TEST_TINY_2026_0009 at Office": null,
-    "LCSAS_TEST_TINY_2026_0011 at Home_Shelf": "2026-12-28T13:58:57.836+00:00",
-    "LCSAS_TEST_TINY_2026_0012 at Home_Shelf": null,
-    "LCSAS_TEST_TINY_2026_0014 at Home_Shelf": null,
-    "LCSAS_TEST_TINY_2026_0014 at Office": null
+    "LCSAS_TEST_TINY_2026_0011 at Home_Shelf": "2026-12-28T13:58:57.836+00:00"
   },
   "sessions": {
     "2026-11-23T18:25:53.770743+00:00-b368fa3a": "COMPLETE",

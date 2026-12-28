@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
+from lcsas.constants import CAUSE_CONSOLIDATED, CAUSE_LAST_DISC_LOST
 from lcsas.db.disc_catalog import (
     DiscCatalogError,
     disc_catalog_uri,
@@ -29,6 +30,7 @@ from lcsas.db.schema import (
 )
 from lcsas.db.snapshots import DISC_BLANKED_SNAPSHOT_COLUMNS
 from lcsas.db.volume_events import VALID_EVENT_TYPES
+from lcsas.db.volume_iso import fill_volume_iso
 from lcsas.exceptions import CatalogError
 
 _logger = logging.getLogger(__name__)
@@ -55,12 +57,15 @@ _STATUS_RANK = {
 
 
 # The values this LCSAS knows in each column that has a fixed set: the
-# CHECK constraints in schema.py, and repositories.status, which is
-# checked in Python (#963).  A disc catalog holding any other value was
+# CHECK constraints in schema.py, and the two session statuses a catalog
+# older than v13 may store, which its migrated copy no longer has (#963).
+# A disc catalog holding any other value was
 # written by a newer LCSAS (or is damaged): its disc is refused, never
 # merged with the row silently dropped.
-_KNOWN_VALUES: tuple[tuple[str, str, frozenset[str]], ...] = (
+_KNOWN_VALUES: tuple[tuple[str, str, frozenset[str | None]], ...] = (
     ("volumes", "status", frozenset(_STATUS_RANK)),
+    ("volumes", "deprecated_cause",
+     frozenset({None, CAUSE_CONSOLIDATED, CAUSE_LAST_DISC_LOST})),
     ("volume_copies", "status", frozenset({"ACTIVE", "DEPRECATED", "DESTROYED"})),
     ("meta_discs", "status", frozenset({"ACTIVE", "DEPRECATED", "DESTROYED"})),
     ("burn_sessions", "status",
@@ -151,8 +156,8 @@ class RebuildResult:
     needs_verify: list[str] = field(default_factory=list)
     # Labels of volumes this rebuild brought in as STAGING/BURNING with no
     # disc record and no burn evidence (#758): no disc that was read shows
-    # whether they were burned.  Each got a NOTE (REBUILD_UNKNOWN_NOTE_
-    # PREFIX), so session abort, stage --clean and reconcile --fix refuse
+    # whether they were burned.  Each is marked (volumes.burn_unknown), so
+    # session abort, stage --clean and reconcile --fix refuse
     # to delete them unless the owner confirms they were never burned.
     burn_unknown: list[str] = field(default_factory=list)
     # #957: the highest label number any disc read here knows (the label
@@ -223,9 +228,8 @@ class _MergeState:
     """
 
     result: RebuildResult = field(default_factory=RebuildResult)
-    # repository key (key_escrow.repo_id: a repo_id, or a name for a
-    # split recorded before #571) -> freshness of the catalog that
-    # decided its split record (#686).
+    # repo_id -> freshness of the catalog that decided its split record
+    # (#686).
     split_freshness: dict[str, Freshness] = field(default_factory=dict)
     # #678: the uuid in the volume_info.json of each disc merged.
     own_uuids: set[str] = field(default_factory=set)
@@ -297,7 +301,9 @@ def _merge_disc_catalogs(
     return state.result
 
 
-def _in_this_schema(source: _Source, folder: Path) -> Path:
+def _in_this_schema(
+    source: _Source, folder: Path, warnings: list[str],
+) -> Path:
     """The catalog to merge for *source*: the disc's own when it is of
     this schema or a newer one, else a copy of it made in *folder* and
     migrated there (#1334).
@@ -306,7 +312,12 @@ def _in_this_schema(source: _Source, folder: Path) -> Path:
     With the copy, one place knows what an older schema's rows mean, the
     steps of :func:`~lcsas.db.schema.migrate`, and the merge below reads
     one shape.  A rebuild and a migration then give one answer, also where
-    an older catalog says something only in the text of a note."""
+    an older catalog says something only in the text of a note.
+
+    What the migration repairs goes to *warnings*, and so does a row it
+    cannot take: that row is left out, and the rest of the disc's catalog
+    is still read."""
+    from lcsas.db.migrate_v13 import drop_unusable_rows
     from lcsas.db.schema import migrate
 
     if source.version is None or source.version >= CURRENT_SCHEMA_VERSION:
@@ -316,7 +327,9 @@ def _in_this_schema(source: _Source, folder: Path) -> Path:
     conn = sqlite3.connect(copied)
     try:
         conn.execute("PRAGMA synchronous=OFF")  # thrown away after the merge
-        migrate(conn)
+        said = drop_unusable_rows(conn)
+        migrate(conn, said.append)
+        warnings.extend(f"{source.name}: {line}" for line in said)
     finally:
         conn.close()
     return copied
@@ -333,8 +346,10 @@ def _merge_one_disc(
     with tempfile.TemporaryDirectory(
         prefix=".lcsas-rebuild-", dir=Path(main).parent if main else None,
     ) as folder:
-        _merge_attached(target, source,
-                        _in_this_schema(source, Path(folder)), state)
+        _merge_attached(
+            target, source,
+            _in_this_schema(source, Path(folder), state.result.warnings),
+            state)
 
 
 def _merge_attached(
@@ -388,19 +403,13 @@ def _merge_attached(
         # what it recorded.
         #
         # A repository of a v≤9 disc catalog comes active: it pre-dates
-        # retirement.  (A hand-made catalog may lack the column.)
-        src_repo_cols = {
-            r[1] for r in target.execute(
-                f"PRAGMA {alias}.table_info(repositories)"
-            ).fetchall()
-        }
-        status_expr = "status" if "status" in src_repo_cols else "'active'"
+        # retirement.
         cur = target.execute(
             f"""
             INSERT INTO repositories (repo_id, name, mirror_path,
-                encryption_key_id, created_at, status)
+                encryption_key_id, created_at, status, key_changed_at)
             SELECT repo_id, name, mirror_path, encryption_key_id, created_at,
-                {status_expr}
+                status, key_changed_at
             FROM {alias}.repositories
             WHERE true
             ON CONFLICT (repo_id) DO NOTHING
@@ -506,28 +515,21 @@ def _merge_attached(
         #     in its own catalog; discs keep their numbers in the rebuilt
         #     one only when no other disc has it (_merge_discs), so it is
         #     carried by the disc's uuid (discs are merged before events).
-        #     A source older than v12 names no disc.
+        #     An event from before v12 names no disc.
         if "volume_events" in src_tables:
-            from lcsas.db.volume_events import has_disc_column
-
-            if has_disc_column(target, alias):
-                disc_join = (f"LEFT JOIN {alias}.volume_copies sd "
-                             f"ON sd.id = se.disc_id "
-                             f"LEFT JOIN volume_copies td ON td.uuid = sd.uuid")
-                disc_expr = "td.id"
-            else:
-                disc_join, disc_expr = "", "NULL"
             cur = target.execute(
                 f"""
                 INSERT INTO volume_events
                     (volume_id, event_type, event_date, location, detail,
-                     disc_id)
+                     disc_id, from_status, to_status, from_location)
                 SELECT v.volume_id, se.event_type, se.event_date,
-                       se.location, se.detail, {disc_expr}
+                       se.location, se.detail, td.id,
+                       se.from_status, se.to_status, se.from_location
                 FROM {alias}.volume_events se
                 JOIN {alias}.volumes sv ON sv.volume_id = se.volume_id
                 JOIN volumes v ON v.uuid = sv.uuid
-                {disc_join}
+                LEFT JOIN {alias}.volume_copies sd ON sd.id = se.disc_id
+                LEFT JOIN volume_copies td ON td.uuid = sd.uuid
                 WHERE NOT EXISTS (
                     SELECT 1 FROM volume_events te
                     WHERE te.volume_id  = v.volume_id
@@ -559,25 +561,13 @@ def _merge_attached(
             counts["burn_sessions"] = 0
 
         # 8c. session_volumes — keyed on (session_id, volume_id) with the
-        #     volume_id translated via uuid.  iso_size_bytes arrived in
-        #     schema v7; select it only when the source column exists.
+        #     volume_id translated via uuid.
         if "session_volumes" in src_tables:
-            src_sv_cols = {
-                r[1] for r in target.execute(
-                    f"PRAGMA {alias}.table_info(session_volumes)"
-                ).fetchall()
-            }
-            sv_size_expr = (
-                "ssv.iso_size_bytes" if "iso_size_bytes" in src_sv_cols
-                else "NULL"
-            )
             cur = target.execute(
                 f"""
                 INSERT INTO session_volumes
-                    (session_id, volume_id, iso_path, iso_sha256,
-                     iso_size_bytes)
-                SELECT ssv.session_id, v.volume_id, ssv.iso_path,
-                       ssv.iso_sha256, {sv_size_expr}
+                    (session_id, volume_id, iso_path)
+                SELECT ssv.session_id, v.volume_id, ssv.iso_path
                 FROM {alias}.session_volumes ssv
                 JOIN {alias}.volumes sv ON sv.volume_id = ssv.volume_id
                 JOIN volumes v ON v.uuid = sv.uuid
@@ -673,6 +663,12 @@ def _merge_volumes(
     catalog that lists a volume owns its status, downgrades included.
     A staler catalog that ranks the volume more alive (the resurrection
     hazard) adds a warning to ``state.result``.
+
+    Why the volume is deprecated, its consolidation and "burn state
+    unknown" go with the status, from the same row.  The hash and size of
+    its ISO do not change once it is made, so a staler catalog fills them
+    in where the freshest has none; never for a volume not burned by then,
+    whose ISO was not finished (#665).
     """
     conflicts = target.execute(
         f"""
@@ -687,15 +683,29 @@ def _merge_volumes(
         f"""
         INSERT INTO volumes
             (label, uuid, media_type, capacity_bytes, used_bytes,
-             location, status, created_at, closed_at, verified_at)
+             location, status, created_at, closed_at, verified_at,
+             iso_sha256, iso_size_bytes, deprecated_cause, burn_unknown,
+             consolidation_session)
         SELECT label, uuid, media_type, capacity_bytes, used_bytes,
-               location, status, created_at, closed_at, verified_at
+               location, status, created_at, closed_at, verified_at,
+               iso_sha256, iso_size_bytes, deprecated_cause, burn_unknown,
+               consolidation_session
         FROM {alias}.volumes
         WHERE true
         ON CONFLICT (uuid) DO NOTHING
         """
     )
     added = int(cur.rowcount)
+    for volume_id, sha256, size_bytes in target.execute(
+        f"""
+        SELECT v.volume_id, sv.iso_sha256, sv.iso_size_bytes
+        FROM volumes v JOIN {alias}.volumes sv ON sv.uuid = v.uuid
+        WHERE sv.iso_sha256 IS NOT NULL
+          AND (v.iso_sha256 IS NULL OR v.iso_size_bytes IS NULL)
+          AND v.status NOT IN ('STAGING', 'BURNING')
+        """
+    ).fetchall():
+        fill_volume_iso(target, volume_id, sha256, size_bytes)
 
     # Sources are read newest first into an output that holds no
     # volumes (#1181), so the first source that lists a volume is the
@@ -732,8 +742,7 @@ def _merge_split_records(
     recorded on an older disc and cleared before a newer disc was staged
     must stay cleared, so a newer catalog with NO row for the repository
     removes the row an older one would bring back.  A catalog "knows" a
-    repository it lists (by repo_id or by name: splits recorded before
-    #571 are keyed by name) or holds a split for.  The caller skips a
+    repository it lists or holds a split for.  The caller skips a
     disc burned before the table existed: it decides nothing.
 
     Every column both catalogs' ``key_escrow`` have is copied, so a
@@ -751,16 +760,9 @@ def _merge_split_records(
         ).fetchall()
         if str(r[1]) in src_cols
     )
-    known: set[str] = set()
-    for repo_id, name in target.execute(
-        f"SELECT repo_id, name FROM {alias}.repositories"
-    ).fetchall():
-        known.update((repo_id, name))
-    known.update(
-        r[0] for r in target.execute(
-            f"SELECT repo_id FROM {alias}.key_escrow"
-        ).fetchall()
-    )
+    known = {str(r[0]) for r in target.execute(
+        f"SELECT repo_id FROM {alias}.repositories "
+        f"UNION SELECT repo_id FROM {alias}.key_escrow").fetchall()}
     inserted = 0
     for key in sorted(known):
         last = state.split_freshness.get(key)
@@ -833,9 +835,9 @@ def _merge_discs(
         "AND name = 'volume_copies'"
     ).fetchone() is None:
         return 0
-    columns = ("location", "status", "burn_date", "notes", "iso_sha256",
-               "iso_size_bytes", "last_verified_at", "media_serial", "uuid",
-               "lost")
+    columns = ("location", "status", "burn_date", "notes",
+               "last_verified_at", "media_serial", "uuid", "lost",
+               "retired_at", "reinstated_at")
     known = ("t.uuid = svc.uuid" if source.names_discs else
              "t.volume_id = v.volume_id AND t.location = svc.location")
     return _insert_keeping_ids(
@@ -1434,40 +1436,50 @@ def _mark_burn_unknown(
     then, so a volume of a newer burn session whose own disc was not read
     comes back STAGING with no disc record and no events, which is how a
     never-burned volume looks.  Each volume that is STAGING/BURNING with
-    no disc record and no burn evidence gets a NOTE starting with
-    ``REBUILD_UNKNOWN_NOTE_PREFIX`` and is listed in
-    ``result.burn_unknown``.  A volume that already has the note (a disc
-    staged from a rebuilt catalog carries it) is listed, not noted again.
-
-    The note is dated with the volume's ``created_at``, never "now": a
-    catalog's newest timestamp is its freshness (``_row_freshness``), and
-    the note adds no row newer than the discs that were read.
+    no disc record and no burn evidence is marked
+    (:meth:`~lcsas.db.lifecycle.VolumeLifecycle.burn_state_not_known`) and
+    listed in ``result.burn_unknown``.  One marked already (a disc staged
+    from a rebuilt catalog carries the mark) is listed, not marked again.
     """
-    from lcsas.db.volume_events import REBUILD_UNKNOWN_NOTE_PREFIX, add_event
-
     lifecycle = VolumeLifecycle(conn)
     rows = conn.execute(
-        """SELECT v.volume_id, v.label, v.created_at FROM volumes v
+        """SELECT v.volume_id, v.label FROM volumes v
            WHERE v.status IN ('STAGING', 'BURNING')
              AND NOT EXISTS (SELECT 1 FROM volume_copies vc
                              WHERE vc.volume_id = v.volume_id)
            ORDER BY v.label"""
     ).fetchall()
-    for volume_id, label, created_at in rows:
+    for volume_id, label in rows:
         if lifecycle.burn_evidence(volume_id) is not None:
             continue
-        if not lifecycle.burn_unknown(volume_id):
-            add_event(
-                conn, volume_id, "NOTE",
-                detail=(
-                    f"{REBUILD_UNKNOWN_NOTE_PREFIX}: this catalog was "
-                    f"rebuilt from discs, and none of them shows whether "
-                    f"{label} was burned"
-                ),
-                event_date=created_at,
-                commit=False,
-            )
+        lifecycle.burn_state_not_known(volume_id)
         result.burn_unknown.append(label)
+    conn.commit()
+
+
+def _number_events_by_date(conn: sqlite3.Connection) -> None:
+    """Give the merged events their numbers again in the order of their
+    dates (#1334).
+
+    The newest disc is merged first, so an event only an older disc still
+    has came after every newer one.  A reader that takes the last row, or
+    breaks a tie of two dates by the number, read the older one last."""
+    out_of_order = conn.execute(
+        """SELECT 1 FROM (
+               SELECT julianday(event_date) AS day,
+                      LAG(julianday(event_date)) OVER (ORDER BY event_id)
+                          AS before
+               FROM volume_events)
+           WHERE day < before LIMIT 1""").fetchone()
+    if out_of_order is None:
+        return
+    numbers = [(new, int(r[0])) for new, r in enumerate(conn.execute(
+        "SELECT event_id FROM volume_events "
+        "ORDER BY julianday(event_date), event_id").fetchall(), 1)]
+    # Through negative numbers: no two rows may share one on the way.
+    conn.executemany(
+        "UPDATE volume_events SET event_id = -? WHERE event_id = ?", numbers)
+    conn.execute("UPDATE volume_events SET event_id = -event_id")
     conn.commit()
 
 
@@ -1478,8 +1490,8 @@ def _finish(
 ) -> None:
     """The steps after every disc is merged, in this order: the is_pruned
     summary, the volumes whose own disc was read (#678) and the newest
-    burn session (#1009), the volumes of unknown burn state (#758), and
-    the label mark over every catalog file that was found, refused and
+    burn session (#1009), the volumes of unknown burn state (#758), the
+    order of the events, and the label mark over every catalog file that was found, refused and
     failed ones included (#676, #957)."""
     result = state.result
     if state.is_pruned_conflicts:
@@ -1491,6 +1503,7 @@ def _finish(
 
     _promote_read_discs(target, state.own_uuids, result)
     _mark_burn_unknown(target, result)
+    _number_events_by_date(target)
 
     # #676: never reissue a label number that any disc carries.
     from lcsas.db.label_mark import label_seq, merge_label_high_water

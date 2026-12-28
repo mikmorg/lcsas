@@ -50,9 +50,7 @@
       "fbeca78982bc900e32ac70a7ccdeb1c73df01b4d5315ca4cf7be4f31c0bcb1df"
     ]
   },
-  "retired_at": {
-    "LCSAS_TEST_TINY_2026_0001 at Home_Shelf": null
-  },
+  "retired_at": {},
   "sessions": {
     "2026-11-23T18:25:53.770743+00:00-b368fa3a": "COMPLETE",
     "2026-11-23T18:25:58.837026+00:00-f6e59631": "STAGED"
