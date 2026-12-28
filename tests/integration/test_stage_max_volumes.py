@@ -103,7 +103,7 @@ def test_max_volumes_below_one_is_refused(
     inst = _five_volumes(tmp_path / "x")
     caplog.clear()
     with caplog.at_level(logging.INFO):
-        assert inst.lcsas("stage", "--max-volumes", value) == 1
+        assert inst.lcsas("stage", "--max-volumes", value) == 2
     assert "--max-volumes must be 1 or more" in caplog.text
     assert inst.labels() == []
 

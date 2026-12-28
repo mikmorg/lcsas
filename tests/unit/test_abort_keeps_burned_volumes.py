@@ -186,7 +186,7 @@ def test_clean_works_once_the_discs_are_recorded(rebuilt, caplog):
     # but while the session is not cleaned its folder (named after the
     # session) is not an orphan: 'staging clean' keeps it.
     assert main(["--config", str(rebuilt["cfg"]), "staging", "clean",
-                 "--force"]) == 0, caplog.text
+                 "--yes"]) == 0, caplog.text
     assert rebuilt["staging_dir"].is_dir()
     for label in rebuilt["labels"]:
         with (
@@ -216,7 +216,7 @@ def test_clean_works_once_the_discs_are_recorded(rebuilt, caplog):
     # 'lcsas staging clean' removes.
     assert rebuilt["staging_dir"].exists()
     assert main(["--config", str(rebuilt["cfg"]), "staging", "clean",
-                 "--force"]) == 0, caplog.text
+                 "--yes"]) == 0, caplog.text
     assert not rebuilt["staging_dir"].exists()
 
 

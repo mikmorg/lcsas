@@ -4,8 +4,8 @@ usage: lcsas [-h] [--version] [--config CONFIG] [--catalog PATH] [--verbose]
              {init,repo,scan,pack,status,burn,stage,burn-iso,staging,location,disc,volume,catalog,restore,consolidate,verify,session,config,meta,recovery,password,estate}
              ...
 
-Linux Cold Storage Archival Suite — orchestrates Rustic, Xorriso, and
-DVDisaster for optical archival.
+Linux Cold Storage Archival Suite — orchestrates
+Rustic, Xorriso, and DVDisaster for optical archival.
 
 positional arguments:
   {init,repo,scan,pack,status,burn,stage,burn-iso,staging,location,disc,volume,catalog,restore,consolidate,verify,session,config,meta,recovery,password,estate}
@@ -34,7 +34,8 @@ positional arguments:
     config              Configuration management.
     meta                Build a self-contained meta disc (recovery tools +
                         source).
-    recovery            Build / verify the C89 + POSIX-sh recovery toolchain.
+    recovery            For developers: build and check the C89 + POSIX-sh
+                        recovery toolchain.
     password            Split a repository password into SLIP-0039 shares, or
                         combine them.
     estate              Estate-planning artifacts (the whole-archive estate
@@ -52,6 +53,27 @@ options:
                         Seconds to wait for the catalog lock before failing
                         with exit code 75 (default: wait forever). Overrides
                         LCSAS_LOCK_TIMEOUT.
+
+the monthly routine, after the backup:
+  lcsas scan                     find the new packs in the mirrors
+  lcsas stage --collection NAME  make the ISO images (or --for-location NAME)
+  lcsas burn                     burn them and read each disc back
+  lcsas status                   what is on which disc, and the next step
+once a year:
+  lcsas verify --all             read every disc back
+guides: docs/guides/getting-started.md the first time,
+        docs/guides/occasional-tasks.md afterwards.
+
+exit codes:
+  0    done, or nothing to do
+  1    a problem to fix: the messages say which
+  2    the command line is wrong, and nothing was done
+  75   try again later
+  130  stopped with Ctrl-C
+  141  the program reading the output went away
+'lcsas restore from-disc' also exits 2 for a disc older than another disc it
+found, 4 when some items were not restored, 74 for a full disk and 77 for a
+wrong password; docs/TROUBLESHOOTING.md says more.
 ===== lcsas init --help =====
 usage: lcsas init [-h] [--catalog PATH]
 
@@ -75,37 +97,39 @@ positional arguments:
 options:
   -h, --help            show this help message and exit
 ===== lcsas repo add --help =====
-usage: lcsas repo add [-h] [--force] name mirror_path
+usage: lcsas repo add [-h] [--allow-no-repository] name mirror_path
 
 positional arguments:
-  name         Repository name (e.g., 'family').
-  mirror_path  Path to the local mirror.
+  name                  Repository name (e.g., 'family').
+  mirror_path           Path to the local mirror.
 
 options:
-  -h, --help   show this help message and exit
-  --force      Register mirror_path even though it holds no rustic repository
-               (no 'config' file) yet, e.g. a mirror that is not mounted now.
+  -h, --help            show this help message and exit
+  --allow-no-repository
+                        Register mirror_path even though it holds no rustic
+                        repository (no 'config' file) yet, e.g. a mirror that
+                        is not mounted now.
 ===== lcsas repo list --help =====
 usage: lcsas repo list [-h]
 
 options:
   -h, --help  show this help message and exit
 ===== lcsas repo remove --help =====
-usage: lcsas repo remove [-h] [--force] [--yes] REPO
+usage: lcsas repo remove [-h] [--with-packs] [--yes] REPO
 
-Delete a repository from the catalog. Refused, even with --force, when any of
-its packs is on a burned volume: its catalog ID is on those discs. Use `lcsas
-repo retire` for a repository whose mirror is gone for good.
+Delete a repository from the catalog. Refused, even with --with-packs, when
+any of its packs is on a burned volume: its catalog ID is on those discs. Use
+`lcsas repo retire` for a repository whose mirror is gone for good.
 
 positional arguments:
-  REPO        Repository name (or its catalog ID) to delete.
+  REPO          Repository name (or its catalog ID) to delete.
 
 options:
-  -h, --help  show this help message and exit
-  --force     Also delete its packs and snapshots from the catalog when none
-              is on a burned volume. Asks you to type 'yes' first.
-  --yes       With --force: delete without asking (for scripts). Without a
-              terminal, --force needs --yes.
+  -h, --help    show this help message and exit
+  --with-packs  Also delete its packs and snapshots from the catalog when none
+                is on a burned volume. Asks you to type 'yes' first.
+  --yes         With --with-packs: delete without asking (for scripts).
+                Without a terminal, --with-packs needs --yes.
 ===== lcsas repo retire --help =====
 usage: lcsas repo retire [-h] REPO
 
@@ -227,16 +251,16 @@ options:
                         this run records. `lcsas status --media-batch NAME`
                         lists them.
 ===== lcsas stage --help =====
-usage: lcsas stage [-h] [--media MEDIA] [--for-location FOR_LOCATION]
+usage: lcsas stage [-h] [--media-type TYPE] [--for-location FOR_LOCATION]
                    [--repo [REPO ...]] [--collection NAME] [--min-fill PCT]
                    [--max-volumes N] [--partial] [--fill | --no-fill]
                    [--clean] [--session SESSION] [--dry-run]
                    [--allow-split-drift] [--allow-no-password-hint]
-                   [--allow-low-redundancy] [--allow-unverified-repo-format]
+                   [--allow-low-ecc] [--allow-unverified-repo-format]
 
 options:
   -h, --help            show this help message and exit
-  --media MEDIA         Media type (BD25, MDISC100, TEST_TINY, etc.).
+  --media-type TYPE     Media type (BD25, MDISC100, TEST_TINY, etc.).
   --for-location FOR_LOCATION
                         Stage only packs missing at this location.
   --repo [REPO ...]     Names of the repositories to stage (default: all).
@@ -245,7 +269,7 @@ options:
                         media_type (or its media_types: the last volume on the
                         smallest listed type that holds it), with its
                         min_fill_pct and max_volumes. Not with --repo, --for-
-                        location or --media.
+                        location or --media-type.
   --min-fill PCT        Do not stage a last volume whose packs fill less than
                         PCT% of its pack space (0-100); the full volumes
                         before it are staged. Default: 0, the last volume is
@@ -281,8 +305,7 @@ options:
                         Stage even though [survivability] password_hints is
                         missing, empty or a placeholder. The discs then say no
                         hint was given. Recorded as a volume event.
-  --allow-low-redundancy
-                        Stage a volume even if its RS03 error correction would
+  --allow-low-ecc       Stage a volume even if its RS03 error correction would
                         be below the 5% floor, or its content exceeds the
                         medium's usable bytes. Recorded as a volume event. NOT
                         recommended.
@@ -362,11 +385,11 @@ positional arguments:
 options:
   -h, --help  show this help message and exit
 ===== lcsas staging clean --help =====
-usage: lcsas staging clean [-h] [--force]
+usage: lcsas staging clean [-h] [--yes]
 
 options:
   -h, --help  show this help message and exit
-  --force     Skip confirmation prompt.
+  --yes       Delete without asking (for scripts).
 ===== lcsas location --help =====
 usage: lcsas location [-h]
                       {list,add,status,discs,copies,rename,remove,move,merge}
@@ -493,6 +516,16 @@ positional arguments:
 
 options:
   -h, --help            show this help message and exit
+
+elsewhere:
+  lcsas location discs LOCATION         the discs kept at a location
+  lcsas location move LABEL --to LOCATION
+                                        record that a disc moved
+  lcsas volume show LABEL               a volume's discs, and its events
+  lcsas status --stale-discs            the discs due to be read back
+  lcsas status --media-batch NAME       the discs of one batch of blanks
+  lcsas meta record --location LOCATION
+                                        record a burned META disc
 ===== lcsas disc deprecate --help =====
 usage: lcsas disc deprecate [-h] [--disc-number N] [--yes]
                             volume_label location
@@ -549,15 +582,25 @@ options:
   --yes            Put it back without asking (for scripts). Without a
                    terminal, reinstate needs --yes.
 ===== lcsas volume --help =====
-usage: lcsas volume [-h] {impact} ...
+usage: lcsas volume [-h] {show,impact} ...
 
 positional arguments:
-  {impact}
-    impact    Blast radius: what becomes unrestorable if every disc of this
-              volume fails?
+  {show,impact}
+    show         Show what is recorded about a volume: its status, its discs,
+                 and its events (checks, moves, notes), the newest first.
+    impact       Blast radius: what becomes unrestorable if every disc of this
+                 volume fails?
 
 options:
-  -h, --help  show this help message and exit
+  -h, --help     show this help message and exit
+===== lcsas volume show --help =====
+usage: lcsas volume show [-h] volume_label
+
+positional arguments:
+  volume_label  Volume label (e.g. LCSAS_BD25_2026_0001).
+
+options:
+  -h, --help    show this help message and exit
 ===== lcsas volume impact --help =====
 usage: lcsas volume impact [-h] [--snapshots] volume_label
 
@@ -629,12 +672,14 @@ options:
               against the pack ID in its filename (detects bit-rot; reads the
               full data payload of the disc).
 ===== lcsas catalog reconcile --help =====
-usage: lcsas catalog reconcile [-h] [--fix] [--include-waiting]
+usage: lcsas catalog reconcile [-h] [--dry-run | --fix] [--include-waiting]
                                [--allow-incomplete-location] [--yes]
                                [--older-than-hours OLDER_THAN_HOURS]
 
 options:
   -h, --help            show this help message and exit
+  --dry-run, -n         Report only, and change nothing. This is the default;
+                        the flag only says so.
   --fix                 Delete ghost volumes (never-burned STAGING/BURNING
                         volumes with zero copies whose staged ISO is gone),
                         returning their packs to the unarchived pool. A volume
@@ -671,14 +716,14 @@ options:
                         Path for the rebuilt master catalog: a new file, or
                         one that holds no catalog records.
 ===== lcsas catalog backup --help =====
-usage: lcsas catalog backup [-h] [--force] dest
+usage: lcsas catalog backup [-h] [--overwrite] dest
 
 positional arguments:
-  dest        The backup file to write (e.g. /media/usb/catalog-backup.db).
+  dest         The backup file to write (e.g. /media/usb/catalog-backup.db).
 
 options:
-  -h, --help  show this help message and exit
-  --force     Replace the backup file if it exists.
+  -h, --help   show this help message and exit
+  --overwrite  Replace the backup file if it exists.
 ===== lcsas restore --help =====
 usage: lcsas restore [-h] {plan,exec,from-disc} ...
 
@@ -771,7 +816,7 @@ options:
                         needed once.
 ===== lcsas consolidate --help =====
 usage: lcsas consolidate [-h] [--all] [--media-type TYPE] [--collection NAME]
-                         [--execute] [--deprecate] [--yes]
+                         [--dry-run | --execute | --deprecate] [--yes]
                          [--location LOCATION] [--allow-no-password-hint]
                          [--allow-unverified-repo-format]
                          [--allow-fewer-locations]
@@ -795,6 +840,8 @@ options:
                         service are all at that location; the others that have
                         a disc there are named. Not with --location or
                         --media-type.
+  --dry-run, -n         Show the plan and change nothing. This is the default;
+                        the flag only says so.
   --execute             Stage the active packs on new volumes (without
                         deprecating the source volumes); burn them with `lcsas
                         burn`.
@@ -903,12 +950,13 @@ positional arguments:
 options:
   -h, --help    show this help message and exit
 ===== lcsas session list --help =====
-usage: lcsas session list [-h] [--status STATUS]
+usage: lcsas session list [-h] [--status {STAGED,PARTIAL,COMPLETE,CLEANED}]
 
 options:
-  -h, --help       show this help message and exit
-  --status STATUS  Filter by status (STAGED, PARTIAL, COMPLETE, CLEANED). An
-                   aborted burn session is recorded as CLEANED.
+  -h, --help            show this help message and exit
+  --status {STAGED,PARTIAL,COMPLETE,CLEANED}
+                        Only the sessions with this status, in capitals or
+                        not. An aborted burn session is recorded as CLEANED.
 ===== lcsas session abort --help =====
 usage: lcsas session abort [-h] [--yes] [--dry-run] [--volume VOLUME]
                            [--never-burned] [--allow-incomplete-location]
@@ -1111,7 +1159,7 @@ options:
 ===== lcsas password split --help =====
 usage: lcsas password split [-h] --repo REPO [--threshold THRESHOLD]
                             [--shares SHARES] [--password-file PASSWORD_FILE]
-                            [--output DIR] [--no-verify-repo]
+                            [--output DIR] [--allow-unchecked-password]
                             [--record-existing] [--share-file SHARE_FILES]
                             [--yes]
 
@@ -1129,7 +1177,8 @@ options:
                         repository's configured password_file.
   --output DIR, -o DIR  Output directory for share files (default:
                         ./shares-<repository>/).
-  --no-verify-repo      Skip checking that the password actually unlocks the
+  --allow-unchecked-password
+                        Skip checking that the password actually unlocks the
                         repository's key files. Splitting an unchecked
                         password is dangerous; use only when the mirror's
                         keys/ is unavailable at split time.
@@ -1183,7 +1232,7 @@ options:
   --yes        Do not ask for confirmation.
 ===== lcsas password card --help =====
 usage: lcsas password card [-h] [--repo REPO] [--output FILE]
-                           [--no-check-code] [--no-verify-repo]
+                           [--no-check-code] [--allow-unchecked-password]
                            [--check PASSWORD_FILE] [--code CODE]
 
 options:
@@ -1199,7 +1248,8 @@ options:
                         ~16 bits of an oracle (negligible against a high-
                         entropy password) and lets an heir confirm they typed
                         the password correctly.
-  --no-verify-repo      Do not check that the password in password_file opens
+  --allow-unchecked-password
+                        Do not check that the password in password_file opens
                         the repository's key files: the card is then made even
                         when it does not.
   --check PASSWORD_FILE

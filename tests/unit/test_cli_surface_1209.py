@@ -11,8 +11,10 @@ every parser (ADR 0005: a name has no alias).
 --force`` aborted a session without the question ``session abort``
 asks (#1096).  Those flags are gone: each fails with exit 2 (usage) and
 one line saying what to do instead, scoped to its command, since
-``--media``, ``--repo``, ``--force`` and ``--skip-verify`` are real
-flags elsewhere.
+``--repo`` and ``--skip-verify`` are real flags elsewhere.
+
+#1222: ``--force`` meant five things and said none of them.  It has a
+name for each now (tests/unit/test_renamed_names.py has the refusals).
 """
 
 from __future__ import annotations
@@ -73,14 +75,14 @@ def test_the_full_names_still_parse() -> None:
                       "--media-batch", "LOT-A"])
     assert a.media_batch == "LOT-A"
     assert p.parse_args(["scan", "--yes-prune"]).yes_prune
-    assert p.parse_args(["stage", "--media", "BD25"]).media == "BD25"
+    assert p.parse_args(["stage", "--media-type", "BD25"]).media == "BD25"
     # A value glued with '=' is not an abbreviation.
-    assert p.parse_args(["stage", "--media=BD25"]).media == "BD25"
+    assert p.parse_args(["stage", "--media-type=BD25"]).media == "BD25"
 
 
 _BURN_MEDIA = ("lcsas: lcsas burn --media was removed: a burn session keeps "
                "the media type it was staged with; choose it with lcsas "
-               "stage --media, or with the media_type or media_types of "
+               "stage --media-type, or with the media_type or media_types of "
                "lcsas stage --collection")
 _BURN_REPO = ("lcsas: lcsas burn --repo was removed: a burn session burns "
               "every volume it was staged with; choose the repositories "
@@ -127,10 +129,11 @@ def test_a_removed_flag_exits_2_saying_what_to_do(
     "argv",
     [
         # The same flag names, on the commands that have them.
-        ["stage", "--media", "BD25", "--repo", "family"],
-        ["staging", "clean", "--force"],
-        ["catalog", "backup", "out.db", "--force"],
-        ["repo", "remove", "family", "--force"],
+        ["stage", "--media-type", "BD25", "--repo", "family"],
+        ["staging", "clean", "--yes"],
+        ["catalog", "backup", "out.db", "--overwrite"],
+        ["repo", "add", "family", "/m", "--allow-no-repository"],
+        ["repo", "remove", "family", "--with-packs", "--yes"],
         ["restore", "exec", "snap", "/out", "--repo", "r",
          "--password-file", "p", "--skip-verify"],
         ["burn-iso", "x.iso", "--location", "Home"],

@@ -18,10 +18,12 @@
 #
 # The arguments go to each 'lcsas stage --collection NAME'.
 #
-# A collection with nothing new ("No packs need staging") is normal: the
-# next one is staged.  Any other failure STOPS the run before the
-# collections after it, so that none of them is staged ahead of the one
-# that failed.  Do what the stage says, then run lcsas-stage-all again.
+# A collection with nothing new ("No packs need staging", exit code 0) is
+# normal, and so is one whose packs wait on volumes staged earlier (the
+# same words, exit code 1): the next one is staged.  Any other failure
+# STOPS the run before the collections after it, so that none of them is
+# staged ahead of the one that failed.  Do what the stage says, then run
+# lcsas-stage-all again.
 #
 # The summary at the end says "done" or "nothing to stage" only for a
 # collection whose location then has everything.  When the stage staged
@@ -31,6 +33,9 @@
 # say what to do.  The same when a stage left its last volume out (below
 # the collection's minimum fill: --partial stages it) or staged only the
 # first volumes of a --max-volumes round.
+#
+# Use it with the LCSAS release it came with: before v1.0.0-rc18 a stage
+# with nothing new exited 1, which this script calls NOT up to date.
 #
 # It runs the 'lcsas' on PATH: the wrapper beside this script, or an
 # installed LCSAS.  LCSAS_CMD names another one.
@@ -45,7 +50,7 @@ LCSAS="${LCSAS_CMD:-lcsas}"
 
 case "${1:-}" in
     -h|--help)
-        sed -n '3,40p' "$0" | sed 's/^# \{0,1\}//'
+        sed -n '3,45p' "$0" | sed 's/^# \{0,1\}//'
         exit 0
         ;;
 esac
@@ -62,7 +67,7 @@ fi
 for arg in "$@"; do
     case "$arg" in
         --collection|--collection=*|--for-location|--for-location=*|\
-        --repo|--repo=*|--media|--media=*|--clean|--session|--session=*)
+        --repo|--repo=*|--media|--media=*|--media-type|--media-type=*|--clean|--session|--session=*)
             echo "lcsas-stage-all: ${arg%%=*} is not for every collection;" \
                  "run 'lcsas stage' itself with it." >&2
             exit 2
@@ -97,11 +102,14 @@ for i in "${!order[@]}"; do
         elif grep -q "planned volumes (--max-volumes" "$out"; then
             summary+=( "  $name: NOT up to date: more volumes wait for the next round (burn these discs, then stage it again)" )
             behind=1
+        elif grep -q "No packs need staging" "$out"; then
+            summary+=( "  $name: nothing to stage" )
         else
             summary+=( "  $name: done" )
         fi
     elif grep -q "No packs need staging" "$out"; then
-        # Which of the stage's "No packs need staging" messages it was.
+        # The stage exits 0 when the location has everything (#1221), so
+        # here it has not.  Which "No packs need staging" message was it?
         why="$(grep -m1 "No packs need staging" "$out" || true)"
         case "$why" in
             *"is not up to date"*|*"waiting to be burned"*)
@@ -113,7 +121,8 @@ for i in "${!order[@]}"; do
                 behind=1
                 ;;
             *)
-                summary+=( "  $name: nothing to stage" )
+                summary+=( "  $name: NOT up to date, nothing staged (see its messages above)" )
+                behind=1
                 ;;
         esac
     else

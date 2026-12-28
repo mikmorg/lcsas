@@ -223,7 +223,7 @@ def _run(maker: str, tmp_path: Path, scenario: str) -> int:
     assert main(["init", "--catalog", str(tmp_path / "catalog.db")]) == 0
     if maker.startswith("stage"):
         # An unknown media type stops the stage right after the gate.
-        return main(["--config", str(cfg), "stage", "--media", "NO_SUCH",
+        return main(["--config", str(cfg), "stage", "--media-type", "NO_SUCH",
                      *waived])
     if maker == "config check":
         return main(["--config", str(cfg), "config", "check"])

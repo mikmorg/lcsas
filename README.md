@@ -109,6 +109,9 @@ Both repositories write to 100 GB M-Discs. Each burn cycle produces two discs of
 pip install -e .
 ```
 
+On Ubuntu 24.04 you can build and install Debian packages instead:
+[docs/guides/debian-packages.md](docs/guides/debian-packages.md).
+
 The master catalog is created in step 5, after the config is written:
 `lcsas init` reads the config.
 
@@ -339,7 +342,7 @@ lcsas status
 # Staging decouples ISO creation from burning — the machine holding
 # the data need not have an optical drive.
 
-lcsas stage --media MDISC100
+lcsas stage --media-type MDISC100
 
 # Output:
 #   Session: 2026-02-14T19:30:00+00:00
@@ -443,7 +446,7 @@ lcsas location status Offsite_Safe
 
 # ── Stage & burn only the packs missing from a location ──
 
-lcsas stage --media MDISC100 --for-location Offsite_Safe
+lcsas stage --media-type MDISC100 --for-location Offsite_Safe
 
 lcsas burn --session latest --location Offsite_Safe
 
@@ -451,7 +454,7 @@ lcsas burn --session latest --location Offsite_Safe
 
 lcsas location add Bank_Vault
 
-lcsas stage --media MDISC100 --for-location Bank_Vault
+lcsas stage --media-type MDISC100 --for-location Bank_Vault
 
 lcsas burn --session latest --location Bank_Vault
 ```
@@ -750,7 +753,7 @@ Rebuild and burn an updated meta disc whenever you upgrade LCSAS or system tools
 
 ```bash
 # Typical burn cycle: data volumes + meta disc
-lcsas stage --media MDISC100
+lcsas stage --media-type MDISC100
 lcsas meta build --output /mnt/staging/meta
 # Master meta/ to ISO, then burn both data and meta ISOs
 lcsas burn --session latest --location Home_Shelf
@@ -915,7 +918,7 @@ ln -s "$PWD/docker/lcsas"    ~/bin/lcsas
 ln -s "$PWD/docker/rustic-c" ~/bin/rustic-c
 
 lcsas scan
-lcsas stage --media CD700
+lcsas stage --media-type CD700
 rustic-c -r /srv/lcsas/mirror/personal \
     --password-file /srv/lcsas/passwords/personal.txt backup /srv/data/personal
 ```
@@ -964,5 +967,10 @@ Monday it calls the slow canaries (bin-parity, the ECC repair proof, the
 macOS and Windows restore journeys, the upstream and format canaries, the
 live-USB drill, the Docker image smoke test and the opt-in hardening gates in
 `opt-in-gates.yml`) and files an issue for each one that goes red.
+
+`.github/workflows/packages.yml` runs on a pull request that touches the
+Debian packages (`packaging/`, in the source repository): it builds them and
+installs them in clean Debian 12 and Ubuntu 24.04 containers. It publishes
+nothing.
 
 The e2e blind-restore suite is intentionally excluded from CI (cdemu/vhba unavailable on GitHub runners). Run it locally before cutting a release.

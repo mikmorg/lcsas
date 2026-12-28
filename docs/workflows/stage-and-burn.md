@@ -206,7 +206,7 @@ The end-to-end flow inside a single session:
      (`MIN_EFFECTIVE_REDUNDANCY_PCT`), the stage fails and names the
      volume and the percentage (#674). That happens only on the medium's
      own rung (an over-full volume).
-     `lcsas stage --allow-low-redundancy` stages it anyway and records
+     `lcsas stage --allow-low-ecc` stages it anyway and records
      the percentage as a `NOTE` event on the volume. Not recommended.
    - Post-ECC validation: rejects an ISO larger than
      `media_type.capacity_bytes`.
@@ -315,7 +315,7 @@ machines, or when staging in advance for an unattended burn.
 **Steps:**
 
 1. `lcsas --config <path> stage` — invokes `cmd_stage`.
-2. `--media <type>` — optional override of `default_media_type`; validated
+2. `--media-type <type>` — optional override of `default_media_type`; validated
    against the `MediaType` enum (unknown values are rejected with a list of
    valid types in `cmd_stage`).
 3. `--repo <name>...` — optional restriction to specific repositories
@@ -325,14 +325,14 @@ machines, or when staging in advance for an unattended burn.
    (`BurnOrchestrator._gather_packs_for_staging`). The location must be
    registered: an unknown name is refused with the registered ones listed,
    dry run or not (`_for_location_check` in `cmd_stage`).
-   `--collection <name>` sets `--repo`, `--for-location` and `--media`
+   `--collection <name>` sets `--repo`, `--for-location` and `--media-type`
    from a `[collections.<name>]` table instead, plus its minimum fill
    (#701, [collections.md](collections.md)). A collection may list
    several disc types (`media_types`, #1312): the volumes are planned
    on the largest, and the last volume of the stage goes on the
    smallest listed type that holds it
    ([collections.md](collections.md#several-disc-sizes-media_types);
-   `tail_media` in `src/lcsas/burn/planning.py`). `--media` and
+   `tail_media` in `src/lcsas/burn/planning.py`). `--media-type` and
    `[defaults]` take one type.
    By default the last volume of a stage is staged however full it is.
    `--min-fill <pct>` leaves it out when its packs fill
@@ -391,8 +391,8 @@ machines, or when staging in advance for an unattended burn.
    which lifts the refusal. Without a recorded
    split it only warns, once, that the password changed since the
    repository was registered.
-7. `--allow-low-redundancy` — stage a volume even when its RS03
-   redundancy would be below 5 %, or its content exceeds the medium's
+7. `--allow-low-ecc` — stage a volume even when its RS03
+   error correction would be below 5 %, or its content exceeds the medium's
    usable bytes (#674). The percentage is recorded as a `NOTE` event on
    the volume. Not recommended.
    `--allow-unverified-repo-format` — stage although a repository cannot
@@ -857,7 +857,7 @@ committing to a full stage.
 
 **Steps:**
 
-1. `lcsas --config <path> stage --dry-run --media <type>` — handler
+1. `lcsas --config <path> stage --dry-run --media-type <type>` — handler
    `cmd_stage` returns immediately after `orch.stage(dry_run=True)`,
    skipping the result-logging block.
 
@@ -866,7 +866,9 @@ real run needs in the staging area and what is free now (#965), no
 session created, no staging directories, no catalog mutation. A dry run refuses (exit 1) where
 the real run would refuse for password split drift or an unregistered
 `--for-location`. When nothing needs staging it prints the same "No packs
-need staging." as the real run and exits 1 like it.
+need staging." as the real run and exits 0 like it; when the packs it
+lacks wait on volumes staged earlier, it names them and exits 1, as the
+real run does (#1221).
 
 **Variant axes that apply:** Media type (all), repository filter (`--repo`),
 location filter (`--for-location`). No ISO is produced.
@@ -1004,7 +1006,7 @@ in `src/lcsas/db/queries.py`.
 
 ## Per-media-type variants
 
-Media is selected by `--media <NAME>` (or `default_media_type` in config).
+Media is selected by `--media-type <NAME>` (or `default_media_type` in config).
 The CLI maps the flag string to `MediaType[name]` and rejects unknown values
 with a list of valid types (`cmd_stage` / `cmd_burn_session`). All values
 come from the `MediaType` enum in `src/lcsas/config/media.py`.
@@ -1073,7 +1075,8 @@ on-disc RS03 layout. No `-n` is passed (BURN-07): RS03
 augmented images cannot take a redundancy setting — dvdisaster pads the
 image to the smallest medium (CD → DVD → DVD9 → BD25 → BD50 →
 BDXL100) that leaves it at least 8 parity roots, and the padding *is*
-the effective redundancy (logged per volume after augmentation).
+the error correction (its share of the size of the data is logged per
+volume after augmentation).
 dvdisaster 0.79.10 does take `--debug -n <sectors>` to force a medium
 size, but `lcsas-ecc augment` has no such option, and dvdisaster warns
 that a forced size can make a damaged image harder to recover; so
@@ -1164,8 +1167,8 @@ The pipeline is interrupt-safe in three places:
    INCOMPLETE (#665). A second `lcsas stage` does **not** pick the packs
    of a volume whose finished ISO is waiting; it names the waiting
    session and stages only the other packs (#672). If every unarchived
-   pack is waiting, it stops with "No packs need staging" and names the
-   session. There is no "resume this session" command. Either burn the
+   pack is waiting, it stops with "No packs need staging", names the
+   session and exits 1. There is no "resume this session" command. Either burn the
    waiting volumes with `lcsas burn --session <id>`, or discard the
    session with `lcsas session abort <id>` (`cmd_session_abort`,
    `SessionCleaner.abort_session`) and stage again. An INCOMPLETE

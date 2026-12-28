@@ -24,7 +24,7 @@ from typing import NamedTuple
 
 from lcsas.db.lifecycle import VolumeLifecycle
 from lcsas.db.models import VolumeCopy
-from lcsas.exceptions import InputError
+from lcsas.exceptions import InputError, UsageError
 from lcsas.utils.timestamps import AHEAD_SLACK, is_ahead, parse_utc, utc_now
 
 
@@ -978,14 +978,14 @@ def destroy_copy(
 
 def clean_media_batch(text: str) -> str:
     """The media batch name *text* as stored: stripped of surrounding
-    blanks.  Raises ValueError for an empty name or one with a control
+    blanks.  Raises UsageError for an empty name or one with a control
     character (a newline would break every listing)."""
     name = text.strip()
     if not name:
-        raise InputError("--media-batch: give the batch a name, for "
+        raise UsageError("--media-batch: give the batch a name, for "
                          "example the lot number on the spindle.")
     if any(ord(c) < 32 or ord(c) == 127 for c in name):
-        raise InputError("--media-batch: the name may not contain a "
+        raise UsageError("--media-batch: the name may not contain a "
                          "control character such as a newline or tab.")
     return name
 

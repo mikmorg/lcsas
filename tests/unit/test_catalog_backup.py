@@ -3,7 +3,7 @@
 The copy is taken with SQLite's online backup API under the catalog lock
 (shared), so it is consistent while cron runs other commands; it is one
 self-contained file (no WAL), 0600, and never replaces a file without
-``--force``.
+``--overwrite``.
 """
 
 from __future__ import annotations
@@ -97,7 +97,7 @@ def test_backup_holds_what_is_still_in_the_wal(catalog: Path, tmp_path: Path):
 def test_existing_file_is_refused_without_force(catalog: Path, tmp_path: Path):
     dest = tmp_path / "backup.db"
     dest.write_bytes(b"an older backup")
-    with pytest.raises(CatalogBackupError, match="Add --force"):
+    with pytest.raises(CatalogBackupError, match="Add --overwrite"):
         backup_catalog(catalog, dest)
     assert dest.read_bytes() == b"an older backup"
 
@@ -144,9 +144,9 @@ def test_cli_backup(catalog: Path, tmp_path: Path, caplog):
 
     caplog.clear()
     assert main(["--catalog", str(catalog), "catalog", "backup", str(dest)]) == 1
-    assert "already exists. Add --force" in caplog.text
+    assert "already exists. Add --overwrite" in caplog.text
     assert main(["--catalog", str(catalog), "catalog", "backup", str(dest),
-                 "--force"]) == 0
+                 "--overwrite"]) == 0
 
 
 def test_cli_refuses_a_missing_catalog_and_creates_none(tmp_path: Path, caplog):

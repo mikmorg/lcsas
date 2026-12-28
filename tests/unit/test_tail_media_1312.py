@@ -514,14 +514,14 @@ class TestStage:
     def test_plain_stage_media_is_one_type(self, tmp_path):
         cfg, db = _setup(tmp_path, _MIXED,
                          sizes=self._sizes(_big(), _big(), _half_tiny()))
-        assert _stage(cfg, "--media", "TEST_SMALL", "--repo", "fam") == 0
+        assert _stage(cfg, "--media-type", "TEST_SMALL", "--repo", "fam") == 0
         assert [media for _lab, media, _loc, _r in _volumes(db)] == [
             "TEST_SMALL", "TEST_SMALL"]
 
     def test_the_collection_still_refuses_media(self, tmp_path, capsys):
         cfg, db = _setup(tmp_path, _MIXED)
-        assert _stage(cfg, "--collection", "bank", "--media", "BD25") == 1
-        assert "do not also pass --media" in capsys.readouterr().out
+        assert _stage(cfg, "--collection", "bank", "--media-type", "BD25") == 2
+        assert "do not also pass --media-type" in capsys.readouterr().out
         assert _volumes(db) == []
 
     def test_the_dry_run_names_each_volumes_type(self, tmp_path, capsys):
@@ -604,7 +604,7 @@ class TestStage:
     ):
         cfg, _db = _setup(tmp_path,
                           sizes=self._sizes(_big(), _big(), _half_tiny()))
-        assert _stage(cfg, "--media", "TEST_SMALL", "--min-fill", "60",
+        assert _stage(cfg, "--media-type", "TEST_SMALL", "--min-fill", "60",
                       "--dry-run") == 0
         out = capsys.readouterr().out
         assert ("Its packs wait for a later stage; pass --partial to stage "
@@ -654,11 +654,11 @@ class TestStage:
     def test_a_max_volumes_round_with_no_collection(self, tmp_path, capsys):
         cfg, _db = _setup(tmp_path,
                           sizes=self._sizes(_big(), _big(), _big()))
-        assert _stage(cfg, "--media", "TEST_SMALL", "--repo", "fam",
+        assert _stage(cfg, "--media-type", "TEST_SMALL", "--repo", "fam",
                       "--max-volumes", "1") == 0
         assert ("Until every round is staged and burned, the discs do not "
                 "restore the newest backup: burn these discs, then run "
-                "'lcsas stage --repo fam --media TEST_SMALL --max-volumes "
+                "'lcsas stage --repo fam --media-type TEST_SMALL --max-volumes "
                 "1' again for the next ones.") in capsys.readouterr().out
 
     def test_status_and_the_burn_plan_follow_each_volume(

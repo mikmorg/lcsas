@@ -48,7 +48,7 @@ class TestEffectiveRedundancyWarning:
             _log_effective_redundancy(int(iso * (1 + pct / 100)), iso)
         assert not [r for r in caplog.records if r.levelname == "WARNING"]
         infos = [r for r in caplog.records if r.levelname == "INFO"]
-        assert infos and "effective redundancy" in infos[0].getMessage()
+        assert infos and "% of the size of the data" in infos[0].getMessage()
         assert (f"{rs03_roots(iso)} of every 255 sectors are error correction"
                 in infos[0].getMessage())
 

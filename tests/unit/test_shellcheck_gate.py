@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import re
 import shutil
 import sys
 from collections import Counter
@@ -44,6 +45,24 @@ def test_baseline_parser_ignores_comments(tmp_path):
     assert gate.load_baseline(f) == Counter({("recovery/scripts/x.sh", "SC2317"): 4})
 
 
+def _packaging_shell() -> list[str]:
+    """The shell files under packaging/ (#1333), by their shebang."""
+    found = []
+    for path in (REPO_ROOT / "packaging").rglob("*"):
+        if path.is_file() and re.match(rb"#!.*\b(ba)?sh\b", path.read_bytes()[:80]):
+            found.append(str(path.relative_to(REPO_ROOT)))
+    assert "packaging/lcsas-burner/lcsas-burn" in found, found
+    return sorted(found)
+
+
+def test_make_shellcheck_lints_every_packaging_script():
+    makefile = (REPO_ROOT / "Makefile").read_text(encoding="utf-8")
+    listed = makefile.split("\nPACKAGING_SHELL = \\\n", 1)[1].split("\n\n", 1)[0]
+    assert sorted(listed.replace("\\", " ").split()) == _packaging_shell()
+    recipe = makefile.split("\nshellcheck:\n", 1)[1].split("\n\n", 1)[0]
+    assert "$(PACKAGING_SHELL)" in recipe
+
+
 def test_committed_baseline_matches_the_tree(monkeypatch):
     """The same check CI runs (``make shellcheck``); skips where shellcheck
     isn't installed."""
@@ -57,7 +76,8 @@ def test_committed_baseline_matches_the_tree(monkeypatch):
     monkeypatch.chdir(REPO_ROOT)
     # The release gates run by hand only, so a lint is the one check of the
     # whole script in CI (#1223).
-    found = gate.run_shellcheck([*recovery, "scripts/release_gate.sh"])
+    found = gate.run_shellcheck(
+        [*recovery, "scripts/release_gate.sh", *_packaging_shell()])
     assert gate.compare(found, gate.load_baseline(gate.BASELINE)) == []
 
 

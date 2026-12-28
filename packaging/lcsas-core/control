@@ -1,0 +1,18 @@
+Package: lcsas-core
+Version: @VERSION@
+Architecture: all
+Maintainer: LCSAS maintainers <noreply@lcsas.invalid>
+Installed-Size: @INSTALLED_SIZE@
+Depends: python3 (>= @PYTHON_MIN@), xorriso (>= @XORRISO_MIN@)
+Suggests: lcsas, lcsas-burner
+Section: utils
+Priority: optional
+Homepage: https://github.com/mikmorg/lcsas
+Description: backups on optical discs that an heir can restore (command)
+ LCSAS turns encrypted backups into optical discs that describe themselves,
+ so that an heir can restore the data decades later with the discs and the
+ printed cards.
+ .
+ This package holds the lcsas command. It is enough to burn and check discs
+ that another computer made ("lcsas burn-iso"). To make discs, install the
+ package lcsas too.

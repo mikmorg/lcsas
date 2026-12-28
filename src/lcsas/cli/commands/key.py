@@ -81,7 +81,7 @@ def cmd_key_card(args: argparse.Namespace) -> int:
     if args.check is not None:
         if args.code is None:
             logger.error("--check requires --code (the code printed on the card).")
-            return 1
+            return 2
         check_file: Path = args.check
         if not check_file.exists():
             logger.error("Password file does not exist: %s", check_file)
@@ -98,7 +98,7 @@ def cmd_key_card(args: argparse.Namespace) -> int:
 
     if args.code is not None:
         logger.error("--code is only valid with --check (check mode).")
-        return 1
+        return 2
 
     # ── Render mode ──────────────────────────────────────────────────────
     from datetime import date
@@ -208,13 +208,13 @@ def _check_card_password(
     repository.  Raises :class:`PasswordRefusedError` when the mirror's
     key files reject it, or cannot be read; warns, and lets the card be
     made, when the mirror's keys/ is not there to check against.
-    ``--no-verify-repo`` skips the check."""
+    ``--allow-unchecked-password`` skips the check."""
     from lcsas.exceptions import PasswordRefusedError
 
-    if getattr(args, "no_verify_repo", False):
+    if getattr(args, "allow_unchecked_password", False):
         logger.warning(
             "Skipping the check that the password in %s opens repository "
-            "'%s' (--no-verify-repo).", pw_file, repo,
+            "'%s' (--allow-unchecked-password).", pw_file, repo,
         )
         return
     from lcsas.utils.fs import real_key_ids
@@ -313,13 +313,13 @@ def _verify_password_unlocks_repo(
     naming the repo and the keys dir.  Fails closed: a missing or empty
     ``keys/`` is an error (a split is exactly where "probably fine" is
     wrong).  For ``password split`` (*for_split*) the error names the
-    ``--no-verify-repo`` override; ``password verify`` has none, and says
+    ``--allow-unchecked-password`` override; ``password verify`` has none, and says
     instead that a password which does not open the repository is most
     often the one from before a password change (#956).  *source* names
     the password checked: a file's, or the one the shares rebuild (#968).
     *card*, for ``password card`` (#1213), is the ``--config``/
     ``--catalog`` the owner typed: the error then says what to fix in
-    lcsas.toml and names the card's own ``--no-verify-repo``.
+    lcsas.toml and names the card's own ``--allow-unchecked-password``.
     """
     from lcsas.restore.restic_fallback import (
         IntegrityError,
@@ -329,12 +329,12 @@ def _verify_password_unlocks_repo(
     from lcsas.utils.fs import real_key_ids
 
     card_skip = (" To make the card without this check, add "
-                 "--no-verify-repo. No card was printed.")
+                 "--allow-unchecked-password. No card was printed.")
 
     def skip(dangerous: str) -> str:
         if card is not None:
             return card_skip
-        return f" Pass --no-verify-repo to skip ({dangerous})." if for_split else ""
+        return f" Pass --allow-unchecked-password to skip ({dangerous})." if for_split else ""
 
     if not keys_dir.is_dir():
         return (
@@ -394,7 +394,7 @@ def _verify_password_unlocks_repo(
         if for_split:
             return msg + (
                 "You were about to split a wrong password. If you really "
-                "intend this, pass --no-verify-repo."
+                "intend this, pass --allow-unchecked-password."
             )
         from lcsas.db.password_state import KEEP_OLD_PASSWORD
         return msg + (
@@ -635,7 +635,7 @@ def _confirm_replacing_split(
     'yes'.  Raises :class:`PasswordRefusedError` when there is no
     terminal to ask on and no ``--yes``.  It asks after a password change
     too (#1244 review): ``encryption_key_id`` is not the key file of the
-    recorded split after a ``--no-verify-repo`` split, so a recorded key
+    recorded split after a ``--allow-unchecked-password`` split, so a recorded key
     file gone from the mirror does not prove that the cards handed out
     are of an old password.  It only changes what is said.
     """
@@ -848,13 +848,13 @@ def _record_existing_split(args: argparse.Namespace) -> int:
             "password split --record-existing reads the split from its share "
             "cards: pass at least one --share-file."
         )
-        return 1
+        return 2
     if args.threshold is not None or args.shares is not None:
         logger.error(
             "password split --record-existing reads K and N from the cards: "
             "leave out --threshold/--shares."
         )
-        return 1
+        return 2
     # The table of the repository: the word itself, or (a catalog name or
     # ID, #1166) the table the config join places on it, if any.
     table: str | None = name
@@ -968,15 +968,15 @@ def _record_existing_split(args: argparse.Namespace) -> int:
 
     # ── With K cards, the password they rebuild must unlock the repo ──
     key_file: str | None = None
-    if len(mnemonics) >= k and not args.no_verify_repo and table is None:
+    if len(mnemonics) >= k and not args.allow_unchecked_password and table is None:
         logger.error(
             "No [repos.<name>] table is joined to repository '%s', so the "
             "password its %d cards rebuild cannot be checked against its "
-            "mirror. Pass --no-verify-repo to record the split without that "
+            "mirror. Pass --allow-unchecked-password to record the split without that "
             "check. Nothing was recorded.", name, len(mnemonics),
         )
         return 1
-    if len(mnemonics) >= k and not args.no_verify_repo and table is not None:
+    if len(mnemonics) >= k and not args.allow_unchecked_password and table is not None:
         try:
             password = decode_master_secret(recover_secret(mnemonics))
         except KeyShareError as e:
@@ -1102,7 +1102,7 @@ def cmd_key_split(args: argparse.Namespace) -> int:
             "already made). A new split reads the password from the "
             "repository's password_file or --password-file."
         )
-        return 1
+        return 2
 
     # The card text is frozen in main.py (see cmd_key_card).
     from lcsas.cli.main import _share_card_text
@@ -1235,9 +1235,9 @@ def cmd_key_split(args: argparse.Namespace) -> int:
     # ── Repo-unlock verification (default on) ─────────────────────────
     # Authenticate the password against the real key files BEFORE writing
     # anything, so a failed split leaves no wrong-password card on disk.
-    if args.no_verify_repo:
+    if args.allow_unchecked_password:
         logger.warning(
-            "Skipping repo-unlock check (--no-verify-repo): the password "
+            "Skipping repo-unlock check (--allow-unchecked-password): the password "
             "in %s was NOT verified to unlock repository '%s'.",
             repo_pw_file, args.repo,
         )
@@ -1271,7 +1271,7 @@ def cmd_key_split(args: argparse.Namespace) -> int:
     if registered is not None:
         join, repo, _ = registered
         doubt = _split_key_doubt(join, args.repo, repo, key_file,
-                                 not args.no_verify_repo)
+                                 not args.allow_unchecked_password)
         if doubt is not None:
             logger.error("%s No shares were written.", doubt)
             return 1
@@ -1375,7 +1375,7 @@ def cmd_key_split(args: argparse.Namespace) -> int:
                 utc_now(), threshold,
                 shares, args.repo, repo_id, split_id,
                 f"made against key file {key_file}" if key_file is not None
-                else "key file not checked (--no-verify-repo): a later "
+                else "key file not checked (--allow-unchecked-password): a later "
                 "password change cannot be told from this split",
                 "" if replaced is None else
                 f" It replaces the {replaced.k}-of-"
@@ -1706,7 +1706,7 @@ def cmd_key_verify(args: argparse.Namespace) -> int:
             "Pass EITHER one or more --share-file (to reconstruct), OR a "
             "single --password-file (to test directly)."
         )
-        return 1
+        return 2
 
     repo_cfg = config.repositories.get(args.repo)
     if repo_cfg is None:

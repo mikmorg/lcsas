@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# lcsas-receipts --from FOLDER [--media-batch NAME]
+#   On the computer with the master catalog: record the discs burned on
+#   another computer.  Import every burn receipt that waits in FOLDER, then
+#   move the receipts to FOLDER/imported.  Importing a receipt twice does no
+#   harm.  lcsas-send-receipts, on the other computer, runs this over ssh.
+#   LCSAS_RECEIPTS can name the folder instead of --from, and LCSAS_CMD
+#   another lcsas command.  Any other option, such as an --allow-... one that
+#   a refusal names, goes to "lcsas catalog import-receipts".
+
+set -euo pipefail
+in=${LCSAS_RECEIPTS:-}
+options=()
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        -h|--help) sed -n '2,/^$/s/^# \{0,1\}//p' "$0"; exit 0 ;;
+        --from)
+            [ -n "${2:-}" ] || { echo "lcsas-receipts: --from needs a FOLDER" >&2; exit 2; }
+            in=$2; shift 2 ;;
+        --media-batch)
+            # Without this check the first receipt would be taken as the NAME.
+            case "${2:-}" in ""|-*) echo "lcsas-receipts: --media-batch needs a NAME" >&2; exit 2 ;; esac
+            options+=( "$1" "$2" ); shift 2 ;;
+        -*) options+=( "$1" ); shift ;;
+        *) echo "lcsas-receipts: unexpected '$1' (lcsas-receipts --help)" >&2; exit 2 ;;
+    esac
+done
+if [ -z "$in" ]; then
+    echo "lcsas-receipts: say where the receipts are: lcsas-receipts --from FOLDER" >&2
+    exit 2
+fi
+if [ ! -d "$in" ]; then
+    echo "lcsas-receipts: there is no folder $in" >&2
+    exit 1
+fi
+shopt -s nullglob
+files=( "$in"/*.json )
+if [ "${#files[@]}" -eq 0 ]; then
+    echo "lcsas-receipts: no receipt waits in $in."
+    exit 0
+fi
+echo "lcsas-receipts: ${#files[@]} receipt(s) in $in"
+# Oldest first: a label may have an earlier receipt (NAME.kept-*.json) too.
+mapfile -t files < <(stat -c '%Y %n' -- "${files[@]}" | sort -n | cut -d' ' -f2-)
+if "${LCSAS_CMD:-lcsas}" catalog import-receipts "${options[@]}" -- "${files[@]}" </dev/null; then
+    mkdir -p "$in/imported"
+    mv --backup=numbered -- "${files[@]}" "$in/imported/"
+    echo "lcsas-receipts: done; the receipts are now in $in/imported."
+    echo "Next, here: lcsas status   (every new volume must be VERIFIED)"
+else
+    echo "lcsas-receipts: at least one receipt was refused (see above)." \
+         "All of them stay in $in; fix the cause and run this again." >&2
+    exit 1
+fi

@@ -276,7 +276,7 @@ def _cli_state(tmp_path: Path) -> tuple[Path, Path, str]:
     staging = tmp_path / "staging"
     staging.mkdir()
     assert main(["init", "--catalog", str(db)]) == 0
-    assert main(["--catalog", str(db), "repo", "add", "--force", "photos",
+    assert main(["--catalog", str(db), "repo", "add", "--allow-no-repository", "photos",
                  str(mirror)]) == 0
     conn = get_connection(db)
     try:
@@ -467,13 +467,13 @@ def test_record_existing_with_one_card_by_the_catalog_id(
 def test_split_no_verify_by_the_catalog_id(
     tmp_path: Path, caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """``password split --no-verify-repo``: by the table name refused,
+    """``password split --allow-unchecked-password``: by the table name refused,
     nothing written; by the catalog ID (with --password-file: no table
     is joined to P) recorded on P only."""
     db, cfg, pw = _cli_split_state(tmp_path)
     out = tmp_path / "o1"
     assert main(["--config", str(cfg), "password", "split", "--repo",
-                 "photos", "--no-verify-repo", "--output", str(out)]) == 1
+                 "photos", "--allow-unchecked-password", "--output", str(out)]) == 1
     assert ("Nothing was done for [repos.photos]. No shares were written."
             in caplog.text)
     assert not out.exists()
@@ -481,7 +481,7 @@ def test_split_no_verify_by_the_catalog_id(
 
     out = tmp_path / "o2"
     assert main(["--config", str(cfg), "password", "split", "--repo", "P",
-                 "--password-file", str(pw), "--no-verify-repo",
+                 "--password-file", str(pw), "--allow-unchecked-password",
                  "--output", str(out)]) == 0
     assert _split_of(db, "P") == (2, 3)
     assert _split_of(db, "D") is None

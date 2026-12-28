@@ -1,4 +1,4 @@
-"""``lcsas volume impact``."""
+"""``lcsas volume show`` and ``lcsas volume impact``."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from lcsas.cli.commands.copy import _print_lost_volume_packs
 from lcsas.cli.common import _load_config_opt, _open_catalog
 from lcsas.log import get_logger
+from lcsas.utils.sizes import size_text
 
 if TYPE_CHECKING:
     from lcsas.db.models import Pack
@@ -135,6 +136,83 @@ def _print_snapshot_impact(
             )
 
 
+def _when(value: str | None) -> str:
+    """A catalog time to the minute, in UTC; as recorded when it cannot
+    be read."""
+    from lcsas.utils.timestamps import parse_utc
+
+    when = parse_utc(value)
+    return f"{when:%Y-%m-%d %H:%M}" if when is not None else str(value or "-")
+
+
+def cmd_volume_show(args: argparse.Namespace) -> int:
+    """What the catalog knows of one volume (#1222): what it is, each of
+    its discs, and every event recorded about it, the newest first."""
+    from lcsas.db.first_disc import staged_first_for
+    from lcsas.db.meta_discs import META_LABEL
+    from lcsas.db.queries import get_lost_volume_ids, volume_display_status
+    from lcsas.db.sessions import sessions_of_volume
+    from lcsas.db.volume_copies import disc_status_word, get_copies_for_volume
+    from lcsas.db.volume_events import get_events_for_volume
+    from lcsas.db.volumes import get_volume_by_label
+
+    config = _load_config_opt(args)
+    with _open_catalog(args, config, mode="read") as conn:
+        vol = get_volume_by_label(conn, args.volume_label)
+        if vol is None:
+            if args.volume_label == META_LABEL:
+                logger.error(
+                    f"{META_LABEL} is the label of the META discs, which are "
+                    f"not volumes: the catalog keeps no events of them. "
+                    f"'lcsas location discs LOCATION' lists the ones kept at "
+                    f"a location.")
+            else:
+                logger.error(f"Volume '{args.volume_label}' not found.")
+            return 1
+
+        shown = volume_display_status(vol, get_lost_volume_ids(conn))
+        logger.info(f"Volume {vol.label}")
+        logger.info(f"  status:      {shown}")
+        logger.info(f"  media type:  {vol.media_type}")
+        logger.info(
+            f"  staged for:  {staged_first_for(conn, vol) or 'not recorded'}")
+        for session in sessions_of_volume(conn, vol.volume_id):
+            logger.info(f"  session:     {session.session_id} "
+                        f"[{session.status}]")
+
+        logger.info("")
+        discs = get_copies_for_volume(conn, vol.volume_id, active_only=False)
+        if not discs:
+            logger.info("No disc of this volume is recorded.")
+        else:
+            logger.info("Discs:")
+            logger.info(f"  {'DISC':>5}  {'STATUS':<11} {'LOCATION':<20} "
+                        f"{'BURNED':<10}  {'LAST READ':<10}  MEDIA BATCH")
+            for d in discs:
+                logger.info(
+                    f"  {d.number:>5}  {disc_status_word(conn, d):<11} "
+                    f"{d.location:<20} {(d.burn_date or '')[:10]:<10}  "
+                    f"{(d.last_verified_at or 'never')[:10]:<10}  "
+                    f"{d.media_serial or '-'}"
+                )
+
+        logger.info("")
+        events = get_events_for_volume(conn, vol.volume_id)
+        if not events:
+            logger.info("No event is recorded.")
+            return 0
+        logger.info("Events, the newest first (times in UTC):")
+        for e in events:
+            about = [f"disc {e.disc_id}"] if e.disc_id is not None else []
+            if e.location:
+                about.append(f"at {e.location}")
+            where = f"  ({' '.join(about)})" if about else ""
+            detail = " ".join(e.detail.split())
+            logger.info(f"  {_when(e.event_date)}  {e.event_type}{where}"
+                        f"{':  ' + detail if detail else ''}")
+    return 0
+
+
 def cmd_volume_impact(args: argparse.Namespace) -> int:
     """Blast radius for one volume: what is lost if ALL its discs fail?
 
@@ -234,13 +312,13 @@ def cmd_volume_impact(args: argparse.Namespace) -> int:
                 )
         if pruned_only:
             logger.warning(
-                "%d pruned pack(s) (%.2f GB) on this volume are on no other "
+                "%d pruned pack(s) (%s) on this volume are on no other "
                 "volume in service. No snapshot in the mirror needs them, "
                 "but an older snapshot kept only in older disc catalogs may: "
                 "if every disc of %s fails, it can no longer be fully "
                 "restored.",
                 len(pruned_only),
-                sum(p.size_bytes for p in pruned_only) / 1e9, vol.label,
+                size_text(sum(p.size_bytes for p in pruned_only)), vol.label,
             )
         if not at_risk:
             return 0
@@ -251,15 +329,15 @@ def cmd_volume_impact(args: argparse.Namespace) -> int:
         total = sum(p.size_bytes for p in at_risk)
         logger.warning(
             "Blast radius: if every disc of %s fails, %d pack(s) "
-            "(%.2f GB) become unrestorable:",
-            vol.label, len(at_risk), total / 1e9,
+            "(%s) become unrestorable:",
+            vol.label, len(at_risk), size_text(total),
         )
         for repo_id in sorted(by_repo, key=lambda r: repo_names.get(r, r)):
             packs = by_repo[repo_id]
             logger.warning(
-                "  repository %-15s %d pack(s) (%.2f GB)",
+                "  repository %-15s %d pack(s) (%s)",
                 repo_names.get(repo_id, repo_id), len(packs),
-                sum(p.size_bytes for p in packs) / 1e9,
+                size_text(sum(p.size_bytes for p in packs)),
             )
 
         if args.snapshots:

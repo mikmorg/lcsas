@@ -3,7 +3,7 @@
 * ``lcsas disc destroy --lost`` shows what it records and asks for
   "yes"; a lost disc found again is put back with disc reinstate (#1097).
   Without a terminal it refuses unless ``--yes`` is given.
-* ``lcsas repo remove --force`` gains ``--yes``: ``--force --yes`` deletes
+* ``lcsas repo remove --with-packs`` gains ``--yes``: ``--with-packs --yes`` deletes
   without asking (for scripts); without a terminal and without ``--yes``
   it refuses, as before, and names ``--yes``.
 """
@@ -120,7 +120,7 @@ def test_plain_destroy_and_deprecate_do_not_ask(tmp_path, capsys, monkeypatch):
                  "Home_Shelf"]) == 0
 
 
-# -- repo remove --force --yes ----------------------------------------------
+# -- repo remove --with-packs --yes ----------------------------------------------
 
 def _staged_repo(tmp_path: Path) -> Path:
     """A repository with one pack on a staged (never burned) volume."""
@@ -131,7 +131,7 @@ def _staged_repo(tmp_path: Path) -> Path:
 
     db = tmp_path / "c.db"
     assert main(["init", "--catalog", str(db)]) == 0
-    assert main(["--catalog", str(db), "repo", "add", "--force", "family",
+    assert main(["--catalog", str(db), "repo", "add", "--allow-no-repository", "family",
                  str(tmp_path / "mirror")]) == 0
     conn = get_connection(str(db))
     try:
@@ -156,7 +156,7 @@ def _repos(db: Path) -> list[str]:
 
 
 def _remove(db: Path, *extra: str) -> int:
-    return main(["--catalog", str(db), "repo", "remove", "family", "--force",
+    return main(["--catalog", str(db), "repo", "remove", "family", "--with-packs",
                  *extra])
 
 
@@ -196,5 +196,5 @@ def test_yes_without_force_still_needs_force(tmp_path, capsys, monkeypatch):
     monkeypatch.setattr("builtins.input", _never_asked)
     assert main(["--catalog", str(db), "repo", "remove", "family",
                  "--yes"]) == 1
-    assert "Use --force" in _out(capsys)
+    assert "Use --with-packs" in _out(capsys)
     assert _repos(db) == ["family"]

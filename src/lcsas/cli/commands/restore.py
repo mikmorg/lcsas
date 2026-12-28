@@ -19,7 +19,6 @@ from lcsas.cli.common import (
     _load_config_opt,
     _log_no_config,
     _open_catalog,
-    _size_text,
     _validate_config_or_exit,
 )
 from lcsas.log import get_logger
@@ -30,6 +29,7 @@ from lcsas.restore.orchestrator import (
     restore_from_disc,
     run_restore,
 )
+from lcsas.utils.sizes import size_text
 
 if TYPE_CHECKING:
     from lcsas.config.settings import LCSASConfig
@@ -134,11 +134,11 @@ def _log_pick_list(
             also = f"  also on: {', '.join(also_on)}" if also_on else ""
             at = f"  {where[label]}" if label in where else ""
             logger.info(f"  {label:<30} {len(sources):>4} packs  "
-                       f"({_size_text(total)}){at}{also}")
+                       f"({size_text(total)}){at}{also}")
         logger.info("")
         logger.info(f"  Total: {pick_list.total_packs} packs across "
                    f"{len(pick_list.volumes)} volumes "
-                   f"({_size_text(pick_list.total_bytes)})")
+                   f"({size_text(pick_list.total_bytes)})")
 
     if pick_list.deprecated_disc_labels:
         logger.warning(

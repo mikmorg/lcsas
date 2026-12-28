@@ -160,8 +160,12 @@ else is refused, and nothing in it is removed: the root
   --project-root DIR`. Without it, the running `lcsas`'s own checkout is
   used.
 - Optional `--config TOML` so survivability fields populate
-  `START_HERE.txt`, `PASSWORD_INFO.txt`, and `CONFIG_SUMMARY.txt`.
-- Optional `--catalog` (or `config.db_path`) to seed the repository metadata.
+  `START_HERE.txt`, `PASSWORD_INFO.txt`, and `CONFIG_SUMMARY.txt`. A
+  config that is named, or found, and does not load stops the build.
+- Optional `--catalog` (or the config's `[paths] catalog`) to seed the
+  repository metadata. When either names a catalog that is not there, the
+  build stops and writes nothing (#1221); with no config and no `--catalog`
+  it makes the generic disc.
 - The committed recovery binaries under `recovery/bin/<arch>/` (part of
   the checkout; the build refuses one that differs from the last commit,
   #1223) and the pinned upstream cache (run
@@ -664,7 +668,7 @@ that the gap was accepted — years later an heir can tell an accepted gap
 from a defect, long after the build log is gone.
 
 **Note:** `lcsas repo remove` is *not* a remedy. It refuses, even with
-`--force`, a repository with packs on burned discs (#962): deleting their
+`--with-packs`, a repository with packs on burned discs (#962): deleting their
 record would make the catalog forget packs that are on discs, and a
 repository added again gets a new catalog ID. That is why retirement exists.
 

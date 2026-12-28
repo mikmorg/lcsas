@@ -141,7 +141,7 @@ say "4. A CD700 stage, with RS03"
 "$HERE/lcsas" session abort --yes "$(basename "$(dirname "$iso")")"
 head -c 3000000 /dev/urandom > "$LCSAS_SRC/second.bin"
 rustic backup "$LCSAS_SRC"
-"$HERE/lcsas" stage --media CD700
+"$HERE/lcsas" stage --media-type CD700
 iso="$(staged_iso CD700)"
 label="$(basename "$iso" .iso)"
 echo "staged: $label.iso, $(stat -c %s "$iso") bytes"

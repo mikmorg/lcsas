@@ -99,5 +99,5 @@ def test_the_full_volume_still_fits(
     full = tiny_fill_size(0.47, space=_min_fill_space())
     assert 2 * pack_disc_bytes(full) <= _min_fill_space()
     cfg, db = _setup(tmp_path, sizes={"fam": [full, full], "work": []})
-    assert _stage(cfg, "--media", "TEST_TINY", "--min-fill", "90") == 0
+    assert _stage(cfg, "--media-type", "TEST_TINY", "--min-fill", "90") == 0
     assert len(_volumes(db)) == 1

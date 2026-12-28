@@ -226,7 +226,7 @@ def test_the_stage_before_burn_latest_stages_a_small_replacement(
 # -- #1302: a set the location's collection does not list ---------------------
 
 _WORK_AT_BANK = ("lcsas stage --for-location Bank_Box --repo work "
-                 "--media <media type>")
+                 "--media-type <media type>")
 
 
 @pytest.mark.parametrize(("sets", "want"), [
@@ -347,7 +347,7 @@ def test_the_command_for_a_set_outside_draws_no_collection_warning(
     """The stage a hint names must not answer "run the collection's"."""
     cfg, _db = _setup(tmp_path, _BANK)
     base = ["--config", str(cfg), *STAGE, "--dry-run", "--for-location",
-            "Bank_Box", "--media", "TEST_TINY", "--repo"]
+            "Bank_Box", "--media-type", "TEST_TINY", "--repo"]
     assert main([*base, "work"]) == 0
     assert "uses no collection" not in capsys.readouterr().out
     assert main([*base, "work", "fam"]) == 0

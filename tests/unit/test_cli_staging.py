@@ -38,7 +38,7 @@ class TestCmdStagingClean:
         create_all(conn)
         conn.close()
 
-        result = main(["--config", str(cfg), "staging", "clean", "--force"])
+        result = main(["--config", str(cfg), "staging", "clean", "--yes"])
         assert result == 0
         out = capsys.readouterr().out
         assert "No orphaned" in out
@@ -54,7 +54,7 @@ class TestCmdStagingClean:
         orphan = tmp_path / "staging" / "2025-01-01T00-00-00.000000+00-00-deadbeef"
         orphan.mkdir(parents=True)
 
-        result = main(["--config", str(cfg), "staging", "clean", "--force"])
+        result = main(["--config", str(cfg), "staging", "clean", "--yes"])
         assert result == 0
         out = capsys.readouterr().out
         assert "Removed 1" in out
@@ -144,7 +144,7 @@ class TestCmdStagingClean:
         orphan = staging / "2025-01-01T00-00-00.000000+00-00-deadbeef"
         orphan.mkdir()
 
-        rc = main(["--config", str(cfg), "staging", "clean", "--force"])
+        rc = main(["--config", str(cfg), "staging", "clean", "--yes"])
         assert rc == 0
         captured = capsys.readouterr()
         text = captured.out + captured.err
@@ -159,7 +159,7 @@ class TestCmdStagingClean:
     ):
         """#1227: finished ISO images of a session this catalog does not
         know (another archive's, or staged after the backup the catalog
-        came from) were removed as an orphan, with --force unasked."""
+        came from) were removed as an orphan, with --yes unasked."""
         cfg = _write_config(tmp_path)
         conn = get_connection(tmp_path / "catalog.db")
         create_all(conn)
@@ -176,7 +176,7 @@ class TestCmdStagingClean:
         orphan = staging / "2025-01-03T00-00-00.000000+00-00-cccccccc"
         orphan.mkdir()
 
-        assert main(["--config", str(cfg), "staging", "clean", "--force"]) == 0
+        assert main(["--config", str(cfg), "staging", "clean", "--yes"]) == 0
 
         captured = capsys.readouterr()
         text = captured.out + captured.err

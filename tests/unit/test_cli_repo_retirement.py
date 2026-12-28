@@ -2,7 +2,7 @@
 
 `lcsas repo retire <id>` marks a repo whose Rustic mirror is gone for
 good, so `lcsas meta build`'s key gate stops demanding keys LCSAS can no
-longer reach.  It is deliberately NOT destructive — `repo remove --force`
+longer reach.  It is deliberately NOT destructive — `repo remove --with-packs`
 deletes pack and snapshot history, so since #962 it refuses a repository
 with packs on burned discs and points here instead.  Retirement is
 therefore a reversible flag with no confirmation prompt, and
@@ -28,7 +28,8 @@ def _init_with_repo(tmp_path: Path, name: str = "family") -> tuple[Path, str]:
     mirror = tmp_path / name
     mirror.mkdir(exist_ok=True)
     assert main(["init", "--catalog", str(db)]) == 0
-    assert main(["--catalog", str(db), "repo", "add", "--force", name, str(mirror)]) == 0
+    assert main(["--catalog", str(db), "repo", "add", "--allow-no-repository",
+                 name, str(mirror)]) == 0
     conn = get_connection(db)
     try:
         repo_id = next(r.repo_id for r in list_repos(conn) if r.name == name)
@@ -60,7 +61,7 @@ class TestRepoRetireActivate:
         assert _status(db, repo_id) == "active"
 
     def test_retire_needs_no_confirmation(self, tmp_path, monkeypatch):
-        """Unlike `repo remove --force`, retirement never prompts — it
+        """Unlike `repo remove --with-packs`, retirement never prompts — it
         destroys nothing.  Any read from stdin here is a bug."""
         db, repo_id = _init_with_repo(tmp_path)
 

@@ -184,7 +184,7 @@ class TestRepoStatus:
         assert get_repo(memory_db, "r_rt").status == "active"
 
     def test_retiring_preserves_the_rest_of_the_row(self, memory_db):
-        """Retirement is a flag, not a deletion — `repo remove --force`
+        """Retirement is a flag, not a deletion — `repo remove --with-packs`
         is the destructive verb, this one keeps pack history reachable."""
         register_repo(
             memory_db, "r_keep", "Keep", "/mnt/keep", encryption_key_id="k9"

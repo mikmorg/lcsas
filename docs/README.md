@@ -38,6 +38,10 @@ Task-oriented walkthroughs for running an archive and restoring from it:
 - [guides/docker-install.md](guides/docker-install.md) — for an owner whose
   server runs LCSAS from the Docker image: install, upgrade, going back, and
   what changed in each release (also without Docker).
+- [guides/debian-packages.md](guides/debian-packages.md) — for an owner with
+  Ubuntu 24.04 or later: the packages `lcsas-core`, `lcsas-burner` and
+  `lcsas`, how to build and install them, and the commands that copy, burn
+  and record on the computer with the disc writer.
 - [guides/two-media-routine.md](guides/two-media-routine.md) — for an owner
   with two collections on two media types, burned on another computer: the
   monthly cycle, reading discs back, the test restore.

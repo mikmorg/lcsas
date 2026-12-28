@@ -106,6 +106,7 @@ lcsas location discs Offsite_Safe
 lcsas location copies Offsite_Safe
 lcsas status --redundancy
 lcsas status --stale-discs
+lcsas volume show ARCHIVE_BD25_2026_0001
 lcsas session list
 lcsas repo list
 lcsas config check
@@ -126,6 +127,10 @@ lcsas config check
 - `status --stale-discs` lists the discs that were not read back within
   the last year, or within the `verify_days` of the collection kept at
   their location.
+- `volume show` shows one volume: its status, each of its discs, and what
+  was recorded about it, the newest first: every check that passed or
+  failed, every move, and each note, such as a stage you let through with
+  `--allow-low-ecc`.
 - `session list` lists the burn sessions. `STAGED` and `PARTIAL` ones still
   have discs to burn; `COMPLETE` ones have none; `CLEANED` ones have had their ISO images deleted.
 - `repo list` lists the repositories and their mirrors.
@@ -660,7 +665,7 @@ repositories only. To give a location a disc of a retired repository
 while its mirror still exists: put back its table, run
 `lcsas repo activate`, stage and burn, then retire it again. With
 collections, that stage is `lcsas stage --for-location <location> --repo
-photos --media <media type>`, with the media type of the location's
+photos --media-type <media type>`, with the media type of the location's
 discs: a collection's stage takes a repository only while its `repos`
 list names it. When its
 mirror has moved or the catalog was rebuilt from discs, activate it by
@@ -737,7 +742,7 @@ lcsas catalog backup /media/$USER/USBSTICK/catalog-backup.db
 
 It is safe while cron runs `lcsas scan` or `lcsas stage`: it waits for a
 command that is writing the catalog, and copies it whole. It does not
-replace a file that is already there; add `--force` to replace an older
+replace a file that is already there; add `--overwrite` to replace an older
 backup. Do not copy `catalog.db` by hand while a command runs: the copy can
 miss the latest changes, which are kept in a second file beside it.
 

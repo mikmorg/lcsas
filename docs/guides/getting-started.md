@@ -63,6 +63,10 @@ messages of its own reader and not errors.
 
 ## 1. Install the tools
 
+On Ubuntu 24.04 you can install Debian packages instead of what this step
+does: see [debian-packages.md](debian-packages.md), then go on with step 2 and
+type `lcsas-rustic` where this page says `rustic`.
+
 LCSAS needs three programs: `rustic` (makes the encrypted backups),
 `xorriso` (makes and burns ISO images) and `dvdisaster` (adds error
 correction).

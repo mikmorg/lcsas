@@ -34,11 +34,12 @@ def cmd_repo_add(args: argparse.Namespace) -> int:
     # #968: a mistyped or unmounted path registered silently.  Checked
     # before the catalog is opened, so a refusal creates nothing.
     if not (args.mirror_path / "config").is_file() and not getattr(
-            args, "force", False):
+            args, "allow_no_repository", False):
         logger.error(
             f"{args.mirror_path} holds no rustic repository (no "
             f"'config' file). Nothing was registered. Check the path (is the "
-            f"mirror mounted?), or pass --force to register it anyway."
+            f"mirror mounted?), or pass --allow-no-repository to register "
+            f"it anyway."
         )
         return 1
 
@@ -276,7 +277,7 @@ def _cmd_repo_set_status(
 ) -> tuple[int, Repository | None, bool, TableJoin | None]:
     """Shared implementation of `repo retire` / `repo activate` (#437).
 
-    No confirmation prompt: unlike `repo remove --force`, which destroys
+    No confirmation prompt: unlike `repo remove --with-packs`, which destroys
     pack and snapshot history, this only flips a flag and is reversible
     with the opposite verb.
 
@@ -522,12 +523,12 @@ def _burned_volume_labels(conn: Any, repo_id: str) -> list[str]:
 def cmd_repo_remove(args: argparse.Namespace) -> int:
     """Delete a repository from the catalog.
 
-    Refused, with or without --force, once any of its packs is on a burned
-    volume (#962): its id is on those discs, and a repository added again
-    gets a new one, so every pack would be burned a second time under a
-    second identity.  `repo retire` is the verb for a repository whose
-    mirror is gone for good.  --force is for a repository whose packs are
-    on no burned volume, such as one added by mistake.
+    Refused, with or without --with-packs, once any of its packs is on a
+    burned volume (#962): its id is on those discs, and a repository added
+    again gets a new one, so every pack would be burned a second time under
+    a second identity.  `repo retire` is the verb for a repository whose
+    mirror is gone for good.  --with-packs is for a repository whose packs
+    are on no burned volume, such as one added by mistake.
     """
     from lcsas.config.table_join import Reads, TableJoin
     from lcsas.db.packs import list_packs
@@ -571,16 +572,16 @@ def cmd_repo_remove(args: argparse.Namespace) -> int:
             (repo.repo_id,),
         ).fetchone()[0]
 
-        if all_packs and not args.force:
+        if all_packs and not args.with_packs:
             logger.error(
                 f"Repository '{repo.name}' has {len(all_packs)} pack(s) in "
-                f"the catalog, none on a burned volume. Use --force to "
+                f"the catalog, none on a burned volume. Use --with-packs to "
                 f"delete them, its snapshots and the repository from the "
                 f"catalog."
             )
             return 1
 
-        if args.force:
+        if args.with_packs:
             logger.warning("")
             logger.warning(
                 "This deletes from the catalog: repository '%s', %d pack(s) "

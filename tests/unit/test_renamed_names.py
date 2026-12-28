@@ -48,6 +48,24 @@ from tests.contract.renames import RENAMES, renamed
         (["password", "combine", "--out", "pw"], "--out", "--output"),
         (["password", "card", "--repo", "r", "--out=c.txt"], "--out", "--output"),
         (["estate", "card", "--out", "e.txt"], "--out", "--output"),
+        # #1222: --force said nothing of what it forced.
+        (["repo", "add", "--force", "fam", "/m"], "lcsas repo add --force",
+         "--allow-no-repository"),
+        (["repo", "remove", "fam", "--force", "--yes"],
+         "lcsas repo remove --force", "--with-packs"),
+        (["--config", "x.toml", "staging", "clean", "--force"],
+         "lcsas staging clean --force", "--yes"),
+        (["catalog", "backup", "b.db", "--force"],
+         "lcsas catalog backup --force", "--overwrite"),
+        (["password", "split", "--repo", "r", "--no-verify-repo"],
+         "--no-verify-repo", "--allow-unchecked-password"),
+        (["password", "card", "--repo", "r", "--no-verify-repo"],
+         "--no-verify-repo", "--allow-unchecked-password"),
+        (["stage", "--media", "BD25"], "lcsas stage --media", "--media-type"),
+        (["--config", "x.toml", "stage", "--dry-run", "--media=BD25"],
+         "lcsas stage --media", "--media-type"),
+        (["stage", "--allow-low-redundancy"], "--allow-low-redundancy",
+         "--allow-low-ecc"),
     ],
 )
 def test_old_name_exits_2_naming_the_new(argv, old, new, capsys):
@@ -59,11 +77,15 @@ def test_old_name_exits_2_naming_the_new(argv, old, new, capsys):
 def test_no_refusal_points_at_a_retired_name():
     """A "renamed: use NEW" line never names another retired name (#1009
     renamed --catalog-path, which #934's --db-path pointed at)."""
-    from lcsas.cli.parser import _RENAMED_FLAGS
+    from lcsas.cli.parser import _RENAMED_COMMAND_FLAGS, _RENAMED_FLAGS
 
     retired = {r.old for r in RENAMES}
     assert not [r for r in RENAMES if r.new in retired]
     assert not [new for new in _RENAMED_FLAGS.values() if new in retired]
+    for command, flags in _RENAMED_COMMAND_FLAGS.items():
+        for old, new in flags.items():
+            assert new not in flags and new not in retired
+            assert renamed(f"lcsas {' '.join(command)} {old}").new == new
 
 
 def test_the_renames_match_the_contract_table():
@@ -78,6 +100,8 @@ def test_the_renames_match_the_contract_table():
         ("--stale-copies", "--stale-discs"),
         ("--catalog-path", "--catalog"),
         ("--out", "--output"),
+        ("--no-verify-repo", "--allow-unchecked-password"),
+        ("--allow-low-redundancy", "--allow-low-ecc"),
     ]:
         assert renamed(old).new == new
 
@@ -113,6 +137,16 @@ def test_new_flags_and_commands_parse():
         assert p.parse_args([*cmd, "-o", "o"]).out == Path("o")
     assert p.parse_args(["estate", "card", "-o", "e"]).output == Path("e")
     assert p.parse_args(["catalog", "rebuild", "d", "-o", "c"]).output == Path("c")
+    s = p.parse_args(["stage", "--media-type", "BD25", "--allow-low-ecc"])
+    assert (s.media, s.allow_low_redundancy) == ("BD25", True)
+    r = p.parse_args(["repo", "remove", "fam", "--with-packs", "--yes"])
+    assert (r.with_packs, r.yes) == (True, True)
+    assert p.parse_args(["repo", "add", "f", "/m", "--allow-no-repository"]
+                        ).allow_no_repository is True
+    assert p.parse_args(["staging", "clean", "--yes"]).yes is True
+    assert p.parse_args(["catalog", "backup", "b", "--overwrite"]).overwrite is True
+    assert p.parse_args(["password", "card", "--repo", "r",
+                         "--allow-unchecked-password"]).allow_unchecked_password is True
     assert p.parse_args(["stage", "--allow-split-drift"]).allow_escrow_drift is True
     assert p.parse_args(["consolidate", "V1", "--media-type", "BD25"]).target_media == "BD25"
     a = p.parse_args(["restore", "exec", "snap", "/out", "--repo", "r",

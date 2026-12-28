@@ -92,7 +92,7 @@ def _archive(
     for name in repos if split else ():
         assert main(["--config", str(cfg), "password", "split", "--repo",
                      name, "--output", str(tmp_path / f"cards-{name}"),
-                     "--no-verify-repo"]) == 0
+                     "--allow-unchecked-password"]) == 0
     return cfg
 
 

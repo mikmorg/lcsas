@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+# lcsas-fetch            list the ISO images that wait on the server
+# lcsas-fetch all        copy every one that has no burned disc yet
+# lcsas-fetch LABEL...   copy these (a label as the list shows it), also when
+#                        a disc of it was burned: for one more disc
+# lcsas-fetch clean      delete the copies here whose disc is burned and recorded
+#
+# Receipts that were not sent yet are sent first.
+# An interrupted copy goes on where it stopped when you run it again.
+# The settings are in ~/.config/lcsas-burner.conf (LCSAS_BURNER_CONF names
+# another file).
+
+# shellcheck disable=SC1090,SC1091,SC2029
+case "${1:-}" in
+    -h|--help) sed -n '2,/^$/s/^# \{0,1\}//p' "$0"; exit 0 ;;
+esac
+for w in "$@"; do
+    case "$w" in -*) echo "lcsas-fetch: unknown option '$w' (lcsas-fetch --help)" >&2; exit 2 ;; esac
+done
+if [ "${1:-}" = clean ] && [ "$#" -gt 1 ]; then
+    echo "lcsas-fetch: clean takes no label: it asks about each ISO image" >&2
+    exit 2
+fi
+. "$(dirname "$(readlink -f "$0")")/lcsas-burner-lib.sh"
+
+send_waiting || echo "lcsas-fetch: going on; those receipts still wait here (lcsas-send-receipts)." >&2
+
+if [ "${1:-}" = clean ]; then
+    n=0
+    while IFS= read -r iso <&3; do
+        label=$(basename "$iso" .iso)
+        if recorded "$label"; then
+            a=""
+            read -r -p "Delete $iso ($(gb "$(stat -c %s "$iso")"))? Its disc is recorded on the server. [y/N] " a || true
+            case "$a" in y|Y) rm -f -- "$iso" "$iso.staged"; rmdir --ignore-fail-on-non-empty "$(dirname "$iso")"; n=$((n+1)) ;; esac
+        fi
+    done 3< <(local_isos)
+    echo "lcsas-fetch: $n ISO image(s) deleted."
+    exit 0
+fi
+
+# What the server has: "SESSION/LABEL.iso <tab> bytes".
+if ! remote=$(ssh "$SERVER" "cd $(printf '%q' "$SERVER_STAGING") && find . -mindepth 2 -maxdepth 2 -name '*.iso' -printf '%P\t%s\n' | sort" </dev/null); then
+    echo "lcsas-fetch: could not list $SERVER:$SERVER_STAGING (see above)." >&2
+    exit 1
+fi
+if [ -z "$remote" ]; then
+    echo "lcsas-fetch: no ISO image waits in $SERVER:$SERVER_STAGING."
+    exit 0
+fi
+want=( "$@" )
+free=$(df --output=avail -B1 "$BURN_DIR" | tail -1)
+printf '%-34s %10s  %s\n' LABEL SIZE STATE
+seen=" "
+rc=0
+more=0
+while IFS=$'\t' read -r rel bytes; do
+    label=$(basename "$rel" .iso)
+    here=$BURN_DIR/$rel
+    complete=0
+    if [ -f "$here" ] && [ "$(stat -c %s "$here")" = "$bytes" ] && [ -f "$here.staged" ]; then complete=1; fi
+    if passed "$label"; then state="burned"
+    elif [ "$complete" = 1 ]; then state="here, not burned"
+    else state="on the server"; more=1
+    fi
+    # A burned label is copied again only when it is named, not for "all".
+    take=0
+    named=0
+    for w in "${want[@]}"; do
+        if [ "$w" = "$label" ]; then named=1; take=1; fi
+        if [ "$w" = all ] && [ "$state" = "on the server" ]; then take=1; fi
+    done
+    [ "$complete" = 0 ] || take=0
+    seen="$seen$label "
+    printf '%-34s %10s  %s\n' "$label" "$(gb "$bytes")" "$state"
+    if [ "$named" = 1 ] && [ "$complete" = 1 ]; then
+        echo "  not copied: it is here already, $here"
+    elif [ "$named" = 1 ] && [ "$state" = burned ]; then
+        echo "  a receipt here says $label already has a good disc; copying it again, as you named it"
+    fi
+    if [ "$take" = 1 ]; then
+        have=0
+        if [ -f "$here" ]; then have=$(stat -c %s "$here"); fi
+        if [ $(( bytes - have )) -gt "$free" ]; then
+            echo "  not copied: it needs $(gb $(( bytes - have ))) and $BURN_DIR has $(gb "$free") free." \
+                 "Burn and 'lcsas-fetch clean' first." >&2
+            rc=1
+            continue
+        fi
+        # The stage writes the .iso.staged file last: without it, it did not finish.
+        has=0
+        ssh "$SERVER" "test -f $(printf '%q' "$SERVER_STAGING/$rel.staged")" </dev/null || has=$?
+        if [ "$has" -eq 255 ]; then
+            echo "lcsas-fetch: the connection to $SERVER failed (see above). Run it again." >&2
+            exit 1
+        elif [ "$has" -ne 0 ]; then
+            echo "  not copied: the server has no $label.iso.staged, so its stage did not finish ('lcsas status' there says what to do)." >&2
+            rc=1
+            continue
+        fi
+        # -s: a folder name with a space stays one name on the server.
+        if ! rsync -a -s --partial --inplace --info=progress2 -R \
+            "$SERVER:$SERVER_STAGING/./$rel" "$SERVER:$SERVER_STAGING/./$rel.staged" "$BURN_DIR/"
+        then
+            echo "lcsas-fetch: the copy of $label stopped (see above). Run it again: it goes on where it stopped." >&2
+            exit 1
+        fi
+        free=$(df --output=avail -B1 "$BURN_DIR" | tail -1)
+        echo "  copied to $here (lcsas-burn checks it against the server's hash before it burns)"
+    fi
+done <<< "$remote"
+for w in "${want[@]}"; do
+    [ "$w" != all ] || continue
+    case "$seen" in *" $w "*) ;; *)
+        echo "lcsas-fetch: the server has no ISO image named '$w' (the labels are in the list above)." >&2
+        rc=1 ;;
+    esac
+done
+if [ "${#want[@]}" -eq 0 ] && [ "$more" = 1 ]; then echo "Copy with: lcsas-fetch all   or   lcsas-fetch LABEL"; fi
+exit $rc

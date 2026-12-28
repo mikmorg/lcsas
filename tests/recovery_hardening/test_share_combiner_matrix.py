@@ -76,7 +76,7 @@ def mnemonics(tmp_path_factory: pytest.TempPathFactory) -> list[str]:
     assert cli_main([
         "password", "split", "--repo", "alpha", "--threshold", "2",
         "--shares", "3", "--password-file", str(pw), "--output", str(out),
-        "--no-verify-repo",
+        "--allow-unchecked-password",
     ]) == 1  # #1087: no config, so not recorded
     cards = sorted(out.glob("alpha-share-*-card.txt"))
     assert len(cards) == 3
@@ -372,7 +372,7 @@ def test_cards_from_password_split_combine_as_printed(
     assert cli_main([
         "password", "split", "--repo", "alpha", "--threshold", "2",
         "--shares", "3", "--password-file", str(pw), "--output", str(out),
-        "--no-verify-repo",
+        "--allow-unchecked-password",
     ]) == 1  # #1087: no config, so not recorded
     cards = [str(p) for p in sorted(out.glob("alpha-share-*-card.txt"))]
     assert_password(*both(c_bin, [cards[0], cards[2]]))

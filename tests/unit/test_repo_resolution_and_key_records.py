@@ -45,7 +45,7 @@ def _repo_add(db: Path, name: str, mirror: Path) -> int:
     mirror.mkdir(parents=True, exist_ok=True)
     if not db.exists():  # only init creates a catalog (#964)
         assert main(["--catalog", str(db), "init"]) == 0
-    return main(["--catalog", str(db), "repo", "add", "--force", name, str(mirror)])
+    return main(["--catalog", str(db), "repo", "add", "--allow-no-repository", name, str(mirror)])
 
 
 def test_repo_add_refuses_an_existing_name(tmp_path, capsys):
@@ -98,7 +98,7 @@ def test_repo_add_refuses_an_existing_mirror_path(tmp_path, capsys):
 def test_repo_add_refuses_a_copy_of_an_active_repository(tmp_path, capsys):
     """#1166 review: a mirror holding the key file the catalog records
     for an active repository is that repository (or a copy of it, not
-    supported: docs/workflows/multi-tenant.md); --force does not register
+    supported: docs/workflows/multi-tenant.md); --allow-no-repository does not register
     it a second time either.  Its table is named; with none, the scan
     or a table named after it."""
     db = tmp_path / "catalog.db"
@@ -133,7 +133,7 @@ def test_repo_add_refuses_a_copy_of_an_active_repository(tmp_path, capsys):
         f'[paths]\nmirror_base = "{tmp_path}"\nstaging = "{tmp_path}"\n'
         f'catalog = "{db}"\n[defaults]\nmedia_type = "TEST_TINY"\n'
         f'[repos.pics]\nmirror_path = "{original.resolve()}"\n')
-    assert main(["--config", str(cfg), "repo", "add", "--force", "pictures",
+    assert main(["--config", str(cfg), "repo", "add", "--allow-no-repository", "pictures",
                  str(copy)]) == 1
     assert ("Nothing was registered. Its table in lcsas.toml is "
             "[repos.pics].") in capsys.readouterr().out
@@ -201,7 +201,8 @@ def _renamed_setup(tmp_path: Path) -> tuple[Path, Path, str]:
         f'[repos.pics]\nmirror_path = "{mirror}"\npassword_file = "{pw}"\n'
     )
     assert main(["--catalog", str(db), "init"]) == 0  # #964
-    assert main(["--catalog", str(db), "repo", "add", "--force", "photos", str(mirror)]) == 0
+    assert main(["--catalog", str(db), "repo", "add", "--allow-no-repository",
+                 "photos", str(mirror)]) == 0
     conn = get_connection(db)
     repo_id = list_repos(conn)[0].repo_id
     register_pack(conn, "a" * 64, 1000, repo_id)
@@ -242,7 +243,7 @@ def test_second_split_into_a_folder_with_old_cards_is_refused(tmp_path, capsys):
     pw = _write_pw_file(tmp_path / "alpha.pw")
     out = tmp_path / "cards"
     base = ["password", "split", "--repo", "alpha", "--password-file", str(pw),
-            "--no-verify-repo", "--output", str(out), "-k", "3"]
+            "--allow-unchecked-password", "--output", str(out), "-k", "3"]
     assert main([*base, "-n", "5"]) == 1  # #1087: no config, so not recorded
     before = sorted(p.name for p in out.iterdir())
     capsys.readouterr()
@@ -261,7 +262,7 @@ def test_other_repositorys_cards_do_not_block_a_split(tmp_path):
     out.mkdir()
     (out / "beta-share-1.txt").write_text("x\n")
     assert main(["password", "split", "--repo", "alpha", "--password-file", str(pw),
-                 "--no-verify-repo", "--output", str(out), "-k", "2", "-n", "3"]) == 1
+                 "--allow-unchecked-password", "--output", str(out), "-k", "2", "-n", "3"]) == 1
     # (#1087: exit 1 because with no config the split is not recorded.)
 
 

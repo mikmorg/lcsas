@@ -54,8 +54,8 @@ class TestCmdStage:
         create_all(conn)
         conn.close()
 
-        result = main(["--config", str(cfg), "stage", "--media", "BOGUS_TYPE"])
-        assert result == 1
+        result = main(["--config", str(cfg), "stage", "--media-type", "BOGUS_TYPE"])
+        assert result == 2
         out = capsys.readouterr().out
         assert "Unknown media type" in out
 

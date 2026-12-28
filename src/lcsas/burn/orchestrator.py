@@ -160,6 +160,7 @@ from lcsas.utils.labels import (
     generate_uuid,
     generate_volume_label,
 )
+from lcsas.utils.sizes import size_text
 from lcsas.utils.timestamps import days_since_oldest
 
 if TYPE_CHECKING:
@@ -179,7 +180,18 @@ class LowRedundancyError(StagingError):
 
 
 class NothingToStageError(StagingError, ValueError):
-    """Every unarchived pack already waits on a staged volume (#672)."""
+    """There is no pack to stage.
+
+    *up_to_date*: no volume staged earlier holds a pack this stage would
+    have taken, so there is nothing to do, and ``lcsas stage`` exits 0
+    (#1221).  Otherwise every such pack waits on one (#672, #968, #1318)
+    and the message names the step to take.
+    """
+
+    def __init__(self, message: str, recovery_hint: str = "", *,
+                 up_to_date: bool = False) -> None:
+        super().__init__(message, recovery_hint)
+        self.up_to_date = up_to_date
 
 
 class PasswordChangedAfterSplitError(StagingError):
@@ -363,14 +375,6 @@ def _can_link(src: Path, folder: Path) -> bool:
 #: #1302: a stage says how much of each disc the metadata takes when it is
 #: more than this share of the disc's space.
 _METADATA_SHARE_SAID = 0.02
-
-
-def _size_text(n: int) -> str:
-    """A byte count for the owner: GB, MB, KB or bytes (#965)."""
-    for unit, size in (("GB", 10**9), ("MB", 10**6), ("KB", 10**3)):
-        if n >= size:
-            return f"{n / size:.1f} {unit}"
-    return f"{n:,} bytes"
 
 
 def _nearest_existing(path: Path) -> Path:
@@ -1098,7 +1102,7 @@ class BurnOrchestrator:
                 f"measured.",
                 recovery_hint=(
                     "Raise metadata_reserve_mb in lcsas.toml and "
-                    "stage again, or pass --allow-low-redundancy "
+                    "stage again, or pass --allow-low-ecc "
                     "to stage it anyway (NOT recommended)."
                 ),
             )
@@ -1278,7 +1282,7 @@ class BurnOrchestrator:
         if pct >= MIN_EFFECTIVE_REDUNDANCY_PCT:
             return
         detail = (
-            f"RS03 effective redundancy {pct:.1f}% is below the "
+            f"RS03 error correction of {pct:.1f}% is below the "
             f"{MIN_EFFECTIVE_REDUNDANCY_PCT:.0f}% floor (ISO {iso_size:,} "
             f"bytes, padded to {padded:,})"
         )
@@ -1288,15 +1292,15 @@ class BurnOrchestrator:
                 f"protection against bit-rot.",
                 recovery_hint=(
                     "Stage fewer packs per volume or use a larger medium. "
-                    "Pass --allow-low-redundancy to stage it anyway (NOT "
+                    "Pass --allow-low-ecc to stage it anyway (NOT "
                     "recommended); the percentage is recorded on the volume."
                 ),
             )
         _logger.warning("Volume %s: %s. Staging anyway "
-                        "(--allow-low-redundancy).", vol_label, detail)
+                        "(--allow-low-ecc).", vol_label, detail)
         add_event(
             self._conn, volume_id, "NOTE",
-            detail=f"{detail}; staged with --allow-low-redundancy",
+            detail=f"{detail}; staged with --allow-low-ecc",
         )
 
     def _format_preflight(
@@ -1833,11 +1837,12 @@ class BurnOrchestrator:
                     f"packs it lacks are those of {what}" if for_location
                     else "No packs need staging: the only unarchived packs "
                     f"are those of {what}",
+                    up_to_date=True,
                 )
-            # A StagingError, so the CLI prints it as it is, not as an
-            # "Unexpected error" (#701: a scheduled collection stage
-            # meets this whenever nothing new came in).
-            raise NothingToStageError("No packs need staging.")
+            # #701: a scheduled collection stage meets this whenever
+            # nothing new came in.
+            raise NothingToStageError("No packs need staging.",
+                                      up_to_date=True)
 
         # 2. Measure the metadata every disc carries (#811), then
         #    bin-pack into multiple volumes.  Both before any side effect.
@@ -1852,9 +1857,9 @@ class BurnOrchestrator:
             logger.info(
                 "%sEach disc carries %s of archive metadata, %.1f%% of its "
                 "space (catalog %s, repositories %s).",
-                "[DRY RUN] " if dry_run else "", _size_text(measured.total),
-                share * 100, _size_text(measured.catalog),
-                _size_text(measured.repositories),
+                "[DRY RUN] " if dry_run else "", size_text(measured.total),
+                share * 100, size_text(measured.catalog),
+                size_text(measured.repositories),
             )
         logger.debug(
             "%sDisc metadata: about %s bytes measured (%s); reserving "
@@ -2001,13 +2006,13 @@ class BurnOrchestrator:
                 _with_extras(volume_plans, extras), media)
             where = _nearest_existing(self._config.staging_path)
             try:
-                free = f"{_size_text(shutil.disk_usage(where).free)}"
+                free = f"{size_text(shutil.disk_usage(where).free)}"
             except OSError as exc:
                 free = f"unknown ({exc})"
             logger.info(
                 "[DRY RUN] Free space the stage needs in the staging area: "
                 "%s (%s bytes); free now: %s at %s.%s",
-                _size_text(required), f"{required:,}", free,
+                size_text(required), f"{required:,}", free,
                 self._config.staging_path,
                 " The packs count in full: they are copied, not hardlinked, "
                 "because a test link from a mirror into the staging area "
@@ -2094,11 +2099,10 @@ class BurnOrchestrator:
             _with_extras(volume_plans, extras), media)
         staging_usage = shutil.disk_usage(self._config.staging_path)
         if staging_usage.free < required_bytes:
-            avail_gb = staging_usage.free / 1e9
-            need_gb = required_bytes / 1e9
             raise OSError(
                 f"Insufficient disk space in the staging area: "
-                f"{avail_gb:.1f} GB available, ~{need_gb:.1f} GB needed "
+                f"{size_text(staging_usage.free)} available, about "
+                f"{size_text(required_bytes)} needed "
                 f"including RS03 medium padding "
                 f"(at {self._config.staging_path}). Stage a few volumes at "
                 f"a time with 'lcsas stage --max-volumes N' (burn them, "
@@ -2269,8 +2273,8 @@ class BurnOrchestrator:
                 "%sNo extra copies on the last volume: with them the stage "
                 "needs %s free in the staging area, and %s is free. Its new "
                 "packs are staged all the same.",
-                "[DRY RUN] " if dry_run else "", _size_text(need),
-                _size_text(free),
+                "[DRY RUN] " if dry_run else "", size_text(need),
+                size_text(free),
             )
         return []
 
@@ -4294,7 +4298,7 @@ class BurnOrchestrator:
                     "does not take them: a stage never burns a retired "
                     "repository. Its mirror is still at %s. To burn them, "
                     "%s, run 'lcsas repo activate %s', run 'lcsas stage%s "
-                    "--repo %s --media <media type>' and burn, then run "
+                    "--repo %s --media-type <media type>' and burn, then run "
                     "'lcsas repo retire %s' and remove the table.",
                     len(unheld), repo.name, collection, path,
                     retired_table_step(join, repo), join.ref(rid), flag,
@@ -4343,7 +4347,7 @@ class BurnOrchestrator:
                         # active or not: the stage that does is named.
                         again=again if collection is None else (
                             f"run 'lcsas stage{flag} --repo "
-                            f"{join.ref(rid)} --media <media type>' and "
+                            f"{join.ref(rid)} --media-type <media type>' and "
                             f"burn it")),
                 )
         return ([p for p in packs if p.repo_id not in retired],

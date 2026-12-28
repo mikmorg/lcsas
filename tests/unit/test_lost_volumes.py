@@ -338,7 +338,7 @@ class TestCopyCommandWarnings:
         assert "LOST_ME is now a lost volume" in out
         assert "records it as DEPRECATED" in out
         # Mirror-only pack aa, with the next-stage promise.
-        assert ("1 pack(s) (1.00 GB) from LOST_ME are now on no disc in "
+        assert ("1 pack(s) (1.0 GB) from LOST_ME are now on no disc in "
                 "service, only in the mirror") in out
         assert "next 'lcsas stage' will burn them again" in out
         assert "aa" * 32 in out

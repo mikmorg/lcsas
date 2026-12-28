@@ -1502,7 +1502,7 @@ def test_record_existing_stores_the_cards_day_and_when_it_was_recorded(
 
 @pytest.mark.parametrize("command", [
     ("password", "unsplit", "--repo", "photos", "--yes"),
-    ("repo", "remove", "photos", "--force", "--yes"),
+    ("repo", "remove", "photos", "--with-packs", "--yes"),
 ], ids=["password unsplit", "repo remove"])
 def test_clearing_a_split_clears_the_row_under_the_name_too(
     tmp_path: Path, command: tuple[str, ...],

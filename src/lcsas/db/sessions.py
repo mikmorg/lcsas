@@ -274,6 +274,20 @@ def get_session_volumes(
     return [_row_to_session_volume(r) for r in rows]
 
 
+def sessions_of_volume(
+    conn: sqlite3.Connection, volume_id: int,
+) -> list[BurnSession]:
+    """The burn sessions a volume was staged in, the oldest first (one,
+    but for a catalog put together from several)."""
+    rows = conn.execute(
+        f"""{_select_sessions()}
+            JOIN session_volumes ofv ON ofv.session_id = bs.session_id
+            WHERE ofv.volume_id = ? ORDER BY bs.created_at""",
+        (volume_id,),
+    ).fetchall()
+    return [_row_to_session(r) for r in rows]
+
+
 def update_session_volume_iso(
     conn: sqlite3.Connection,
     session_id: str,

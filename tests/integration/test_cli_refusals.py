@@ -141,7 +141,7 @@ _SWEEP: list[tuple[list[str], str]] = [
     (["stage", "--repo", "nosuch"], "These repositories cannot be used"),
     (["stage", "--collection", "nosuch"], "Unknown collection 'nosuch'"),
     (["stage", "--for-location", "nosuch"], "is not registered"),
-    (["stage", "--media", "NOSUCH"], "Unknown media type 'NOSUCH'"),
+    (["stage", "--media-type", "NOSUCH"], "Unknown media type 'NOSUCH'"),
     (["burn-iso", "ROOT/missing.iso", "--verify-only"], "ISO file not found"),
     (["restore", "plan", "--repo", "nosuch", "abc"],
      "repository 'nosuch' not found in config"),

@@ -15,7 +15,7 @@ class TestCmdStatus:
         """Status with repos shows counts."""
         db = tmp_path / "test.db"
         main(["init", "--catalog", str(db)])
-        main(["--catalog", str(db), "repo", "add", "--force", "fam", "/mnt/fam"])
+        main(["--catalog", str(db), "repo", "add", "--allow-no-repository", "fam", "/mnt/fam"])
         capsys.readouterr()
 
         result = main(["--catalog", str(db), "status"])
@@ -406,8 +406,8 @@ class TestStatusRedundancy:
         out = captured.out + captured.err
 
         assert "VOL_SINGLE" in out
-        # s1 + s2 are sole-holder packs on VOL_SINGLE (1.50 GB).
-        assert "only durable holder of 2 pack(s) (1.50 GB)" in out
+        # s1 + s2 are sole-holder packs on VOL_SINGLE (1.5 GB).
+        assert "only durable holder of 2 pack(s) (1.5 GB)" in out
         # d1 has two ACTIVE physical copies and shared1 lives on both
         # volumes — neither is under-replicated, so VOL_DOUBLE never
         # appears as a single point of failure.

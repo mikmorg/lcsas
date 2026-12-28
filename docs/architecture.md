@@ -743,7 +743,7 @@ representative, not exhaustive — run `lcsas --help` (or read
 lcsas init          [--catalog PATH]               Initialize the catalog
 lcsas repo add      NAME MIRROR_PATH               Register a repository
 lcsas repo list                                    List registered repositories
-lcsas repo remove   REPO_ID [--force]              Delete a never-burned repository
+lcsas repo remove   REPO_ID [--with-packs]         Delete a never-burned repository
 lcsas repo retire   REPO_ID                        Mark a repository retired (mirror gone for good)
 lcsas repo activate REPO_ID                        Mark a retired repository active again
 lcsas scan          [--repo REPO] [--no-prune-sync] Discover new packs, mark pruned
@@ -751,7 +751,7 @@ lcsas status        [--redundancy] [--stale-discs] Show archive status summary
 lcsas burn          --session ID                   Burn staged ISOs to disc
                     [--location LOC] [--device DEV]
                     [--dry-run]
-lcsas stage         [--media TYPE]                  Stage ISOs for deferred burning
+lcsas stage         [--media-type TYPE]            Stage ISOs for deferred burning
 lcsas burn-iso      ISO_PATH [--device DEV]        Burn a pre-built ISO to disc
                     [--emit-receipt PATH]           (cross-machine workflow)
                     [--label LABEL --location LOC]
@@ -764,6 +764,7 @@ lcsas consolidate   VOL_IDS... --media-type TYPE Plan/execute consolidation
                                                     after a successful --execute)
 lcsas location add  NAME [--description DESC]      Register a location
 lcsas verify        [LABEL] [--disc] [--all]       Verify volume integrity
+lcsas volume show   LABEL                          Show a volume's discs and events
 lcsas catalog import-receipts RECEIPT_FILES...     Import burn receipts
 ```
 

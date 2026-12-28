@@ -24,10 +24,11 @@ from lcsas.burn.next_step import (
     off_disc_clause,
     stageable_pack_count,
 )
-from lcsas.cli.common import _no_drive_message, _size_text
+from lcsas.cli.common import _no_drive_message
 from lcsas.cli.main import main
 from lcsas.db.sessions import create_session
 from lcsas.iso.xorriso import MediaStatus
+from lcsas.utils.sizes import size_text
 from tests.unit.test_burn_keeps_status import _burn, _setup
 from tests.unit.tiny_media import tiny_pack_size
 
@@ -56,7 +57,7 @@ def _messages(caplog: pytest.LogCaptureFixture) -> str:
     (100_000_000, "0.1 GB"), (25_000_000_000, "25.0 GB"),
 ])
 def test_sizes_under_a_tenth_of_a_gigabyte_are_not_zero_gb(n, text):
-    assert _size_text(n) == text
+    assert size_text(n) == text
 
 
 def test_the_no_drive_text_says_there_is_no_drive():

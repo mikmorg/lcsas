@@ -111,7 +111,7 @@ def test_all_does_not_speak_of_volumes_kept_elsewhere(
 def test_flags_the_collection_sets_are_refused(
         two, capsys, caplog, argv, said) -> None:
     cfg, _db = two
-    assert _run(cfg, "--all", "--collection", "home", *argv) == 1
+    assert _run(cfg, "--all", "--collection", "home", *argv) == 2
     got = capsys.readouterr()
     assert said in caplog.text + got.out + got.err
 

@@ -468,6 +468,10 @@ def test_catalog_reconcile_reports_and_fixes_ghosts(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "GHOST_VOL" in out
     assert "--fix" in out
+    # #1222: --dry-run is that same report.
+    for flag in ("--dry-run", "-n"):
+        assert main(["--catalog", str(db), "catalog", "reconcile", flag]) == 1
+        assert capsys.readouterr().out == out
 
     # Fix: ghost volume deleted, packs reclaimed.
     rc = main(["--catalog", str(db), "catalog", "reconcile", "--fix", "--yes"])

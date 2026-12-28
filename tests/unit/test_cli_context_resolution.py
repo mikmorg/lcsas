@@ -276,7 +276,8 @@ class TestCatalogIsSingular:
 
         assert main(["--config", cfg, "init"]) == 0
         assert main(
-            ["--config", cfg, "repo", "add", "--force", "family", str(tmp_path / "mirror")]
+            ["--config", cfg, "repo", "add", "--allow-no-repository",
+             "family", str(tmp_path / "mirror")]
         ) == 0
         capsys.readouterr()
 
@@ -332,7 +333,8 @@ class TestCatalogIsSingular:
         monkeypatch.chdir(elsewhere)
 
         main(["--config", cfg, "init"])
-        main(["--config", cfg, "repo", "add", "--force", "family", str(tmp_path / "mirror")])
+        main(["--config", cfg, "repo", "add", "--allow-no-repository",
+              "family", str(tmp_path / "mirror")])
 
         from lcsas.db.connection import get_connection
         from lcsas.db.repos import list_repos
@@ -345,7 +347,7 @@ class TestCatalogIsSingular:
         capsys.readouterr()
 
         monkeypatch.setattr("builtins.input", lambda *a: "yes")
-        assert main(["--config", cfg, "repo", "remove", repo_id, "--force"]) == 0
+        assert main(["--config", cfg, "repo", "remove", repo_id, "--with-packs"]) == 0
 
         conn = get_connection(str(configured))
         try:

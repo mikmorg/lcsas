@@ -381,7 +381,7 @@ def test_a_lost_disc_is_replaced_with_the_live_repositories_only(
     before = inst.snapshot()
     caplog.clear()
     with caplog.at_level(logging.INFO):
-        assert inst.lcsas("stage", "--for-location", "Home_Shelf") == 1
+        assert inst.lcsas("stage", "--for-location", "Home_Shelf") == 0
     flat = _flat(caplog.text)
     assert ("No packs need staging for Home_Shelf: the only packs it lacks "
             "are those of retired repository 'alpha', which a stage never "
@@ -423,7 +423,7 @@ def test_the_last_disc_of_a_retired_set_is_lost(
                    "cannot be burned again. Backups that need them cannot be "
                    "fully restored.")
         for argv, want in ((("--dry-run",), 0), ((), 0),
-                           (("--for-location", "Home_Shelf"), 1)):
+                           (("--for-location", "Home_Shelf"), 0)):
             caplog.clear()
             with caplog.at_level(logging.INFO):
                 rc = inst.lcsas("stage", *argv)

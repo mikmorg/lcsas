@@ -217,7 +217,7 @@ def test_verify_media_batch_needs_one_disc(tmp_path, caplog, extra):
     _verify_catalog(db, "VERIFIED", copy_at="Home")
     label = [] if "--all" in extra else ["VOL_MV"]
     assert main(["--catalog", str(db), "verify", *label, *extra,
-                 "--media-batch", "LOT-A"]) == 1
+                 "--media-batch", "LOT-A"]) == 2
     assert ("use it when reading one volume's disc, or with --mark-verified"
             in caplog.text)
     assert _batch_of(db, "VOL_MV", "Home") == ""
@@ -284,7 +284,7 @@ def test_import_receipts_records_the_batch(tmp_path, caplog, verify_passed):
 def test_import_receipts_refuses_an_empty_batch_name(tmp_path, caplog):
     cfg, db = _receipt_env(tmp_path)
     assert main(["--config", str(cfg), "catalog", "import-receipts",
-                 str(tmp_path / "none.json"), "--media-batch", " "]) == 1
+                 str(tmp_path / "none.json"), "--media-batch", " "]) == 2
     assert "Nothing was imported" in caplog.text
 
 
@@ -371,6 +371,6 @@ def test_burn_refuses_an_empty_batch_name_before_burning(burn_env, caplog):
     env = burn_env
     with patch(_BURN) as burn:
         assert main(["--config", env["cfg"], "burn", "--session", "latest",
-                     "--media-batch", ""]) == 1
+                     "--media-batch", ""]) == 2
     burn.assert_not_called()
     assert "Nothing was burned" in caplog.text

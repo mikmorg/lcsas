@@ -1,0 +1,22 @@
+Package: lcsas
+Version: @VERSION@
+Architecture: @ARCH@
+Maintainer: LCSAS maintainers <noreply@lcsas.invalid>
+Installed-Size: @INSTALLED_SIZE@
+Depends: lcsas-core (= @VERSION@), dvdisaster (>= @DVDISASTER_MIN@)
+Recommends: python3-zstandard
+Suggests: lcsas-burner
+Section: utils
+Priority: optional
+Homepage: https://github.com/mikmorg/lcsas
+Description: backups on optical discs that an heir can restore (complete)
+ LCSAS turns encrypted backups into optical discs that describe themselves,
+ so that an heir can restore the data decades later with the discs and the
+ printed cards.
+ .
+ This package is the complete install, for the computer that keeps the
+ backups and the catalog. It brings the release of rustic that LCSAS is
+ tested with, as the command lcsas-rustic; a rustic of your own stays as it
+ is. lcsas-receipts records discs that another computer burned.
+ .
+ To build the META disc you also need the LCSAS source checkout.

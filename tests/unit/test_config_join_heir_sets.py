@@ -164,11 +164,11 @@ def test_a_table_named_by_the_catalog_id_is_shown_by_the_catalog_name(
     # The restore asks for the set by that name, so its cards have it too.
     with_password_files(a.cfg, tmp_path)
     rc, card = stdout_of(a, "password", "card", "--repo", PHOTOS,
-                         "--no-verify-repo")
+                         "--allow-unchecked-password")
     assert rc == 0
     assert "Backup set    : photos\n" in card and PHOTOS not in card
     out = tmp_path / "shares"
-    assert a.run("password", "split", "--repo", PHOTOS, "--no-verify-repo",
+    assert a.run("password", "split", "--repo", PHOTOS, "--allow-unchecked-password",
                  "--yes", "--output", str(out)) == 0
     share = (out / f"{PHOTOS}-share-1-card.txt").read_text(encoding="utf-8")
     assert "Backup set : photos\n" in share and PHOTOS not in share
@@ -192,7 +192,7 @@ def test_a_card_of_a_table_named_by_the_catalog_id_is_recorded(
     with patch("lcsas.cli.commands.key._record_split_by_name",
                side_effect=sqlite3.OperationalError("database is locked")):
         assert a.run("password", "split", "--repo", PHOTOS,
-                     "--no-verify-repo", "--output", str(out)) == 1
+                     "--allow-unchecked-password", "--output", str(out)) == 1
     assert (f"password split --repo {PHOTOS} --record-existing "
             f"--share-file {card}") in caplog.text
     text = card.read_text(encoding="utf-8")

@@ -1,0 +1,132 @@
+#!/usr/bin/env bash
+# lcsas-burn                 burn every ISO image here that has no good disc yet,
+#                            one at a time; it asks for each blank
+# lcsas-burn LABEL...        only these
+# lcsas-burn --check LABEL   burn nothing: check the disc in the drive against
+#                            LABEL's ISO image and write its receipt (after
+#                            "Verify: NOT DONE", or for a lost receipt)
+# lcsas-burn --media-batch NAME [LABEL...]   also record the lot of the blanks
+#
+# Each disc is read back after the burn.  At the end the receipts are sent to
+# the server.  Exit code: 0 all is well; 1 a disc failed; 3 the discs are good,
+# but a receipt could not be sent yet (then: lcsas-send-receipts).
+# The settings are in ~/.config/lcsas-burner.conf (LCSAS_BURNER_CONF names
+# another file).
+
+# shellcheck disable=SC1090,SC1091,SC2154
+case "${1:-}" in
+    -h|--help) sed -n '2,/^$/s/^# \{0,1\}//p' "$0"; exit 0 ;;
+    --check|--media-batch) ;;
+    -*) echo "lcsas-burn: unknown option '$1' (lcsas-burn --help)" >&2; exit 2 ;;
+esac
+. "$(dirname "$(readlink -f "$0")")/lcsas-burner-lib.sh"
+waiting || rm -f -- "$batch_file"      # a name left by a run that burned nothing
+batch=""
+if [ "${1:-}" = --media-batch ]; then
+    case "${2:-}" in ""|-*) echo "lcsas-burn: --media-batch needs a NAME" >&2; exit 2 ;; esac
+    batch=$2; shift 2
+    # The NAME forgotten before a LABEL: every disc would be burned, not that one.
+    while IFS= read -r iso; do
+        [ "$(basename "$iso" .iso)" != "$batch" ] || {
+            echo "lcsas-burn: --media-batch needs a NAME, and '$batch' is the label of an ISO image here" >&2; exit 2; }
+    done < <(local_isos)
+fi
+check=()
+if [ "${1:-}" = --check ]; then
+    check=( --verify-only ); shift
+    [ "$#" -eq 1 ] || { echo "lcsas-burn --check needs one LABEL" >&2; exit 2; }
+fi
+for w in "$@"; do
+    case "$w" in -*) echo "lcsas-burn: '$w' is not a label; options come first (lcsas-burn --help)" >&2; exit 2 ;; esac
+done
+# One send has one batch name.  So receipts that wait go first when this run
+# or they have one, or the name would go on the wrong discs.
+if waiting && { [ -n "$batch" ] || [ -s "$batch_file" ]; } && ! send_waiting; then
+    echo "lcsas-burn: receipts of earlier discs must be sent first, so that each disc gets the right batch name." \
+         "Nothing was burned. When the cause above is fixed, run this again." >&2
+    exit 1
+fi
+want=( "$@" )
+done_n=0
+found=0
+# A label that is not here is said before any disc is burned.
+for w in "${want[@]}"; do
+    hit=0
+    while IFS= read -r iso; do [ "$(basename "$iso" .iso)" = "$w" ] && hit=1; done < <(local_isos)
+    if [ "$hit" = 0 ]; then
+        echo "lcsas-burn: no ISO image named '$w' is in $BURN_DIR ('lcsas-fetch' lists the labels; 'lcsas-fetch $w' copies it). Nothing was burned." >&2
+        exit 1
+    fi
+done
+failed=0
+did=burned
+[ "${#check[@]}" -eq 0 ] || did=checked
+while IFS= read -r iso <&3; do
+    label=$(basename "$iso" .iso)
+    if [ "${#want[@]}" -gt 0 ]; then
+        hit=0; for w in "${want[@]}"; do [ "$w" = "$label" ] && hit=1; done
+        [ "$hit" = 1 ] || continue
+    elif passed "$label"; then
+        continue
+    fi
+    found=1
+    media=""; where=""
+    if [ -f "$iso.staged" ]; then media=$(staged "$iso.staged" media_type); where=$(staged "$iso.staged" location); fi
+    echo
+    echo "== $label   for: ${where:-?}   blank: ${media:-see below}   ($(gb "$(stat -c %s "$iso")"))"
+    if [ "${#check[@]}" -eq 0 ] && passed "$label"; then
+        echo "   A receipt here says $label already has a good disc. Burning it again makes one more disc of it; s skips it."
+    fi
+    if [ "${#check[@]}" -eq 0 ]; then
+        read -r -p "Put a blank ${media:-disc} in $DEVICE, close the tray, then press Enter (s = skip this one, q = stop): " a || a=q
+        case "$a" in s|S) continue ;; q|Q) break ;; esac
+    fi
+    [ -z "$batch" ] || printf '%s\n' "$batch" > "$batch_file"
+    # burn-iso writes the receipt under the same name each time: keep one of
+    # an earlier disc of this label that was not sent yet.
+    for old in "$BURN_DIR/receipts/${label}_"*.json; do
+        case "$old" in *.kept-*.json) continue ;; esac
+        [ ! -f "$old" ] || mv -- "$old" "${old%.json}.kept-$(date +%s).json"
+    done
+    burn_rc=0
+    "$LCSAS" burn-iso "$iso" --device "$DEVICE" --emit-receipt "$BURN_DIR/receipts/" "${check[@]}" || burn_rc=$?
+    if [ "$burn_rc" -eq 0 ]; then
+        done_n=$((done_n+1))
+    elif [ "$burn_rc" -eq 130 ]; then
+        echo
+        echo "lcsas-burn: you stopped $label. If the burn had begun, that disc is spoiled: do not label or keep it."
+        echo "  If only the reading back was stopped, the disc may be good: lcsas-burn --check $label"
+        failed=1
+        break
+    else
+        echo
+        echo "lcsas-burn: $label did NOT end with a good disc. Read the lines above:"
+        echo "  Verify: FAIL, or the burn failed: do not label or keep that disc; run lcsas-burn again with a new blank."
+        echo "  Verify: NOT DONE: keep the disc unlabelled, open and close the tray, then: lcsas-burn --check $label"
+        failed=1
+        break
+    fi
+done 3< <(local_isos)
+if [ "${#want[@]}" -eq 0 ] && [ "$found" = 0 ]; then
+    echo "lcsas-burn: no ISO image here waits for a disc (lcsas-fetch lists what the server has)."
+    exit 0
+fi
+echo
+if [ "$done_n" -gt 0 ]; then
+    echo "lcsas-burn: $done_n disc(s) $did."
+elif [ "$failed" = 0 ]; then
+    echo "lcsas-burn: no disc was burned."
+fi
+waiting || rm -f -- "$batch_file"
+unsent=0
+if waiting; then
+    echo
+    send_waiting || unsent=1
+fi
+if [ "$unsent" = 1 ]; then
+    echo
+    [ "$done_n" -eq 0 ] || echo "lcsas-burn: the $done_n disc(s) $did above are good."
+    echo "lcsas-burn: a receipt still waits here (the reason is above). When that is fixed, run: lcsas-send-receipts"
+fi
+[ "$failed" = 0 ] || exit 1
+[ "$unsent" = 0 ] || exit 3

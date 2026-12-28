@@ -425,7 +425,7 @@ class TestWeakPasswordWarning:
         with caplog.at_level(logging.WARNING, logger="lcsas.cli.main"):
             rc = main([
                 "password", "split", "--repo", "alpha",
-                "--no-verify-repo",
+                "--allow-unchecked-password",
                 "--password-file", str(pw_file), "--output", str(out),
             ])
         assert rc == 1  # warning, not a block; 1: no config, not recorded (#1087)
@@ -447,7 +447,7 @@ class TestWeakPasswordWarning:
         with caplog.at_level(logging.WARNING, logger="lcsas.cli.main"):
             rc = main([
                 "password", "split", "--repo", "alpha",
-                "--no-verify-repo",
+                "--allow-unchecked-password",
                 "--password-file", str(pw_file), "--output", str(out),
             ])
         assert rc == 1  # #1087: no config, so not recorded
@@ -701,7 +701,7 @@ class TestSplitRecordedUnderRepoId:
         assert main(["--config", str(cfg), "init"]) == 0
         assert main([
             "--config", str(cfg),
-            "repo", "add", "--force", "alpha", str(tmp_path / "mirror"),
+            "repo", "add", "--allow-no-repository", "alpha", str(tmp_path / "mirror"),
         ]) == 0
         assert main([
             "--config", str(cfg),
@@ -904,7 +904,7 @@ class TestSplitRecordedUnderRepoId:
         db = (tmp_path / "catalog.db").resolve()
         damage = "Catalog integrity check failed (test)"
 
-        def _damaged(db_path: object) -> object:
+        def _damaged(db_path: object, **_kwargs: object) -> object:
             raise RuntimeError(damage)
 
         monkeypatch.setattr(connection, "get_connection", _damaged)
@@ -1200,7 +1200,7 @@ class TestCombineErrors:
 
 class TestKeyRouter:
     def test_key_no_subcommand(self, capsys) -> None:
-        assert main(["password"]) == 1
+        assert main(["password"]) == 2
         assert "Usage: lcsas password" in capsys.readouterr().out
 
 
@@ -1346,7 +1346,7 @@ class TestSplitVerifiesAtWrite:
         monkeypatch.setattr(cli, "_write_private_file", corrupting_write)
         out = tmp_path / "shares"
         rc = main([
-            "password", "split", "--repo", "alpha", "--no-verify-repo",
+            "password", "split", "--repo", "alpha", "--allow-unchecked-password",
             "--threshold", "2", "--shares", "5",
             "--password-file", str(_write_pw_file(tmp_path / "pw")),
             "--output", str(out),
@@ -1371,7 +1371,7 @@ class TestSplitVerifiesAtWrite:
         err = capsys.readouterr().out
         assert "does NOT unlock repository 'alpha'" in err
         assert "keys" in err
-        assert "--no-verify-repo" in err
+        assert "--allow-unchecked-password" in err
         assert not out.exists() or not list(out.glob("*"))
 
     def test_split_no_verify_repo_skips_unlock(
@@ -1382,7 +1382,7 @@ class TestSplitVerifiesAtWrite:
         rc = main([
             "--config", str(cfg),
             "password", "split", "--repo", "alpha",
-            "--no-verify-repo", "--output", str(out),
+            "--allow-unchecked-password", "--output", str(out),
         ])
         assert rc == 0
         assert "Wrote" in capsys.readouterr().out
@@ -1424,7 +1424,7 @@ class TestSplitVerifiesAtWrite:
         err = capsys.readouterr().out
         assert "unreadable or corrupt" in err
         assert "does NOT unlock" not in err
-        assert "--no-verify-repo" in err
+        assert "--allow-unchecked-password" in err
         assert not out.exists() or not list(out.glob("*"))
 
     def test_split_skips_a_corrupt_key_ahead_of_the_good_one(
@@ -1580,7 +1580,7 @@ class TestCardStamps:
 
         def split_into(out: Path) -> list[Path]:
             main([
-                "password", "split", "--repo", "alpha", "--no-verify-repo",
+                "password", "split", "--repo", "alpha", "--allow-unchecked-password",
                 "--threshold", "2", "--shares", "5",
                 "--password-file", str(_write_pw_file(tmp_path / "pw",
                                                       trailing_nl=False)),
@@ -1610,7 +1610,7 @@ class TestCardStamps:
     def test_stamped_cards_still_combine(self, tmp_path: Path, capsys) -> None:
         out = tmp_path / "shares"
         main([
-            "password", "split", "--repo", "alpha", "--no-verify-repo",
+            "password", "split", "--repo", "alpha", "--allow-unchecked-password",
             "--password-file", str(_write_pw_file(tmp_path / "pw")),
             "--output", str(out),
         ])
@@ -1826,7 +1826,7 @@ class TestKeyVerify:
         cfg = _config_file(tmp_path)
         # Neither source.
         rc = main(["--config", str(cfg), "password", "verify", "--repo", "alpha"])
-        assert rc == 1
+        assert rc == 2
         assert "EITHER" in capsys.readouterr().out
         # Both sources.
         out = tmp_path / "shares"
@@ -1843,7 +1843,7 @@ class TestKeyVerify:
             "--password-file", str(tmp_path / "alpha.pw"),
             "--share-file", str(cards[0]),
         ])
-        assert rc == 1
+        assert rc == 2
         assert "EITHER" in capsys.readouterr().out
 
     def test_key_verify_unknown_repo(self, tmp_path: Path, capsys) -> None:
@@ -1857,7 +1857,7 @@ class TestKeyVerify:
         assert "not defined in the config" in capsys.readouterr().out
 
     def test_key_router_lists_verify(self, capsys) -> None:
-        assert main(["password"]) == 1
+        assert main(["password"]) == 2
         assert "verify" in capsys.readouterr().out
 
 
@@ -1959,7 +1959,7 @@ class TestKeyCard:
     def test_key_card_check_requires_code(self, tmp_path: Path, capsys) -> None:
         pw_file = _write_pw_file(tmp_path / "typed.pw")
         rc = main(["password", "card", "--check", str(pw_file)])
-        assert rc == 1
+        assert rc == 2
         assert "--code" in capsys.readouterr().out
 
     def test_key_card_check_missing_file(self, tmp_path: Path, capsys) -> None:
@@ -1972,7 +1972,7 @@ class TestKeyCard:
 
     def test_key_card_code_without_check(self, capsys) -> None:
         rc = main(["password", "card", "--code", "abcd"])
-        assert rc == 1
+        assert rc == 2
         assert "--check" in capsys.readouterr().out
 
     def test_key_card_missing_password_file(self, tmp_path: Path, capsys) -> None:
@@ -1984,7 +1984,7 @@ class TestKeyCard:
         assert "does not exist" in capsys.readouterr().out
 
     def test_key_card_router_lists_card(self, capsys) -> None:
-        assert main(["password"]) == 1
+        assert main(["password"]) == 2
         assert "card" in capsys.readouterr().out
 
 

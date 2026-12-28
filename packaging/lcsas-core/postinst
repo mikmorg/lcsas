@@ -1,0 +1,6 @@
+#!/bin/sh
+set -e
+# Compile the Python code, so that lcsas starts faster.  It runs without.
+if [ "$1" = configure ]; then
+    python3 -m compileall -q /usr/share/lcsas/src || true
+fi

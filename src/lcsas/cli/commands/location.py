@@ -12,9 +12,9 @@ from lcsas.cli.common import (
     _oldest_pack_text,
     _open_catalog,
     _resolve_repo_names_to_ids,
-    _size_text,
 )
 from lcsas.log import get_logger
+from lcsas.utils.sizes import size_text
 
 if TYPE_CHECKING:
     from lcsas.config.settings import LCSASConfig
@@ -165,7 +165,7 @@ def cmd_location(args: argparse.Namespace) -> int:
                     oldest = _oldest_pack_text(packs)
                     logger.info(
                         f"    {repo}: {len(packs)} packs "
-                        f"({total_size / 1e9:.1f} GB)"
+                        f"({size_text(total_size)})"
                         + (f", the oldest {oldest}" if oldest else ""))
             _log_packs_on_no_disc(conn, "  ")
 
@@ -209,7 +209,7 @@ def cmd_location(args: argparse.Namespace) -> int:
                 "Usage: lcsas location "
                 "{list|add|status|discs|copies|rename|remove|move|merge}"
             )
-            return 1
+            return 2
     return 0
 
 
@@ -468,13 +468,13 @@ def _log_copies_at(
     from lcsas.db.repos import list_repos
 
     name = args.name
+    if args.max is not None and args.max < 1:
+        logger.error(f"--max must be 1 or more, not {args.max}")
+        return 2
     try:
         get_location(conn, name)
     except ValueError as exc:
         logger.error(f"{exc}. See `lcsas location list`.")
-        return 1
-    if args.max is not None and args.max < 1:
-        logger.error(f"--max must be 1 or more, not {args.max}")
         return 1
     try:
         repo_ids = _resolve_repo_names_to_ids(
@@ -497,7 +497,7 @@ def _log_copies_at(
         totals[d.copies] = (packs + 1, size + d.pack.size_bytes)
     for copies, (packs, size) in sorted(totals.items()):
         logger.info(f"  on {copies} disc(s): {packs} pack(s), "
-                    f"{_size_text(size)}")
+                    f"{size_text(size)}")
     if not shown:
         logger.info(f"  None is on {args.max} disc(s) or fewer.")
     # Of every pack held, whatever --max shows.
@@ -524,7 +524,7 @@ def _log_copies_at(
             logger.info(
                 f"  {d.pack.sha256[:12]:<12} "
                 f"{names.get(d.pack.repo_id, d.pack.repo_id):<20} "
-                f"{_size_text(d.pack.size_bytes):>10} {d.copies:>6}  "
+                f"{size_text(d.pack.size_bytes):>10} {d.copies:>6}  "
                 f"{d.labels_text}")
     return 0
 

@@ -395,11 +395,11 @@ class TestLabelPrefix:
     def test_prefix_too_long_only_for_other_media_warns_not_errors(
         self, tmp_path, caplog
     ):
-        """BD25 is configured, but `stage --media CD700` would still fail."""
+        """BD25 is configured, but `stage --media-type CD700` would still fail."""
         cfg = _with(_base_config(tmp_path), label_prefix="A" * 17)
         with caplog.at_level(logging.WARNING, logger="lcsas"):
             assert validate_config(cfg) == []
-        warned = [r.getMessage() for r in caplog.records if "--media" in r.getMessage()]
+        warned = [r.getMessage() for r in caplog.records if "--media-type" in r.getMessage()]
         assert len(warned) == 1
         for name in ("CD700", "BDXL100", "MDISC100"):
             assert name in warned[0]
@@ -409,7 +409,7 @@ class TestLabelPrefix:
         cfg = _with(_base_config(tmp_path), label_prefix="A" * 16)
         with caplog.at_level(logging.WARNING, logger="lcsas"):
             assert validate_config(cfg) == []
-        assert not [r for r in caplog.records if "--media" in r.getMessage()]
+        assert not [r for r in caplog.records if "--media-type" in r.getMessage()]
 
     @pytest.mark.parametrize(
         "media",

@@ -275,7 +275,16 @@ holder-identity stamp the next waiter would have read.
 
 ## The owner's `lcsas` exit codes
 
-`lcsas` exits 0 on success, 1 on a failure its message names, 2 on a usage error (a wrong or renamed flag or command, or `lcsas restore` refusing an older disc), 75 for "try again later" (the catalog lock was not free in time, or `lcsas scan` must run again), 130 after Ctrl-C and 141 when the program reading its output went away (`lcsas ... | head`); `lcsas recovery verify` exits with `make`'s code.
+| Code | Means |
+|---|---|
+| 0 | Done, or nothing to do: `lcsas stage` with nothing new to stage says `No packs need staging.` and exits 0. |
+| 1 | A problem to fix. The messages say which. So does a stage that finds nothing to take because volumes staged earlier still wait for their discs: that location is not up to date. |
+| 2 | The command line is wrong, whatever the archive holds, and nothing was done: an unknown or renamed option or command, a command that needs a subcommand, a missing option, options that do not go together, or a value out of range. Also `lcsas restore from-disc` refusing an older disc when a newer one is there. |
+| 75 | Try again later: the catalog lock was not free in time (`--lock-timeout`), or `lcsas scan` must run again. |
+| 130 | You stopped it with Ctrl-C. |
+| 141 | The program reading its output went away (`lcsas ... \| head`). |
+
+`lcsas --help` ends with the same list. `lcsas recovery verify` exits with `make`'s code.
 
 `lcsas restore from-disc` exits as the Python reader on the discs does: 4 when it finished but could not restore some items (`RESTORE_FAILURES.txt` in the restore folder lists them), 74 when the disk is full, 75 when you stopped it at a disc prompt, and 77 for a wrong password. Its 75 also means "run the same command again".
 

@@ -403,6 +403,39 @@ def _media_batch_arg(args: argparse.Namespace) -> str | None:
         return None
 
 
+def _usage_problem(args: argparse.Namespace) -> str | None:
+    """What is wrong with the ``verify`` command line whatever the
+    archive holds, or None (#1221: exit 2)."""
+    iso = getattr(args, "iso", None)
+    iso_file = iso if iso is not ISO_FROM_SESSION else None
+    if args.verify_all:
+        if args.volume_label:
+            # #1222: it checked every disc and ignored the label.
+            return "Give a label or --all, not both. Nothing was checked."
+        if args.mark_verified or args.mark_failed:
+            # #1222: it read every disc and ignored the mark.
+            mark = "--mark-verified" if args.mark_verified else "--mark-failed"
+            return (
+                f"{mark} records a check of one volume's disc, so it does "
+                "not go with --all. Give the volume's label instead. "
+                "Nothing was checked or recorded.")
+        if iso_file is not None:
+            return (
+                "--iso PATH names one volume's ISO file; with --all, "
+                "give --iso alone (each volume's staged ISO is checked).")
+        return None
+    if args.volume_label:
+        return None
+    if iso_file is not None and not Path(iso_file).exists():
+        # `lcsas verify --iso LABEL`: --iso took the label as its
+        # PATH (#1009).
+        return (
+            f"No ISO file {iso_file}.  To check the ISO image staged "
+            f"for a volume, put the label first: 'lcsas verify "
+            f"{iso_file} --iso'.")
+    return "Volume label required (or use --all to verify every volume)."
+
+
 def cmd_verify(args: argparse.Namespace) -> int:
     """Verify a volume's burned disc, or with ``--iso`` its ISO image.
 
@@ -417,25 +450,19 @@ def cmd_verify(args: argparse.Namespace) -> int:
     from lcsas.db.volume_events import add_event, check_time, iso_check_detail
     from lcsas.db.volumes import get_volume_by_label
 
+    problem = _usage_problem(args)
+    if problem is not None:
+        logger.error("%s", problem)
+        return 2
+    media_batch = _media_batch_arg(args)
+    if media_batch is None:
+        return 2
     config = _load_config_opt(args)
     db_path = _resolve_db_path(args, config)
     device = _resolve_device(args, config)
-    media_batch = _media_batch_arg(args)
-    if media_batch is None:
-        return 1
     with _open_catalog(args, db_path=db_path) as conn:
         # --- All volumes: verify --all ---
         if args.verify_all:
-            if args.mark_verified or args.mark_failed:
-                # #1222: it read every disc and ignored the mark.
-                logger.error(
-                    "%s records a check of one volume's disc, so it does "
-                    "not go with --all. Give the volume's label instead. "
-                    "Nothing was checked or recorded.",
-                    "--mark-verified" if args.mark_verified
-                    else "--mark-failed",
-                )
-                return 2
             if args.location is not None:
                 # #1088: a mistyped --location matched no disc, so the
                 # batch verified nothing and exited 0 (a cron job passed
@@ -445,32 +472,11 @@ def cmd_verify(args: argparse.Namespace) -> int:
                 if refusal is not None:
                     logger.error(refusal)
                     return 1
-            if args.iso is not None and args.iso is not ISO_FROM_SESSION:
-                logger.error(
-                    "--iso PATH names one volume's ISO file; with --all, "
-                    "give --iso alone (each volume's staged ISO is checked)."
-                )
-                return 1
             if not _checks_iso(args):
                 return _verify_all_disc(conn, args, device)
             return _verify_all(conn, args, config)
 
         # --- Single volume mode ---
-        if not args.volume_label:
-            iso = getattr(args, "iso", None)
-            if (iso is not None and iso is not ISO_FROM_SESSION
-                    and not Path(iso).exists()):
-                # `lcsas verify --iso LABEL`: --iso took the label as its
-                # PATH (#1009).
-                logger.error(
-                    f"No ISO file {iso}.  To check the ISO image staged "
-                    f"for a volume, put the label first: 'lcsas verify "
-                    f"{iso} --iso'."
-                )
-                return 1
-            logger.error("Volume label required (or use --all to verify every volume).")
-            return 1
-
         vol = get_volume_by_label(conn, args.volume_label)
         if vol is None:
             logger.error(f"Volume '{args.volume_label}' not found.")

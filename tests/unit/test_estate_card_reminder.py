@@ -27,7 +27,7 @@ def _last_line(out: str) -> str:
 def test_repo_add_reminds_last_on_stdout(tmp_path: Path, capsys) -> None:
     db = _init(tmp_path)
     capsys.readouterr()
-    assert main(["--catalog", str(db), "repo", "add", "--force", "photos",
+    assert main(["--catalog", str(db), "repo", "add", "--allow-no-repository", "photos",
                  str(tmp_path / "photos")]) == 0
     out, err = capsys.readouterr()
     assert _last_line(out) == (
@@ -38,7 +38,7 @@ def test_repo_add_reminds_last_on_stdout(tmp_path: Path, capsys) -> None:
     assert LEAD not in err
 
     # A refused add (the name is taken) says nothing of the card.
-    assert main(["--catalog", str(db), "repo", "add", "--force", "photos",
+    assert main(["--catalog", str(db), "repo", "add", "--allow-no-repository", "photos",
                  str(tmp_path / "other")]) == 1
     assert LEAD not in capsys.readouterr().out
 
@@ -72,7 +72,7 @@ def test_password_split_reminds_last_on_stdout(tmp_path: Path, capsys) -> None:
 
 def test_repo_retire_reminds_once(tmp_path: Path, capsys) -> None:
     db = _init(tmp_path)
-    assert main(["--catalog", str(db), "repo", "add", "--force", "photos",
+    assert main(["--catalog", str(db), "repo", "add", "--allow-no-repository", "photos",
                  str(tmp_path / "photos")]) == 0
     capsys.readouterr()
 

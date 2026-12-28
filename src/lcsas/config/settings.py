@@ -1122,7 +1122,7 @@ def validate_config(config: LCSASConfig) -> list[str]:
                 f"Use a shorter prefix."
             )
         else:
-            # `stage --media` and a collection can pick another medium, so
+            # `stage --media-type` and a collection can pick another medium, so
             # say up front which ones this prefix rules out.
             too_long = []
             for other in MediaType:
@@ -1134,7 +1134,7 @@ def validate_config(config: LCSASConfig) -> list[str]:
                     too_long.append(other.name)
             if too_long:
                 _logger.warning(
-                    "label_prefix '%s' is too long for --media %s (32-character "
+                    "label_prefix '%s' is too long for --media-type %s (32-character "
                     "ISO 9660 label limit)",
                     config.label_prefix, ", ".join(too_long),
                 )

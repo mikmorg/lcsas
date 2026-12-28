@@ -50,7 +50,7 @@ def _check_dest(db_path: Path, dest: Path, *, force: bool) -> None:
             f"{dest} is the catalog itself. Give the backup another name. "
             "Nothing was written."
         )
-    # Before the --force check: --force must never replace these.
+    # Before the --overwrite check: --overwrite must never replace these.
     if target in {Path(str(catalog) + side) for side in ("-wal", "-shm", ".lock")}:
         raise CatalogBackupError(
             f"{dest} is a file the catalog uses. Give the backup another "
@@ -67,7 +67,7 @@ def _check_dest(db_path: Path, dest: Path, *, force: bool) -> None:
         )
     if (dest.exists() or dest.is_symlink()) and not force:
         raise CatalogBackupError(
-            f"{dest} already exists. Add --force to replace it. Nothing was "
+            f"{dest} already exists. Add --overwrite to replace it. Nothing was "
             "written."
         )
 

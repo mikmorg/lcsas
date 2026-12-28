@@ -154,7 +154,7 @@ repos        = ["family"]
 - Only the last volume changes type: the volumes before it are full.
 - `media_type = "X"` is still valid and means a list of one. A table
   with both keys is refused.
-- `[defaults]` takes no list, and neither does `--media`: a stage
+- `[defaults]` takes no list, and neither does `--media-type`: a stage
   without `--collection` uses one media type.
 
 Each volume then follows its own type everywhere: its label
@@ -266,7 +266,7 @@ lcsas --config lcsas.toml stage --collection bank --dry-run
 lcsas --config lcsas.toml stage --collection bank
 ```
 
-This is `stage --for-location Bank_Box --repo family --media MDISC100
+This is `stage --for-location Bank_Box --repo family --media-type MDISC100
 --min-fill 90`, with the values read from the config:
 
 - Only the collection's repositories are staged.
@@ -288,7 +288,7 @@ This is `stage --for-location Bank_Box --repo family --media MDISC100
   `fill_last_volume = false`. `--fill` and `--no-fill` override it.
 
 `--collection` cannot be combined with `--repo`, `--for-location` or
-`--media`: the collection sets them. Stage stops, before it does
+`--media-type`: the collection sets them. Stage stops, before it does
 anything, when:
 
 - the config has no such collection (the message lists the collections
@@ -322,7 +322,7 @@ repositories it lists (#1302, `src/lcsas/config/restage.py`). For the
 others they name
 
 ```bash
-lcsas stage --for-location Bank_Box --repo work --media <media type>
+lcsas stage --for-location Bank_Box --repo work --media-type <media type>
 ```
 
 with the media type for you to fill in. When a disc held both kinds, both
@@ -726,19 +726,22 @@ order, is [two-media-routine.md](../guides/two-media-routine.md).
 
 Exit codes of `stage --collection`, for a script:
 
-- 0: volumes were staged, or the only volume was below the minimum fill
-  and nothing was staged (`Nothing staged: ...`);
-- 1: an error, or `No packs need staging.`: every pack of the
-  collection's repositories is already on a disc at the location. When
-  some of them are instead on a volume staged for the location that has
-  no disc recorded yet (it waits to be burned, its receipt is not
-  imported or was refused, its stage was killed, its ISO is gone), the
-  message is `No packs need staging for <location> now, but <location>
+- 0: volumes were staged, or there was nothing to stage: `No packs need
+  staging.` (every pack of the collection's repositories is already on a
+  disc at the location, or the only ones that are not belong to a retired
+  repository), or the only volume was below the minimum fill (`Nothing
+  staged: ...`);
+- 2: the command line is wrong, for example `--collection` with
+  `--for-location`;
+- 1: a problem to fix. Also when packs the location lacks are on a volume
+  staged for it that has no disc recorded yet (it waits to be burned, its
+  receipt is not imported or was refused, its stage was killed, its ISO
+  is gone): the message is then `No packs need staging for <location> now, but <location>
   is not up to date: N pack(s) it lacks are on volume(s) staged for it
   that have no disc recorded yet (<label> in session <id>).`, and the
   `Hint:` line names the step for each burn session (#1318,
   `_refuse_while_on_their_way`, `on_their_way_steps` in
-  `src/lcsas/burn/next_step.py`). Also exit 1.
+  `src/lcsas/burn/next_step.py`).
 
 ---
 

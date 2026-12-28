@@ -18,6 +18,7 @@ from lcsas.cli.common import (
     _resolve_lock_timeout,
 )
 from lcsas.log import get_logger
+from lcsas.utils.sizes import size_text
 
 if TYPE_CHECKING:
     from lcsas.config.settings import LCSASConfig
@@ -47,7 +48,7 @@ def cmd_catalog_import(args: argparse.Namespace) -> int:
             media_batch = clean_media_batch(args.media_batch)
         except ValueError as exc:
             logger.error("%s Nothing was imported.", exc)
-            return 1
+            return 2
     options = ImportOptions(
         allow_unhashed=bool(getattr(args, "allow_unhashed", False)),
         allow_other_location=bool(getattr(args, "allow_other_location",
@@ -737,7 +738,7 @@ def cmd_catalog_backup(args: argparse.Namespace) -> int:
     _open_existing_catalog(db_path).close()
     try:
         made = backup_catalog(
-            db_path, args.dest, force=args.force,
+            db_path, args.dest, force=args.overwrite,
             timeout=_resolve_lock_timeout(args),
         )
     except CatalogBackupError as exc:
@@ -745,8 +746,9 @@ def cmd_catalog_backup(args: argparse.Namespace) -> int:
         return 1
     logger.info(
         "Backed up the master catalog %s to %s (%d volume(s), %d disc "
-        "record(s), %.1f MB).",
-        db_path, made.dest, made.volumes, made.discs, made.size_bytes / 1e6,
+        "record(s), %s).",
+        db_path, made.dest, made.volumes, made.discs,
+        size_text(made.size_bytes),
     )
     # #1205: a -wal left beside the catalog would be applied to the
     # backup put in its place.  #1180: the discs burned after the backup

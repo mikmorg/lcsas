@@ -517,6 +517,6 @@ def test_consolidate_execute_refuses(archive, caplog):  # noqa: F811
     (25_000_000_000, "25.0 GB"),
 ])
 def test_stage_progress_size(n, text):
-    from lcsas.staging.builder import _size_text
+    from lcsas.staging.builder import size_text
 
-    assert _size_text(n) == text
+    assert size_text(n) == text

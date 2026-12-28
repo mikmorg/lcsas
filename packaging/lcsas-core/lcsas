@@ -1,0 +1,24 @@
+#!/usr/bin/python3
+"""The lcsas command of the Debian package lcsas-core (#1333).
+
+The code is in ../share/lcsas/src, in no Python module folder, so it meets
+neither a copy that pip installed nor another package.
+"""
+
+import os
+import sys
+from pathlib import Path
+
+prefix = Path(__file__).resolve().parents[1]
+
+# The rustic of the package lcsas, the release LCSAS is tested with.  It
+# goes first on PATH for LCSAS and what it starts, and for nothing else.
+bundled = prefix / "lib" / "lcsas" / "bin"
+if bundled.is_dir():
+    os.environ["PATH"] = f"{bundled}{os.pathsep}{os.environ.get('PATH', os.defpath)}"
+
+sys.path.insert(0, str(prefix / "share" / "lcsas" / "src"))
+
+from lcsas.cli.main import main  # noqa: E402
+
+sys.exit(main())

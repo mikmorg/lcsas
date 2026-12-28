@@ -1,0 +1,6 @@
+#!/bin/sh
+set -e
+# The compiled code is in no package list: dpkg would leave it behind.
+if [ -d /usr/share/lcsas/src ]; then
+    find /usr/share/lcsas/src -type d -name __pycache__ -prune -exec rm -rf -- '{}' +
+fi

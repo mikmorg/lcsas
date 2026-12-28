@@ -79,11 +79,37 @@ class TestVolumeImpact:
 
         # s1 (photos, 1 GB) + s2 (docs, 0.5 GB) at risk; shared1 lives
         # on VOL_DOUBLE too, so it must NOT count.
-        assert "2 pack(s) (1.50 GB) become unrestorable" in out
-        assert "repository photos" in out and "1 pack(s) (1.00 GB)" in out
-        assert "repository docs" in out and "1 pack(s) (0.50 GB)" in out
+        assert "2 pack(s) (1.5 GB) become unrestorable" in out
+        assert "repository photos" in out and "1 pack(s) (1.0 GB)" in out
+        assert "repository docs" in out and "1 pack(s) (0.5 GB)" in out
         # Copy inventory with verification age (FMA-05 tie-in).
         assert "Home_Shelf" in out and "never verified" in out
+
+    def test_small_packs_do_not_read_as_zero_gb(self, tmp_path, capsys):
+        """#1227: a few MB printed as "(0.00 GB)" here and in ``status
+        --redundancy``, as if nothing were at risk."""
+        from lcsas.db.connection import get_connection
+
+        db = tmp_path / "test.db"
+        _blast_radius_catalog(db)
+        conn = get_connection(str(db))
+        try:
+            conn.execute("UPDATE packs SET size_bytes = 1500000 "
+                         "WHERE sha256 = ?", ("51" * 32,))
+            conn.execute("UPDATE packs SET size_bytes = 2500 "
+                         "WHERE sha256 = ?", ("52" * 32,))
+            conn.commit()
+        finally:
+            conn.close()
+
+        assert main(["--catalog", str(db), "volume", "impact", "VOL_SINGLE"]) == 0
+        out = capsys.readouterr().out
+        assert "2 pack(s) (1.5 MB) become unrestorable" in out
+        assert "1 pack(s) (2.5 KB)" in out
+        assert main(["--catalog", str(db), "status", "--redundancy"]) == 0
+        out = capsys.readouterr().out
+        assert "only durable holder of 2 pack(s) (1.5 MB)" in out
+        assert "0.00 GB" not in out
 
     def test_volume_impact_no_unique_data(self, tmp_path, capsys):
         """A disc whose packs all have other live homes reports NONE."""
@@ -269,7 +295,7 @@ class TestVolumeImpactSnapshots:
         out = captured.out + captured.err
         assert ("snapshot impact needs the live mirror — pack-level "
                 "report above is catalog-only") in out
-        assert "2 pack(s) (1.50 GB) become unrestorable" in out
+        assert "2 pack(s) (1.5 GB) become unrestorable" in out
         walker.assert_not_called()
 
 

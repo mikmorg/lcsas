@@ -14,6 +14,7 @@ from lcsas.cli.common import (
 )
 from lcsas.config.restage import restage_command, sets_of, to_catch_up
 from lcsas.log import get_logger
+from lcsas.utils.sizes import size_text
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -109,11 +110,11 @@ def _print_lost_volume_packs(
         labels = sorted({v for found in sessions.values() for v in found}
                         - here_on)
         logger.warning(
-            "  %d pack(s) (%.2f GB) from %s are now on no disc in service. "
+            "  %d pack(s) (%s) from %s are now on no disc in service. "
             "A volume not burned yet holds them (%s), so a plain 'lcsas "
             "stage' leaves them out while it waits: 'lcsas status' names "
             "its next step.",
-            len(waiting), sum(p.size_bytes for p in waiting) / 1e9, label,
+            len(waiting), size_text(sum(p.size_bytes for p in waiting)), label,
             ", ".join(labels),
         )
 
@@ -128,17 +129,17 @@ def _print_lost_volume_packs(
 
     if mirror_only:
         logger.warning(
-            "  %d pack(s) (%.2f GB) from %s are now on no disc in service, "
+            "  %d pack(s) (%s) from %s are now on no disc in service, "
             "only in the mirror. The next 'lcsas stage' will burn them "
             "again onto a new volume:",
             len(mirror_only),
-            sum(p.size_bytes for p in mirror_only) / 1e9,
+            size_text(sum(p.size_bytes for p in mirror_only)),
             label,
         )
         for repo, packs in sorted(by_repo(mirror_only).items()):
             logger.warning(
-                "    repository %s: %d pack(s) (%.2f GB)",
-                repo, len(packs), sum(p.size_bytes for p in packs) / 1e9,
+                "    repository %s: %d pack(s) (%s)",
+                repo, len(packs), size_text(sum(p.size_bytes for p in packs)),
             )
             _log_pack_ids(logger.warning, packs, limit)
 

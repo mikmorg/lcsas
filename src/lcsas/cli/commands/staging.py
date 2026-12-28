@@ -7,6 +7,7 @@ from pathlib import Path
 
 from lcsas.cli.common import _confirm, _load_config_opt, _log_no_config, _open_catalog
 from lcsas.log import get_logger
+from lcsas.utils.sizes import size_text
 
 logger = get_logger()
 
@@ -20,13 +21,12 @@ def _report_unmanaged_staging(paths: list[Path]) -> None:
 
     logger.warning(
         f"{len(paths)} item(s) in the staging area are not from a tracked session "
-        "and are NOT removed (even with --force).  Check each one and "
+        "and are NOT removed (even with --yes).  Check each one and "
         "delete it by hand if it is stale:"
     )
     for p in paths:
         size = dir_size_bytes(p) if p.is_dir() else p.lstat().st_size
-        shown = f"{size / 1e9:.2f} GB" if size >= 1e9 else f"{size / 1e6:.1f} MB"
-        logger.warning(f"  {p}  ({shown})")
+        logger.warning(f"  {p}  ({size_text(size)})")
         isos = staged_iso_count(p) if is_session_dir(p) else None
         if isos is not None:
             # #1227: finished work that waits for its burn, perhaps.
@@ -68,7 +68,7 @@ def cmd_staging_clean(args: argparse.Namespace) -> int:
         for p in orphans:
             logger.info(f"  {p}")
 
-        if not args.force:
+        if not args.yes:
             try:
                 confirmed = _confirm("Remove these directories? [y/N] ", "y")
             except EOFError:
@@ -76,7 +76,7 @@ def cmd_staging_clean(args: argparse.Namespace) -> int:
                 logger.error(
                     "No terminal available for confirmation (redirected "
                     "input). Nothing was removed. Run it again from a "
-                    "terminal, or add --force."
+                    "terminal, or add --yes."
                 )
                 return 1
             if not confirmed:
@@ -85,7 +85,7 @@ def cmd_staging_clean(args: argparse.Namespace) -> int:
             # Re-check under the still-held lock: the prompt may have sat for
             # minutes, during which a session could have been committed against
             # one of these dirs.  Delete only the intersection.  (Also covers
-            # two --force runs racing — re-detection is cheap.)
+            # two --yes runs racing — re-detection is cheap.)
             still_orphaned = set(detect_orphaned_staging(config, conn))
             orphans = [p for p in orphans if p in still_orphaned]
 

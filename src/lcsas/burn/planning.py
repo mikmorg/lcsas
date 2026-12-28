@@ -349,7 +349,7 @@ def _check_metadata_fits(
         f"even the smallest pack ({smallest:,} bytes). Nothing was "
         f"staged.",
         recovery_hint=(
-            "Use a larger media type: 'lcsas stage --media <type>', "
+            "Use a larger media type: 'lcsas stage --media-type <type>', "
             "or media_type in lcsas.toml."
         ),
     )
