@@ -52,6 +52,7 @@ from lcsas.burn.orchestrator import BurnOrchestrator, NothingToStageError
 from lcsas.db.locations import list_locations
 from lcsas.db.volume_copies import add_volume_copy
 from lcsas.exceptions import BurnError
+from tests.unit.older_catalog import as_older
 from tests.unit.test_burn_keeps_status import (
     _burn,
     _left_burning_by_older_lcsas,
@@ -764,6 +765,7 @@ def test_a_stored_partial_is_not_said(tmp_path, monkeypatch, caplog):
     """#1216: a PARTIAL an older LCSAS stored, for a session whose volume
     is burned: status says nothing of a failed burn."""
     env = _burned(tmp_path, monkeypatch)
+    as_older(env["conn"], 12)
     env["conn"].execute("UPDATE burn_sessions SET status = 'PARTIAL'")
     force_status(env["conn"], env["volume_id"], "CONSOLIDATING")
     env["conn"].commit()

@@ -24,6 +24,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from lcsas.cli.main import main
+from tests.unit.older_catalog import as_older
 from tests.unit.test_burn_keeps_status import _burn, _setup
 
 
@@ -393,6 +394,7 @@ def _session_catalog(tmp_path: Path) -> sqlite3.Connection:
                                 uuid=generate_uuid(), media_type="TEST_TINY",
                                 capacity_bytes=1, status=status)
             add_session_volume(conn, sid, vol.volume_id, "")
+    as_older(conn, 12)
     conn.execute("UPDATE burn_sessions SET status = 'PARTIAL' "
                  "WHERE session_id = 'failed'")
     conn.commit()

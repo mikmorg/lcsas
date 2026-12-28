@@ -118,32 +118,12 @@ class TestRepoRetireActivate:
         import sqlite3
 
         from lcsas.db.schema import CURRENT_SCHEMA_VERSION, get_schema_version
+        from tests.unit.older_catalog import as_older
 
         db, repo_id = _init_with_repo(tmp_path)
 
-        # Rewind the catalog to a genuine v9 shape: drop the column by
-        # rebuilding the table, and roll the recorded version back.
         conn = sqlite3.connect(db)
-        conn.executescript(
-            """
-            ALTER TABLE repositories RENAME TO repositories_v9_tmp;
-            CREATE TABLE repositories (
-                repo_id          TEXT PRIMARY KEY,
-                name             TEXT NOT NULL,
-                mirror_path      TEXT NOT NULL,
-                encryption_key_id TEXT NOT NULL DEFAULT '',
-                created_at       DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
-            );
-            INSERT INTO repositories
-                (repo_id, name, mirror_path, encryption_key_id, created_at)
-            SELECT repo_id, name, mirror_path, encryption_key_id, created_at
-            FROM repositories_v9_tmp;
-            DROP TABLE repositories_v9_tmp;
-            DELETE FROM schema_version WHERE version >= 10;
-            INSERT INTO schema_version (version) VALUES (9);
-            """
-        )
-        conn.commit()
+        as_older(conn, 9)
         assert get_schema_version(conn) == 9
         cols = {
             r[1] for r in conn.execute("PRAGMA table_info(repositories)")

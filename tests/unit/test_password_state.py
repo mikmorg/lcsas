@@ -24,6 +24,7 @@ from lcsas.db.schema import (
     get_schema_version,
     migrate,
 )
+from tests.unit.older_catalog import as_older
 from tests.unit.split_rows import upgrade_split_rows
 
 AT = "2024-05-06T07:08:09.123+00:00"
@@ -351,14 +352,10 @@ def test_split_drift_error_is_runtime_error():
 
 
 def _v8_catalog():
-    """A v8 catalog: the current schema minus key_escrow, version pinned to 8."""
+    """An empty v8 catalog: no key_escrow."""
     c = get_memory_connection()
-    create_all(c)  # builds the current schema
-    # Roll back to a v8 shape: drop the v9-only table and rewrite the version.
-    c.execute("DROP TABLE key_escrow")
-    c.execute("DELETE FROM schema_version")
-    c.execute("INSERT INTO schema_version (version) VALUES (8)")
-    c.commit()
+    create_all(c)
+    as_older(c, 8)
     return c
 
 
@@ -422,9 +419,7 @@ def test_rebuild_from_disc_catalog_without_key_escrow(tmp_path: Path):
     disc_db = disc_dir / "catalog.db"
     dc = get_connection(disc_db)
     create_all(dc)
-    dc.execute("DROP TABLE key_escrow")
-    dc.execute("DELETE FROM schema_version")
-    dc.execute("INSERT INTO schema_version (version) VALUES (8)")
+    as_older(dc, 8)
     dc.execute(
         "INSERT INTO repositories (repo_id, name, mirror_path) "
         "VALUES ('family', 'Family', '/mnt/mirror/family')"

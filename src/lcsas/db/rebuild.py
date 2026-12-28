@@ -59,9 +59,9 @@ _STATUS_RANK = {
 # The values this LCSAS knows in each column that has a fixed set: the
 # CHECK constraints in schema.py, and the two session statuses a catalog
 # older than v13 may store, which its migrated copy no longer has (#963).
-# A disc catalog holding any other value was
-# written by a newer LCSAS (or is damaged): its disc is refused, never
-# merged with the row silently dropped.
+# A disc catalog holding any other value was written by a newer LCSAS (or
+# is damaged): its disc is refused, never merged with the row silently
+# dropped.
 _KNOWN_VALUES: tuple[tuple[str, str, frozenset[str | None]], ...] = (
     ("volumes", "status", frozenset(_STATUS_RANK)),
     ("volumes", "deprecated_cause",
