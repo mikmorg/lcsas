@@ -268,7 +268,8 @@ assembling required packs into a local cache and running
   you swap discs); multiple drives shrink wall-clock but aren't
   required.
 - *Multi-copy*: alternates are pulled via `generate_pick_list_v2()` and
-  retried automatically when a pack fails its check
+  retried automatically when a pack fails its check or the disc gives a
+  read error
   (alternates map + retry calls in `run_restore()`).
 - *ECC*: not used. The packs come from the mounted disc or the
   extracted folder, and each one is checked by its own SHA-256 after the

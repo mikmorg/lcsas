@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 import shutil
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -17,6 +19,50 @@ logger = get_logger()
 
 class PackCorruptionError(Exception):
     """Raised when a pack file fails SHA-256 verification after copy."""
+
+
+class _UnreadableError(Exception):
+    """The disc gave a read error; the text says which."""
+
+
+#: How much of a pack is read at a time.
+_COPY_CHUNK = 1024 * 1024
+
+
+def _read_chunks(src: Path) -> Iterator[bytes]:
+    """The bytes of *src*; a read error raises :class:`_UnreadableError`."""
+    try:
+        with open(src, "rb") as f:
+            while chunk := f.read(_COPY_CHUNK):
+                yield chunk
+    except OSError as exc:
+        raise _UnreadableError(str(exc)) from exc
+
+
+def _copy_pack(data_dir: Path, sha256: str, dst: Path) -> bool:
+    """Copy pack *sha256* from a volume's *data_dir* to *dst*, whole or
+    not at all; False when the volume does not have it.
+
+    A read error of the volume (a scratched disc) raises
+    :class:`_UnreadableError`.  An error of the cache's side (a full disk)
+    stays the ``OSError`` it is: no other disc can help there.
+    """
+    try:
+        src = find_pack_file(data_dir, sha256)
+    except OSError as exc:  # the damage is in the disc's folder
+        raise _UnreadableError(str(exc)) from exc
+    if src is None:
+        return False
+    tmp = dst.with_suffix(dst.suffix + ".copy_tmp")
+    tmp.unlink(missing_ok=True)
+    try:
+        with open(tmp, "wb") as out:
+            for chunk in _read_chunks(src):
+                out.write(chunk)
+        os.replace(tmp, dst)
+    finally:
+        tmp.unlink(missing_ok=True)
+    return True
 
 
 @dataclass
@@ -100,15 +146,17 @@ class RestoreExecutor:
             volume_mount: Path where the disc is mounted.
             required_packs: Pack IDs of the packs to copy from this volume.
             verify: If True (default), verify SHA-256 of copied packs.
-            collect_failures: If True, collect corrupt/missing pack IDs in
-                IngestionResult.failed instead of raising PackCorruptionError.
+            collect_failures: If True, collect the IDs of corrupt, missing
+                and unreadable packs in IngestionResult.failed instead of
+                raising PackCorruptionError.
 
         Returns:
             IngestionResult with ingested count and (optionally) failed pack IDs.
 
         Raises:
-            PackCorruptionError: When a copied pack fails hash verification
-                and collect_failures is False.
+            PackCorruptionError: When a pack is corrupt, missing or cannot
+                be read from the volume, and collect_failures is False.
+            OSError: When the cache cannot be written (a full disk).
         """
         data_dir = volume_mount / "data"
         cache_data = cache_dir / "data"
@@ -156,11 +204,24 @@ class RestoreExecutor:
                         continue
 
             # Locate pack on the source volume (flat or two-level)
-            src = find_pack_file(data_dir, sha256)
+            try:
+                copied = _copy_pack(data_dir, sha256, dst)
+            except _UnreadableError as exc:
+                # A scratched disc: only this pack is lost, not the restore.
+                if not collect_failures:
+                    raise PackCorruptionError(
+                        f"Pack {sha256} cannot be read from volume "
+                        f"{data_dir}: {exc}"
+                    ) from exc
+                logger.error(
+                    "Pack %s cannot be read from this volume (%s). "
+                    "Will try alternate volumes if available.",
+                    sha256, exc,
+                )
+                failed.append(sha256)
+                continue
 
-            if src is not None:
-                copy_file(src, dst)
-
+            if copied:
                 if verify:
                     actual = sha256_file(dst)
                     if actual != sha256:

@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import errno
+import hashlib
 from unittest.mock import MagicMock
 
 import pytest
 
 from lcsas.restore.executor import RestoreExecutor
 from lcsas.utils.hashing import sha256_file
+from tests.unit.failing_open import fail_open
 
 
 @pytest.fixture
@@ -205,8 +208,6 @@ class TestIngestVolume:
     def test_verify_true_good_pack_copied_and_counted(self, executor, tmp_path):
         """verify=True: pack whose content hashes to expected SHA is ingested
         and the post-copy debug log (line 302) is exercised."""
-        import hashlib
-
         pack_data = b"pack_verify_test"
         real_sha = hashlib.sha256(pack_data).hexdigest()
 
@@ -225,8 +226,6 @@ class TestIngestVolume:
     def test_corrupt_cached_pack_removed_and_reingested(self, executor, tmp_path):
         """verify=True + already-cached corrupt file: corrupt file is removed
         and re-ingested from volume (lines 253-260)."""
-        import hashlib
-
         pack_data = b"pack_verify_test"
         real_sha = hashlib.sha256(pack_data).hexdigest()
 
@@ -250,8 +249,6 @@ class TestIngestVolume:
     def test_cached_valid_pack_skipped_with_verify(self, executor, tmp_path):
         """verify=True + already-cached valid file: file kept, not re-copied
         (line 264 — the 'else: continue' branch after re-verify passes)."""
-        import hashlib
-
         pack_data = b"pack_verify_test"
         real_sha = hashlib.sha256(pack_data).hexdigest()
 
@@ -512,6 +509,74 @@ class TestIngestCollectFailures:
         assert result.failed == []
 
 
+class TestDiscReadErrors:
+    """#1219: a scratched disc gives a read error (EIO), which ended the
+    whole restore; it fails only the pack it is in."""
+
+    @pytest.fixture
+    def packs(self, tmp_path):
+        data = tmp_path / "volume" / "data"
+        data.mkdir(parents=True)
+        shas = []
+        for content in (b"first pack", b"second pack"):
+            sha = hashlib.sha256(content).hexdigest()
+            (data / sha).write_bytes(content)
+            shas.append(sha)
+        return shas
+
+    def test_the_other_packs_are_still_copied(
+        self, executor, tmp_path, packs, monkeypatch,
+    ):
+        cache = tmp_path / "cache"
+        fail_open(monkeypatch, tmp_path / "volume" / "data" / packs[0],
+                  errno.EIO)
+        result = executor.ingest_volume(
+            cache, tmp_path / "volume", packs, collect_failures=True)
+        assert (result.ingested, result.failed) == (1, [packs[0]])
+        # Nothing is left of the half-read one.
+        assert [p.name for p in cache.rglob("*") if p.is_file()] == [packs[1]]
+
+    def test_a_damaged_folder_is_a_read_error_too(
+        self, executor, tmp_path, packs, monkeypatch,
+    ):
+        def find(data_dir, sha256):
+            if sha256 == packs[0]:
+                raise OSError(errno.EIO, "Input/output error")
+            return data_dir / sha256
+
+        monkeypatch.setattr("lcsas.restore.executor.find_pack_file", find)
+        result = executor.ingest_volume(
+            tmp_path / "cache", tmp_path / "volume", packs,
+            collect_failures=True)
+        assert (result.ingested, result.failed) == (1, [packs[0]])
+
+    def test_without_collect_it_raises(
+        self, executor, tmp_path, packs, monkeypatch,
+    ):
+        from lcsas.restore.executor import PackCorruptionError
+
+        fail_open(monkeypatch, tmp_path / "volume" / "data" / packs[0],
+                  errno.EIO)
+        with pytest.raises(PackCorruptionError, match="cannot be read"):
+            executor.ingest_volume(
+                tmp_path / "cache", tmp_path / "volume", packs)
+
+    @pytest.mark.parametrize("code", [errno.ENOSPC, errno.EIO])
+    def test_an_error_of_the_cache_disk_still_stops(
+        self, executor, tmp_path, packs, monkeypatch, code,
+    ):
+        """No other disc helps when the restore's own disk fails."""
+        cache = tmp_path / "cache"
+        fail_open(
+            monkeypatch,
+            cache / "data" / packs[0][:2] / f"{packs[0]}.copy_tmp", code)
+        with pytest.raises(OSError) as caught:
+            executor.ingest_volume(
+                cache, tmp_path / "volume", packs, collect_failures=True)
+        assert caught.value.errno == code
+        assert not [p for p in cache.rglob("*") if p.is_file()]
+
+
 # =========================================================================
 # verify_cache_completeness()
 # =========================================================================
@@ -594,8 +659,6 @@ class TestVerifyCacheCompleteness:
     def test_verify_hashes_detects_corrupt_cached_pack(self, tmp_path):
         """verify_hashes=True: file present but content doesn't match its
         SHA-256 name → returned in missing list (lines 369-375)."""
-        import hashlib
-
         cache = tmp_path / "cache"
         data = cache / "data"
 
@@ -617,8 +680,6 @@ class TestVerifyCacheCompleteness:
     def test_verify_hashes_passes_good_pack(self, tmp_path):
         """verify_hashes=True: file whose content actually matches its SHA-256
         name is NOT reported as missing."""
-        import hashlib
-
         cache = tmp_path / "cache"
         data = cache / "data"
 

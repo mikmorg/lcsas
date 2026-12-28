@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import hashlib
 import shutil
 import signal
@@ -1052,6 +1053,33 @@ class TestRetryFromAlternatesBatch:
         assert remaining == []
         assert f"lcsas-ecc fix '{iso}'" in caplog.text
         assert "ALT_GOOD.iso" not in caplog.text
+
+    def test_a_read_error_is_a_failed_pack(self, tmp_path, caplog, monkeypatch):
+        """#1219: a scratched disc gives a read error, not wrong bytes: the
+        log says how to repair its image, and the next copy is used."""
+        from lcsas.restore.orchestrator import retry_from_alternates_batch
+        from tests.unit.failing_open import fail_open
+
+        pack = b"the pack's real bytes"
+        sha = hashlib.sha256(pack).hexdigest()
+        vol_dir = tmp_path / "volumes"
+        for label in ("ALT_BAD", "ALT_GOOD"):
+            (vol_dir / label / "data").mkdir(parents=True)
+            (vol_dir / label / "data" / sha).write_bytes(pack)
+        iso = vol_dir / "ALT_BAD.iso"
+        iso.write_bytes(b"iso")
+        fail_open(monkeypatch, vol_dir / "ALT_BAD" / "data" / sha, errno.EIO)
+
+        remaining = retry_from_alternates_batch(
+            RestoreExecutor(MagicMock()), tmp_path / "cache", vol_dir,
+            [sha], {sha: ["ALT_BAD", "ALT_GOOD"]},
+        )
+
+        assert remaining == []
+        cached = tmp_path / "cache" / "data" / sha[:2] / sha
+        assert cached.read_bytes() == pack
+        assert "cannot be read from this volume" in caplog.text
+        assert f"lcsas-ecc fix {iso}" in caplog.text
 
 
 # ---------------------------------------------------------------------------
