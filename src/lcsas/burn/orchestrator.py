@@ -4328,10 +4328,9 @@ class BurnOrchestrator:
         a plain clean after the burn keeps them CONSOLIDATING for
         ``consolidate --deprecate``).
 
-        The burn receipts inside the staging tree die here too — that is
-        fine: they are duplicates of the durable files under
-        ``<db dir>/receipts/`` (:meth:`_write_durable_receipts`), which
-        this method never touches.  [BURN-08]
+        The burn receipts are under ``<db dir>/receipts/``
+        (:meth:`_write_durable_receipt`), which this method never
+        touches.  [BURN-08]
 
         With *dry_run* (#1085) every refusal above is still checked and
         raised, then what a real clean would delete is logged and nothing
