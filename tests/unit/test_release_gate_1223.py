@@ -44,14 +44,14 @@ def _known_variants() -> set[str]:
     names: set[str] = set()
     for arm in re.findall(r"^    ([a-z0-9|-]+)\)", m.group(1), re.MULTILINE):
         names |= set(arm.split("|"))
-    assert len(names) >= 13, names
+    assert len(names) >= 12, names
     return names
 
 
 def test_sweep_runs_every_variant_and_split_key_docs_twice() -> None:
     sweep = _sweep_variants()
-    # default is single-key by another name; windows was never built (#479).
-    assert set(sweep) == _known_variants() - {"default", "windows"}
+    # default is single-key by another name.
+    assert set(sweep) == _known_variants() - {"default"}
     assert {v for v in sweep if sweep.count(v) > 1} == {"split-key-docs"}
     assert sweep.count("split-key-docs") == 2
 

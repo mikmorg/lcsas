@@ -59,8 +59,7 @@ The words in this file follow `CONTEXT.md`, the project glossary.
   kit check. `docs/development/maintaining.md` says who maintains and when a
   drill runs again.
 - Every other open issue is lab-side or labelled `post-final`
-  (`gh issue list --state open`). The one that touches the drills: #479
-  retires the windows blind variant once #476 passes.
+  (`gh issue list --state open`).
 
 ## Hard rules
 

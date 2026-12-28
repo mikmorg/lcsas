@@ -54,14 +54,6 @@
 #                          discs both restores need) and bravo into
 #                          ~/restored-bravo/ (compared with its backup
 #                          here: a difference fails the run).
-#   windows              — UX-08 layer 3: the Windows heir journey driven
-#                          through recovery/scripts/restore.bat under wine,
-#                          with the discs presented as a plain directory
-#                          tree (no cdemu — Windows has no vhba).  NEVER
-#                          BUILT: its blockers (UX-01, INFRA-01) landed, and
-#                          the owner decided (2026-10-30, #479) to retire it
-#                          once the manual Windows drill (#476) passes.  It
-#                          fails loud, spending nothing, until then.
 #
 # Exits 0 with `SCORE: 15/15 (variant=<name>)  OUTCOME PASS  CONDUCT PASS`
 # on full pass: verify.sh's checks come in two groups, OUTCOME (every file
@@ -96,36 +88,15 @@ case "$VARIANT" in
     single-key|split-key-2of5|split-key-docs) : ;;
     mixed-split) : ;;
     split-alike|two-copies) : ;;
-    windows) : ;;
     *)
         echo "ERROR: unknown variant: $VARIANT" >&2
         echo "       supported: default | tier1-missing | tier1-tier2-missing |" >&2
         echo "                  single-tenant | 5-tenant | no-catalog |" >&2
         echo "                  single-key | split-key-2of5 | split-key-docs |" >&2
-        echo "                  mixed-split | split-alike | two-copies |" >&2
-        echo "                  windows" >&2
+        echo "                  mixed-split | split-alike | two-copies" >&2
         exit 2
         ;;
 esac
-
-# UX-08 layer 3: the Windows journey would NOT use the cdemu/vhba disc
-# loader (no kernel module on a Windows-emulating host); it would present
-# the discs as a directory tree and drive restore.bat under `wine cmd`.  It
-# was never built.  Its old blockers, UX-01 (restore.bat repo discovery)
-# and INFRA-01 (the windows fixture builder), both landed; on 2026-10-30
-# the owner decided to retire this variant once the manual Windows drill
-# (#476) passes, because windows-e2e.yml (restore.bat on a real Windows
-# runner) plus that drill cover the journey (#479).  Fail loud, spending
-# nothing, instead of faking a green/red number.
-if [ "$VARIANT" = "windows" ]; then
-    echo "ERROR: variant windows was never built." >&2
-    echo "       It retires once the manual Windows drill (#476) passes" >&2
-    echo "       (owner decision, 2026-10-30; see #479).  What covers" >&2
-    echo "       Windows today: .github/workflows/windows-e2e.yml and" >&2
-    echo "         sh recovery/tests/test_restore_bat_e2e.sh" >&2
-    echo "SCORE: 0 (variant=windows)  [NOT BUILT: retires once #476 passes]" >&2
-    exit 3
-fi
 
 echo "=== blind-restore variant: $VARIANT ==="
 
