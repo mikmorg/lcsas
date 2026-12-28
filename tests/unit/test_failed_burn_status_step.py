@@ -190,14 +190,15 @@ def test_scan_counts_the_packs_once_the_iso_is_gone(
 
 
 def _three_volumes(tmp_path: Path) -> tuple[BurnOrchestrator, sqlite3.Connection]:
-    """Three packs, each too large to share a TEST_TINY disc, and a drive
+    """Three packs, each too large to share a TEST_TINY disc with another
+    (its metadata takes more than half of it), and a drive
     whose second read-back differs from the ISO."""
     config = _make_config(tmp_path, num_repos=1, media=MediaType.TEST_TINY)
     conn = get_memory_connection()
     create_all(conn)
     register_repo(conn, "family", "Family",
                   str(config.repositories["family"].mirror_path))
-    _seed_packs(conn, config, num_packs=3, pack_size=1_100_000)
+    _seed_packs(conn, config, num_packs=3, pack_size=700_000)
     xorriso = MagicMock()
 
     def create_iso(source_dir, output_iso, volume_label, **kwargs):

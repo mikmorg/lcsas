@@ -874,9 +874,10 @@ def get_unarchived_or_missing_at_location(
     CONDITION_CHECK, before it was a VERIFY_FAIL with an ``ISO verify:``
     detail).  Without *failed_hold*, no volume with a failed disc holds
     anything: what the location lacks whatever is still planned of it
-    (:func:`~lcsas.db.disc_failures.reburn_needs`).  A volume staged by LCSAS v1.0.0-rc7 or older is staged for
-    no known location (#1204), so it holds nothing back here; ``stage``
-    then refuses its packs (``_refuse_staged_for_unknown``).
+    (:func:`~lcsas.db.disc_failures.reburn_needs`).  A volume staged
+    by LCSAS v1.0.0-rc7 or older is staged for no known location (#1204),
+    so it holds nothing back here; ``stage`` then refuses its packs
+    (``_refuse_staged_for_unknown``).
     """
     from lcsas.db.first_disc import STAGED_FOR_UNKNOWN_SQL
 
