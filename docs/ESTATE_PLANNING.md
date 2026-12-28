@@ -31,6 +31,13 @@ This document provides a checklist and templates to make that possible.
   - Keep in a cool, dry, dark place (ideally 15-25°C, 30-50% humidity)
   - Avoid attics, basements, and areas with temperature swings
 
+- [ ] **Know how many discs one restore needs**
+  - `lcsas restore plan` lists the discs. A stage keeps the packs of one
+    backup set on few discs, but each later stage puts the new packs of
+    several sets on the same discs, so an old set can need many of them.
+  - A set that must be quick to restore can have a
+    [collection](workflows/collections.md) of its own, and so its own discs.
+
 - [ ] **Maintain a paper manifest**
   - Generate a one-page whole-archive **estate card** with
     `lcsas --config lcsas.toml estate card --output card.txt` — it fills in

@@ -393,7 +393,6 @@ def run_burn_pipeline(conn: sqlite3.Connection) -> list[Path]:
         staging_path=STAGING_DIR,
         db_path=DB_PATH,
         default_media_type=mt,
-        default_ecc_redundancy_pct=10 if has_dvdisaster else 0,
         label_prefix="E2ETEST",
         # The stage measures the metadata every disc carries (#811).
         metadata_reserve_bytes=0,
@@ -406,7 +405,7 @@ def run_burn_pipeline(conn: sqlite3.Connection) -> list[Path]:
     # If no dvdisaster, create a no-op implementation
     if dvdisaster is None:
         class NoOpDVDisaster:
-            def augment_iso(self, iso_path, redundancy_pct=15):
+            def augment_iso(self, iso_path):
                 warn("  Skipping ECC augmentation (dvdisaster not available)")
             def verify_iso(self, iso_path):
                 return True

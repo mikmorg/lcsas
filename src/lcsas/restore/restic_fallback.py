@@ -297,7 +297,7 @@ except ImportError:
 
     def _decompress_zstd(data: bytes, max_output_size: int = 0) -> bytes:  # noqa: F811
         global _warned_pure_zstd
-        if not _warned_pure_zstd:
+        if not _warned_pure_zstd and not _QUIET:
             _warned_pure_zstd = True
             _log(
                 "zstd: using the slow built-in zstd decoder (about "
@@ -3763,6 +3763,12 @@ def other_sources(
 def _snapshot_sort_key(snap: SnapshotMeta) -> tuple[int, float]:
     """Sort key for snapshots: :func:`time_sort_key` of ``snap.time``."""
     return time_sort_key(snap.time)
+
+
+def has_fast_zstd() -> bool:
+    """Whether zstd data is read with the ``zstandard`` package, not with
+    the slow built-in decoder."""
+    return _HAS_ZSTD
 
 
 _QUIET = False

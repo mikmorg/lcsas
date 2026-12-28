@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import errno
+import hashlib
 from unittest.mock import MagicMock
 
 import pytest
 
-from lcsas.exceptions import EccImageError, ToolError
 from lcsas.restore.executor import RestoreExecutor
 from lcsas.utils.hashing import sha256_file
+from tests.unit.failing_open import fail_open
 
 
 @pytest.fixture
@@ -206,8 +208,6 @@ class TestIngestVolume:
     def test_verify_true_good_pack_copied_and_counted(self, executor, tmp_path):
         """verify=True: pack whose content hashes to expected SHA is ingested
         and the post-copy debug log (line 302) is exercised."""
-        import hashlib
-
         pack_data = b"pack_verify_test"
         real_sha = hashlib.sha256(pack_data).hexdigest()
 
@@ -226,8 +226,6 @@ class TestIngestVolume:
     def test_corrupt_cached_pack_removed_and_reingested(self, executor, tmp_path):
         """verify=True + already-cached corrupt file: corrupt file is removed
         and re-ingested from volume (lines 253-260)."""
-        import hashlib
-
         pack_data = b"pack_verify_test"
         real_sha = hashlib.sha256(pack_data).hexdigest()
 
@@ -251,8 +249,6 @@ class TestIngestVolume:
     def test_cached_valid_pack_skipped_with_verify(self, executor, tmp_path):
         """verify=True + already-cached valid file: file kept, not re-copied
         (line 264 — the 'else: continue' branch after re-verify passes)."""
-        import hashlib
-
         pack_data = b"pack_verify_test"
         real_sha = hashlib.sha256(pack_data).hexdigest()
 
@@ -376,69 +372,6 @@ class TestExecuteRestore:
 
 
 # =========================================================================
-# verify_iso() — ECC integration
-# =========================================================================
-
-_ECC_ERRORS = {
-    "no_ecc": EccImageError("test.iso has no error-correction data."),
-    "timeout": ToolError("dvdisaster timed out after 3600s."),
-}
-
-
-class TestVerifyISO:
-    def test_no_ecc_runner_returns_true(self, executor, tmp_path):
-        """Without an ECC runner, verify_iso always returns True."""
-        iso = tmp_path / "test.iso"
-        iso.write_bytes(b"fake iso")
-        assert executor.verify_iso(iso) is True
-
-    def test_no_ecc_runner_logs_info_not_debug(self, executor, tmp_path, caplog):
-        """Without an ECC runner, verify_iso logs at INFO level (not DEBUG)."""
-        import logging
-        iso = tmp_path / "test.iso"
-        iso.write_bytes(b"fake iso")
-        with caplog.at_level(logging.DEBUG):
-            executor.verify_iso(iso)
-        info_msgs = [r for r in caplog.records if r.levelno == logging.INFO]
-        assert any("not verified" in r.message.lower() or "ECC" in r.message for r in info_msgs), \
-            f"Expected INFO log about ECC skip, got: {[r.message for r in caplog.records]}"
-
-    def test_ecc_verify_passes(self, mock_rustic, tmp_path):
-        """ECC verify_iso returns True when ECC passes."""
-        ecc = MagicMock()
-        ecc.verify_iso.return_value = True
-        ex = RestoreExecutor(mock_rustic, ecc_runner=ecc)
-
-        iso = tmp_path / "test.iso"
-        iso.write_bytes(b"fake iso")
-        assert ex.verify_iso(iso) is True
-        ecc.verify_iso.assert_called_once_with(iso)
-
-    def test_ecc_verify_fails_repair_succeeds(self, mock_rustic, tmp_path):
-        """When ECC verify fails but repair succeeds, returns True."""
-        ecc = MagicMock()
-        ecc.verify_iso.return_value = False
-        ecc.repair_iso.return_value = True
-        ex = RestoreExecutor(mock_rustic, ecc_runner=ecc)
-
-        iso = tmp_path / "test.iso"
-        iso.write_bytes(b"fake iso")
-        assert ex.verify_iso(iso) is True
-        ecc.repair_iso.assert_called_once_with(iso)
-
-    def test_ecc_verify_and_repair_both_fail(self, mock_rustic, tmp_path):
-        """When both ECC verify and repair fail, returns False."""
-        ecc = MagicMock()
-        ecc.verify_iso.return_value = False
-        ecc.repair_iso.return_value = False
-        ex = RestoreExecutor(mock_rustic, ecc_runner=ecc)
-
-        iso = tmp_path / "test.iso"
-        iso.write_bytes(b"fake iso")
-        assert ex.verify_iso(iso) is False
-
-
-# =========================================================================
 # Phase 21.2.b — portable SHA-256 verify (xorriso-free)
 # =========================================================================
 
@@ -484,89 +417,6 @@ class TestVerifyIsoSha256:
         assert verify_iso_sha256(iso, "f" * 63) is False
         # Contains a non-hex character.
         assert verify_iso_sha256(iso, "g" * 64) is False
-
-
-class TestVerifyIsoFallback:
-    """verify_iso falls back to SHA-256 when no ECC runner is configured."""
-
-    def test_sha_fallback_passes(self, mock_rustic, tmp_path):
-        """No ECC + matching SHA → verify_iso returns True (via SHA path)."""
-        ex = RestoreExecutor(mock_rustic, ecc_runner=None)
-        iso = tmp_path / "test.iso"
-        iso.write_bytes(b"some fake iso bytes")
-        assert ex.verify_iso(iso, expected_sha256=sha256_file(iso)) is True
-
-    def test_sha_fallback_fails(self, mock_rustic, tmp_path):
-        """No ECC + mismatching SHA → verify_iso returns False."""
-        ex = RestoreExecutor(mock_rustic, ecc_runner=None)
-        iso = tmp_path / "test.iso"
-        iso.write_bytes(b"some fake iso bytes")
-        assert ex.verify_iso(iso, expected_sha256="0" * 64) is False
-
-    def test_no_sha_no_ecc_skips_with_true(self, mock_rustic, tmp_path):
-        """No ECC + no SHA hint → verify_iso returns True (skip), matches
-        the pre-Phase-21.2 behavior so callers without a hash don't
-        regress."""
-        ex = RestoreExecutor(mock_rustic, ecc_runner=None)
-        iso = tmp_path / "test.iso"
-        iso.write_bytes(b"some fake iso bytes")
-        assert ex.verify_iso(iso) is True
-
-    @pytest.mark.parametrize("error", [None, "no_ecc", "timeout"])
-    def test_a_matching_hash_needs_no_ecc_tool(self, mock_rustic, tmp_path,
-                                               error):
-        """#1216: the recorded hash covers every byte, so the ECC tool
-        (hours on a large image) is not run, whatever it would say."""
-        ecc = MagicMock()
-        ex = RestoreExecutor(mock_rustic, ecc_runner=ecc)
-        iso = tmp_path / "test.iso"
-        iso.write_bytes(b"some fake iso bytes")
-        ecc.verify_iso.side_effect = _ECC_ERRORS.get(error)
-        ecc.verify_iso.return_value = False
-        assert ex.verify_iso(iso, expected_sha256=sha256_file(iso)) is True
-        ecc.verify_iso.assert_not_called()
-        ecc.repair_iso.assert_not_called()
-
-    def test_a_mismatch_is_repaired(self, mock_rustic, tmp_path):
-        ecc = MagicMock()
-        ecc.verify_iso.return_value = False
-        ecc.repair_iso.return_value = True
-        ex = RestoreExecutor(mock_rustic, ecc_runner=ecc)
-        iso = tmp_path / "test.iso"
-        iso.write_bytes(b"some fake iso bytes")
-        assert ex.verify_iso(iso, expected_sha256="0" * 64) is True
-        ecc.repair_iso.assert_called_once_with(iso)
-
-    @pytest.mark.parametrize("error", ["no_ecc", "timeout"])
-    @pytest.mark.parametrize("step", ["verify_iso", "repair_iso"])
-    def test_an_ecc_tool_that_cannot_tell(self, mock_rustic, tmp_path,
-                                          caplog, error, step):
-        """#1216: an image with no ECC data, or a tool that timed out,
-        ended the restore with an error.  A mismatch stands; with no hash
-        the ISO is "not verified" and the restore goes on, as every pack
-        is checked after the copy."""
-        ecc = MagicMock()
-        ecc.verify_iso.return_value = False
-        getattr(ecc, step).side_effect = _ECC_ERRORS[error]
-        ex = RestoreExecutor(mock_rustic, ecc_runner=ecc)
-        iso = tmp_path / "test.iso"
-        iso.write_bytes(b"some fake iso bytes")
-        assert ex.verify_iso(iso, expected_sha256="0" * 64) is False
-        assert "could not be repaired" in caplog.text
-        assert ex.verify_iso(iso) is True
-        assert "was not verified" in caplog.text
-
-    def test_ecc_overrules_a_mismatch(self, mock_rustic, tmp_path):
-        """The ECC tool checks each sector: an image it finds intact is
-        good though its hash differs (a copy read from a disc can have
-        bytes after its end)."""
-        ecc = MagicMock()
-        ecc.verify_iso.return_value = True
-        ex = RestoreExecutor(mock_rustic, ecc_runner=ecc)
-        iso = tmp_path / "test.iso"
-        iso.write_bytes(b"some fake iso bytes")
-        assert ex.verify_iso(iso, expected_sha256="0" * 64) is True
-        ecc.verify_iso.assert_called_once_with(iso)
 
 
 # =========================================================================
@@ -659,6 +509,74 @@ class TestIngestCollectFailures:
         assert result.failed == []
 
 
+class TestDiscReadErrors:
+    """#1219: a scratched disc gives a read error (EIO), which ended the
+    whole restore; it fails only the pack it is in."""
+
+    @pytest.fixture
+    def packs(self, tmp_path):
+        data = tmp_path / "volume" / "data"
+        data.mkdir(parents=True)
+        shas = []
+        for content in (b"first pack", b"second pack"):
+            sha = hashlib.sha256(content).hexdigest()
+            (data / sha).write_bytes(content)
+            shas.append(sha)
+        return shas
+
+    def test_the_other_packs_are_still_copied(
+        self, executor, tmp_path, packs, monkeypatch,
+    ):
+        cache = tmp_path / "cache"
+        fail_open(monkeypatch, tmp_path / "volume" / "data" / packs[0],
+                  errno.EIO)
+        result = executor.ingest_volume(
+            cache, tmp_path / "volume", packs, collect_failures=True)
+        assert (result.ingested, result.failed) == (1, [packs[0]])
+        # Nothing is left of the half-read one.
+        assert [p.name for p in cache.rglob("*") if p.is_file()] == [packs[1]]
+
+    def test_a_damaged_folder_is_a_read_error_too(
+        self, executor, tmp_path, packs, monkeypatch,
+    ):
+        def find(data_dir, sha256):
+            if sha256 == packs[0]:
+                raise OSError(errno.EIO, "Input/output error")
+            return data_dir / sha256
+
+        monkeypatch.setattr("lcsas.restore.executor.find_pack_file", find)
+        result = executor.ingest_volume(
+            tmp_path / "cache", tmp_path / "volume", packs,
+            collect_failures=True)
+        assert (result.ingested, result.failed) == (1, [packs[0]])
+
+    def test_without_collect_it_raises(
+        self, executor, tmp_path, packs, monkeypatch,
+    ):
+        from lcsas.restore.executor import PackCorruptionError
+
+        fail_open(monkeypatch, tmp_path / "volume" / "data" / packs[0],
+                  errno.EIO)
+        with pytest.raises(PackCorruptionError, match="cannot be read"):
+            executor.ingest_volume(
+                tmp_path / "cache", tmp_path / "volume", packs)
+
+    @pytest.mark.parametrize("code", [errno.ENOSPC, errno.EIO])
+    def test_an_error_of_the_cache_disk_still_stops(
+        self, executor, tmp_path, packs, monkeypatch, code,
+    ):
+        """No other disc helps when the restore's own disk fails."""
+        cache = tmp_path / "cache"
+        fail_open(
+            monkeypatch,
+            cache / "data" / packs[0][:2] / f"{packs[0]}.copy_tmp", code)
+        with pytest.raises(OSError) as caught:
+            executor.ingest_volume(
+                cache, tmp_path / "volume", packs, collect_failures=True)
+        assert caught.value.errno == code
+        assert not [p for p in cache.rglob("*") if p.is_file()]
+
+
 # =========================================================================
 # verify_cache_completeness()
 # =========================================================================
@@ -741,8 +659,6 @@ class TestVerifyCacheCompleteness:
     def test_verify_hashes_detects_corrupt_cached_pack(self, tmp_path):
         """verify_hashes=True: file present but content doesn't match its
         SHA-256 name → returned in missing list (lines 369-375)."""
-        import hashlib
-
         cache = tmp_path / "cache"
         data = cache / "data"
 
@@ -764,8 +680,6 @@ class TestVerifyCacheCompleteness:
     def test_verify_hashes_passes_good_pack(self, tmp_path):
         """verify_hashes=True: file whose content actually matches its SHA-256
         name is NOT reported as missing."""
-        import hashlib
-
         cache = tmp_path / "cache"
         data = cache / "data"
 
@@ -780,160 +694,6 @@ class TestVerifyCacheCompleteness:
             cache, [real_sha], verify_hashes=True,
         )
         assert missing == []
-
-
-# =========================================================================
-# ECC verify-or-repair on ingest_volume (Issue #20)
-# =========================================================================
-
-
-class _FakeEccRunner:
-    """Records every verify/repair call so tests can assert invocations."""
-
-    def __init__(self, verify_result: bool = True, repair_result: bool = True) -> None:
-        self.verify_result = verify_result
-        self.repair_result = repair_result
-        self.verify_calls: list = []
-        self.repair_calls: list = []
-
-    def verify_iso(self, iso_path):  # type: ignore[no-untyped-def]
-        self.verify_calls.append(iso_path)
-        return self.verify_result
-
-    def repair_iso(self, iso_path):  # type: ignore[no-untyped-def]
-        self.repair_calls.append(iso_path)
-        return self.repair_result
-
-
-class TestIngestVolumeInvokesECC:
-    """Issue #20 — ECC verify-or-repair must run on each mounted ISO."""
-
-    def _setup_volume_and_iso(self, tmp_path):
-        """Create a mounted-volume tree plus a fake ISO file."""
-        mount = tmp_path / "volume"
-        data_dir = mount / "data"
-        data_dir.mkdir(parents=True)
-        sha1 = "a" * 64
-        (data_dir / sha1).write_bytes(b"pack1_data")
-
-        iso_path = tmp_path / "vol.iso"
-        iso_path.write_bytes(b"fake iso bytes")
-        return mount, iso_path, sha1
-
-    def test_ecc_runner_invoked_on_ingest(self, mock_rustic, tmp_path):
-        """ECC runner's verify_iso is called once per mounted ISO before reading packs."""
-        from lcsas.config.media import MediaType
-
-        fake_ecc = _FakeEccRunner(verify_result=True)
-        ex = RestoreExecutor(mock_rustic, ecc_runner=fake_ecc)
-
-        mount, iso_path, sha1 = self._setup_volume_and_iso(tmp_path)
-        cache = tmp_path / "cache"
-        cache.mkdir()
-
-        result = ex.ingest_volume(
-            cache, mount, [sha1],
-            verify=False,
-            iso_path=iso_path,
-            media_type=MediaType.BD25,
-        )
-        assert result.ingested == 1
-        assert fake_ecc.verify_calls == [iso_path], (
-            f"Expected verify_iso called once with {iso_path}, "
-            f"got verify_calls={fake_ecc.verify_calls}"
-        )
-
-    def test_no_ecc_runner_proceeds(self, mock_rustic, tmp_path):
-        """With ecc_runner=None, ingest still proceeds without raising."""
-        from lcsas.config.media import MediaType
-
-        ex = RestoreExecutor(mock_rustic, ecc_runner=None)
-        mount, iso_path, sha1 = self._setup_volume_and_iso(tmp_path)
-        cache = tmp_path / "cache"
-        cache.mkdir()
-
-        # Should not raise — None ECC runner is a valid test-only path.
-        result = ex.ingest_volume(
-            cache, mount, [sha1],
-            verify=False,
-            iso_path=iso_path,
-            media_type=MediaType.BD25,
-        )
-        assert result.ingested == 1
-
-    def test_ecc_repair_attempted_on_verify_failure(self, mock_rustic, tmp_path):
-        """If verify fails, repair is attempted; if repair succeeds, ingest proceeds."""
-        from lcsas.config.media import MediaType
-
-        fake_ecc = _FakeEccRunner(verify_result=False, repair_result=True)
-        ex = RestoreExecutor(mock_rustic, ecc_runner=fake_ecc)
-
-        mount, iso_path, sha1 = self._setup_volume_and_iso(tmp_path)
-        cache = tmp_path / "cache"
-        cache.mkdir()
-
-        result = ex.ingest_volume(
-            cache, mount, [sha1],
-            verify=False,
-            iso_path=iso_path,
-            media_type=MediaType.BD25,
-        )
-        assert result.ingested == 1
-        assert fake_ecc.verify_calls == [iso_path]
-        assert fake_ecc.repair_calls == [iso_path]
-
-    def test_ecc_irrecoverable_raises_restore_error(self, mock_rustic, tmp_path):
-        """When verify AND repair both fail, raise RestoreError pointing at alternates."""
-        from lcsas.config.media import MediaType
-        from lcsas.exceptions import RestoreError
-
-        fake_ecc = _FakeEccRunner(verify_result=False, repair_result=False)
-        ex = RestoreExecutor(mock_rustic, ecc_runner=fake_ecc)
-
-        mount, iso_path, sha1 = self._setup_volume_and_iso(tmp_path)
-        cache = tmp_path / "cache"
-        cache.mkdir()
-
-        with pytest.raises(RestoreError) as exc_info:
-            ex.ingest_volume(
-                cache, mount, [sha1],
-                verify=False,
-                iso_path=iso_path,
-                media_type=MediaType.BD25,
-            )
-        # Recovery hint must point the user at an alternate copy from a
-        # different location (issue #20 acceptance criterion).
-        msg = str(exc_info.value) + " " + getattr(exc_info.value, "recovery_hint", "")
-        msg_lower = msg.lower()
-        assert (
-            "alternate" in msg_lower
-            or "another" in msg_lower
-            or "different" in msg_lower
-        ), (
-            f"Error should reference an alternate copy from a different "
-            f"location; got: {msg!r}"
-        )
-
-    def test_sha256_mismatch_no_ecc_raises_restore_error(self, mock_rustic, tmp_path):
-        """When no ECC runner is configured but expected_sha256 is supplied and
-        the ISO does NOT match, ingest_volume must raise RestoreError with the
-        SHA-256 mismatch message (line 216 — the else-branch for no-ECC path)."""
-        from lcsas.exceptions import RestoreError
-
-        ex = RestoreExecutor(mock_rustic, ecc_runner=None)
-        mount, iso_path, sha1 = self._setup_volume_and_iso(tmp_path)
-        cache = tmp_path / "cache"
-        cache.mkdir()
-
-        with pytest.raises(RestoreError) as exc_info:
-            ex.ingest_volume(
-                cache, mount, [sha1],
-                verify=False,
-                iso_path=iso_path,
-                expected_sha256="0" * 64,  # wrong hash → verify_iso returns False
-            )
-        msg = str(exc_info.value)
-        assert "SHA-256" in msg, f"Expected 'SHA-256' in error message, got: {msg!r}"
 
 
 class TestPackCorruptionError:

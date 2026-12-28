@@ -33,11 +33,6 @@ class LCSASConfig:
 
     # Defaults
     default_media_type: MediaType = MediaType.BD25
-    # Deprecated: ignored by RS03 augmented images (BURN-07) — dvdisaster
-    # pads to the smallest fitting medium and the padding IS the redundancy.
-    # Kept so existing TOMLs keep parsing; load_config warns when a config
-    # sets it (#699).
-    default_ecc_redundancy_pct: int = 15
     default_location: str = "Home_Shelf"
 
     # Optional device paths
@@ -316,7 +311,8 @@ def _validate_toml_keys(raw: dict[str, Any]) -> None:
 # decimal number, "bool" a bare true/false.
 _PATHS_TYPES = {"mirror_base": "str", "staging": "str", "catalog": "str"}
 _DEFAULTS_TYPES = {
-    "media_type": "str", "ecc_redundancy_pct": "int", "location": "str",
+    # Not ecc_redundancy_pct: it is ignored, whatever its value (#1228).
+    "media_type": "str", "location": "str",
     "optical_device": "str", "label_prefix": "str",
     "metadata_reserve_mb": "number", "split_threshold": "int",
     "split_shares": "int", "split": "bool",
@@ -608,7 +604,6 @@ def load_config(config_path: Path) -> LCSASConfig:  # noqa: C901
         staging_path=resolve(paths.get("staging", "/mnt/staging")),
         db_path=resolve(paths.get("catalog", _xdg_db_path())),
         default_media_type=media_type,
-        default_ecc_redundancy_pct=defaults.get("ecc_redundancy_pct", 15),
         default_location=defaults.get("location", "Home_Shelf"),
         optical_device=defaults.get("optical_device", "/dev/sr0"),
         label_prefix=defaults.get("label_prefix", "LCSAS"),

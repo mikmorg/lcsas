@@ -294,7 +294,7 @@ def cmd_catalog_reconcile(args: argparse.Namespace) -> int:
         # #1318: a ghost that a disc in service at the same location
         # names is kept unless the owner says so: deleting it leaves that
         # disc listing backups the location cannot restore.
-        from lcsas.burn.orchestrator import half_burned, half_burned_refusal
+        from lcsas.burn.clean import half_burned, half_burned_refusal
 
         held_back = False
         if ghosts and not getattr(args, "allow_incomplete_location", False):
@@ -386,7 +386,7 @@ def cmd_catalog_reconcile(args: argparse.Namespace) -> int:
             "refused.")
         # #1231: a ghost staged beside volumes that were burned is named
         # in their discs' pack lists; said before the question.
-        from lcsas.burn.orchestrator import burned_siblings_warning
+        from lcsas.burn.clean import burned_siblings_warning
         lists_warning = burned_siblings_warning(
             conn, [v.volume_id for v in ghosts])
         if lists_warning:

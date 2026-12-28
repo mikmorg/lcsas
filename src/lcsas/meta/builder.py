@@ -96,23 +96,12 @@ _DVDISASTER_SOURCE_SUBDIR = "tools/src"
 def pinned_dvdisaster_source_name(recovery_dir: Path) -> str | None:
     """Return the dvdisaster source tarball filename pinned in UPSTREAM.sha256.
 
-    Reads ``recovery/UPSTREAM.sha256`` and returns the basename of the
-    single ``dvdisaster/src/<filename>`` entry, or ``None`` if the
-    manifest has no dvdisaster source pin.
+    The basename of the first ``dvdisaster/src/<filename>`` pin, or
+    ``None`` when there is none.
     """
-    manifest = recovery_dir / "UPSTREAM.sha256"
-    if not manifest.is_file():
-        return None
-    for line in manifest.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if not line or line.startswith("#"):
-            continue
-        parts = line.split()
-        if len(parts) < 2:
-            continue
-        relpath = parts[-1]
-        if relpath.startswith("dvdisaster/src/"):
-            return relpath.rsplit("/", 1)[-1]
+    for pin in read_upstream_pins(recovery_dir / "UPSTREAM.sha256"):
+        if pin.category == "dvdisaster" and pin.target == "src":
+            return pin.filename
     return None
 
 

@@ -13,6 +13,7 @@ import argparse
 import json
 import logging
 import textwrap
+from collections.abc import Sequence
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -292,7 +293,8 @@ def test_the_format_check_reader_lines_need_verbose(tmp_path, capsys, caplog):
     from lcsas.burn import format_preflight
     from lcsas.restore import restic_fallback
 
-    def fake(mirror: Path, password_file: Path) -> None:
+    def fake(mirror: Path, password_file: Path,
+             planned_packs: Sequence[str]) -> None:
         restic_fallback._log("Master key decrypted")
         format_preflight._logger.debug("format preflight OK for %s", mirror)
 

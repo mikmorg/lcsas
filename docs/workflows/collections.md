@@ -114,6 +114,17 @@ ones, a minimum fill outside 0 to 100, a `max_volumes` below 1, or a `fill_last_
 
 ---
 
+### Which repository goes on which disc
+
+A stage keeps the packs of one repository together, the smallest
+repository first, so that restoring one of them needs few discs. It does
+so only where that takes no more discs. A disc can still hold packs of two
+or more repositories, and each later stage puts the new packs of every
+repository in the collection on the same few discs. So a repository that
+grows for years is on many discs all the same.
+
+For one repository on discs of its own, give it a collection of its own.
+
 ## Several disc sizes: `media_types`
 
 A stage fills every volume but the last. The last one holds what is

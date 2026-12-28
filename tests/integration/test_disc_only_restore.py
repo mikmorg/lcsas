@@ -154,7 +154,7 @@ def _rustic_snapshot_id(result: subprocess.CompletedProcess) -> str:
 # ---------------------------------------------------------------------------
 
 class _NoOpDVDisaster:
-    def augment_iso(self, iso_path, redundancy_pct=15):
+    def augment_iso(self, iso_path):
         pass
 
     def verify_iso(self, iso_path):
@@ -389,7 +389,6 @@ class TestDiscOnlyRestore:
             staging_path=self.staging,
             db_path=self.db_path,
             default_media_type=mt,
-            default_ecc_redundancy_pct=0,
             label_prefix="DISC",
             metadata_reserve_bytes=50_000,
             repositories=repo_configs,

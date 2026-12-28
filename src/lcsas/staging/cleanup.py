@@ -78,9 +78,7 @@ def detect_unmanaged_staging(
     single-volume ``prepare()``/``execute()`` path of older releases
     (``<staging>/<label>/`` and ``<staging>/<label>.iso``; removed in
     #699) or belong to something that isn't LCSAS at all,
-    so only the owner can tell whether they're stale.  Also listed:
-    ``*.iso.ecc.tmp`` files that a killed ECC augment left inside a
-    tracked burn-session directory, which no cleanup ever reaches.
+    so only the owner can tell whether they're stale.
 
     Orphaned burn-session directories (see :func:`detect_orphaned_staging`)
     and directories of tracked burn sessions are not listed here.
@@ -98,7 +96,6 @@ def detect_unmanaged_staging(
         if resolved == catalog or catalog.is_relative_to(resolved):
             continue  # the catalog itself (or its directory) lives here
         if resolved in active_dirs:
-            unmanaged.extend(sorted(child.rglob("*.iso.ecc.tmp")))
             continue
         if child.is_dir() and _SESSION_DIR_RE.match(child.name):
             continue  # an orphaned burn-session dir: detect_orphaned_staging's job

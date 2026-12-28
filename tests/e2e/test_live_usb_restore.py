@@ -308,7 +308,6 @@ def _build_archive(work: Path) -> _Archive:
         staging_path=work / "staging",
         db_path=db_path,
         default_media_type=MediaType.TEST_TINY,
-        default_ecc_redundancy_pct=0,
         label_prefix="LCSAS",
         metadata_reserve_bytes=MIN_HOLOGRAPHIC_RESERVE_BYTES,
         repositories={
@@ -319,7 +318,7 @@ def _build_archive(work: Path) -> _Archive:
     )
 
     class _NoOpEcc:
-        def augment_iso(self, iso_path: Path, redundancy_pct: int = 15) -> None:
+        def augment_iso(self, iso_path: Path) -> None:
             pass
 
         def verify_iso(self, iso_path: Path) -> bool:

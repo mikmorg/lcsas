@@ -313,8 +313,8 @@ lcsas --config lcsas.toml session abort [REF] [--volume LABEL]
 
 **Steps:**
 1. Argparse: `session abort` with positional `ref` (default `latest`) and `--volume` (`build_parser()`, `src/lcsas/cli/parser.py`).
-2. `cmd_session_abort` loads config, takes a `locked_connection`, and constructs a `BurnOrchestrator`.
-3. With `--volume`, calls `orch.abort_volume(label)`; otherwise `orch.abort_session(ref)`. A `ValueError` (e.g. session already burned) is logged and returns 1.
+2. `cmd_session_abort` loads config, takes a `locked_connection`, and constructs a `SessionCleaner` (`src/lcsas/burn/clean.py`), which needs only the catalog.
+3. With `--volume`, calls `SessionCleaner.abort_volume(label)`; otherwise `abort_session(ref)`. A `ValueError` (e.g. session already burned) is logged and returns 1.
 4. Returns 0 on success.
 
 **Expected outcome:**
@@ -326,12 +326,12 @@ lcsas --config lcsas.toml session abort [REF] [--volume LABEL]
 - **Multi-copy / ECC / Storage stage:** N/A — this is a catalog/staging cleanup, not a media operation.
 
 **Test coverage:**
-- `orch.abort_session` / `orch.abort_volume` are covered in the burn-orchestrator suite; `resolve_session_id` and the session/volume CRUD in `tests/unit/test_db_sessions.py`.
+- `abort_session` / `abort_volume` are covered in the burn-orchestrator suite; `resolve_session_id` and the session/volume CRUD in `tests/unit/test_db_sessions.py`.
 - Gap: no CLI-level test for `cmd_session_abort`.
 
 **Source refs:**
 - `build_parser()` (`session abort` subparser), `cmd_session_abort` (`src/lcsas/cli/commands/session.py` and `src/lcsas/cli/parser.py`)
-- `BurnOrchestrator.abort_session` / `abort_volume` (`src/lcsas/burn/orchestrator.py`)
+- `SessionCleaner.abort_session` / `abort_volume` (`src/lcsas/burn/clean.py`)
 - `tests/unit/test_db_sessions.py`
 
 ---

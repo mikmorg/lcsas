@@ -106,10 +106,10 @@ Measured with dvdisaster 0.79.10 (#732), at the CD → DVD edge
 - a 346,613-sector ISO moves to the DVD rung: 4,700,160,000 bytes.
 
 **Thin band and padding (#732).** Just under the 8-root edge an image
-gets only 3.7–5 % parity. LCSAS refuses less than 5 %, so a
-part-filled last volume there is mastered again with zero padding
-inside the ISO volume (xorriso `-padding`), just enough to cross the
-edge; dvdisaster then puts it on the next rung with ample parity. The
+gets as few as 8 roots (3.7 % parity). A full Blu-ray volume gets 30,
+so a part-filled last volume that would get fewer than 30 is mastered
+again (`RS03_PAD_BELOW_ROOTS`, #1224) with zero padding inside the ISO
+volume (xorriso `-padding`), just enough to cross the edge; dvdisaster then puts it on the next rung with ample parity. The
 padding must be *inside* the ISO volume: dvdisaster looks for its ECC
 header right after the volume size in the ISO's primary volume
 descriptor (`FindRS03HeaderInImage`, `src/rs03-recognize.c`), so zeros
@@ -664,8 +664,9 @@ dvdisaster's parity.
 
 - LCSAS uses RS03 augmented images; the redundancy is whatever padding
   the chosen medium leaves (not configurable — see §2.2). A volume that
-  would get less than 5 % is padded up one rung when that still fits
-  the disc (#732), or refused
+  would get fewer than 30 roots of 255, what a full Blu-ray volume gets,
+  is padded up one rung when that still fits the disc (#732, #1224). One
+  that gets less than 5 % and cannot be padded is refused
 - ECC is applied at the ISO level, AFTER all data is packed
 - The augmented ISO is still a valid ISO 9660 filesystem — the ECC
   data appears after the filesystem boundary

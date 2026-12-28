@@ -24,6 +24,7 @@ import pytest
 
 from lcsas.burn.operator import NullOperatorPrompt
 from lcsas.burn.orchestrator import BurnOrchestrator, StageResult
+from lcsas.burn.planning import MediaSpace
 from lcsas.config.media import MediaType
 from lcsas.config.settings import LCSASConfig, RepositoryConfig
 from lcsas.db.connection import get_memory_connection
@@ -92,7 +93,6 @@ def _make_config(tmp_path: Path, *, num_repos: int = 2,
         staging_path=staging,
         db_path=db_path,
         default_media_type=media,
-        default_ecc_redundancy_pct=0,
         metadata_reserve_bytes=metadata_reserve_bytes,
         label_prefix="TEST",
         repositories=repos,
@@ -381,9 +381,8 @@ class TestStagePreflight:
         """1 GB session on BD25, 5 GB free → pre-flight OSError, no catalog write.
 
         RS03 augmented mode pads the ~1 GB ISO up to the smallest fitting
-        dvdisaster medium (DVD, ~4.7 GB), and augment_iso duplicates the
-        ISO while augmenting — real need is data + padded ISO + temp copy
-        (~10.4 GB).  The old flat formula (1.05 * (1 + ecc/100) + 1 ≈ 2.2x
+        dvdisaster medium (DVD, ~4.7 GB) — real need is data + metadata
+        reserve + padded ISO (~5.8 GB).  The old flat formula (1.05 * (1 + ecc/100) + 1 ≈ 2.2x
         data) would have let this session through to ENOSPC mid-augment.
         """
         config = _make_config(tmp_path, num_repos=1, media=MediaType.BD25)
@@ -412,10 +411,9 @@ class TestStagePreflight:
     def test_stage_preflight_budgets_the_732_rung_pad(self, tmp_path):
         """A ~4.5 GB ISO on BD25 is padded up from DVD to DVD9 (#732).
 
-        Need: data + 8.54 GB DVD9 image + 8.54 GB temp copy (~21.4 GB).
-        Budgeting the unpadded DVD rung (4.7 GB) would say ~13.7 GB and
-        let this session through to ENOSPC mid-augment; 16 GB free must
-        be refused up front.
+        Need: data + 8.54 GB DVD9 image (~12.9 GB).  Budgeting the
+        unpadded DVD rung (4.7 GB) would say ~9.1 GB and let this session
+        through to ENOSPC mid-augment; 11 GB free must be refused up front.
         """
         config = _make_config(tmp_path, num_repos=1, media=MediaType.BD25)
         conn = get_memory_connection()
@@ -433,10 +431,18 @@ class TestStagePreflight:
 
         with patch(
             "lcsas.burn.orchestrator.shutil.disk_usage",
-            return_value=MagicMock(free=16_000_000_000),
+            return_value=MagicMock(free=11_000_000_000),
         ), pytest.raises(OSError, match="Insufficient disk space"):
             orch.stage()
         assert list_sessions(conn) == []
+
+        # #1228: that is all it needs.  The error correction is added to
+        # the ISO itself, so no second image is counted.
+        space = MediaSpace(MediaType.BD25, 100_000_000)
+        plans = orch.plan_volumes(get_unarchived_packs(conn), MediaType.BD25)
+        need, copied = orch._staging_space_needed(plans, [space])
+        assert copied
+        assert need == 2 * 2_142_857_000 + 100_000_000 + 8_543_324_160
 
     def test_stage_preflight_no_padding_for_zero_ecc_media(self, env):
         """TEST_TINY (ecc_overhead_pct == 0) skips augmentation, so the

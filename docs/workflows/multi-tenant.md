@@ -500,8 +500,10 @@ separate archives.
    so `get_unarchived_packs(repo_id=...)` and restore planning are
    scoped to one repository. (`get_unarchived_packs` in `src/lcsas/db/queries.py`,
    `tests/unit/test_multi_tenant.py`)
-4. Bin-packing mixes repositories on a disc but keeps each repository's
-   metadata under its own `<staging>/metadata/<repo_id>/`.
+4. Bin-packing keeps each repository's packs together, on as few discs
+   as it can without using more discs in all. A disc can still hold packs
+   of several repositories. Each repository's metadata is under its own
+   `<staging>/metadata/<repo_id>/`.
    (`BurnOrchestrator` in `src/lcsas/burn/orchestrator.py`)
 
 **Guarantees:**
@@ -566,7 +568,7 @@ separate archives.
 - Catalog scoping: `Repository` in `src/lcsas/db/models.py`,
   `get_unarchived_packs` in `src/lcsas/db/queries.py`
 - Bin-pack groups by repository at stage time:
-  `BurnOrchestrator` in `src/lcsas/burn/orchestrator.py`
+  `plan_volumes` in `src/lcsas/burn/planning.py`
 - Per-disc, per-repository metadata trees:
   `HolographicInjector.inject_metadata` in `src/lcsas/staging/metadata.py`
 - Survivability disclosure surface:

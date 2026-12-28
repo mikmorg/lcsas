@@ -17,7 +17,7 @@ import json
 import shutil
 import sqlite3
 from collections import namedtuple
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 import pytest
@@ -755,10 +755,12 @@ class TestStage:
         cfg, db = box
         _without_the_new_pack(cfg, db)
         _mirror_pack(cfg.parent / "mirror" / "work" / "data", 70, 4000)
-        asked: list[list[str]] = []
+        asked: list[tuple[list[str], list[int]]] = []
 
-        def preflight(self, repo_ids: list[str]) -> None:
-            asked.append(repo_ids)
+        def preflight(
+            self, repo_ids: list[str], planned: Iterable[Pack] = (),
+        ) -> None:
+            asked.append((repo_ids, [p.size_bytes for p in planned]))
             if "fam" in repo_ids:
                 raise FormatDriftError("the password does not open it.\nmore")
 
@@ -767,7 +769,7 @@ class TestStage:
         assert _stage(cfg, "--media", "TEST_TINY", "--fill",
                       "--for-location", "Bank_Box") == 0
         assert _sizes_on(db)[1] == [4000]
-        assert asked == [["work"], ["fam"]]
+        assert asked == [(["work"], [4000]), (["fam"], [])]
         out = capsys.readouterr().out
         assert ("WARNING: no extra copies of repository 'fam' on the last "
                 "volume: the password does not open it.\n") in out

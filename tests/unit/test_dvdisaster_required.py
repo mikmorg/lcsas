@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 
 _ROOT = Path(__file__).resolve().parents[2]
-_COMMANDS = ("stage", "burn", "session", "consolidate")
+_COMMANDS = ("stage", "burn", "consolidate")
 
 
 def _called_names(path: Path) -> set[str]:
@@ -35,6 +35,23 @@ def test_every_staging_command_uses_dvdisaster(command):
     assert "BurnOrchestrator" in names
     assert "SubprocessDVDisasterRunner" in names
     assert "select_ecc_runner" not in names
+
+
+def test_clean_and_abort_need_no_disc_tools():
+    """#1228: ``session abort`` and ``stage --clean`` made a whole
+    ``BurnOrchestrator`` with an xorriso and a dvdisaster runner, to
+    delete catalog rows and files."""
+    session = _called_names(_ROOT / "src/lcsas/cli/commands/session.py")
+    assert "SessionCleaner" in session
+    assert not session & {"BurnOrchestrator", "SubprocessXorrisoRunner",
+                          "SubprocessDVDisasterRunner"}
+    tree = ast.parse(
+        (_ROOT / "src/lcsas/burn/clean.py").read_text(encoding="utf-8"))
+    imported = {node.module for node in ast.walk(tree)
+                if isinstance(node, ast.ImportFrom)}
+    assert "lcsas.db.lifecycle" in imported
+    assert not imported & {"lcsas.burn.orchestrator", "lcsas.iso.xorriso",
+                           "lcsas.ecc.dvdisaster"}
 
 
 @pytest.mark.parametrize("doc", [

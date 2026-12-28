@@ -130,8 +130,8 @@ An empty catalog gives every repository a new id on `repo add`, and `scan` then 
 - ECC: `[defaults] ecc_redundancy_pct` is ignored (BURN-07). It has no
   effect on RS03 augmented images (dvdisaster pads to the smallest
   fitting medium). Old configs still load, but any config that sets the
-  key logs a WARNING that says it is ignored. Its value is still
-  range-checked (`[0, 100]`).
+  key logs a WARNING that says it is ignored. Its value is not checked
+  (#1228).
 - Storage stage: none (config only).
 
 **Test coverage:**
@@ -140,7 +140,7 @@ An empty catalog gives every repository a new id on `repo add`, and `scan` then 
   - `tests/unit/test_cli_config.py::TestCmdConfigCheck::test_missing_paths_errors` — missing dirs reported.
   - `tests/unit/test_cli_config.py::TestCmdConfigCheck::test_config_required` — `--config` omitted returns 1.
   - `tests/unit/test_cli_config.py::TestCmdConfigCheck::test_ignored_ecc_redundancy_stops_nothing` — any value of the ignored ECC key is accepted.
-  - `tests/unit/test_config_validation.py::*` — mirror/staging missing/file, catalog parent dir missing, ECC range, negative metadata reserve, per-repository paths, password file.
+  - `tests/unit/test_config_validation.py::*` — mirror/staging missing/file, catalog parent dir missing, the ignored ECC key, negative metadata reserve, per-repository paths, password file.
   - `tests/unit/test_config.py::TestTomlKeyValidation` — the loader's unknown-section and unknown-`[defaults]`-key warnings.
   - `tests/unit/test_config_validation.py::TestStagingMirrorOverlap` — `staging_path` identical to `mirror_base_path`, nested inside it or containing it, or a symlinked alias of it, is rejected; a sibling that merely shares a name prefix (`mirror` vs `mirror2`) is accepted. `::TestStagingRepoOverlap` — with repositories configured, a staging area beside them inside `mirror_base_path` is accepted, while one inside, containing, or identical to a repository's `mirror_path` is rejected (#645), and `mirror_base` itself is not checked (#1222).
   - `tests/unit/test_config_validation.py::TestLabelPrefix` — empty prefix and non-`[A-Z0-9_]` characters rejected; for BD25 a 17-character prefix is accepted (and yields a 32-character label from `generate_volume_label`) and an 18-character one is reported as too long; a bad-charset prefix reports only the charset error; the ceiling follows the configured media type (`::test_17_char_prefix_rejected_for_five_char_media_token`, and `::test_any_accepted_prefix_yields_legal_labels_for_configured_media` over every production media type), and a prefix too long only for another media type warns instead of failing (`::test_prefix_too_long_only_for_other_media_warns_not_errors`) (#523).

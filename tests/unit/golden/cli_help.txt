@@ -721,11 +721,10 @@ options:
   --volume-dir VOLUME_DIR
                         Directory containing extracted volume data (skips
                         interactive disc prompts).
-  --iso-dir ISO_DIR     Directory holding original <label>.iso files alongside
-                        the mounted discs. When supplied, each volume's ISO is
-                        SHA-256-verified against the catalog before its packs
-                        are read. Applies to interactive restore where
-                        --volume-dir is not used.
+  --iso-dir ISO_DIR     Directory with the discs' <label>.iso images, if you
+                        still have them. When packs on a disc are damaged, the
+                        message names its image and says how to repair it.
+                        Only for a restore without --volume-dir.
   --skip-verify         Skip SHA-256 verification of ingested packs.
 ===== lcsas restore from-disc --help =====
 usage: lcsas restore from-disc [-h] --password-file PASSWORD_FILE
