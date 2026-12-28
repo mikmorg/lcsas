@@ -52,7 +52,7 @@ gone for good: it keeps every pack, snapshot and `volume_packs` row, so
 consolidation and `volume impact` still see them. `lcsas repo add` of a
 retired repository's mirror offers `lcsas repo activate` instead of
 minting a second ID that would burn every pack again. See
-[multi-tenant.md](multi-tenant.md#remove-a-repository-lcsas-repo-remove).
+[repositories.md](repositories.md#remove-a-repository-lcsas-repo-remove).
 
 The broader system design lives in [`docs/architecture.md`](../architecture.md).
 

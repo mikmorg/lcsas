@@ -25,7 +25,7 @@ multi-repository, recovery-toolchain) are called out as such in their detail fil
 | Category | File | One-line description |
 |----------|------|----------------------|
 | init-and-config | [workflows/init-and-config.md](workflows/init-and-config.md) | First-time setup and TOML config validation. |
-| multi-repository | [workflows/multi-tenant.md](workflows/multi-tenant.md) | Repo add/list/retire/activate/remove and per-repository passwords. |
+| multi-repository | [workflows/repositories.md](workflows/repositories.md) | Repo add/list/retire/activate/remove and per-repository passwords. |
 | backup-and-scan | [workflows/backup-and-scan.md](workflows/backup-and-scan.md) | Rustic backup integration and `lcsas scan` of the mirror. |
 | stage-and-burn | [workflows/stage-and-burn.md](workflows/stage-and-burn.md) | Burn-session-based stage + burn pipeline across every media type. |
 | burn-iso-portable | [workflows/burn-iso-portable.md](workflows/burn-iso-portable.md) | Standalone `burn-iso`, remote burner, `catalog import-receipts`. |

@@ -647,7 +647,7 @@ everything else skips.
 | Case | Why exempt |
 |---|---|
 | No catalog at all | `_bundle_metadata` returns early, so a build without a catalog bundles **zero** repositories — a supported, tested configuration (the blind-restore fixture builds one). A rule that failed 2-of-3 repositories while passing 0-of-3 would not be defensible. |
-| Retired repository | The owner has stated the mirror is gone for good via `lcsas repo retire` — see [multi-tenant.md](multi-tenant.md#retire-a-repository-lcsas-repo-retire). |
+| Retired repository | The owner has stated the mirror is gone for good via `lcsas repo retire` — see [repositories.md](repositories.md#retire-a-repository-lcsas-repo-retire). |
 | Repository with zero packs on discs | Nothing out there needs its keys yet (empty or freshly registered repository). |
 | Packs only on `DESTROYED` volumes | Same filter the tier-1 C reader uses (`TIER1_FROZEN_SURFACE` in `src/lcsas/db/schema.py`), so gate and reader agree on what "data that still exists" means. |
 

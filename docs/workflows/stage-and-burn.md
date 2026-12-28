@@ -981,7 +981,7 @@ transparently (re-burning a `VERIFIED` volume only adds a new
 - **Media type** — all.
 - **Multi-repository** — combine `--for-location` with `--repo` to restrict
   further (`BurnOrchestrator._gather_packs_for_staging`). See also
-  [`docs/workflows/multi-tenant.md`](multi-tenant.md).
+  [`docs/workflows/repositories.md`](repositories.md).
 
 **Test coverage:**
 

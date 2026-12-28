@@ -98,7 +98,7 @@ def test_repo_add_refuses_an_existing_mirror_path(tmp_path, capsys):
 def test_repo_add_refuses_a_copy_of_an_active_repository(tmp_path, capsys):
     """#1166 review: a mirror holding the key file the catalog records
     for an active repository is that repository (or a copy of it, not
-    supported: docs/workflows/multi-tenant.md); --allow-no-repository does not register
+    supported: docs/workflows/repositories.md); --allow-no-repository does not register
     it a second time either.  Its table is named; with none, the scan
     or a table named after it."""
     db = tmp_path / "catalog.db"
