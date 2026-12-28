@@ -50,7 +50,7 @@ WHAT'S ON THE META DISC
                                     of computer; their manuals are in
                                     recovery/docs/.
   recovery/scripts/restore_auto.sh  Automation only: restores every
-                                    backup set with no questions.
+                                    backup set with one password file.
   python_reader.py                  The Python reader, the last resort.
                                     restore.sh uses it when it must.
   combine_shares.py                 Rebuilds a split password from its
@@ -401,6 +401,27 @@ and it needs that password in a file:
 
     LCSAS_PASSWORD_FILE=/full/path/to/password.txt \
         sh /mnt/recovery/scripts/restore_auto.sh /mnt/recovery ~/restored
+
+Run like that it keeps the META disc busy to the end, so with one
+drive no data disc can go in.  With one drive, copy the META disc to
+the computer first:
+
+    mkdir ~/meta-copy
+    cp -R /mnt/. ~/meta-copy
+    chmod -R u+w ~/meta-copy
+
+Take the META disc out, put your newest data disc in, and run the copy:
+
+    LCSAS_PASSWORD_FILE=/full/path/to/password.txt \
+        sh ~/meta-copy/recovery/scripts/restore_auto.sh \
+        ~/meta-copy/recovery ~/restored
+
+It asks no question while the password file opens every set.  On a
+terminal, restore.sh asks for the password or the share cards of a set
+the file does not open; without a terminal that set ends with exit code
+77 and counts as failed.  For a run with nobody there, put </dev/null
+at the end of the command: then a disc that is not in a drive is not
+asked for either.
 
 Each backup set goes into its own folder under ~/restored.  Mount your
 newest data disc first: the script also restores the backup sets on it.

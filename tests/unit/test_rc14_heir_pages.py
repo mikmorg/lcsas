@@ -102,4 +102,6 @@ def test_restore_auto_says_it_serves_one_password_archives() -> None:
         encoding="utf-8").split("\n\n# Where it looks")[0]
     flat = " ".join(head.replace("#", " ").split())
     assert "ONE PASSWORD FOR EVERY SET" in flat
-    assert "a set with a password of its own stops with exit 77" in flat
+    assert ("On a terminal, restore.sh asks for the password or the share cards of a "
+            "set the file does not open. Without a terminal, a set with a password "
+            "of its own stops with exit 77") in flat
