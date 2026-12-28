@@ -388,6 +388,13 @@ main(int argc, char **argv)
         return lpp_rc == 0 ? 0 : 1;
     }
 
+#ifdef _WIN32
+    /* #1219: a restore takes hours, and Windows would sleep in the middle
+     * of it.  Windows drops this when the program ends.  A closed lid
+     * still sleeps: the guide says so. */
+    SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED);
+#endif
+
     /* Resolve --interactive mode. */
     if (strcmp(interactive_arg, "on") == 0) {
         interactive = 1;

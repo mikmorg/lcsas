@@ -35,7 +35,9 @@ You DO need:
 QUICK START (90 SECONDS)
 ────────────────────────────────────────────────────────────────────
 
-  1. Plug in your USB Blu-ray reader.
+  1. Plug in your USB Blu-ray reader.  A restore can take hours: plug
+     a laptop into the wall, keep its lid open, and for the day set
+     sleep when plugged in to Never (Settings, System, Power).
   2. Insert the META disc (labelled "LCSAS_META").  If you have
      several, use the newest; if that fails, use the one burned
      closest in date to your data discs.

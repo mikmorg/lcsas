@@ -92,6 +92,11 @@ DECISION FLOW
 
          sh /mnt/restore.sh
 
+       A restore can take hours, and it stops while the computer
+       sleeps.  Plug a laptop into the wall, keep its lid open, and
+       for the day turn off sleep when plugged in (in the system's
+       power or energy settings).
+
        This asks a few questions (see "WHAT restore.sh ASKS"),
        among them the folder to restore into (ENTER takes
        ~/restored).  The script auto-detects architecture and falls
