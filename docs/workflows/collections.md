@@ -242,8 +242,11 @@ blank and in `--dry-run`, when a collection is kept at that location and
 the volumes were staged for the location of another one, and names the
 stage of the location's own volumes. `lcsas catalog import-receipts` says
 the same of a disc it recorded there. Neither warns for a location no
-collection keeps, or for a disc that replaces one of the volume there
-(#1302, `other_collection_text` in `src/lcsas/burn/next_step.py`).
+collection keeps, or for a volume that has or had another disc recorded
+there, in service or not (#1302, `other_collection_text` in
+`src/lcsas/burn/next_step.py`). With collections, a good burn does not end
+with the command that burns the same session for another location: it names
+the stage of the other collections.
 
 A pack can also have two discs at one location and none at the other: the
 extra copies on a stage's last disc do that. `status` warns of those apart

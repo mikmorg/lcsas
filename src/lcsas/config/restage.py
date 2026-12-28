@@ -184,6 +184,18 @@ def stage_command(location: str) -> str:
     return f"lcsas stage --for-location {location}"
 
 
+def stages_elsewhere(location: str) -> str | None:
+    """The stage of the collections kept at a location other than
+    *location*, "" when there is none; None when no collection is in
+    use."""
+    if not _COLLECTIONS:
+        return None
+    names = [n for where, found in _COLLECTIONS.items() if where != location
+             for n in found]
+    return (f"lcsas stage --collection {_collection_word(names)}" if names
+            else "")
+
+
 def _restage_with(names: Collection[str]) -> str:
     """The stage of one of the collections *names*, past its minimum
     fill."""
