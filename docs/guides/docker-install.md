@@ -494,6 +494,10 @@ What the upgrade may say:
 - `Table ..., row ...: ...`: it corrected that row, or an old note and the
   catalog disagreed. The line says what it kept and what to check. Nothing
   else is needed.
+- `The view ...`, `The trigger ...` or `The index ..., which LCSAS did not
+  make, ...`: only when you added one to the catalog yourself. The upgrade
+  keeps what you added; this one uses a column that moved, and the line
+  gives its statement, so that you can make it again another way.
 - `The catalog cannot be upgraded to schema v13: ...`: a row holds something
   no LCSAS writes. Nothing was changed, no copy was made, and the old
   release still works with the catalog. The message names the table and the

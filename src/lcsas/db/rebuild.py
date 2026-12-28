@@ -317,6 +317,7 @@ def _in_this_schema(
     What the migration repairs goes to *warnings*, and so does a row it
     cannot take: that row is left out, and the rest of the disc's catalog
     is still read."""
+    from lcsas.db import owner_objects
     from lcsas.db.migrate_v13 import drop_unusable_rows
     from lcsas.db.schema import migrate
 
@@ -327,6 +328,11 @@ def _in_this_schema(
     conn = sqlite3.connect(copied)
     try:
         conn.execute("PRAGMA synchronous=OFF")  # thrown away after the merge
+        # What an owner added is not merged, so the copy does without it
+        # and nothing is said of it.
+        for added in owner_objects.set_aside(conn):
+            if added.kind == "index":
+                conn.execute(f"DROP INDEX {owner_objects.quoted(added.name)}")
         said = drop_unusable_rows(conn)
         migrate(conn, said.append)
         warnings.extend(f"{source.name}: {line}" for line in said)

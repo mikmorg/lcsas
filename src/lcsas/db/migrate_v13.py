@@ -6,7 +6,8 @@ and size per volume, and gives the tables the checks the code relied on.
 :func:`lcsas.db.schema.migrate`: it repairs what a check would refuse, adds
 the columns of ``volumes`` and ``volume_events``, fills every new column
 from the old rows (``old_catalogs.py``), then builds each table that gets a
-check again.  What it repairs, and where an old note and an old column
+check again.  The views, triggers and indexes an owner added are there
+again at the end (``owner_objects.py``).  What it repairs, and where an old note and an old column
 disagree, it says in one sentence each, naming the table and the row.
 
 A row no step can repair stops the upgrade before anything is changed and
@@ -123,8 +124,9 @@ def drop_unusable_rows(conn: sqlite3.Connection) -> list[str]:
 def step(conn: sqlite3.Connection, say: Say) -> None:
     """Make the v12 catalog *conn* a v13 one, but for the version row.  In
     the caller's transaction, with foreign keys off."""
-    from lcsas.db import schema
+    from lcsas.db import owner_objects, schema
 
+    added = owner_objects.set_aside(conn)
     _repair(conn, say)
     _add_columns(conn, "volumes", schema.V13_VOLUME_COLUMNS)
     _add_columns(conn, "volume_events", schema.V13_EVENT_COLUMNS)
@@ -162,6 +164,7 @@ def step(conn: sqlite3.Connection, say: Say) -> None:
     for text in (*schema.SQL_CREATE_INDICES, *schema.SQL_CREATE_INDICES_V11):
         if text.split(" ON ")[1].split()[0] in have:
             conn.execute(text)
+    owner_objects.put_back(conn, added, say)
 
 
 def _repair(conn: sqlite3.Connection, say: Say) -> None:

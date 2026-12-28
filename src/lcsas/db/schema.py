@@ -650,8 +650,9 @@ def migrate(
 ) -> int:
     """Apply any pending schema migrations.  Returns the new version.
 
-    *say* gets one sentence for each row the v13 step repairs; None logs
-    it as a warning.
+    *say* gets one sentence for each row the v13 step repairs, and for
+    each view, trigger or index of the owner's that no longer fits; None
+    logs it as a warning.
 
     This is safe to call on freshly-created catalogs (``create_all``
     already writes the latest version — nothing to migrate).  It is
@@ -672,15 +673,18 @@ def migrate(
     build the new table under another name, copy the rows, drop the old
     table and rename the new one into place.  Renaming the live table
     first makes SQLite point the other tables' foreign keys at the
-    renamed copy, which is then dropped (#822).
+    renamed copy, which is then dropped (#822).  It also sets aside what
+    an owner added to the catalog, and puts it back
+    (:mod:`lcsas.db.owner_objects`, #1334).
 
     Catalogs older than ``MIN_MIGRATABLE_SCHEMA_VERSION`` are refused
     with :class:`SchemaVersionError` before anything is changed (#822),
     and so is one with a row that no step can repair
     (:class:`UnusableRowsError`, #1334).
     """
-    from lcsas.db import migrate_v13
+    from lcsas.db import migrate_v13, owner_objects
 
+    say = say or _logger.warning
     _refuse_wedged(conn)
     refuse_too_old(conn)
     current = get_schema_version(conn)
@@ -702,6 +706,7 @@ def migrate(
             conn.execute("PRAGMA foreign_keys=OFF")
             fk_off = True
             cursor.execute("BEGIN IMMEDIATE")
+            added = owner_objects.set_aside(conn)
             cursor.execute("ALTER TABLE volume_events RENAME TO volume_events_old")
             cursor.execute(SQL_CREATE_VOLUME_EVENTS_V12)
             cursor.execute(
@@ -720,6 +725,7 @@ def migrate(
                 "ON volume_events (event_date);",
             ):
                 cursor.execute(idx_sql)
+            owner_objects.put_back(conn, added, say)
             cursor.execute(
                 "INSERT INTO schema_version (version) VALUES (?)",
                 (6,),
@@ -860,7 +866,7 @@ def migrate(
         # carrying an old dangling reference keeps its rows as they are.
         if current < 11:
             fk_off = True
-            _migrate_v10_to_v11(conn, cursor)
+            _migrate_v10_to_v11(conn, cursor, say)
             fk_off = False
 
         # v11 → v12: volume_events.disc_id, the disc an event is about
@@ -903,7 +909,7 @@ def migrate(
             conn.execute("PRAGMA foreign_keys=OFF")
             fk_off = True
             cursor.execute("BEGIN IMMEDIATE")
-            migrate_v13.step(conn, say or _logger.warning)
+            migrate_v13.step(conn, say)
             cursor.execute(
                 "INSERT INTO schema_version (version) VALUES (?)",
                 (13,),
@@ -955,13 +961,17 @@ _V10_COPY_COLUMNS = (
 
 def _migrate_v10_to_v11(
     conn: sqlite3.Connection, cursor: sqlite3.Cursor,
+    say: Callable[[str], None],
 ) -> None:
     """The v10 → v11 step of :func:`migrate` (see the comment there).
 
     Turns foreign keys off for the copy and back on after COMMIT; on a
     failure :func:`migrate` rolls back and turns them on again."""
+    from lcsas.db import owner_objects
+
     conn.execute("PRAGMA foreign_keys=OFF")
     cursor.execute("BEGIN IMMEDIATE")
+    added = owner_objects.set_aside(conn)
     tables = {
         r[0] for r in cursor.execute(
             "SELECT name FROM sqlite_master WHERE type='table'"
@@ -1009,6 +1019,7 @@ def _migrate_v10_to_v11(
         *SQL_CREATE_INDICES_V11,
     ):
         cursor.execute(idx_sql)
+    owner_objects.put_back(conn, added, say)
     cursor.execute("INSERT INTO schema_version (version) VALUES (?)", (11,))
     cursor.execute("COMMIT")
     conn.execute("PRAGMA foreign_keys=ON")
