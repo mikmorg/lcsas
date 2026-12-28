@@ -8,6 +8,7 @@ from pathlib import Path
 from lcsas.db import rebuild, schema
 from lcsas.db.connection import get_connection
 from lcsas.restore.planner import RestorePlanner
+from tests.unit.test_db_volume_packs import assert_a_pack_is_on_a_volume_once
 
 # Shared fixtures for the recency-aware merge tests (FMA-06).
 # VOLUME_CREATED_AT is 2026-01-01 00:00:00 UTC == epoch 1767225600;
@@ -172,6 +173,23 @@ class TestRebuildMerge:
         assert vol[1] == "VERIFIED"
 
         target_conn.close()
+
+    def test_a_pack_two_discs_list_on_a_volume_is_there_once(self, tmp_path):
+        """#1335: both disc catalogs say that the volume holds the pack;
+        the rebuilt catalog has one row for it, and refuses a second."""
+        volumes = [("VOL001", "uuid-001", "VERIFIED", VOLUME_CREATED_AT)]
+        packs = (("ab" * 32, 100, 0, "uuid-001"),)
+        _result, output = merged(
+            tmp_path,
+            _build_disc(tmp_path, "old", STALE_MTIME, volumes, packs),
+            _build_disc(tmp_path, "new", FRESH_MTIME, volumes, packs))
+        conn = get_connection(output)
+        try:
+            assert conn.execute(
+                "SELECT COUNT(*) FROM volume_packs").fetchone()[0] == 1
+            assert_a_pack_is_on_a_volume_once(conn)
+        finally:
+            conn.close()
 
     def test_merge_packs_deduplicates_by_sha256(self, tmp_path):
         """Packs are merged with natural-key deduplication: a pack two
