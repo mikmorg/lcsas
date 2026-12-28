@@ -1735,12 +1735,23 @@ fi
 STATE_DIR="${TOOLS:-$RUN_TMP}"
 unset _tools_want
 # A password file a run left when it was killed (kill -9, a power cut):
-# in the tools folder, or in the temporary folder older builds used
-# (#966).  One restore at a time on a computer, as restore.bat says.
-for _pw_old in ${TOOLS:+"$TOOLS"/lcsas-pw.*} "${TMPDIR:-/tmp}"/lcsas-pw.* /tmp/lcsas-pw.*; do
-    if [ -f "$_pw_old" ] && [ -O "$_pw_old" ]; then rm -f "$_pw_old"; fi
-done
-unset _pw_old
+# in the tools folder only (#966), and never the file the person named
+# (#1219: a --password-file called lcsas-pw.txt in the temporary folder
+# was deleted before it was read).
+if [ -n "$TOOLS" ]; then
+    _pw_named=""
+    if [ -n "${LCSAS_PASSWORD_FILE:-}" ]; then
+        _pw_named="$(cd "$(dirname "$LCSAS_PASSWORD_FILE")" 2>/dev/null && pwd -P)" \
+            || _pw_named=""
+        _pw_named="$_pw_named/$(basename "$LCSAS_PASSWORD_FILE")"
+    fi
+    for _pw_old in "$TOOLS"/lcsas-pw.*; do
+        if [ -f "$_pw_old" ] && [ -O "$_pw_old" ] && [ "$_pw_old" != "$_pw_named" ]; then
+            rm -f "$_pw_old"
+        fi
+    done
+    unset _pw_old _pw_named
+fi
 
 # tmp_file NAME: make a new private file NAME.XXXXXX and print its path:
 # in $TMPDIR (else /tmp), else /tmp, else this run's own folder.  1 when
