@@ -29,6 +29,9 @@ into a hard refusal to burn.
 from __future__ import annotations
 
 import logging
+import shlex
+import shutil
+import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -40,10 +43,13 @@ from lcsas.restore.restic_fallback import (
     PARSE_ERRORS,
     IntegrityError,
     MasterKey,
+    NoKeyUnlockedError,
     Repository,
     quiet_log,
+    try_keys,
     try_keys_with_file,
 )
+from lcsas.utils.fs import real_key_ids
 from lcsas.utils.pack_layout import find_pack_file
 
 _logger = logging.getLogger(__name__)
@@ -230,6 +236,84 @@ def _check_repo_recoverable(
         "format preflight OK for %s: config version %s, index + blob "
         "decoded by the pinned readers", mirror_path, version,
     )
+
+
+def _opens(key_file: Path, passwords: Sequence[bytes]) -> bool | None:
+    """Whether one of *passwords* opens *key_file*; None when the file
+    cannot be read as a key file.
+
+    It is tried through the reader's public :func:`try_keys`, alone in a
+    private folder that holds a copy of it: the restore path stays as it
+    is."""
+    with tempfile.TemporaryDirectory(prefix="lcsas-key-") as tmp:
+        one = Path(tmp)
+        try:
+            shutil.copyfile(key_file, one / key_file.name)
+            for password in passwords:
+                try:
+                    try_keys(one, password)
+                except NoKeyUnlockedError as exc:
+                    if not exc.rejected:
+                        return None
+                else:
+                    return True
+        except (IntegrityError, OSError):
+            return None
+    return False
+
+
+def unlocking_key_file(keys_dir: Path, password: bytes) -> str | None:
+    """The name of the first key file in *keys_dir* that *password* opens.
+
+    Tried in the order :func:`try_keys` tries them; None when none opens
+    (or *keys_dir* cannot be read).  ``password split`` records it (#956).
+    """
+    try:
+        key_files = sorted(p for p in keys_dir.iterdir() if p.is_file())
+    except OSError:
+        return None
+    return next((kf.name for kf in key_files if _opens(kf, [password])), None)
+
+
+def other_keys_note(
+    mirror: Path, repo: str, passwords: Sequence[bytes], whose: str,
+    password_file: Path | None,
+) -> str | None:
+    """#1220: what to say when the mirror of *repo* holds more than one
+    key file, or None when it does not (or cannot be read).
+
+    Each key file is a password that opens the backup set, and every disc
+    carries them all, so a forgotten one is as good as the password in
+    use.  *whose* names *passwords* in the sentence ("This password");
+    *password_file* is the one for the ``rustic`` command.  Each key file
+    is tried only when there is more than one: about a second each.
+    """
+    try:
+        ids = real_key_ids(mirror)
+    except OSError:
+        return None
+    if len(ids) < 2:
+        return None
+    opened = {i: _opens(mirror / "keys" / i, passwords) for i in ids}
+    others = [i for i in ids if opened[i] is False]
+    unread = [i for i in ids if opened[i] is None]
+    note = (f"Repository '{repo}' has {len(ids)} key files, and every disc "
+            "carries them all.")
+    if others:
+        file = shlex.quote(str(password_file)) if password_file else "<file>"
+        note += (
+            f" {whose} does not open {len(others)} of them: "
+            f"{', '.join(others)}. Each of these is another password that "
+            "opens the backup set. Remove each one that is no longer used "
+            f"(rustic -r {shlex.quote(str(mirror))} --password-file {file} "
+            "key remove ID); discs already staged or burned keep it."
+        )
+    if unread:
+        note += (f" {len(unread)} could not be read, so it is not known what "
+                 f"opens them: {', '.join(unread)}.")
+    if not others and not unread:
+        note += f" {whose} opens each of them."
+    return note
 
 
 def _read_config_version(repo: Repository, mirror_path: Path) -> int:

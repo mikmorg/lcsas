@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import math
 import os
+import re
 import tomllib
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -963,6 +964,41 @@ def password_typing_warnings(path: Path, *, multi_line: bool = False) -> list[st
             f"({' '.join(odd)}), which another keyboard may not have or may "
             "type as other bytes.")
     return notes
+
+
+def weak_password_warning(password: bytes) -> str | None:
+    """Why *password* is easy to guess, as a warning, or None (#1220).
+
+    Every burned disc carries the password-locked key files, so whoever
+    has one can guess at the password for as long as they like (FUP-03).
+    These are plain rules, not a measure of strength: they catch the
+    common weak passwords, and a poor password can pass them.  Six or
+    more different words make a passphrase, whatever its letters.
+    """
+    text = password.decode("utf-8", "replace")
+    words = {w.lower() for w in re.split(r"[\s-]+", text) if len(w) >= 3}
+    kinds = sum((
+        any(c.islower() for c in text),
+        any(c.isupper() for c in text),
+        any(c.isdigit() for c in text),
+        any(not c.isalnum() for c in text),
+    ))
+    if len(set(text)) < 6:
+        why = "it repeats fewer than 6 different characters"
+    elif len(words) >= 6:
+        return None
+    elif len(text) < 20:
+        why = "it has fewer than 20 characters and is not 6 or more words"
+    elif kinds == 1 and len(text) < 24:
+        why = "it is short for a password of only one kind of character"
+    else:
+        return None
+    return (
+        f"Weak password: {why}. Every burned disc carries the "
+        "password-locked key files, so whoever has a disc can guess at the "
+        "password, offline and for ever. Use a generated passphrase of 7 or "
+        "more random words. See docs/DISC_CONFIDENTIALITY.md."
+    )
 
 
 def validate_config(config: LCSASConfig) -> list[str]:

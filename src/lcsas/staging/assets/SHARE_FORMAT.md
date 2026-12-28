@@ -161,9 +161,10 @@ official test vectors (`vectors.json`); the LCSAS source repository keeps a copy
   faces unlimited offline scrypt guessing (rustic's key files: `N=2^17, r=8,
   p=1`, under a second for each guess). **Generate** the
   password — a diceware passphrase of **7+ words** (≈ 90 bits) or an equivalent
-  random string. `lcsas password split` prints a non-blocking warning when the
-  password is under 16 chars or below ~60 estimated bits. Full threat model and
-  entropy table: `source/docs/DISC_CONFIDENTIALITY.md` (on the META disc).
+  random string. `lcsas stage`, `lcsas password card` and `lcsas password
+  split` warn of a password that is easy to guess: under 20 characters unless
+  it is 6 or more words, for one. Full threat model and entropy table:
+  `source/docs/DISC_CONFIDENTIALITY.md` (on the META disc).
 - **Default split: 2-of-5.** A backup's dominant risk is *loss*, so K is kept
   low for restorability; raise it for more privacy at the cost of more ways to
   lose the data.

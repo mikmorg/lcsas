@@ -455,6 +455,43 @@ class TestWeakPasswordWarning:
         assert "Weak password" not in msgs
 
 
+    @pytest.mark.parametrize("password", [
+        b"password12345678", b"a" * 16, b"a" * 40, b"12345678901234567890",
+        b"abcdefghijklmnopqrstuvw", b"one two three", b"a b c d e f g h",
+        b"word word word word word word", b"",
+    ])
+    def test_the_rules_catch(self, password: bytes) -> None:
+        """#1220: the old estimate passed the first of these."""
+        from lcsas.config.settings import weak_password_warning
+
+        note = weak_password_warning(password)
+        assert note is not None and note.startswith("Weak password: ")
+
+    @pytest.mark.parametrize("password", [
+        b"anvil copper dune ember fjord grape hazel",
+        b"anvil-copper-dune-ember-fjord-grape",
+        b"kX9mQ2vL7pR4nT8wZ1bC5dF3", b"\xffkX9mQ2vL7pR4nT8wZ1bC",
+        # A known gap: the rules measure no strength.
+        b"Summer2024!Summer2024!",
+    ])
+    def test_the_rules_let_pass(self, password: bytes) -> None:
+        from lcsas.config.settings import weak_password_warning
+
+        assert weak_password_warning(password) is None
+
+    def test_password_card_warns_on_stderr_only(
+        self, tmp_path: Path, capsys,
+    ) -> None:
+        weak = b"password12345678"
+        cfg = _config_file(tmp_path, keys_password=weak)
+        _write_pw_file(tmp_path / "alpha.pw", pw=weak)
+        assert main(["--config", str(cfg), "password", "card"]) == 0
+        said = capsys.readouterr()
+        assert said.err.count("Repository 'alpha': Weak password: ") == 1
+        assert "Weak password" not in said.out
+        assert said.out.startswith("=")  # nothing but the card
+
+
 # --------------------------------------------------------------------------
 # Config-driven defaults for K/N.
 # --------------------------------------------------------------------------
@@ -1624,6 +1661,24 @@ class TestKeyVerify:
         ])
         assert rc == 0
         assert "(1 key file(s) checked" in capsys.readouterr().out
+
+    def test_key_verify_names_the_other_key_files(
+        self, tmp_path: Path, capsys
+    ) -> None:
+        """#1220: a key file nobody remembers is another password."""
+        cfg = _config_file(tmp_path)
+        verify = ["--config", str(cfg), "password", "verify", "--repo",
+                  "alpha", "--password-file", str(tmp_path / "alpha.pw")]
+        assert main(verify) == 0
+        assert "key files" not in capsys.readouterr().out
+        other = "0b" * 32
+        _make_key_file(tmp_path / "mirror" / "keys", b"another one", other)
+        assert main(verify) == 0
+        out = capsys.readouterr().out
+        assert "OK: the password unlocks 'alpha'" in out
+        assert ("Repository 'alpha' has 2 key files, and every disc carries "
+                f"them all. This password does not open 1 of them: {other}."
+                ) in out
 
     def test_key_verify_detects_stale_shares(
         self, tmp_path: Path, capsys

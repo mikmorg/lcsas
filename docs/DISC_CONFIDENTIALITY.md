@@ -165,16 +165,26 @@ entropy over a multi-decade horizon.
 
 **Recommendation:** generate the password — do not invent it. Use a
 **diceware passphrase of 7 or more words** (≈ 90 bits) or an equivalent random
-string from a password manager. `lcsas password split` prints a non-blocking
-warning when the supplied password is under 16 characters or below ~60
-estimated bits.
+string from a password manager. `lcsas stage`, `lcsas password card` and
+`lcsas password split` warn of a password that is easy to guess, and go on:
+one shorter than 20 characters, one of fewer than 6 different characters, or
+one of a single kind of character (only digits, say) shorter than 24. Six or
+more different words, with spaces or dashes between them, are never too short.
+These are plain rules, not a measure: a poor password can pass them.
+
+**The weakest key file decides.** Each file in a repository's `keys/` is
+another password that opens the same data, and every disc carries them all.
+When a repository has more than one, `lcsas stage` and `lcsas password verify`
+say which of them the password in use does not open (#1220).
 
 ## 4. Immutability = no rotation
 
 **A burned disc is permanent.** Changing your repository password later does
 **nothing** for discs already in the wild: their old, password-locked key
 files remain valid forever and reconstruct the *old* password. There is no
-"revoke" for an already-burned disc.
+"revoke" for an already-burned disc. A password change without the last step,
+`key remove` of the old key file, protects nothing at all: every new disc
+then carries the old key file too, and the old password opens it.
 
 It also does nothing for **later** backups against someone who holds an old
 disc and the old password. A password change (`rustic key add`, then `key

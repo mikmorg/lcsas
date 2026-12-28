@@ -151,6 +151,7 @@ def cmd_key_card(args: argparse.Namespace) -> int:
             # #1213: what the heir cannot type back, and whether the
             # password opens the repository, before the card certifies it.
             _say_password_typing(repo_name, pw_file)
+            _say_weak_password(repo_name, password)
             _check_card_password(args, repo_name, repo_cfg.mirror_path,
                                  pw_file, password)
             if not args.no_check_code:
@@ -406,38 +407,6 @@ def _verify_password_unlocks_repo(
     return None
 
 
-def _unlocking_key_file(keys_dir: Path, password: bytes) -> str | None:
-    """The name of the first key file in *keys_dir* that *password* opens.
-
-    Tried in the order :func:`try_keys` tries them; None when none opens
-    (or *keys_dir* cannot be read).  ``password split`` records it (#956).
-    Each key file is tried alone through the reader's public ``try_keys``,
-    from a private folder holding a copy of it: the restore path stays as
-    it is.
-    """
-    import shutil
-    import tempfile
-
-    from lcsas.restore.restic_fallback import IntegrityError, try_keys
-
-    try:
-        key_files = sorted(p for p in keys_dir.iterdir() if p.is_file())
-    except OSError:
-        return None
-    with tempfile.TemporaryDirectory(prefix="lcsas-key-") as tmp:
-        one = Path(tmp)
-        for kf in key_files:
-            for old in one.iterdir():
-                old.unlink()
-            try:
-                shutil.copyfile(kf, one / kf.name)
-                try_keys(one, password)
-            except (IntegrityError, OSError):
-                continue
-            return kf.name
-    return None
-
-
 def _recombine_roundtrip_error(
     mnemonics: list[str], expected: bytes,
 ) -> str | None:
@@ -481,51 +450,14 @@ def _recombine_roundtrip_error(
     return None
 
 
-def _estimate_password_bits(password: bytes) -> float:
-    """Rough Shannon-style entropy estimate for an advisory check.
+def _say_weak_password(repo: str, password: bytes) -> None:
+    """Warn of a password that is easy to guess (FUP-03, #1220), as
+    ``stage`` does.  It never blocks."""
+    from lcsas.config.settings import weak_password_warning
 
-    Deliberately conservative and character-class based — this is a
-    "is this obviously too weak?" gate, not a real strength meter.  It
-    never blocks; it only decides whether to print the FUP-03 warning.
-    """
-    try:
-        text = password.decode("utf-8", errors="replace")
-    except Exception:  # pragma: no cover - decode with replace never raises
-        text = ""
-    pool = 0
-    if any(c.islower() for c in text):
-        pool += 26
-    if any(c.isupper() for c in text):
-        pool += 26
-    if any(c.isdigit() for c in text):
-        pool += 10
-    if any(not c.isalnum() for c in text):
-        pool += 32
-    if pool == 0:
-        return 0.0
-    import math
-
-    return len(text) * math.log2(pool)
-
-
-def _warn_if_weak_password(password: bytes) -> None:
-    """Print a non-blocking weak-password advisory (FUP-03).
-
-    Burned discs carry the password-locked key files forever, so the
-    password faces unlimited offline scrypt guessing.  Warn when it is
-    short (<16 chars) or low-entropy (<60 bits estimated).
-    """
-    chars = len(password.decode("utf-8", errors="replace"))
-    bits = _estimate_password_bits(password)
-    if chars < 16 or bits < 60.0:
-        logger.warning(
-            "Weak password: ~%d chars / ~%.0f bits estimated. Every burned "
-            "disc carries the password-locked key files, so a disc thief can "
-            "brute-force this password offline forever. Use a "
-            "generated diceware passphrase of 7+ words. See "
-            "docs/DISC_CONFIDENTIALITY.md.",
-            chars, bits,
-        )
+    note = weak_password_warning(password)
+    if note is not None:
+        logger.warning("Repository '%s': %s", repo, note)
 
 
 def _check_split_repo_registered(
@@ -1031,7 +963,8 @@ def _record_existing_split(args: argparse.Namespace) -> int:
             return 1
         logger.info("The %d cards rebuild the password of '%s'.", len(mnemonics), name)
         # #956: the key file the cards' password opens, for stage's check.
-        key_file = _unlocking_key_file(
+        from lcsas.burn.format_preflight import unlocking_key_file
+        key_file = unlocking_key_file(
             config.repositories[table].mirror_path / "keys", password,
         )
     elif len(mnemonics) < k:
@@ -1247,12 +1180,7 @@ def cmd_key_split(args: argparse.Namespace) -> int:
     # Read the password as rustic does: the file's first line (#641).
     password = _read_password_file(repo_pw_file)
 
-    # Weak-password advisory (FUP-03).  Every burned disc carries the
-    # password-locked key files, so the password faces unlimited offline
-    # scrypt guessing forever.  Warn (never block) when the password looks
-    # too weak to bet decades of GPU progress against.  See
-    # docs/DISC_CONFIDENTIALITY.md.
-    _warn_if_weak_password(password)
+    _say_weak_password(args.repo, password)
 
     try:
         master_secret = encode_master_secret(password)
@@ -1304,7 +1232,8 @@ def cmd_key_split(args: argparse.Namespace) -> int:
             return 1
         # #956: the key file this password opens; stage refuses once a
         # password change has removed it from the mirror.
-        key_file = _unlocking_key_file(repo_cfg.mirror_path / "keys", password)
+        from lcsas.burn.format_preflight import unlocking_key_file
+        key_file = unlocking_key_file(repo_cfg.mirror_path / "keys", password)
 
     # #1156 review: the key file the password opens must not say the
     # table is another repository than the one the split is recorded on.
@@ -1726,6 +1655,7 @@ def cmd_key_verify(args: argparse.Namespace) -> int:
     authenticate it against the repo's real ``keys/`` files.  Exit code is the
     contract — rc 0 only when the password actually unlocks the repo.
     """
+    from lcsas.burn.format_preflight import other_keys_note
     from lcsas.keyshare import (
         KeyShareError,
         decode_master_secret,
@@ -1815,6 +1745,12 @@ def cmd_key_verify(args: argparse.Namespace) -> int:
         )
     else:
         print(f"OK: the password unlocks '{args.repo}' {checked}")
+    # #1220: the other passwords that open the set.
+    note = other_keys_note(
+        repo_cfg.mirror_path, args.repo, [password], "This password",
+        args.password_file or repo_cfg.password_file)
+    if note is not None:
+        logger.warning("%s", note)
     return 0
 
 
