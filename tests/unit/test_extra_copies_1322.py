@@ -45,7 +45,6 @@ from lcsas.db.pack_copies import (
 )
 from lcsas.db.packs import mark_pruned, register_pack
 from lcsas.db.queries import (
-    get_pick_list,
     get_pick_list_with_alternates,
     get_redundancy_report,
     waiting_pack_count,
@@ -924,7 +923,6 @@ class TestOtherReaders:
         _vol(cat, "V1", [a, b], (HOME, "2026-01-01"), status="BURNED")
         _vol(cat, "V2", [a, c], (HOME, "2026-02-01"))
         shas = [a.sha256, b.sha256]
-        assert set(get_pick_list(cat, shas)) == {"V1"}
         picked = get_pick_list_with_alternates(cat, shas)
         assert {p["primary_label"] for p in picked.values()} == {"V1"}
         assert picked[a.sha256]["alternates"] == ["V2"]
@@ -936,7 +934,8 @@ class TestOtherReaders:
         _vol(cat, "V1", [a], (HOME, "2026-02-01"))
         _vol(cat, "V2", [b], (HOME, "2026-03-01"))
         shas = [a.sha256, b.sha256]
-        assert set(get_pick_list(cat, shas)) == {"V9"}
+        picked = get_pick_list_with_alternates(cat, shas)
+        assert {p["primary_label"] for p in picked.values()} == {"V9"}
 
     def test_the_reserve_counts_the_labels_of_many_copies(self, cat, tmp_path) -> None:
         """A line of the pack list has room for two labels; the rest are

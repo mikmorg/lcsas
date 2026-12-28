@@ -37,7 +37,6 @@ from lcsas.db.queries import (
     get_location_summary,
     get_packs_at_location,
     get_packs_missing_at_location,
-    get_pick_list,
     get_redundancy_report,
     get_volumes_for_pack,
 )
@@ -48,6 +47,7 @@ from lcsas.db.volumes import create_volume, get_volume_by_label
 from lcsas.restore.executor import RestoreExecutor
 from lcsas.restore.planner import RestorePlanner
 from lcsas.utils.labels import generate_uuid
+from tests.unit.pick_lists import packs_by_disc
 from tests.unit.volume_status import update_status
 
 # =========================================================================
@@ -200,7 +200,7 @@ class TestHealthyState:
 
     def test_pick_list_covers_all_packs(self, cross_loc_db):
         """Full pick list in healthy state finds every pack."""
-        pick = get_pick_list(cross_loc_db, ALL_SHAS)
+        pick = packs_by_disc(cross_loc_db, ALL_SHAS)
         found = {p.sha256 for packs in pick.values() for p in packs}
         assert found == set(ALL_SHAS)
 
@@ -235,7 +235,7 @@ class TestSingleVolumeDestroyed:
         routed to Offsite volumes."""
         self._destroy_home_002(cross_loc_db)
 
-        pick = get_pick_list(cross_loc_db, ALL_SHAS)
+        pick = packs_by_disc(cross_loc_db, ALL_SHAS)
         found = {p.sha256 for packs in pick.values() for p in packs}
 
         # ALL packs should still be found
@@ -247,7 +247,7 @@ class TestSingleVolumeDestroyed:
         """Packs p05-p08, d03, d04 (HOME_002) should come from OFF_* volumes."""
         self._destroy_home_002(cross_loc_db)
 
-        pick = get_pick_list(cross_loc_db, ALL_SHAS)
+        pick = packs_by_disc(cross_loc_db, ALL_SHAS)
 
         home002_packs = set(VOL_PACKS["HOME_002"])
         for sha in home002_packs:
@@ -340,7 +340,7 @@ class TestMultiVolumeDestruction:
         """
         self._destroy_volumes(cross_loc_db, ["HOME_002", "OFF_002"])
 
-        pick = get_pick_list(cross_loc_db, ALL_SHAS)
+        pick = packs_by_disc(cross_loc_db, ALL_SHAS)
         found = {p.sha256 for packs in pick.values() for p in packs}
 
         # These were ONLY on HOME_002 + OFF_002 → irrecoverable
@@ -367,7 +367,7 @@ class TestMultiVolumeDestruction:
         """If Home_Shelf is completely lost, Offsite covers everything."""
         self._destroy_volumes(cross_loc_db, ["HOME_001", "HOME_002"])
 
-        pick = get_pick_list(cross_loc_db, ALL_SHAS)
+        pick = packs_by_disc(cross_loc_db, ALL_SHAS)
         found = {p.sha256 for packs in pick.values() for p in packs}
 
         # All packs should be found via Offsite volumes
@@ -383,7 +383,7 @@ class TestMultiVolumeDestruction:
         """If Offsite_Safe is completely lost, Home covers everything."""
         self._destroy_volumes(cross_loc_db, ["OFF_001", "OFF_002", "OFF_003"])
 
-        pick = get_pick_list(cross_loc_db, ALL_SHAS)
+        pick = packs_by_disc(cross_loc_db, ALL_SHAS)
         found = {p.sha256 for packs in pick.values() for p in packs}
 
         assert found == set(ALL_SHAS)
@@ -402,9 +402,9 @@ class TestPickListRouting:
     """Verify which specific volumes the pick list selects."""
 
     def test_healthy_prefers_alphabetical_order(self, cross_loc_db):
-        """get_pick_list deduplicates by ORDER BY v.label, so HOME_001
+        """Two VERIFIED volumes are ranked by label, so HOME_001
         wins for shared packs like p01-p03, d01."""
-        pick = get_pick_list(cross_loc_db, ALL_SHAS)
+        pick = packs_by_disc(cross_loc_db, ALL_SHAS)
 
         # p01 is on HOME_001 and OFF_001 → HOME_001 wins (sorts first)
         p01_vol = None
@@ -419,7 +419,7 @@ class TestPickListRouting:
         vol = get_volume_by_label(cross_loc_db, "HOME_001")
         update_status(cross_loc_db, vol.volume_id, "DESTROYED", force=True)
 
-        pick = get_pick_list(cross_loc_db, ALL_SHAS)
+        pick = packs_by_disc(cross_loc_db, ALL_SHAS)
         found = {p.sha256 for packs in pick.values() for p in packs}
         assert found == set(ALL_SHAS)
 
@@ -465,8 +465,8 @@ class TestCrossLocationCacheAssembly:
             cache, volume_dirs[first_label] / "metadata" / "photos"
         )
 
-        for label, packs in pick.volumes.items():
-            shas = [p.sha256 for p in packs]
+        for label, sources in pick.volumes.items():
+            shas = [s.pack.sha256 for s in sources]
             executor.ingest_volume(cache, volume_dirs[label], shas, verify=False)
 
         # Every pack must be in the cache with correct content
@@ -496,8 +496,8 @@ class TestCrossLocationCacheAssembly:
             cache, volume_dirs[first_label] / "metadata" / "photos"
         )
 
-        for label, packs in pick.volumes.items():
-            shas = [p.sha256 for p in packs]
+        for label, sources in pick.volumes.items():
+            shas = [s.pack.sha256 for s in sources]
             executor.ingest_volume(cache, volume_dirs[label], shas, verify=False)
 
         for sha in ALL_SHAS:
@@ -523,8 +523,8 @@ class TestCrossLocationCacheAssembly:
             cache, volume_dirs[first_label] / "metadata" / "photos"
         )
 
-        for label, packs in pick.volumes.items():
-            shas = [p.sha256 for p in packs]
+        for label, sources in pick.volumes.items():
+            shas = [s.pack.sha256 for s in sources]
             executor.ingest_volume(cache, volume_dirs[label], shas, verify=False)
 
         # Every pack reached the cache, despite HOME_002's destruction.
@@ -567,18 +567,18 @@ class TestRepoSpecificCrossLocation:
         assert pick.missing_packs == []
         assert pick.total_packs == 8
 
-        found_shas = {p.sha256 for packs in pick.volumes.values() for p in packs}
+        found_shas = {s.pack.sha256 for sources in pick.volumes.values() for s in sources}
         assert found_shas == set(PHOTO_SHAS)
 
         # p05-p06 from OFF_002, p07-p08 from OFF_003
         for sha in ["p05_sha", "p06_sha"]:
-            for label, packs in pick.volumes.items():
-                if any(p.sha256 == sha for p in packs):
+            for label, sources in pick.volumes.items():
+                if any(s.pack.sha256 == sha for s in sources):
                     assert label == "OFF_002", f"{sha} should be on OFF_002"
 
         for sha in ["p07_sha", "p08_sha"]:
-            for label, packs in pick.volumes.items():
-                if any(p.sha256 == sha for p in packs):
+            for label, sources in pick.volumes.items():
+                if any(s.pack.sha256 == sha for s in sources):
                     assert label == "OFF_003", f"{sha} should be on OFF_003"
 
     def test_docs_restore_after_home002_lost(self, cross_loc_db):
@@ -622,7 +622,7 @@ class TestProgressiveDegradation:
         update_status(cross_loc_db, vol_o3.volume_id, "DESTROYED", force=True)
 
         pick = planner.generate_pick_list(ALL_SHAS)
-        found = {p.sha256 for packs in pick.volumes.values() for p in packs}
+        found = {s.pack.sha256 for sources in pick.volumes.values() for s in sources}
         lost = set(ALL_SHAS) - found
         assert lost == {"p07_sha", "p08_sha", "d04_sha"}
         assert pick.total_packs == 9
@@ -632,7 +632,7 @@ class TestProgressiveDegradation:
         update_status(cross_loc_db, vol_o2.volume_id, "DESTROYED", force=True)
 
         pick = planner.generate_pick_list(ALL_SHAS)
-        found = {p.sha256 for packs in pick.volumes.values() for p in packs}
+        found = {s.pack.sha256 for sources in pick.volumes.values() for s in sources}
         # p05, p06, d03 also gone (HOME_002 + OFF_002)
         # p04, d02 survive on HOME_001
         additionally_lost = {"p05_sha", "p06_sha", "d03_sha"}
@@ -713,7 +713,7 @@ class TestEdgeCaseDestroyedOnly:
         update_status(cross_loc_db, vol.volume_id, "DESTROYED", force=True)
 
         h2_shas = VOL_PACKS["HOME_002"]
-        pick = get_pick_list(cross_loc_db, h2_shas)
+        pick = packs_by_disc(cross_loc_db, h2_shas)
         found = {p.sha256 for packs in pick.values() for p in packs}
 
         assert found == set(h2_shas)
@@ -727,7 +727,7 @@ class TestEdgeCaseDestroyedOnly:
             vol = get_volume_by_label(cross_loc_db, label)
             update_status(cross_loc_db, vol.volume_id, "DESTROYED", force=True)
 
-        pick = get_pick_list(cross_loc_db, ["p05_sha"])
+        pick = packs_by_disc(cross_loc_db, ["p05_sha"])
         found = {p.sha256 for packs in pick.values() for p in packs}
         assert "p05_sha" not in found
 
@@ -742,7 +742,7 @@ class TestMinimumDiscCount:
     def test_healthy_uses_two_home_volumes(self, cross_loc_db):
         """In healthy state, 2 Home volumes cover everything
         (HOME_001 + HOME_002 sort before OFF_*)."""
-        pick = get_pick_list(cross_loc_db, ALL_SHAS)
+        pick = packs_by_disc(cross_loc_db, ALL_SHAS)
         assert len(pick) == 2
         assert set(pick.keys()) == {"HOME_001", "HOME_002"}
 
@@ -751,7 +751,7 @@ class TestMinimumDiscCount:
         vol = get_volume_by_label(cross_loc_db, "HOME_002")
         update_status(cross_loc_db, vol.volume_id, "DESTROYED", force=True)
 
-        pick = get_pick_list(cross_loc_db, ALL_SHAS)
+        pick = packs_by_disc(cross_loc_db, ALL_SHAS)
         # HOME_001 for p01-p04, d01, d02
         # OFF_002 for p05, p06, d03
         # OFF_003 for p07, p08, d04

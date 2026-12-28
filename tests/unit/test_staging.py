@@ -139,6 +139,24 @@ class TestHolographicInjector:
         assert (meta / "keys").is_dir()
         assert (meta / "config").is_file()
 
+    def test_a_metadata_folder_already_there_is_never_written_over(
+        self, tmp_mirror, tmp_path,
+    ):
+        """#1228: each volume is staged in a new folder, so the folders
+        are copied once.  A second copy is refused, not swapped in."""
+        staging_root = tmp_path / "staging"
+        staging_root.mkdir()
+        index = staging_root / "metadata" / "test_repo" / "index"
+        index.mkdir(parents=True)
+        (index / "old").write_text("kept")
+
+        with pytest.raises(FileExistsError):
+            HolographicInjector(staging_root).inject_metadata(
+                {"test_repo": tmp_mirror})
+
+        assert [p.name for p in index.iterdir()] == ["old"]
+        assert (index / "old").read_text() == "kept"
+
     def test_inject_metadata_raises_when_repo_config_missing(self, tmp_path):
         """BURN-01: a required repo whose mirror lacks config+keys fails loud.
 
@@ -1017,6 +1035,60 @@ class TestOrphanedStagingCleanup:
             "LCSAS-TINY-0003.iso",
             "LCSAS-TINY-0003.iso.ecc.tmp",
         }
+
+    @pytest.mark.parametrize("held", [
+        "session.json", "LCSAS_BD25_2026_0007.iso", None,
+        # Work of a killed stage: no finished ISO, nothing to burn.
+        "LCSAS_BD25_2026_0007.unfinished",
+    ])
+    @pytest.mark.parametrize("row", [
+        None, "CLEANED", "CLEANED, no path", "CLEANED, moved",
+        "STAGED", "STAGED, no path", "STAGED, moved",
+    ])
+    def test_a_session_the_catalog_does_not_know(self, tmp_path, held, row):
+        """#1227: its staged work may wait for a burn, so it is listed and
+        never removed.  A folder with none of it, and what a CLEANED
+        session left behind, may be removed.  A session the catalog does
+        know is known by its ID too: the staging area may have moved since
+        the path was recorded."""
+        from lcsas.config.settings import LCSASConfig
+        from lcsas.staging.cleanup import (
+            detect_orphaned_staging,
+            detect_unmanaged_staging,
+        )
+
+        session_id = "2025-01-01T00:00:00.000000+00:00-deadbeef"
+        staging = tmp_path / "staging"
+        folder = staging / session_id.replace(":", "-")
+        (folder / "LCSAS_BD25_2026_0007").mkdir(parents=True)
+        if held:
+            (folder / held).write_bytes(b"x")
+        cfg = LCSASConfig(
+            mirror_base_path=tmp_path, staging_path=staging,
+            db_path=tmp_path / "db",
+        )
+        conn = _mem_conn()
+        if row:
+            status, _, path = row.partition(", ")
+            # #958: a catalog rebuilt from discs has no staging_dir.
+            recorded = {
+                "": folder, "no path": "",
+                "moved": tmp_path / "old" / "staging" / folder.name,
+            }[path]
+            conn.execute(
+                "INSERT INTO burn_sessions "
+                "(session_id, media_type, status, staging_dir) "
+                "VALUES (?, 'BD25', ?, ?)",
+                (session_id, status, str(recorded)),
+            )
+            conn.commit()
+
+        kept = row is None and held in (
+            "session.json", "LCSAS_BD25_2026_0007.iso")
+        open_session = row is not None and row.startswith("STAGED")
+        assert detect_orphaned_staging(cfg, conn) == (
+            [] if kept or open_session else [folder])
+        assert detect_unmanaged_staging(cfg, conn) == ([folder] if kept else [])
 
     def test_clean_orphaned(self, tmp_path):
         from lcsas.staging.cleanup import clean_orphaned_staging

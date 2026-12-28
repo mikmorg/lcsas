@@ -10,6 +10,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import sqlite3
 import textwrap
 from collections.abc import Collection, Mapping, Sequence
@@ -28,7 +29,7 @@ from lcsas.restore.standalone_builder import build_standalone
 from lcsas.staging.builder import MirrorUnavailableError
 from lcsas.staging.data_disc_contents import PACK_LIST, VOLUME_TYPE
 from lcsas.staging.repo_marker import RepoMarker, write_repo_marker
-from lcsas.utils.fs import copy_file, copy_tree, ensure_dir
+from lcsas.utils.fs import copy_file, ensure_dir
 from lcsas.utils.pack_layout import (
     METADATA_SUBDIRS,
     is_rustic_file,
@@ -1590,9 +1591,11 @@ class HolographicInjector:
                             copy_file(snap, repo_meta_dir / name / snap.name)
                     continue
                 # #1200: only rustic's own files, so a password file
-                # kept in keys/ never reaches a disc.
-                copy_tree(mirror_root / name, repo_meta_dir / name,
-                          ignore=skip_not_rustic)
+                # kept in keys/ never reaches a disc.  Each volume has a
+                # new staging folder, so a folder already there is an
+                # error (FileExistsError), never written over.
+                shutil.copytree(mirror_root / name, repo_meta_dir / name,
+                                ignore=skip_not_rustic)
             for name in files:
                 copy_file(mirror_root / name, repo_meta_dir / name)
 

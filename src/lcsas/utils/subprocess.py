@@ -101,19 +101,6 @@ class SubprocessRunnerBase:
         self._binary = binary
         self._tmpdir = tmpdir
 
-    def check_binary(self) -> None:
-        """Raise RuntimeError if the binary is not found on PATH.
-
-        Call this as a preflight check before any heavy operation so the
-        owner gets a clear message immediately rather than deep inside a
-        pipeline.
-        """
-        if shutil.which(self._binary) is None:
-            raise ToolError(
-                f"Required tool '{self._binary}' not found on PATH. "
-                f"Install it before continuing."
-            )
-
     def _env(self) -> dict[str, str] | None:
         if self._tmpdir is None:
             return None

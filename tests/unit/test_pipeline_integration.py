@@ -24,7 +24,6 @@ from lcsas.db.packs import register_pack
 from lcsas.db.queries import (
     get_archive_status_summary,
     get_packs_for_volume,
-    get_pick_list,
     get_redundancy_report,
     get_unarchived_packs,
     get_volumes_for_pack,
@@ -38,6 +37,7 @@ from lcsas.packs.scanner import scan_mirror_packs
 from lcsas.restore.executor import RestoreExecutor
 from lcsas.restore.planner import RestorePlanner
 from lcsas.utils.labels import generate_uuid
+from tests.unit.pick_lists import packs_by_disc
 
 # =========================================================================
 # Helpers
@@ -484,7 +484,7 @@ class TestFullPipelineRestore:
 
         # All packs should still be covered by VOL_2 + VOL_3
         planned_shas = {
-            p.sha256 for packs in pick.volumes.values() for p in packs
+            s.pack.sha256 for sources in pick.volumes.values() for s in sources
         }
         assert planned_shas == set(all_shas)
 
@@ -583,7 +583,7 @@ class TestMultiTenantEdgeCases:
 
         # Verify pick list can find packs across volumes
         all_shas = [f"stress_{i:04d}" for i in range(20)]
-        pick = get_pick_list(conn, all_shas)
+        pick = packs_by_disc(conn, all_shas)
         found = {p.sha256 for plist in pick.values() for p in plist}
 
         # Packs 0-18 should be findable (sliding window covers them)

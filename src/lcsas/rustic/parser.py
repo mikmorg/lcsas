@@ -11,59 +11,9 @@ import logging
 from collections.abc import Iterator
 from typing import Any
 
-from lcsas.rustic.types import BackupResult, SnapshotInfo
+from lcsas.rustic.types import SnapshotInfo
 
 _logger = logging.getLogger(__name__)
-
-
-def parse_backup_output(output: str) -> BackupResult:
-    """Parse the JSON output of ``rustic backup --json``.
-
-    Handles a single JSON object, pretty-printed over many lines as
-    rustic 0.11 prints the new snapshot (its counts under ``summary``,
-    #969: found by the first test that ran the real binary), and
-    line-delimited JSON, where the summary is the last line with an id.
-    """
-    try:
-        whole = json.loads(output)
-    except json.JSONDecodeError:
-        whole = None
-    candidates: list[Any] = [whole] if isinstance(whole, dict) else []
-    # Rustic may emit multiple JSON lines; find the summary
-    for line in reversed(output.strip().splitlines()):
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            candidates.append(json.loads(line))
-        except json.JSONDecodeError:
-            continue
-
-    for data in candidates:
-        # Look for summary-like fields
-        if isinstance(data, dict):
-            snap_id = (
-                data.get("snapshot_id", "")
-                or data.get("id", "")
-                or data.get("short_id", "")
-            )
-            if snap_id:
-                summary = data.get("summary")
-                counts = summary if isinstance(summary, dict) else data
-                return BackupResult(
-                    snapshot_id=snap_id,
-                    files_new=counts.get("files_new", 0),
-                    files_changed=counts.get("files_changed", 0),
-                    files_unmodified=counts.get("files_unmodified", 0),
-                    data_added_bytes=counts.get("data_added", 0),
-                    total_duration_secs=counts.get("total_duration", 0.0),
-                )
-
-    # Fallback: couldn't parse structured output
-    raise ValueError(
-        f"Could not extract snapshot_id from {len(output.strip().splitlines())} "
-        "line(s) of rustic output — output format may have changed or rustic failed"
-    )
 
 
 def parse_snapshots_output(output: str) -> list[SnapshotInfo]:

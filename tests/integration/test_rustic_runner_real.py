@@ -14,6 +14,7 @@ of the adapter has none.
 from __future__ import annotations
 
 import random
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -31,14 +32,29 @@ def _runner(tmp_path: Path) -> SubprocessRusticRunner:
     return SubprocessRusticRunner(tmpdir=tmp)
 
 
+def _rustic(repo: Path, pw: Path, *args: str) -> None:
+    """Run rustic as the owner does: LCSAS makes no repository and no
+    backup."""
+    subprocess.run(
+        ["rustic", "-r", str(repo), "--password-file", str(pw), *args],
+        check=True, capture_output=True, timeout=300)
+
+
 def _repo(tmp_path: Path) -> tuple[SubprocessRusticRunner, Path, Path]:
     """A runner, an initialised repository and its password file."""
     pw = tmp_path / "pw"
     pw.write_text(_PW)
     repo = tmp_path / "repo"
-    runner = _runner(tmp_path)
-    runner.init_repo(repo, pw)
-    return runner, repo, pw
+    _rustic(repo, pw, "init")
+    return _runner(tmp_path), repo, pw
+
+
+def _backup(repo: Path, pw: Path, src: Path) -> str:
+    """Back *src* up; the new snapshot's ID, from its file's name."""
+    before = {p.name for p in (repo / "snapshots").glob("*")}
+    _rustic(repo, pw, "backup", str(src))
+    [new] = {p.name for p in (repo / "snapshots").iterdir()} - before
+    return new
 
 
 def _source(tmp_path: Path) -> tuple[Path, dict[str, bytes]]:
@@ -51,42 +67,23 @@ def _source(tmp_path: Path) -> tuple[Path, dict[str, bytes]]:
     return src, files
 
 
-def test_init_repo_makes_a_repository(tmp_path: Path) -> None:
-    _runner_, repo, _pw = _repo(tmp_path)
-    assert (repo / "config").is_file()
-    assert any((repo / "keys").iterdir()), "init wrote no key"
-
-
-def test_backup_reports_what_it_stored(tmp_path: Path) -> None:
-    runner, repo, pw = _repo(tmp_path)
-    src, files = _source(tmp_path)
-    result = runner.backup([src], repo, pw)
-    # rustic 0.11 prints the snapshot as one pretty-printed object, its
-    # counts under "summary": the parser read only one object a line.
-    snaps = [p.name for p in (repo / "snapshots").iterdir()]
-    assert snaps == [result.snapshot_id], (snaps, result)
-    assert result.files_new == len(files), result
-    assert result.data_added_bytes > 0, result
-
-
 def test_snapshots_lists_each_backup(tmp_path: Path) -> None:
     runner, repo, pw = _repo(tmp_path)
     src, _files = _source(tmp_path)
-    first = runner.backup([src], repo, pw)
-    second = runner.backup([src], repo, pw)
+    first = _backup(repo, pw, src)
+    second = _backup(repo, pw, src)
     infos = runner.snapshots(repo, pw)
-    assert {i.snapshot_id[:8] for i in infos} == {
-        first.snapshot_id[:8], second.snapshot_id[:8]}
+    assert {i.snapshot_id[:8] for i in infos} == {first[:8], second[:8]}
     assert all(i.paths for i in infos), infos
 
 
 def test_restore_writes_the_files_back(tmp_path: Path) -> None:
     runner, repo, pw = _repo(tmp_path)
     src, files = _source(tmp_path)
-    snap = runner.backup([src], repo, pw)
+    snap = _backup(repo, pw, src)
     target = tmp_path / "out"
     target.mkdir()
-    runner.restore(snap.snapshot_id, repo, pw, target)
+    runner.restore(snap, repo, pw, target)
     restored = {p: p.read_bytes() for p in target.rglob("*") if p.is_file()}
     by_name = {p.relative_to(target).as_posix().split("src/", 1)[-1]: data
                for p, data in restored.items()}

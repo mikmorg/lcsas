@@ -32,11 +32,11 @@ from lcsas.db.schema import create_all
 from lcsas.db.snapshots import (
     DISC_BLANKED_SNAPSHOT_COLUMNS,
     list_snapshots,
-    upsert_snapshot,
 )
 from lcsas.rustic.types import SnapshotInfo
 from lcsas.staging.metadata import HolographicInjector
 from lcsas.utils.fs import copy_file
+from tests.unit.snapshot_rows import add_snapshot
 
 MARK_PATH = "/srv/zz-private-folder-733"
 MARK_TAG = "zz-private-tag-733"
@@ -58,29 +58,29 @@ def _master(tmp_path: Path, mirror: Path) -> Path:
     register_repo(conn, "r1", "family", str(mirror), "")
     # An earlier version of s1, replaced: SQLite leaves the old record in
     # the file's free space unless the copy is rebuilt.
-    upsert_snapshot(conn, "s1", "r1", hostname="nas",
+    add_snapshot(conn, "s1", "r1", hostname="nas",
                     timestamp="2026-01-01T00:00:00Z",
                     paths=json.dumps([MARK_PATH + "-old"]),
                     tags=json.dumps([MARK_TAG + "-old"]),
                     description=MARK_DESC + "-old")
-    upsert_snapshot(conn, "s1", "r1", hostname="nas",
+    add_snapshot(conn, "s1", "r1", hostname="nas",
                     timestamp="2026-01-01T00:00:00Z",
                     paths=json.dumps([MARK_PATH]),
                     tags=json.dumps([MARK_TAG]),
                     description=MARK_DESC)
     # A long value spills onto overflow pages; an UPDATE alone would put
     # them on the free list with the text still in them.
-    upsert_snapshot(conn, "s3", "r1", hostname="nas",
+    add_snapshot(conn, "s3", "r1", hostname="nas",
                     timestamp="2026-01-03T00:00:00Z",
                     paths=json.dumps([MARK_PATH + "/" + "x" * 8000]),
                     tags="[]", description=MARK_DESC * 300)
-    upsert_snapshot(conn, "s2", "r1", hostname="nas",
+    add_snapshot(conn, "s2", "r1", hostname="nas",
                     timestamp="2026-01-02T00:00:00Z",
                     paths=json.dumps([MARK_PATH + "/two"]),
                     tags="[]", description="")
     # A snapshot row deleted from the master: its text stays on the free
     # list of the master file, and a byte copy carries it.
-    upsert_snapshot(conn, "s0", "r1", description=DELETED_MARK * 400)
+    add_snapshot(conn, "s0", "r1", description=DELETED_MARK * 400)
     conn.execute("DELETE FROM snapshots WHERE snapshot_id = 's0'")
     conn.commit()
     conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")

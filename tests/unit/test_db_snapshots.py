@@ -7,6 +7,7 @@ import sqlite3
 from lcsas.db.connection import get_connection
 from lcsas.db.repos import register_repo
 from lcsas.db.schema import create_all
+from tests.unit.snapshot_rows import add_snapshot
 
 
 def _mem_conn() -> sqlite3.Connection:
@@ -17,29 +18,28 @@ def _mem_conn() -> sqlite3.Connection:
 
 class TestSnapshotDB:
     def test_upsert_and_list(self):
-        from lcsas.db.snapshots import list_snapshots, upsert_snapshot
+        from lcsas.db.snapshots import list_snapshots
 
         conn = _mem_conn()
         register_repo(conn, "r1", "fam", "/mnt/fam", "")
 
-        upsert_snapshot(conn, "snap1", "r1", "host1", "2024-01-01T00:00:00",
+        add_snapshot(conn, "snap1", "r1", "host1", "2024-01-01T00:00:00",
                         '["/" ]', '["daily"]', "desc")
-        upsert_snapshot(conn, "snap2", "r1", "host1", "2024-01-02T00:00:00")
+        add_snapshot(conn, "snap2", "r1", "host1", "2024-01-02T00:00:00")
 
         snaps = list_snapshots(conn)
         assert len(snaps) == 2
         assert snaps[0].snapshot_id == "snap1"
 
     def test_upsert_replaces(self):
-        from lcsas.db.snapshots import get_snapshot, upsert_snapshot
+        from lcsas.db.snapshots import list_snapshots
 
         conn = _mem_conn()
         register_repo(conn, "_test", "Test", "/test", "")
-        upsert_snapshot(conn, "s1", "_test", "h1", "t1", description="v1")
-        upsert_snapshot(conn, "s1", "_test", "h2", "t2", description="v2")
+        add_snapshot(conn, "s1", "_test", "h1", "t1", description="v1")
+        add_snapshot(conn, "s1", "_test", "h2", "t2", description="v2")
 
-        snap = get_snapshot(conn, "s1")
-        assert snap is not None
+        [snap] = list_snapshots(conn)
         assert snap.hostname == "h2"
         assert snap.description == "v2"
 
@@ -59,21 +59,15 @@ class TestSnapshotDB:
         assert len(list_snapshots(conn)) == 3
 
     def test_list_by_repo(self):
-        from lcsas.db.snapshots import list_snapshots, upsert_snapshot
+        from lcsas.db.snapshots import list_snapshots
 
         conn = _mem_conn()
         register_repo(conn, "r1", "a", "/a", "")
         register_repo(conn, "r2", "b", "/b", "")
 
-        upsert_snapshot(conn, "s1", "r1", "h", "t1")
-        upsert_snapshot(conn, "s2", "r2", "h", "t2")
-        upsert_snapshot(conn, "s3", "r1", "h", "t3")
+        add_snapshot(conn, "s1", "r1", "h", "t1")
+        add_snapshot(conn, "s2", "r2", "h", "t2")
+        add_snapshot(conn, "s3", "r1", "h", "t3")
 
         assert len(list_snapshots(conn, repo_id="r1")) == 2
         assert len(list_snapshots(conn, repo_id="r2")) == 1
-
-    def test_get_none(self):
-        from lcsas.db.snapshots import get_snapshot
-
-        conn = _mem_conn()
-        assert get_snapshot(conn, "nonexistent") is None

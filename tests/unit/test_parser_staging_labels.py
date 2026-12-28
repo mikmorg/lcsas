@@ -4,15 +4,10 @@ from __future__ import annotations
 
 import hashlib
 
-import pytest
-
 from lcsas.db.models import Pack
-from lcsas.rustic.parser import (
-    parse_backup_output,
-    parse_snapshots_output,
-)
+from lcsas.rustic.parser import parse_snapshots_output
 from lcsas.staging.builder import StagingBuilder
-from lcsas.utils.labels import generate_volume_label, next_seq_num
+from lcsas.utils.labels import generate_volume_label
 
 # =========================================================================
 # rustic/parser.py — remaining branches
@@ -20,21 +15,6 @@ from lcsas.utils.labels import generate_volume_label, next_seq_num
 
 
 class TestParserEdgeCases:
-    def test_backup_no_snapshot_id_field(self):
-        """Dict without any snapshot ID field raises ValueError."""
-        with pytest.raises(ValueError, match="Could not extract snapshot_id"):
-            parse_backup_output('{"status": "ok"}')
-
-    def test_backup_empty_output(self):
-        with pytest.raises(ValueError, match="Could not extract snapshot_id"):
-            parse_backup_output("")
-
-    def test_backup_multiline_with_summary_last(self):
-        """Parser searches lines in reverse to find the summary."""
-        output = '{"status": "scanning"}\n{"snapshot_id": "abc123", "files_new": 10}'
-        result = parse_backup_output(output)
-        assert result.snapshot_id == "abc123"
-
     def test_snapshots_single_object_not_array(self):
         """Parser wraps single dict in a list."""
         output = '{"id": "snap1", "time": "2026-01-01", "hostname": "box", "paths": [], "tags": []}'
@@ -125,33 +105,6 @@ class TestStagingEdgeCases:
 
 
 class TestLabelsEdgeCases:
-    def test_next_seq_num_malformed_labels(self):
-        """Labels with non-integer suffix are skipped."""
-        labels = ["LCSAS_BD_2026_abc", "LCSAS_BD_2026_002"]
-        assert next_seq_num(labels, "LCSAS") == 3
-
-    def test_next_seq_num_too_few_parts(self):
-        """Labels with fewer than 4 parts are skipped."""
-        labels = ["SHORT_LABEL", "AB"]
-        assert next_seq_num(labels, "LCSAS") == 1
-
-    def test_next_seq_num_wrong_prefix(self):
-        """Labels with different prefix are ignored."""
-        labels = ["OTHER_BD_2026_005"]
-        assert next_seq_num(labels, "LCSAS") == 1
-
-    def test_next_seq_num_empty_list(self):
-        assert next_seq_num([], "LCSAS") == 1
-
-    def test_next_seq_num_mixed(self):
-        labels = [
-            "LCSAS_BD_2026_003",
-            "LCSAS_BD_2026_001",
-            "WRONG_BD_2026_999",
-            "LCSAS_MD_2026_bad",
-        ]
-        assert next_seq_num(labels, "LCSAS") == 4
-
     def test_generate_volume_label_large_seq(self):
         """Sequence > 999 produces wider number (no crash)."""
         label = generate_volume_label("LCSAS", "BD", 1001)

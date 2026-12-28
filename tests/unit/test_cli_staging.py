@@ -153,3 +153,38 @@ class TestCmdStagingClean:
         assert "NOT removed" in text
         assert str(stray) in text
         assert "Removed 1" in text
+
+    def test_staging_clean_keeps_a_session_of_another_catalog(
+        self, tmp_path, capsys,
+    ):
+        """#1227: finished ISO images of a session this catalog does not
+        know (another archive's, or staged after the backup the catalog
+        came from) were removed as an orphan, with --force unasked."""
+        cfg = _write_config(tmp_path)
+        conn = get_connection(tmp_path / "catalog.db")
+        create_all(conn)
+        conn.close()
+        staging = tmp_path / "staging"
+        waiting = staging / "2025-01-01T00-00-00.000000+00-00-aaaaaaaa"
+        waiting.mkdir()
+        (waiting / "session.json").write_text("{}")
+        for n in (1, 2):
+            (waiting / f"OTHER_BD25_2025_000{n}.iso").write_bytes(b"x" * 10)
+        no_iso = staging / "2025-01-02T00-00-00.000000+00-00-bbbbbbbb"
+        no_iso.mkdir()
+        (no_iso / "session.json").write_text("{}")
+        orphan = staging / "2025-01-03T00-00-00.000000+00-00-cccccccc"
+        orphan.mkdir()
+
+        assert main(["--config", str(cfg), "staging", "clean", "--force"]) == 0
+
+        captured = capsys.readouterr()
+        text = captured.out + captured.err
+        assert len(list(waiting.glob("*.iso"))) == 2
+        assert no_iso.is_dir()
+        assert not orphan.exists()
+        assert "Removed 1" in text
+        assert ("2 finished ISO images of a burn session this catalog does "
+                "not know") in text
+        assert "    a burn session this catalog does not know" in text
+        assert "0 finished" not in text

@@ -11,7 +11,6 @@ import pytest
 from lcsas.utils.fs import (
     _make_writable,
     copy_file,
-    copy_tree,
     dir_size_bytes,
     ensure_dir,
     hardlink_or_copy,
@@ -19,7 +18,7 @@ from lcsas.utils.fs import (
     safe_remove_tree,
 )
 from lcsas.utils.hashing import sha256_bytes, sha256_file
-from lcsas.utils.labels import generate_uuid, generate_volume_label, next_seq_num
+from lcsas.utils.labels import generate_uuid, generate_volume_label
 
 
 class TestHashing:
@@ -77,14 +76,6 @@ class TestFilesystem:
     def test_dir_size_empty(self, tmp_path):
         assert dir_size_bytes(tmp_path) == 0
 
-    def test_copy_tree(self, tmp_path):
-        src = tmp_path / "src_tree"
-        src.mkdir()
-        (src / "file.txt").write_text("hello")
-        dst = tmp_path / "dst_tree"
-        copy_tree(src, dst)
-        assert (dst / "file.txt").read_text() == "hello"
-
     def test_copy_file(self, tmp_path):
         src = tmp_path / "orig.txt"
         src.write_text("content")
@@ -134,17 +125,6 @@ class TestLabels:
         uid = generate_uuid()
         assert len(uid) == 36
         assert uid.count("-") == 4
-
-    def test_next_seq_num_empty(self):
-        assert next_seq_num([], "LCSAS") == 1
-
-    def test_next_seq_num_increments(self):
-        labels = ["LCSAS_BD_2026_001", "LCSAS_BD_2026_003", "LCSAS_MD_2026_002"]
-        assert next_seq_num(labels, "LCSAS") == 4
-
-    def test_next_seq_num_ignores_other_prefix(self):
-        labels = ["OTHER_BD_2026_005", "LCSAS_BD_2026_002"]
-        assert next_seq_num(labels, "LCSAS") == 3
 
 
 class TestSanitizeName:
@@ -225,41 +205,6 @@ class TestHardlinkOrCopyCrossDevice:
 
         hardlink_or_copy(src, dst)
         assert dst.read_text() == "nested"
-
-
-class TestCopyTreeReadOnly:
-    def test_overwrite_existing_dst(self, tmp_path):
-        """copy_tree overwrites existing destination directory."""
-        src = tmp_path / "src"
-        dst = tmp_path / "dst"
-        src.mkdir()
-        (src / "file.txt").write_text("new content")
-
-        # Pre-existing dst
-        dst.mkdir()
-        (dst / "old.txt").write_text("old content")
-
-        copy_tree(src, dst)
-
-        assert (dst / "file.txt").read_text() == "new content"
-        assert not (dst / "old.txt").exists()
-
-    def test_overwrite_readonly_dst(self, tmp_path):
-        """copy_tree handles read-only files in existing destination."""
-        src = tmp_path / "src"
-        dst = tmp_path / "dst"
-        src.mkdir()
-        (src / "new.txt").write_text("new")
-
-        # Create read-only destination
-        dst.mkdir()
-        ro_file = dst / "readonly.txt"
-        ro_file.write_text("locked")
-        ro_file.chmod(stat.S_IRUSR)
-
-        copy_tree(src, dst)
-        assert (dst / "new.txt").read_text() == "new"
-        assert not ro_file.exists()
 
 
 class TestCopyFileOverwrite:

@@ -11,7 +11,7 @@ import threading
 from pathlib import Path
 from typing import Protocol, TextIO
 
-from lcsas.rustic.types import BackupResult, SnapshotInfo
+from lcsas.rustic.types import SnapshotInfo
 from lcsas.utils.subprocess import SubprocessRunnerBase
 
 _logger = logging.getLogger(__name__)
@@ -27,26 +27,14 @@ _PROGRESS_INTERVAL = "30s"
 class RusticRunner(Protocol):
     """Abstract interface for Rustic operations.
 
+    The owner makes a repository and backs up with rustic itself; LCSAS
+    only lists the snapshots and restores.
     Implementations may use real subprocess calls or mocks.  A test
     double defines only what ``SubprocessRusticRunner`` has
     (``tests/unit/test_rustic_doubles.py``).  Which packs a snapshot
     needs is not asked of rustic (0.11 has no JSON for a restore dry
     run): see ``lcsas.packs.snapshot_coverage.packs_for_snapshot``.
     """
-
-    def init_repo(
-        self,
-        repo_path: Path,
-        password_file: Path,
-        hot_repo_path: Path | None = None,
-    ) -> None: ...
-
-    def backup(
-        self,
-        source_paths: list[Path],
-        repo_path: Path,
-        password_file: Path,
-    ) -> BackupResult: ...
 
     def snapshots(
         self,
@@ -112,27 +100,6 @@ class SubprocessRusticRunner(SubprocessRunnerBase):
         except subprocess.CalledProcessError as exc:
             self._log_stderr("rustic", exc)
             raise
-
-    def init_repo(
-        self,
-        repo_path: Path,
-        password_file: Path,
-        hot_repo_path: Path | None = None,
-    ) -> None:
-        args = ["init"]
-        if hot_repo_path:
-            args.extend(["--repo-hot", str(hot_repo_path)])
-        self._run(args, repo_path, password_file)
-
-    def backup(
-        self,
-        source_paths: list[Path],
-        repo_path: Path,
-        password_file: Path,
-    ) -> BackupResult:
-        args = ["backup", "--json", *[str(p) for p in source_paths]]
-        result = self._run(args, repo_path, password_file)
-        return _parse_backup_result(result.stdout)
 
     def snapshots(
         self,
@@ -243,12 +210,6 @@ class SubprocessRusticRunner(SubprocessRunnerBase):
 # ---------------------------------------------------------------------------
 # Output parsers (separated for independent testing)
 # ---------------------------------------------------------------------------
-
-def _parse_backup_result(output: str) -> BackupResult:
-    """Parse rustic backup --json output into a BackupResult."""
-    from lcsas.rustic.parser import parse_backup_output
-    return parse_backup_output(output)
-
 
 def _parse_snapshots(output: str) -> list[SnapshotInfo]:
     """Parse rustic snapshots --json output."""

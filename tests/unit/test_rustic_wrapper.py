@@ -74,50 +74,6 @@ class TestRun:
         assert result.stdout == "output"
 
 
-class TestInitRepo:
-    @patch("lcsas.rustic.wrapper.subprocess.run")
-    def test_init_basic(self, mock_run, runner):
-        mock_run.return_value = subprocess.CompletedProcess(
-            args=[], returncode=0, stdout="", stderr=""
-        )
-        runner.init_repo(REPO, PW)
-
-        cmd = mock_run.call_args[0][0]
-        assert "init" in cmd
-        assert "--repo-hot" not in cmd
-
-    @patch("lcsas.rustic.wrapper.subprocess.run")
-    def test_init_with_hot_repo(self, mock_run, runner):
-        mock_run.return_value = subprocess.CompletedProcess(
-            args=[], returncode=0, stdout="", stderr=""
-        )
-        hot = Path("/tmp/hot_repo")
-        runner.init_repo(REPO, PW, hot_repo_path=hot)
-
-        cmd = mock_run.call_args[0][0]
-        assert "--repo-hot" in cmd
-        assert str(hot) in cmd
-
-
-class TestBackup:
-    @patch("lcsas.rustic.wrapper.subprocess.run")
-    def test_backup_command_and_parsing(self, mock_run, runner):
-        """Backup calls --json and parses output."""
-        mock_run.return_value = subprocess.CompletedProcess(
-            args=[], returncode=0,
-            stdout='{"snapshot_id":"abc123","files_new":5,"data_added":1024}',
-            stderr="",
-        )
-        result = runner.backup([Path("/data")], REPO, PW)
-
-        cmd = mock_run.call_args[0][0]
-        assert "backup" in cmd
-        assert "--json" in cmd
-        assert "/data" in cmd
-        assert result.snapshot_id == "abc123"
-        assert result.files_new == 5
-
-
 class TestSnapshots:
     @patch("lcsas.rustic.wrapper.subprocess.run")
     def test_snapshots_parse(self, mock_run, runner):

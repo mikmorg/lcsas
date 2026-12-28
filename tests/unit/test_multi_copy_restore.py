@@ -19,7 +19,6 @@ import pytest
 from lcsas.db.packs import get_pack_by_sha256, register_pack
 from lcsas.db.queries import (
     get_packs_for_volume,
-    get_pick_list,
     get_redundancy_report,
     get_volumes_for_pack,
 )
@@ -29,6 +28,7 @@ from lcsas.db.volumes import create_volume
 from lcsas.restore.executor import RestoreExecutor
 from lcsas.restore.planner import RestorePlanner
 from lcsas.utils.labels import generate_uuid
+from tests.unit.pick_lists import packs_by_disc
 from tests.unit.volume_status import update_status
 
 # =========================================================================
@@ -216,7 +216,7 @@ class TestPickListDegradation:
     )
 
     def test_all_volumes_healthy(self, redundant_db):
-        pick = get_pick_list(redundant_db, self.ALL_SHAS)
+        pick = packs_by_disc(redundant_db, self.ALL_SHAS)
         found = {p.sha256 for packs in pick.values() for p in packs}
         assert found == set(self.ALL_SHAS)
 
@@ -224,7 +224,7 @@ class TestPickListDegradation:
         """After deprecating VOL_A, packs should still be found on other volumes."""
         update_status(redundant_db, 1, "DEPRECATED")  # VOL_A
 
-        pick = get_pick_list(redundant_db, self.ALL_SHAS)
+        pick = packs_by_disc(redundant_db, self.ALL_SHAS)
         found = {p.sha256 for packs in pick.values() for p in packs}
         # All packs have copies elsewhere
         assert found == set(self.ALL_SHAS)
@@ -236,7 +236,7 @@ class TestPickListDegradation:
         update_status(redundant_db, 1, "DESTROYED", force=True)  # VOL_A
         update_status(redundant_db, 4, "DESTROYED", force=True)  # VOL_D
 
-        pick = get_pick_list(redundant_db, self.ALL_SHAS)
+        pick = packs_by_disc(redundant_db, self.ALL_SHAS)
         found = {p.sha256 for packs in pick.values() for p in packs}
 
         # d01 only existed on VOL_A and VOL_D — it's now missing
@@ -255,7 +255,7 @@ class TestPickListDegradation:
         # get_missing_packs checks volume_packs (not status), so d01 is still linked
         # It won't appear as "missing" since it IS on volumes (just destroyed ones)
         # The pick_list handles status filtering instead
-        pick = get_pick_list(redundant_db, ["d01_hash"])
+        pick = packs_by_disc(redundant_db, ["d01_hash"])
         found = {p.sha256 for packs in pick.values() for p in packs}
         assert "d01_hash" not in found
 
@@ -263,7 +263,7 @@ class TestPickListDegradation:
         """p03 has 3 copies. Deprecating VOL_A still leaves 2 copies."""
         update_status(redundant_db, 1, "DEPRECATED")  # VOL_A
 
-        pick = get_pick_list(redundant_db, ["p03_hash"])
+        pick = packs_by_disc(redundant_db, ["p03_hash"])
         found_labels = set(pick.keys())
         assert "VOL_A" not in found_labels
         # p03 still available from VOL_B or VOL_D
@@ -385,7 +385,7 @@ class TestRestoreFromAnyCombination:
 
         # Verify all packs are accounted for
         planned_shas = {
-            p.sha256 for packs in pick.volumes.values() for p in packs
+            s.pack.sha256 for sources in pick.volumes.values() for s in sources
         }
         assert planned_shas == set(self.ALL_SHAS)
 
@@ -399,7 +399,7 @@ class TestRestoreFromAnyCombination:
         # All packs should still be findable (each has copies elsewhere)
         assert pick.missing_packs == []
         planned_shas = {
-            p.sha256 for packs in pick.volumes.values() for p in packs
+            s.pack.sha256 for sources in pick.volumes.values() for s in sources
         }
         assert planned_shas == set(self.ALL_SHAS)
         assert "VOL_B" not in pick.volumes
@@ -558,8 +558,8 @@ class TestCrossRepoRestore:
             cache, volume_dirs[first_label] / "metadata" / "photos"
         )
 
-        for label, packs in pick.volumes.items():
-            shas = [p.sha256 for p in packs]
+        for label, sources in pick.volumes.items():
+            shas = [s.pack.sha256 for s in sources]
             executor.ingest_volume(cache, volume_dirs[label], shas, verify=False)
 
         # Verify only photo packs are requested (doc packs not needed)
@@ -583,8 +583,8 @@ class TestCrossRepoRestore:
             cache, volume_dirs[first_label] / "metadata" / "photos"
         )
 
-        for label, packs in pick.volumes.items():
-            shas = [p.sha256 for p in packs]
+        for label, sources in pick.volumes.items():
+            shas = [s.pack.sha256 for s in sources]
             executor.ingest_volume(cache, volume_dirs[label], shas, verify=False)
 
         for sha in doc_shas:
@@ -610,8 +610,8 @@ class TestCrossRepoRestore:
             cache, volume_dirs[first_label] / "metadata" / "photos"
         )
 
-        for label, packs in pick.volumes.items():
-            shas = [p.sha256 for p in packs]
+        for label, sources in pick.volumes.items():
+            shas = [s.pack.sha256 for s in sources]
             executor.ingest_volume(cache, volume_dirs[label], shas, verify=False)
 
         for sha in all_shas:

@@ -1169,7 +1169,7 @@ Python layer as `VALID_EVENT_TYPES` (`src/lcsas/db/volume_events.py`).
 
 Events are inserted by `add_event` (`src/lcsas/db/volume_events.py`),
 called by the `VolumeLifecycle` events (`src/lcsas/db/lifecycle.py`) among others.  Queries:
-`get_events_for_volume`, `get_latest_event`, `get_event`
+`get_events_for_volume`, `get_event`
 (`src/lcsas/db/volume_events.py`).
 
 **Gaps:**

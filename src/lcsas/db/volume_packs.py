@@ -31,15 +31,3 @@ def get_pack_ids_for_volume(
         (volume_id,),
     ).fetchall()
     return [r["pack_id"] for r in rows]
-
-
-def get_volume_ids_for_pack(
-    conn: sqlite3.Connection,
-    pack_id: int,
-) -> list[int]:
-    """Return all volume IDs that contain a given pack."""
-    rows = conn.execute(
-        "SELECT volume_id FROM volume_packs WHERE pack_id = ?",
-        (pack_id,),
-    ).fetchall()
-    return [r["volume_id"] for r in rows]

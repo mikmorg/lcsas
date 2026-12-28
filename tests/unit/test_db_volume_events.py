@@ -9,7 +9,6 @@ from lcsas.db.volume_events import (
     add_event,
     get_event,
     get_events_for_volume,
-    get_latest_event,
 )
 from lcsas.db.volumes import create_volume
 from lcsas.utils.labels import generate_uuid
@@ -121,44 +120,6 @@ class TestGetEventsForVolume:
             media_type="BD25", capacity_bytes=25_000_000_000,
         )
         assert get_events_for_volume(memory_db, vol.volume_id) == []
-
-
-class TestGetLatestEvent:
-    def test_returns_newest(self, memory_db):
-        vol = create_volume(
-            memory_db, label="EV_LATEST", uuid=generate_uuid(),
-            media_type="BD25", capacity_bytes=25_000_000_000,
-        )
-        add_event(memory_db, vol.volume_id, "NOTE",
-                  detail="old", event_date="2025-01-01T00:00:00")
-        add_event(memory_db, vol.volume_id, "NOTE",
-                  detail="new", event_date="2025-12-01T00:00:00")
-
-        latest = get_latest_event(memory_db, vol.volume_id)
-        assert latest is not None
-        assert latest.detail == "new"
-
-    def test_filtered_by_type(self, memory_db):
-        vol = create_volume(
-            memory_db, label="EV_LTYPE", uuid=generate_uuid(),
-            media_type="BD25", capacity_bytes=25_000_000_000,
-        )
-        add_event(memory_db, vol.volume_id, "VERIFY_PASS",
-                  event_date="2025-01-01T00:00:00")
-        add_event(memory_db, vol.volume_id, "ECC_REPAIR",
-                  event_date="2025-12-01T00:00:00")
-
-        latest = get_latest_event(memory_db, vol.volume_id,
-                                  event_type="VERIFY_PASS")
-        assert latest is not None
-        assert latest.event_type == "VERIFY_PASS"
-
-    def test_none_when_empty(self, memory_db):
-        vol = create_volume(
-            memory_db, label="EV_NONE", uuid=generate_uuid(),
-            media_type="BD25", capacity_bytes=25_000_000_000,
-        )
-        assert get_latest_event(memory_db, vol.volume_id) is None
 
 
 class TestEventDiscs:
