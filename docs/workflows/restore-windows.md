@@ -300,9 +300,10 @@ layout) or several.
    Newest data disc:
    ```
 
-   Not relocated (a writable copy of the META disc, or
-   `LCSAS_NO_RELOCATE=1`), it begins `Put your NEWEST data disc in the
-   drive`, as restore.sh does then: no META disc is to come out (#1227).
+   Not relocated, it begins `Put your NEWEST data disc in the drive`, as
+   restore.sh does then (#1227): a writable copy of the META disc has no
+   disc to take out, and with `LCSAS_NO_RELOCATE=1` on the disc itself
+   the META disc must stay in.
 
    The `With discs from two locations` sentence (`:say_two_locations`,
    #1313) is printed once before the next question too: label numbers

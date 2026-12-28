@@ -730,8 +730,9 @@ if defined LIST_SNAPSHOTS if not defined T1_HERE goto :newest_done
 if defined STAYING_ON_DISC goto :newest_done
 echo.
 REM #1227: not relocated, this script runs from a copy of the META disc in
-REM a folder or on a USB stick (or LCSAS_NO_RELOCATE=1 keeps it on the
-REM disc): there is no META disc to take out.  restore.sh's words then.
+REM a folder or on a USB stick, so there is no META disc to take out; or
+REM LCSAS_NO_RELOCATE=1 keeps it on the disc, which cmd then reads all
+REM along, so it must stay in.  restore.sh's words for both.
 if not defined LCSAS_RELOCATED goto :newest_box_copy
 echo  Take the META disc out and put in your NEWEST data disc: the
 echo  highest-numbered one you have.  It knows every backup set.  File

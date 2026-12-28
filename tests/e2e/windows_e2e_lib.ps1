@@ -200,8 +200,8 @@ function Install-PinnedPython {
 # else in it (STEP 3), the set's folder copied off the NEWEST data disc
 # (STEP 4), and the reader run by that Python, by its full path, with one
 # --mount-point per data disc (STEP 5).  Nothing is installed (the reader
-# falls back to its pure-Python zstd) and no other Python is named, so a
-# Windows with none is what this proves (#1224).  The fixture's META disc
+# falls back to its pure-Python zstd) and the runner's own Python is never
+# named: a Windows with none does the same (#1224).  The fixture's META disc
 # has no Python (its job has no upstream cache), so the pinned one, which
 # a real META disc carries, stands in; a disc that has one is used as it
 # is.  No other job ran tier 3 on Windows.  Checks exit 0, "Restore
@@ -292,7 +292,7 @@ function Invoke-Tier3PythonLeg {
     Write-Host (Get-Content -LiteralPath $shareErr -Raw)
     if ($rc -ne 0) { $problems.Add("combine_shares.py exited $rc") }
     else {
-        cmd /c "$py $pyDir\python_reader.py --repo ${newestLetter}:\metadata\$($split.id) --password-file `"$sharePw`" --list-snapshots < nul"
+        cmd /c "$py $pyDir\python_reader.py --repo ${newestLetter}:\metadata\$($split.id) --password-file `"$sharePw`" --restore-folder `"$target-cards`" --list-snapshots < nul"
         if ($LASTEXITCODE -ne 0) { $problems.Add("the password combine_shares.py wrote does not open $($split.name_cmd) (exit $LASTEXITCODE)") }
     }
     Remove-Item -LiteralPath $sharePw -Force
