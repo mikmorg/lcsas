@@ -764,6 +764,7 @@ lcsas consolidate   VOL_IDS... --media-type TYPE Plan/execute consolidation
                                                     after a successful --execute)
 lcsas location add  NAME [--description DESC]      Register a location
 lcsas verify        [LABEL] [--disc] [--all]       Verify volume integrity
+lcsas volume show   LABEL                          Show a volume's discs and events
 lcsas catalog import-receipts RECEIPT_FILES...     Import burn receipts
 ```
 

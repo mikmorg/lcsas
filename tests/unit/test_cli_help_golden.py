@@ -85,7 +85,7 @@ _BARE_GROUPS = [
     (["config"], "Usage: lcsas config {check}"),
     (["staging"], "Usage: lcsas staging {clean}"),
     (["disc"], "Usage: lcsas disc {deprecate,destroy,reinstate}"),
-    (["volume"], "Usage: lcsas volume {impact}"),
+    (["volume"], "Usage: lcsas volume {show,impact}"),
     (["catalog"], "Usage: lcsas catalog {import-receipts|validate|reconcile|rebuild|backup}"),
     (["session"], "Usage: lcsas session {list,abort}"),
     (["restore"], "Usage: lcsas restore {plan,exec,from-disc}"),

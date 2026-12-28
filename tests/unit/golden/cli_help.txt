@@ -516,6 +516,16 @@ positional arguments:
 
 options:
   -h, --help            show this help message and exit
+
+elsewhere:
+  lcsas location discs LOCATION         the discs kept at a location
+  lcsas location move LABEL --to LOCATION
+                                        record that a disc moved
+  lcsas volume show LABEL               a volume's discs, and its events
+  lcsas status --stale-discs            the discs due to be read back
+  lcsas status --media-batch NAME       the discs of one batch of blanks
+  lcsas meta record --location LOCATION
+                                        record a burned META disc
 ===== lcsas disc deprecate --help =====
 usage: lcsas disc deprecate [-h] [--disc-number N] [--yes]
                             volume_label location
@@ -572,15 +582,25 @@ options:
   --yes            Put it back without asking (for scripts). Without a
                    terminal, reinstate needs --yes.
 ===== lcsas volume --help =====
-usage: lcsas volume [-h] {impact} ...
+usage: lcsas volume [-h] {show,impact} ...
 
 positional arguments:
-  {impact}
-    impact    Blast radius: what becomes unrestorable if every disc of this
-              volume fails?
+  {show,impact}
+    show         Show what is recorded about a volume: its status, its discs,
+                 and its events (checks, moves, notes), the newest first.
+    impact       Blast radius: what becomes unrestorable if every disc of this
+                 volume fails?
 
 options:
-  -h, --help  show this help message and exit
+  -h, --help     show this help message and exit
+===== lcsas volume show --help =====
+usage: lcsas volume show [-h] volume_label
+
+positional arguments:
+  volume_label  Volume label (e.g. LCSAS_BD25_2026_0001).
+
+options:
+  -h, --help    show this help message and exit
 ===== lcsas volume impact --help =====
 usage: lcsas volume impact [-h] [--snapshots] volume_label
 

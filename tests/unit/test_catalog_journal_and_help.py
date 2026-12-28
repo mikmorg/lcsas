@@ -59,6 +59,7 @@ def newer_delete_mode_master(tmp_path: Path) -> Path:
     ["init"],
     ["status"],
     ["repo", "list"],
+    ["volume", "show", "X"],
     ["volume", "impact", "X"],
     ["pack", "unprune", "ab"],
     ["repo", "add", "--allow-no-repository", "x", "/nowhere/x"],

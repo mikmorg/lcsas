@@ -49,7 +49,7 @@ from lcsas.cli.commands.stage import cmd_stage
 from lcsas.cli.commands.staging import cmd_staging_clean
 from lcsas.cli.commands.status import cmd_status
 from lcsas.cli.commands.verify import ISO_FROM_SESSION, cmd_verify
-from lcsas.cli.commands.volume import cmd_volume_impact
+from lcsas.cli.commands.volume import cmd_volume_impact, cmd_volume_show
 from lcsas.constants import (
     SESSION_CLEANED,
     SESSION_COMPLETE,
@@ -246,6 +246,20 @@ def _add_disc_number(p: argparse.ArgumentParser, what: str) -> None:
              f"with their disc numbers).",
     )
 
+
+#: Ends ``lcsas disc --help``: the rest of what an owner does with a
+#: disc is under location, status and meta (#1222).
+_DISC_EPILOG = """\
+elsewhere:
+  lcsas location discs LOCATION         the discs kept at a location
+  lcsas location move LABEL --to LOCATION
+                                        record that a disc moved
+  lcsas volume show LABEL               a volume's discs, and its events
+  lcsas status --stale-discs            the discs due to be read back
+  lcsas status --media-batch NAME       the discs of one batch of blanks
+  lcsas meta record --location LOCATION
+                                        record a burned META disc
+"""
 
 #: Ends ``lcsas --help`` (#1222: the routine; #1221: the exit codes).
 #: Printed as it is, not re-wrapped.
@@ -782,6 +796,8 @@ def build_parser() -> argparse.ArgumentParser:
         "disc",
         help="Record the fate of a disc (deprecate/destroy), or undo it "
              "(reinstate).",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=_DISC_EPILOG,
     )
     copy_p.set_defaults(func=_usage(
         "Usage: lcsas disc {deprecate,destroy,reinstate}"))
@@ -853,8 +869,17 @@ def build_parser() -> argparse.ArgumentParser:
     volume_p = subparsers.add_parser(
         "volume", help="Per-volume catalog queries.",
     )
-    volume_p.set_defaults(func=_usage("Usage: lcsas volume {impact}"))
+    volume_p.set_defaults(func=_usage("Usage: lcsas volume {show,impact}"))
     volume_sub = volume_p.add_subparsers(dest="volume_command")
+
+    vol_show_p = volume_sub.add_parser(
+        "show",
+        help="Show what is recorded about a volume: its status, its discs, "
+             "and its events (checks, moves, notes), the newest first.",
+    )
+    vol_show_p.set_defaults(func=cmd_volume_show)
+    vol_show_p.add_argument("volume_label",
+                            help="Volume label (e.g. LCSAS_BD25_2026_0001).")
 
     vol_impact_p = volume_sub.add_parser(
         "impact",

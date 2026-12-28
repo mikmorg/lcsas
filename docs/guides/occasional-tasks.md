@@ -106,6 +106,7 @@ lcsas location discs Offsite_Safe
 lcsas location copies Offsite_Safe
 lcsas status --redundancy
 lcsas status --stale-discs
+lcsas volume show ARCHIVE_BD25_2026_0001
 lcsas session list
 lcsas repo list
 lcsas config check
@@ -126,6 +127,10 @@ lcsas config check
 - `status --stale-discs` lists the discs that were not read back within
   the last year, or within the `verify_days` of the collection kept at
   their location.
+- `volume show` shows one volume: its status, each of its discs, and what
+  was recorded about it, the newest first: every check that passed or
+  failed, every move, and each note, such as a stage you let through with
+  `--allow-low-ecc`.
 - `session list` lists the burn sessions. `STAGED` and `PARTIAL` ones still
   have discs to burn; `COMPLETE` ones have none; `CLEANED` ones have had their ISO images deleted.
 - `repo list` lists the repositories and their mirrors.
