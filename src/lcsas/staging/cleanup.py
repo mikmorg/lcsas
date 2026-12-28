@@ -25,21 +25,22 @@ def _session_dirs(
     """The staging folders of every burn session not CLEANED, or with
     *cleaned* of every CLEANED one, resolved.
 
-    A catalog rebuilt from discs has blank ``staging_dir`` values (a disc
-    copy carries no paths, #958).  Such a session's folder, if it is
-    still here, is the one ``stage`` names after the session id; it is
-    not an orphan.  A blank value is never ``Path('')``, the cwd.
+    Each session has the folder it recorded, and the one here that
+    ``stage`` names after the session ID.  The recorded path is not
+    enough: the staging area may have moved or be mounted elsewhere
+    (#1227), and a catalog rebuilt from discs has blank ``staging_dir``
+    values (a disc copy carries no paths, #958).  A blank value is never
+    ``Path('')``, the cwd.
     """
     folders: set[Path] = set()
     for session_id, staging_dir in conn.execute(
         "SELECT session_id, staging_dir FROM burn_sessions "
         f"WHERE status {'=' if cleaned else '!='} 'CLEANED'"
     ):
+        folders.add(
+            (staging_root / str(session_id).replace(":", "-")).resolve())
         if staging_dir:
             folders.add(Path(staging_dir).resolve())
-        else:
-            folders.add(
-                (staging_root / str(session_id).replace(":", "-")).resolve())
     return folders
 
 

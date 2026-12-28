@@ -1041,11 +1041,16 @@ class TestOrphanedStagingCleanup:
         # Work of a killed stage: no finished ISO, nothing to burn.
         "LCSAS_BD25_2026_0007.unfinished",
     ])
-    @pytest.mark.parametrize("row", [None, "CLEANED", "CLEANED, no path"])
+    @pytest.mark.parametrize("row", [
+        None, "CLEANED", "CLEANED, no path", "CLEANED, moved",
+        "STAGED", "STAGED, no path", "STAGED, moved",
+    ])
     def test_a_session_the_catalog_does_not_know(self, tmp_path, held, row):
         """#1227: its staged work may wait for a burn, so it is listed and
         never removed.  A folder with none of it, and what a CLEANED
-        session left behind, may be removed."""
+        session left behind, may be removed.  A session the catalog does
+        know is known by its ID too: the staging area may have moved since
+        the path was recorded."""
         from lcsas.config.settings import LCSASConfig
         from lcsas.staging.cleanup import (
             detect_orphaned_staging,
@@ -1064,18 +1069,25 @@ class TestOrphanedStagingCleanup:
         )
         conn = _mem_conn()
         if row:
+            status, _, path = row.partition(", ")
             # #958: a catalog rebuilt from discs has no staging_dir.
+            recorded = {
+                "": folder, "no path": "",
+                "moved": tmp_path / "old" / "staging" / folder.name,
+            }[path]
             conn.execute(
                 "INSERT INTO burn_sessions "
                 "(session_id, media_type, status, staging_dir) "
-                "VALUES (?, 'BD25', 'CLEANED', ?)",
-                (session_id, "" if "no path" in row else str(folder)),
+                "VALUES (?, 'BD25', ?, ?)",
+                (session_id, status, str(recorded)),
             )
             conn.commit()
 
         kept = row is None and held in (
             "session.json", "LCSAS_BD25_2026_0007.iso")
-        assert detect_orphaned_staging(cfg, conn) == ([] if kept else [folder])
+        open_session = row is not None and row.startswith("STAGED")
+        assert detect_orphaned_staging(cfg, conn) == (
+            [] if kept or open_session else [folder])
         assert detect_unmanaged_staging(cfg, conn) == ([folder] if kept else [])
 
     def test_clean_orphaned(self, tmp_path):
