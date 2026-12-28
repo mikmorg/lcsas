@@ -13,7 +13,7 @@ from pathlib import Path
 
 RESTORE_SH = Path(__file__).resolve().parents[2] / "recovery" / "scripts" / "restore.sh"
 
-# Matches detect_arch.sh emission on Linux x86_64 — the only host arch
+# What restore.sh picks on Linux x86_64 — the only host arch
 # the hardening tests run on.
 HOST_TARGET = "x86_64-unknown-linux-musl"
 

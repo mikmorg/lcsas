@@ -67,7 +67,7 @@ The full tier cascade is documented on-disc at
 - [`lcsas recovery manifest` — produce the SHA-256 manifest](#lcsas-recovery-manifest--produce-the-sha-256-manifest)
 - [`lcsas recovery verify` — reproducible-build check](#lcsas-recovery-verify--reproducible-build-check)
 - [The Tier 1→2→3 fallback cascade](#the-tier-123-fallback-cascade)
-- [Architecture detection (`restore.sh` / `detect_arch.sh`)](#architecture-detection-restoresh--detect_archsh)
+- [Architecture detection (`restore.sh`)](#architecture-detection-restoresh)
 - [Cross-cutting variant matrix](#cross-cutting-variant-matrix)
 - [Test coverage summary](#test-coverage-summary)
 - [Consolidated source refs](#consolidated-source-refs)
@@ -94,7 +94,6 @@ recovery/
 ├── build/                         # transient build objects (NOT in the manifest)
 ├── scripts/
 │   ├── restore.sh  restore_auto.sh  restore.bat   # the tier dispatchers
-│   ├── detect_arch.sh             # (uname -s, uname -m) → target arch
 │   └── fetch_upstream.sh          # pinned upstream downloader (rustic, CPython, ...)
 ├── tests/                         # C unit tests + bare-path / fault-inject gates
 └── docs/
@@ -400,9 +399,9 @@ on-disc at `recovery/docs/TIERS.txt`.
 
 **Steps (`restore.sh` chooses a tier):**
 
-1. `restore.sh` resolves the host target with the same
-   `(uname -s, uname -m)` mapping as `detect_arch.sh`
-   (overridable via `$LCSAS_PLATFORM`).
+1. `restore.sh` resolves the host target from
+   `(uname -s, uname -m)` (`host_triple`; overridable via
+   `$LCSAS_PLATFORM`).
 2. **Tier 1** — runs `recovery/bin/<arch>/lcsas-restore` if present.
    This is the durable path: C89, ABI-stable, depends only on a kernel
    + static libc.  It authenticates every blob (Poly1305 MAC + SHA-256
@@ -456,12 +455,11 @@ problem (`recovery/docs/RESTORE.txt`).
 
 ---
 
-## Architecture detection (`restore.sh` / `detect_arch.sh`)
+## Architecture detection (`restore.sh`)
 
 **Purpose:** Map the host's `uname` output to one of the supported
 target arches the rest of the toolchain understands.  At restore time
-this lives inside `restore.sh`'s dispatcher; `detect_arch.sh` is the
-standalone equivalent used by tests and tooling.
+this is `host_triple` in `restore.sh`, the one table of targets.
 
 **Prerequisites:** POSIX `sh` and `uname`.  No Python.
 
@@ -485,8 +483,7 @@ non-zero exit.
 **Test coverage:** `tests/unit/test_restore_sh_dispatcher.py` covers
 the full `(OS, machine)` matrix and explicit rejections.
 
-**Source refs:** `recovery/scripts/restore.sh` (dispatcher);
-`recovery/scripts/detect_arch.sh`;
+**Source refs:** `recovery/scripts/restore.sh` (`host_triple`);
 `tests/unit/test_restore_sh_dispatcher.py`.
 
 ---
@@ -532,8 +529,8 @@ the full `(OS, machine)` matrix and explicit rejections.
   `bin/<arch>/lcsas-*` rules.
 - `recovery/VENDORED.sha256` — pinned vendored sqlite + zstd source hashes.
 - `recovery/UPSTREAM.sha256` — pinned upstream rustic + CPython hashes.
-- `recovery/scripts/restore.sh` / `restore.bat` / `detect_arch.sh` —
-  the on-disc tier dispatchers.
+- `recovery/scripts/restore.sh` / `restore.bat` — the on-disc tier
+  dispatchers.
 - `recovery/docs/TIERS.txt`, `recovery/docs/BUILD.txt`,
   `recovery/docs/RESTORE.txt` — on-disc restore/tier docs.
 - `APPROVED_TARGETS` (`src/lcsas/meta/required_contents.py`) — the six

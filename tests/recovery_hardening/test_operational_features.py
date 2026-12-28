@@ -173,7 +173,7 @@ def _run_restore(recovery: Path, target_dir: Path, home: Path,
         # pack-search dirs are present; these tests are exercising
         # tier dispatch + session-log, not discovery, so bypass it.
         "LCSAS_ALLOW_NO_PACK_SEARCH": "1",
-        # Force the host triple so detect_arch never bites us.
+        # Force the host triple, whatever computer runs the tests.
         "LCSAS_PLATFORM": HOST_TARGET,
         # Don't try to relocate to RAM under pytest.
         "LCSAS_NO_RELOCATE": "1",

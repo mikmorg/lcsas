@@ -550,12 +550,16 @@ relocate_to_ram() {
     fi
     _bin_kb=""
     [ -n "$src_bin" ] && _bin_kb="$(du -sk "$_copy_from" 2>/dev/null | awk '{print $1}')"
-    # The meta disc's own metadata/ (each backup set's keys, index and
-    # snapshots) is at the disc ROOT, not under recovery/.
+    # The disc's root, for what is there and not under recovery/: its
+    # metadata/ (each backup set's keys, index and snapshots), the
+    # Python reader and tools/.  Nothing beside the disc is looked at: a
+    # python_reader.py or a catalog.db in the folder that holds the
+    # mount point is not this disc's (#1228).
     case "$SCRIPT_DIR" in
-        */recovery/scripts) _meta_md="${SCRIPT_DIR%/recovery/scripts}/metadata" ;;
-        *)                  _meta_md="$SCRIPT_DIR/metadata" ;;
+        */recovery/scripts) _meta_root="${SCRIPT_DIR%/recovery/scripts}" ;;
+        *)                  _meta_root="$SCRIPT_DIR" ;;
     esac
+    _meta_md="$_meta_root/metadata"
     # Where the copy goes (#609).  First the fixed tools folder, so a
     # stopped restore can carry on from it and a re-run reuses it: when
     # it already holds a copy made by this same restore.sh, nothing is
@@ -664,34 +668,15 @@ relocate_to_ram() {
         fi
         cp -f "$SCRIPT" "$ramdir/recovery/scripts/restore.sh"
         chmod +x "$ramdir/recovery/scripts/restore.sh"
-        if [ -f "$SCRIPT_DIR/detect_arch.sh" ]; then
-            cp -f "$SCRIPT_DIR/detect_arch.sh" "$ramdir/recovery/scripts/detect_arch.sh"
-            chmod +x "$ramdir/recovery/scripts/detect_arch.sh"
-        fi
-        # Catalog sidecar for prompt hints (small enough to copy).
-        for cat_cand in \
-            "$SCRIPT_DIR/../catalog.db" \
-            "$SCRIPT_DIR/catalog.db" \
-            "$SCRIPT_DIR/../../catalog.db"
-        do
-            [ -f "$cat_cand" ] || continue
-            cp -f "$cat_cand" "$ramdir/recovery/catalog.db" 2>/dev/null || true
-            break
-        done
         # Issue #234 — copy python_reader.py for tier 3 too.  Without
         # this, post-relocation the tier-3 fall-through can't find the
         # script (the orig location was under the now-ejected meta disc).
         # The tier-3 search looks at $RECOVERY/../python_reader.py
         # (which resolves to $ramdir/python_reader.py post-reloc).
-        for pyrest_cand in \
-            "$SCRIPT_DIR/../python_reader.py" \
-            "$SCRIPT_DIR/python_reader.py" \
-            "$SCRIPT_DIR/../../python_reader.py"
-        do
-            [ -f "$pyrest_cand" ] || continue
-            cp -f "$pyrest_cand" "$ramdir/python_reader.py" 2>/dev/null || true
-            break
-        done
+        if [ -f "$_meta_root/python_reader.py" ]; then
+            cp -f "$_meta_root/python_reader.py" "$ramdir/python_reader.py" \
+                2>/dev/null || true
+        fi
 
         # Issue #284 — copy the bundled zstandard package so tier-3 PYTHONPATH
         # resolution works post-relocation.  PR #239 wired PYTHONPATH to
@@ -699,10 +684,7 @@ relocate_to_ram() {
         # when the meta disc is ejected.  Mirror the directory into the RAM
         # dir so the existing PYTHONPATH search finds it at
         # $ramdir/tools/lib/python*/zstandard/.
-        for _zstd_src in \
-            "$SCRIPT_DIR/../../tools/lib/python"*/zstandard \
-            "$SCRIPT_DIR/tools/lib/python"*/zstandard
-        do
+        for _zstd_src in "$_meta_root/tools/lib/python"*/zstandard; do
             [ -d "$_zstd_src" ] || continue
             _zstd_pyver="$(basename "$(dirname "$_zstd_src")")"
             mkdir -p "$ramdir/tools/lib/$_zstd_pyver"
@@ -755,7 +737,7 @@ relocate_to_ram() {
             printf '                copy is used for this run, and copied again next time.\n' >&2
         fi
     fi
-    unset _bin_kb _meta_md _meta_kb _meta_set _reuse _copy_ok
+    unset _bin_kb _meta_root _meta_md _meta_kb _meta_set _reuse _copy_ok
 
     # A live USB stick keeps $HOME (and /tmp) in RAM.
     if [ -n "$(ram_fstype "$ramdir")" ]; then
@@ -1474,11 +1456,7 @@ fi
 # Picks one of the six targets the meta disc carries (host_triple, at
 # the top).  Override with $LCSAS_PLATFORM if auto-detection misfires.
 
-if [ -x "$RECOVERY/scripts/detect_arch.sh" ]; then
-    MACHINE="$(sh "$RECOVERY/scripts/detect_arch.sh" 2>/dev/null || uname -m)"
-else
-    MACHINE="$(uname -m)"
-fi
+MACHINE="$(uname -m)"
 OS="$(uname -s 2>/dev/null || printf 'Linux\n')"
 
 # $TARGET so far is the folder to restore into (empty until the set is
@@ -2505,8 +2483,7 @@ a_tier_is_here() {
     fi
     [ "${LCSAS_ALLOW_PYTHON_TIER:-1}" = 1 ] || return 1
     [ -f "$RECOVERY/../python_reader.py" ] \
-        || [ -f "$RECOVERY/python_reader.py" ] \
-        || [ -f "$SCRIPT_DIR/../python_reader.py" ] || return 1
+        || [ -f "$RECOVERY/python_reader.py" ] || return 1
     if [ -z "$OLD_ARM" ]; then
         if [ -x "$_at_bin/python/bin/python3" ] || [ -x "$_at_bin/python/python.exe" ] \
            || [ -x "$_at_bin/python/bin/python" ]; then
@@ -4684,9 +4661,7 @@ TIER3_PY_SKIPPED=""
 TIER3_PY_WHY=""
 TIER3_HOST_OLD=""
 if [ "${LCSAS_ALLOW_PYTHON_TIER:-1}" = "1" ]; then
-    for cand in "$RECOVERY/../python_reader.py" \
-                "$RECOVERY/python_reader.py" \
-                "$SCRIPT_DIR/../python_reader.py"; do
+    for cand in "$RECOVERY/../python_reader.py" "$RECOVERY/python_reader.py"; do
         if [ -f "$cand" ]; then
             _tier3_script_probe="$cand"; _have_tier3_script=1; break
         fi
@@ -6133,14 +6108,9 @@ add_pack_search() {
     fi
     # Not a disc of another archive (#952).
     disc_foreign "$1" && return
-    # Add it if data/ exists, or if the path itself contains pack files.
+    # A data disc holds its packs in data/.
     if [ -d "$1/data" ]; then
         PACK_SEARCH_ARGS="$PACK_SEARCH_ARGS${PACK_SEARCH_ARGS:+$NL}--pack-search$NL$1"
-        return
-    fi
-    if [ -d "$1/repo/data" ]; then
-        PACK_SEARCH_ARGS="$PACK_SEARCH_ARGS${PACK_SEARCH_ARGS:+$NL}--pack-search$NL$1/repo"
-        return
     fi
 }
 
@@ -6595,17 +6565,6 @@ tier_ended() {
             if [ "$_te_rc" -eq "$EXIT_NOT_ALL_RESTORED" ]; then
                 not_all_restored "$1"
             fi
-            # Only for an older disc's tier 3 (before rc10, #875): it
-            # said the same with exit 2, which is also its usage error,
-            # so its words and this run's list (drop_old_failures) must
-            # be there too.
-            if [ -f "$FAILURES_FILE" ]; then
-                if [ "$2" = python ] && [ "$_te_rc" -eq 2 ] \
-                   && { tier_said "item(s) were NOT restored." \
-                        || tier_said "could NOT be restored"; }; then
-                    not_all_restored "$1"
-                fi
-            fi
             ;;
         rustic|restic)
             # #805: rustic and restic say "wrong password" in their own
@@ -6654,8 +6613,7 @@ tier_exit() {
 
 # tier_err_file: a new file for the copy of a tier's messages, in
 # TIER_ERR; none when no temporary file can be made (then the messages
-# are only shown, and a restore that finished without some items is
-# reported as a failure).
+# are only shown).
 tier_err_file() {
     [ -z "$TIER_ERR" ] || rm -f "$TIER_ERR"
     TIER_ERR="$(tmp_file lcsas-tier-err)" || TIER_ERR=""
@@ -6670,13 +6628,6 @@ tier_err_file() {
 tier3_replay() {
     case "$TIER_RC" in 0|4|74|75|77) return 0 ;; esac
     [ -n "$TIER_ERR" ] && [ -s "$TIER_ERR" ] || return 0
-    # An older disc's tier 3 said "finished, not all restored" with
-    # exit 2 (before rc10, #875); see tier_ended.
-    if [ "$TIER_RC" -eq 2 ] && [ -f "$FAILURES_FILE" ] \
-       && { tier_said "item(s) were NOT restored." \
-            || tier_said "could NOT be restored"; }; then
-        return 0
-    fi
     printf '\n[tier 3] FAILED (rc=%d)\n' "$TIER_RC" >&2
     printf '[tier 3] -------------- captured stderr --------------\n' >&2
     sed 's/^/[tier 3] /' "$TIER_ERR" >&2
@@ -7104,9 +7055,7 @@ if [ "${LCSAS_ALLOW_PYTHON_TIER:-1}" = "1" ]; then
     find_tier3_python
     PYBIN="$TIER3_PYBIN"
     PYREST=""
-    for cand in "$RECOVERY/../python_reader.py" \
-                "$RECOVERY/python_reader.py" \
-                "$SCRIPT_DIR/../python_reader.py"; do
+    for cand in "$RECOVERY/../python_reader.py" "$RECOVERY/python_reader.py"; do
         if [ -f "$cand" ]; then PYREST="$cand"; break; fi
     done
     if [ -n "$PYBIN" ] && [ -n "$PYREST" ]; then

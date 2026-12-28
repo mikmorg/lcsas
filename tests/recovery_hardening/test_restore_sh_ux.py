@@ -34,7 +34,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 RESTORE_SH = REPO_ROOT / "recovery" / "scripts" / "restore.sh"
 
-# Matches detect_arch.sh emission on Linux x86_64 — the only host arch
+# What restore.sh picks on Linux x86_64 — the only host arch
 # the hardening tests run on.  Bare tier-1 binaries land under
 # ``recovery/bin/<HOST_TARGET>/``.
 HOST_TARGET = "x86_64-unknown-linux-musl"
@@ -579,15 +579,14 @@ def test_lcsas_interactive_is_passed_to_tier1(tmp_path: Path) -> None:
             assert "ignoring LCSAS_INTERACTIVE=sometimes" in res.stderr, res.stderr
 
 
-def test_pack_search_repo_data_subdir(tmp_path: Path) -> None:
-    """add_pack_search should recognise a mount that carries packs under
-    <mount>/repo/data/ (not <mount>/data/) and add <mount>/repo as the
-    pack-search root (lines 765-766)."""
+def test_pack_search_is_the_discs_data_folder_only(tmp_path: Path) -> None:
+    """A data disc holds its packs in <mount>/data/.  A folder with a
+    repo/data/ (a layout no release wrote, #1228) is not searched."""
     recovery = _make_recovery_with_binary(tmp_path)
     mounts_root = tmp_path / "mounts"
     disc_mnt = mounts_root / "data_disc"
-    # Pack layout with an extra repo/ prefix (used by some LCSAS export tools).
-    (disc_mnt / "repo" / "data").mkdir(parents=True)
+    (disc_mnt / "data").mkdir(parents=True)
+    (mounts_root / "other" / "repo" / "data").mkdir(parents=True)
 
     env = {
         **os.environ,
@@ -601,9 +600,7 @@ def test_pack_search_repo_data_subdir(tmp_path: Path) -> None:
     )
     args = _stub_args(res.stdout)
     pack_roots = [args[i + 1] for i, a in enumerate(args) if a == "--pack-search"]
-    assert any(str(disc_mnt / "repo") == p for p in pack_roots), (
-        f"expected '{disc_mnt}/repo' in pack-search roots; got {pack_roots}"
-    )
+    assert pack_roots == [str(disc_mnt)], pack_roots
 
 
 # ── Recommendation #8: QUICK START in --help ────────────────────────

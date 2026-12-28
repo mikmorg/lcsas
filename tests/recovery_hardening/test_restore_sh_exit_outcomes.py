@@ -253,9 +253,11 @@ def test_tier3_exit_4_is_finished(tmp_path: Path) -> None:
     assert _log(tmp_path)[-1].endswith("tier=3  discs=0  result=not-all-restored")
 
 
-def test_older_tier3_exit_2_with_list_is_finished(tmp_path: Path) -> None:
-    """A tier 3 from a disc made before #875 says "finished, not all
-    restored" with exit 2 and its words: still reported as finished."""
+def test_tier3_exit_2_is_a_usage_error_whatever_it_said(tmp_path: Path) -> None:
+    """Exit 2 is tier 3's usage error.  Up to rc17 restore.sh read it as
+    "finished, not all restored" beside the words of a reader older than
+    rc10 (#875); restore.sh and the reader are always on the same disc,
+    so no such reader ever met it (#1228)."""
     recovery = _fixture(tmp_path)
     _python(tmp_path / "stubbin", f"""\
         printf '%s%s' '{HEADER}' '{ROWS}' > "$target/RESTORE_FAILURES.txt"
@@ -266,26 +268,22 @@ def test_older_tier3_exit_2_with_list_is_finished(tmp_path: Path) -> None:
 
     res = _run(recovery, tmp_path)
 
-    assert res.returncode == 4, res.stderr
-    assert ("The restore finished, but some entries could not be restored."
-            in res.stderr), res.stderr
-    assert "[tier 3] FAILED" not in res.stderr, res.stderr
-    assert "resume.sh" not in res.stderr, res.stderr
-    assert _log(tmp_path)[-1].endswith("tier=3  discs=0  result=not-all-restored")
+    assert res.returncode == 1, res.stderr
+    assert "but some entries could not be restored" not in res.stderr, res.stderr
+    assert "[tier 3] FAILED (rc=2)" in res.stderr, res.stderr
+    assert _log(tmp_path)[-1].endswith("tier=3  discs=0  result=failed-2")
 
 
-@pytest.mark.parametrize("rc", [4, 2])
 def test_no_count_of_the_scripts_own_when_the_tier_says_none(
-        tmp_path: Path, rc: int) -> None:
+        tmp_path: Path) -> None:
     """rc14 Q3: the script counts nothing itself, so a tier that says no
     count gets none from the script either (up to rc13 it counted the
-    error rows of the list).  Exit 4 is tier 3's code since #875; exit 2
-    with its words is an older disc's tier 3."""
+    error rows of the list)."""
     recovery = _fixture(tmp_path)
     _python(tmp_path / "stubbin", f"""\
         printf '%s%s' '{HEADER}' '{ROWS}' > "$target/RESTORE_FAILURES.txt"
         echo '[lcsas-restore] some item(s) could NOT be restored.' >&2
-        exit {rc}
+        exit 4
     """)
 
     res = _run(recovery, tmp_path)
@@ -689,10 +687,10 @@ FALLBACK = REPO_ROOT / "src" / "lcsas" / "restore" / "restic_fallback.py"
 
 
 def test_tier_words_restore_sh_reads_are_still_printed() -> None:
-    """restore.sh counts the items not restored by the tiers' own words
-    and the list's header, and takes an older disc's tier-3 exit 2 as
-    "finished" by its words.  A tier that rewords one would silently
-    change what restore.sh says while every stub test above stays
+    """restore.sh reads the list of the items not restored (its header,
+    its reasons) and some of the tiers' own words.  A tier that rewords
+    one would silently change what restore.sh says while every stub test
+    above stays
     green.  (What restore.sh does with those words is run in
     tests/contract/script_contract.py, #887; the script's own source
     lines are no longer pinned here.)"""

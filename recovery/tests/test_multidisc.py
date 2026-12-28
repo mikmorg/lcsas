@@ -681,14 +681,10 @@ def case_single_drive_script_relocation() -> int:
         rec_bin = rec / "bin"
         rec_bin.mkdir()
 
-        # detect_arch.sh + the host arch's bin dir.
+        # restore.sh + the host arch's bin dir.
         real_script = RECOVERY / "scripts" / "restore.sh"
-        real_detect = RECOVERY / "scripts" / "detect_arch.sh"
         shutil.copy(real_script, rec_scripts / "restore.sh")
         (rec_scripts / "restore.sh").chmod(0o755)
-        if real_detect.exists():
-            shutil.copy(real_detect, rec_scripts / "detect_arch.sh")
-            (rec_scripts / "detect_arch.sh").chmod(0o755)
 
         import platform
         arch = platform.machine()
