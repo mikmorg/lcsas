@@ -897,8 +897,9 @@ def test_the_cleared_window_says_again_that_the_disc_must_stay_in(
     """#1226 (restore-bat-11): the copy to the tools folder fails, so the
     script stays on the META disc and says not to eject it; there is no
     pack cache folder either.  The clear after the typed password wiped
-    both warnings just before the first disc was asked for.  Files where
-    the script wants folders make both fail."""
+    both warnings just before the first disc was asked for.  The tools
+    folder cannot be written to, and the pack cache is to go on a drive
+    that is not there."""
     wine = fresh
     docs = _docs()
     _build_set(tmp_path, docs)
@@ -910,14 +911,14 @@ def test_the_cleared_window_says_again_that_the_disc_must_stay_in(
     tools = wine.drive_c / "lcsas-stuck"
     (tools / "in-place").mkdir(parents=True)
     (tools / ".lcsas-tools").write_text("made by the test\r\n")
-    (tools / "recovery").write_text("a file, not a folder\n")
-    (tools / "in-place" / "pack-cache").write_text("a file, not a folder\n")
     _make_read_only(meta)
+    tools.chmod(0o555)
     try:
         _map_drive(wine.prefix, "d", meta)
         _map_drive(wine.prefix, "e", disc_b)
         run = _Run(wine, "D:\\restore.bat",
                    {"LCSAS_TOOLS_DIR": "C:\\lcsas-stuck",
+                    "LCSAS_PACK_CACHE_DIR": "Q:\\pack-cache",
                     "LCSAS_NEWEST_DISC_PROMPT": "0"})
         try:
             run.answer("Restore to which folder?", "C:\\docs-stuck")
@@ -938,6 +939,7 @@ def test_the_cleared_window_says_again_that_the_disc_must_stay_in(
         assert "will not name the discs" not in after, "the catalog was copied"
         _assert_restored(wine.drive_c / "docs-stuck", docs, out)
     finally:
+        tools.chmod(0o755)
         _make_writable(meta)
 
 
