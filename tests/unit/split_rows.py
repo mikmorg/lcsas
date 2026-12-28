@@ -1,9 +1,9 @@
 """Raw ``key_escrow`` rows for tests (#1160 C2).
 
 ``lcsas.db.password_state.set_split`` records only under a catalog
-repo_id and drops a record keyed by the repository's name.  Tests that
-set up a catalog as an earlier build left it (a record keyed by the name,
-#571) or read one row by its exact key use these instead.
+repo_id.  Tests that set up a catalog as an earlier build left it (a
+record keyed by the repository's name, #571) or read one row by its exact
+key use these instead.
 """
 
 from __future__ import annotations
@@ -35,8 +35,8 @@ def write_split_row(
 
 
 def read_split_row(conn: sqlite3.Connection, key: str) -> Split | None:
-    """The ``key_escrow`` row under exactly *key*, or None (no #571
-    fallback; no table: None)."""
+    """The ``key_escrow`` row under exactly *key*, or None (no table:
+    None)."""
     try:
         row = conn.execute(
             "SELECT threshold, shares, slip39_id, split_at FROM key_escrow "
@@ -46,3 +46,14 @@ def read_split_row(conn: sqlite3.Connection, key: str) -> Split | None:
     if row is None:
         return None
     return Split(int(row[0]), int(row[1]), int(row[2]), SplitDate(str(row[3])))
+
+
+def upgrade_split_rows(conn: sqlite3.Connection) -> list[str]:
+    """Do with the rows keyed by a repository's name what the upgrade to
+    schema v13 does (#1220), and commit.  Returns what it says."""
+    from lcsas.db.migrate_v13 import name_splits_by_id
+
+    said: list[str] = []
+    name_splits_by_id(conn, said.append)
+    conn.commit()
+    return said

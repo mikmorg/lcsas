@@ -767,10 +767,8 @@ def _record_split_by_name(
     """Record a split under the catalog repo_id of the repository *name*.
 
     *name* is found like every other ``--repo`` (#687), on the config
-    join of *config* (:meth:`TableJoin.find`).  Also drops a record that
-    an earlier build left under the name (#571), so one row stands for one
-    repository.  *key_file*, the key file the split password opens, goes
-    into ``repositories.encryption_key_id``: ``stage`` refuses once it is
+    join of *config* (:meth:`TableJoin.find`).  *key_file*, the key file
+    the split password opens, goes into ``repositories.encryption_key_id``: ``stage`` refuses once it is
     gone from the mirror (#956).  Returns the repository's repo_id.
     *made*: when the split was made (:class:`SplitDate`); None is now.
     """
@@ -789,9 +787,8 @@ def _record_split_by_name(
         name, repo.encryption_key_id, _table_mirror(join, repo.repo_id))
     if made is None:
         made = SplitDate.now()
-    # C2 later: drop the record under the catalog name (set_split's own rule).
     set_split(conn, repo.repo_id, Split(threshold, shares, split_id, made),
-              legacy_key=name, commit=False)
+              commit=False)
     if key_file is not None:
         set_encryption_key_id(conn, repo.repo_id, key_file, commit=False)
     conn.commit()
@@ -1531,8 +1528,6 @@ def cmd_key_unsplit(args: argparse.Namespace) -> int:
                 logger.info("Nothing cleared.")
                 return 0
 
-        # Under the repo_id, and under the name for a record an earlier
-        # build made (#571), as `repo remove` does.
         set_split(conn, repo.repo_id, None, commit=False)
         conn.commit()
 

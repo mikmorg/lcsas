@@ -223,12 +223,12 @@ def _join(conn: sqlite3.Connection, **mirrors: str) -> TableJoin:
 def test_card_recorded_kn() -> None:
     conn = get_memory_connection()
     _catalog_with_split(conn)
-    # Pre-#571 records were keyed by the repository's name.
+    # #1220: a record under a name no catalog repository has is nobody's.
     write_split_row(conn, "legacy", 3, 5, 7)
     join = _join(conn, photos="/m/photos", documents="/m/documents",
                  legacy="/m/legacy")
     assert password_states(conn, None, join).card_recorded_kn() == {
-        "photos": (2, 3), "legacy": (3, 5),
+        "photos": (2, 3),
     }
 
 

@@ -291,3 +291,45 @@ def told_lost(conn: sqlite3.Connection, volume_id: int, location: str) -> bool:
         if _FATE.match(detail):
             return detail.split(" recorded as ")[-1].startswith("lost")
     return False
+
+
+# ---------------------------------------------------------------------
+# A split record under a repository's name (#571, #1220)
+# ---------------------------------------------------------------------
+
+
+class SplitsByName(NamedTuple):
+    """The split records whose key is no repository's ``repo_id``."""
+
+    #: key -> the ``repo_id`` of the one repository it is the name of.
+    of_repo: dict[str, str]
+    #: key -> why it is put to no repository.
+    of_none: dict[str, str]
+
+
+def splits_by_name(conn: sqlite3.Connection) -> SplitsByName:
+    """Whose the split records are that a build before v1.0.0-rc3 kept
+    under the repository's name.
+
+    A name is not one repository's: a retired one may share it.  So a
+    record is a repository's only when no other repository has the name
+    and that one has no record under its ``repo_id``."""
+    found = SplitsByName({}, {})
+    if (not columns(conn, "key_escrow")
+            or not {"repo_id", "name"} <= columns(conn, "repositories")):
+        return found
+    ids = {str(r[0]) for r in conn.execute("SELECT repo_id FROM repositories")}
+    recorded = {str(r[0]) for r in conn.execute(
+        "SELECT repo_id FROM key_escrow")}
+    for key in sorted(recorded - ids):
+        named = [str(r[0]) for r in conn.execute(
+            "SELECT repo_id FROM repositories WHERE name = ?", (key,))]
+        if len(named) == 1 and named[0] not in recorded:
+            found.of_repo[key] = named[0]
+        elif not named:
+            found.of_none[key] = "no repository has that name"
+        elif len(named) == 1:
+            found.of_none[key] = "that repository has a record of its own"
+        else:
+            found.of_none[key] = f"{len(named)} repositories have that name"
+    return found

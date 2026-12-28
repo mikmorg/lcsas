@@ -30,7 +30,7 @@ from lcsas.burn.next_step import RefusalKind, burn_plans
 from lcsas.cli.main import main
 from lcsas.db.connection import get_connection
 from lcsas.db.schema import create_all
-from tests.unit.split_rows import write_split_row
+from tests.unit.split_rows import upgrade_split_rows, write_split_row
 from tests.unit.test_burn_keeps_status import _setup
 from tests.unit.test_consolidate_execute import (  # noqa: F401 (fixture)
     _consolidate,
@@ -56,6 +56,7 @@ def _split(env: dict, *, when: str, by_name: bool = False) -> None:
         "SELECT repo_id, name FROM repositories").fetchone()
     write_split_row(conn, name if by_name else repo_id, 2, 3, 12345,
                     split_at=when)
+    assert upgrade_split_rows(conn) == []
 
 
 def _created(env: dict) -> str:

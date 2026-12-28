@@ -25,7 +25,13 @@ from lcsas.constants import (
     STATUS_CONSOLIDATING,
     STATUS_DEPRECATED,
 )
-from lcsas.db.old_catalogs import columns, note_facts, old_isos, parse_move
+from lcsas.db.old_catalogs import (
+    columns,
+    note_facts,
+    old_isos,
+    parse_move,
+    splits_by_name,
+)
 
 #: Says one sentence about a row (``_logger.warning``, or a list's append).
 Say = Callable[[str], None]
@@ -137,7 +143,7 @@ def step(conn: sqlite3.Connection, say: Say) -> None:
             "UPDATE volume_events SET from_location = ? WHERE event_id = ?",
             [(move.from_location, event_id) for move, event_id in moves
              if move is not None])
-    _name_splits_by_id(conn, say)
+    name_splits_by_id(conn, say)
     for table, text in (
         ("repositories", schema.SQL_CREATE_REPOSITORIES),
         ("packs", schema.SQL_CREATE_PACKS),
@@ -273,28 +279,16 @@ def _fill_volumes(conn: sqlite3.Connection, say: Say) -> None:
                 [(date, number) for number, date in sorted(dates.items())])
 
 
-def _name_splits_by_id(conn: sqlite3.Connection, say: Say) -> None:
+def name_splits_by_id(conn: sqlite3.Connection, say: Say) -> None:
     """Key each split record by its repository's ``repo_id`` (#1220).
 
-    Builds before v1.0.0-rc3 keyed it by the repository's name.  A name is
-    not one repository's: a retired one may share it.  So the record moves
-    only when exactly one repository has the name and no record of its own;
-    else it stays under the name, where nothing reads it, and is said."""
-    if not columns(conn, "key_escrow") or not columns(conn, "repositories"):
-        return
-    ids = {str(r[0]) for r in conn.execute("SELECT repo_id FROM repositories")}
-    recorded = {str(r[0]) for r in conn.execute(
-        "SELECT repo_id FROM key_escrow")}
-    for key in sorted(recorded - ids):
-        named = [str(r[0]) for r in conn.execute(
-            "SELECT repo_id FROM repositories WHERE name = ?", (key,))]
-        if len(named) == 1 and named[0] not in recorded:
-            conn.execute("UPDATE key_escrow SET repo_id = ? "
-                         "WHERE repo_id = ?", (named[0], key))
-            continue
-        why = ("no repository has that name" if not named else
-               "that repository has a record of its own" if len(named) == 1
-               else f"{len(named)} repositories have that name")
+    A record :func:`~lcsas.db.old_catalogs.splits_by_name` puts to no
+    repository stays under the name, where nothing reads it, and is said."""
+    records = splits_by_name(conn)
+    for key, repo_id in records.of_repo.items():
+        conn.execute("UPDATE key_escrow SET repo_id = ? WHERE repo_id = ?",
+                     (repo_id, key))
+    for key, why in records.of_none.items():
         say(f"Table key_escrow, row '{key}': a password split is recorded "
             f"under a name, and {why}. It was kept, but nothing uses it. If "
             f"a repository's split is missing, record it from a share card: "

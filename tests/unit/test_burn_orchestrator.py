@@ -1142,7 +1142,7 @@ def uuid_orch_env(tmp_path):
 class TestEscrowDriftUuidRepo:
     """#571: splits are found by the packs' catalog repo_id (a UUID), and a
     record that an earlier build left under the repository's name still
-    counts."""
+    counts once the catalog is upgraded (#1220)."""
 
     _split_orch = staticmethod(TestEscrowDrift._split_orch)
 
@@ -1166,10 +1166,11 @@ class TestEscrowDriftUuidRepo:
         assert "You need ANY 3 of them." in text
 
     def test_legacy_name_keyed_record_passes_preflight(self, uuid_orch_env):
-        from tests.unit.split_rows import write_split_row
+        from tests.unit.split_rows import upgrade_split_rows, write_split_row
 
         env = uuid_orch_env
         write_split_row(env["conn"], "family", 3, 5, 777)  # pre-#571 shape
+        assert upgrade_split_rows(env["conn"]) == []
         orch = self._split_orch(env, key_split=True, k=3, n=5)
         manifest = _stage_one(orch)  # must not raise
         assert manifest.volume_id > 0
@@ -1177,10 +1178,11 @@ class TestEscrowDriftUuidRepo:
     def test_legacy_name_keyed_record_reaches_disc_text(self, uuid_orch_env):
         """Config says 2-of-5; the legacy record says 3-of-4; with the drift
         override the disc text still follows the record."""
-        from tests.unit.split_rows import write_split_row
+        from tests.unit.split_rows import upgrade_split_rows, write_split_row
 
         env = uuid_orch_env
         write_split_row(env["conn"], "family", 3, 4, 777)
+        assert upgrade_split_rows(env["conn"]) == []
         orch = self._split_orch(env, key_split=True, k=2, n=5,
                                 allow_drift=True)
         text = self._start_here(_stage_one(orch))
@@ -1190,10 +1192,11 @@ class TestEscrowDriftUuidRepo:
 
     def test_legacy_record_with_config_false_aborts(self, uuid_orch_env):
         from lcsas.db.password_state import SplitDriftError
-        from tests.unit.split_rows import write_split_row
+        from tests.unit.split_rows import upgrade_split_rows, write_split_row
 
         env = uuid_orch_env
         write_split_row(env["conn"], "family", 3, 5, 12345)
+        assert upgrade_split_rows(env["conn"]) == []
         orch = self._split_orch(env, key_split=False)
         with pytest.raises(SplitDriftError) as ei:
             _stage_one(orch)

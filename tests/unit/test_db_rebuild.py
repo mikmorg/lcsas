@@ -1270,8 +1270,7 @@ class TestRebuildCarriesEventDiscs:
 
 
 def test_repo_remove_drops_its_split_record(tmp_path: Path, capsys) -> None:
-    """#573: `repo remove` no longer leaves the split record behind, under
-    the repo_id or (splits recorded before #571) the name."""
+    """#573: `repo remove` no longer leaves the split record behind."""
     from lcsas.cli.main import main
     from lcsas.db.repos import list_repos
     from tests.unit.split_rows import read_split_row, write_split_row
@@ -1283,14 +1282,12 @@ def test_repo_remove_drops_its_split_record(tmp_path: Path, capsys) -> None:
     conn = get_connection(db)
     repo_id = next(r.repo_id for r in list_repos(conn) if r.name == "photos")
     write_split_row(conn, repo_id, 2, 3, 7)
-    write_split_row(conn, "photos", 2, 3, 7)  # pre-#571 shape
     write_split_row(conn, "other", 2, 5, 8)
     conn.close()
 
     assert main(["--catalog", str(db), "repo", "remove", repo_id]) == 0
     conn = get_connection(db)
     assert read_split_row(conn, repo_id) is None
-    assert read_split_row(conn, "photos") is None
     assert read_split_row(conn, "other") is not None
     conn.close()
 

@@ -432,8 +432,7 @@ def test_repo_markers_with_an_unreadable_key_escrow_say_none(
 
 def test_repo_markers_name_a_twice_listed_id_as_before(tmp_path: Path) -> None:
     """A hand-built catalog listing one repo_id twice: the marker takes
-    the last name that is not NULL, and the #571 record lookup the
-    first row's name, as the readers before the password_state move."""
+    the last name that is not NULL, and its record."""
     conn = sqlite3.connect(":memory:")
     conn.row_factory = sqlite3.Row
     conn.execute(
@@ -443,8 +442,8 @@ def test_repo_markers_name_a_twice_listed_id_as_before(tmp_path: Path) -> None:
                      (PHOTOS, name, "/m/p"))
     conn.execute("CREATE TABLE key_escrow (repo_id TEXT, threshold INTEGER, "
                  "shares INTEGER, slip39_id INTEGER, split_at TEXT)")
-    conn.execute("INSERT INTO key_escrow VALUES ('first', 2, 3, 7, ?)",
-                 ("2026-01-01T00:00:00+00:00",))
+    conn.execute("INSERT INTO key_escrow VALUES (?, 2, 3, 7, ?)",
+                 (PHOTOS, "2026-01-01T00:00:00+00:00"))
     assert repo_markers(conn, [PHOTOS]) == {
         PHOTOS: RepoMarker(PHOTOS, "last", (2, 3), 7)}
 
