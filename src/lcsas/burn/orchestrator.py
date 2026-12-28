@@ -657,6 +657,9 @@ class AbortPlan:
     sources: list[str]
     #: #1231: :func:`burned_siblings_warning` for the volumes it deletes.
     lists_warning: str = ""
+    #: (label, status) of each volume it keeps but whose ISO image, still
+    #: there, it removes (#1216).
+    kept: list[tuple[str, str]] = field(default_factory=list)
 
 
 #: #1318: the flag that lets ``session abort`` and ``catalog reconcile
@@ -4486,13 +4489,21 @@ class BurnOrchestrator:
                                          never_burned=never_burned)
         self._refuse_half_burned([vid for vid, _label in strandable],
                                  allow=allow_incomplete_location)
-        statuses = {
-            int(r[0]): str(r[1]) for r in self._conn.execute(
-                "SELECT v.volume_id, v.status FROM session_volumes sv "
-                "JOIN volumes v USING (volume_id) WHERE sv.session_id = ?",
-                (session_id,),
-            )
-        }
+        from lcsas.db.sessions import recorded_path
+
+        rows = self._conn.execute(
+            "SELECT v.volume_id, v.label, v.status, sv.iso_path "
+            "FROM session_volumes sv JOIN volumes v USING (volume_id) "
+            "WHERE sv.session_id = ? ORDER BY v.label", (session_id,),
+        ).fetchall()
+        statuses = {int(r[0]): str(r[2]) for r in rows}
+        deleted = {vid for vid, _label in strandable}
+        kept = []
+        for vid, label, status, recorded in rows:
+            iso_path = recorded_path(str(recorded or ""))
+            if (int(vid) not in deleted and iso_path is not None
+                    and iso_path.is_file()):
+                kept.append((str(label), str(status)))
         return AbortPlan(
             session_id=session_id,
             status=session.status,
@@ -4503,6 +4514,7 @@ class BurnOrchestrator:
                      consolidation_sources(self._conn, session_id)],
             lists_warning=self.burned_siblings_warning(
                 [vid for vid, _label in strandable]),
+            kept=kept,
         )
 
     def _clean_preview(

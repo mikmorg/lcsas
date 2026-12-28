@@ -319,6 +319,7 @@ lcsas --config lcsas.toml session abort [REF] [--volume LABEL]
 
 **Expected outcome:**
 - The session's never-burned STAGING volumes are deleted and their packs return to the unarchived pool (re-selectable by `lcsas stage`). Exit 0; exit 1 if the session is not abortable (including a burned volume with no disc recorded) or `--config` is missing.
+- A burned volume of the session is kept, but its ISO image goes too; the question names each one whose ISO is still there.
 
 **Variant axes that apply:**
 - **Multi-repository:** repository-blind — aborting a session reclaims packs from every repository it staged.

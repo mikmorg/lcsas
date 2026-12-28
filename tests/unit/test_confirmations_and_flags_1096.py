@@ -231,6 +231,56 @@ def test_abort_question_names_only_the_volumes_it_deletes(
     assert iso.exists()
 
 
+def _give_iso(db: str, iso: Path) -> None:
+    """The ISO of the volume named as *iso* is that file, still kept."""
+    iso.write_bytes(b"iso")
+    conn = get_connection(db)
+    try:
+        conn.execute(
+            "UPDATE session_volumes SET iso_path = ? WHERE volume_id = "
+            "(SELECT volume_id FROM volumes WHERE label = ?)",
+            (str(iso), iso.stem))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def test_abort_question_says_a_burned_volumes_iso_goes_too(
+    tmp_path, capsys, monkeypatch,
+):
+    """#1216: the abort removes every ISO of the session, also that of a
+    volume it keeps.  A volume whose ISO is gone already is not named."""
+    cfg, db, iso = _session(tmp_path)
+    _add_to_session(db, "DONE_VOL", "VERIFIED")
+    _add_to_session(db, "GONE_VOL", "VERIFIED")
+    done = iso.with_name("DONE_VOL.iso")
+    _give_iso(db, done)
+    capsys.readouterr()
+    monkeypatch.setattr("builtins.input", _no_terminal)
+    assert main(["--config", cfg, "session", "abort"]) == 1
+    out = " ".join(_out(capsys).split())
+    assert "never burned (TEST_VOL (STAGING)) and their ISO images" in out
+    assert ("It keeps DONE_VOL (VERIFIED) but removes its ISO image, so "
+            "another disc of it must be staged again.") in out
+    assert done.exists()
+
+    # A session all of whose volumes were burned: it only removes ISOs.
+    conn = get_connection(db)
+    try:
+        conn.execute("DELETE FROM session_volumes WHERE volume_id = (SELECT "
+                     "volume_id FROM volumes WHERE label = 'TEST_VOL')")
+        conn.commit()
+    finally:
+        conn.close()
+    _give_iso(db, iso.with_name("GONE_VOL.iso"))
+    assert main(["--config", cfg, "session", "abort"]) == 1
+    out = " ".join(_out(capsys).split())
+    assert "no volume of it is left that was never burned" in out
+    assert ("It keeps DONE_VOL (VERIFIED), GONE_VOL (VERIFIED) but removes "
+            "their ISO images, so another disc of them must be staged "
+            "again.") in out
+
+
 def test_abort_refusal_comes_before_the_question(
     tmp_path, capsys, monkeypatch,
 ):
