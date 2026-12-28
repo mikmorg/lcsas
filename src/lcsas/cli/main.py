@@ -461,7 +461,9 @@ def _estate_card_text(
         f"  Data discs  : {count}, labeled {label_prefix}_*",
         # #1294: a location's discs are labeled apart from another's.
         *_other_labels_lines(locations),
-        "  META disc   : LCSAS_META, the restore tools (use the newest)",
+        *_card_lines(
+            "LCSAS_META, the restore tools (use the newest one kept with "
+            "these discs)", "  META disc   : ", " " * 16),
         *_retired_card_lines(retired_sets),
         *_where_the_discs_are_lines(locations, blank),
         "",

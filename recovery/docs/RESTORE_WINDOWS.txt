@@ -40,8 +40,9 @@ QUICK START (90 SECONDS)
      a laptop into the wall, keep its lid open, and for the day set
      sleep when plugged in to Never (Settings, System, Power).
   2. Insert the META disc (labelled "LCSAS_META").  If you have
-     several, use the newest; if that fails, use the one burned
-     closest in date to your data discs.
+     several, use the newest one that was kept with these data
+     discs; if that fails, use the one burned closest in date to
+     your data discs.
   3. Open File Explorer.  The disc should appear under "This PC" as
      a drive (typically D:, E:, or F:).
   4. Open the disc.
@@ -111,7 +112,7 @@ you.  It says it again, in short, under its banner, after the copy:
      the window title then starts with "Select".  Press Esc to go on.
 
 If the restore seems stuck, see "WHAT IF restore.bat DOES NOT RUN?",
-CASE D.
+CASE C.
 
 ────────────────────────────────────────────────────────────────────
 THE COPY ON THIS COMPUTER (the tools folder)
@@ -145,9 +146,10 @@ below), and run restore.bat again.  The script names each file as it copies it:
                        recovery\bin\x86_64-pc-windows-gnu\lcsas-restore.exe
                        ...
      [lcsas-restore] copied recovery files to C:\Users\<you>\AppData\Local\lcsas-tools
+     [lcsas-restore] The META disc can come out of the drive now.
 
-The tools folder stays until the restore has finished, and is then
-deleted.  If a tools folder from an earlier run is there and was
+The tools folder stays until the restore has finished and you have
+pressed a key at its last line, and is then deleted.  If a tools folder from an earlier run is there and was
 copied from this same META disc, the script uses it as it is
 ("using the recovery files already copied to ...").  One copied
 from another META disc, or by another version, is replaced.  To
@@ -183,6 +185,10 @@ first:
 
      Press ENTER when it is in; S then ENTER to skip (use the copies
      on the META disc); Q then ENTER to quit.
+
+Run from a copy of the META disc (in a folder or on a USB stick), it
+says "Put your NEWEST data disc in the drive" instead: there is no META
+disc to take out.
 
 Take the META disc out (nothing on it is in use any more), put in
 the highest-numbered data disc, wait until File Explorer shows it,
@@ -399,10 +405,13 @@ and uses the tools folder that is already there.
 
 When the restore has finished, and you have said no to restoring
 another backup set (see "MORE THAN ONE BACKUP SET"), the script
-deletes the tools folder and "Resume LCSAS restore.bat" (both
-copies).  To give up a restore
-you do not want to finish, delete the folder
-%LOCALAPPDATA%\lcsas-tools and the file on your Desktop yourself.
+deletes "Resume LCSAS restore.bat" from your Desktop, says "The
+restore is finished." and waits for a key.  Press one: only then is
+the tools folder deleted.  If you close the window instead, the
+folder stays; the restored files are whole, and you may delete the
+folder %LOCALAPPDATA%\lcsas-tools yourself.  To give up a restore you
+do not want to finish, delete that folder and the file on your
+Desktop yourself.
 
 ────────────────────────────────────────────────────────────────────
 FILES LARGER THAN 4 GiB (multi-extent ISO 9660 limitation)
@@ -426,8 +435,24 @@ WORKAROUND: do not read the over-large file through the mounted
 disc.  Instead copy the entire .iso image to a local disk and
 extract it with 7-Zip (https://www.7-zip.org), which reassembles
 multi-extent files correctly.  Right-click the .iso in 7-Zip File
-Manager -> Extract, then run restore.bat against the extracted
-folder instead of the mounted drive.
+Manager -> Extract, into a folder of its own, C:\discs\disc1 for one.
+That folder then holds the disc's own folders, data and metadata among
+them.
+
+restore.bat looks for discs in drives, not in folders, so give the
+folder a free drive letter.  In a Command Prompt opened as usual (not
+"as administrator": a letter made there does not show elsewhere) type:
+
+    subst X: C:\discs\disc1
+
+Do this for each disc you extracted, each with a letter of its own,
+before you start restore.bat.  Take the disc itself out of its drive
+(or unmount its .iso), so that the restore reads the folder.  Then run
+restore.bat from the META disc as usual: X: counts as a drive with that
+disc in it.  When the restore has finished, this removes the letter
+again and leaves the folder as it is:
+
+    subst X: /d
 
 ────────────────────────────────────────────────────────────────────
 CHECK THE BINARY BEFORE RUNNING IT (optional, for the cautious)
@@ -502,7 +527,7 @@ that are not signed and that Microsoft does not know.  The recovery
 programs (lcsas-restore.exe, lcsas-shares.exe, lcsas-ecc.exe and
 rustic-static.exe) are not signed, so with it on Windows may block
 them and offer no way to run them anyway.  restore.bat then says that
-the restore program "is there but does not start" (CASE E below).  To
+the restore program "is there but does not start" (CASE D below).  To
 see whether it is on: open Windows Security, then App and browser
 control, then the Smart App Control settings.
 
@@ -516,7 +541,9 @@ If it is on, any one of these works:
   3. Use the Python reader, which runs none of these programs: see
      "MANUAL PYTHON RESTORE" below (for a password split into share
      cards, combine_shares.py: see "SHARE CARDS (SPLIT PASSWORDS)").
-     The installer from python.org is signed.
+     Install Python from python.org for it: that installer is signed,
+     and the Python on the META disc,
+     recovery\bin\x86_64-pc-windows-gnu\python\python.exe, is not.
 
 ────────────────────────────────────────────────────────────────────
 THE PASSWORD
@@ -699,15 +726,17 @@ rebuild the password into a file and give restore.bat that file:
            (The last line is the command the script showed when it
            stopped.)
 
-If lcsas-shares.exe will not run on your host, install Python 3
-(see "MANUAL PYTHON RESTORE" below for the python.org steps) and
-use the pure-Python fallback at the META disc root:
+If lcsas-shares.exe will not run on your host, use the pure-Python
+fallback at the META disc root, with the Python on that disc:
 
-               python D:\combine_shares.py ^
+               D:\recovery\bin\x86_64-pc-windows-gnu\python\python.exe ^
+                   D:\combine_shares.py ^
                    C:\Users\me\card1.txt C:\Users\me\card2.txt ^
                    > C:\Users\me\password.txt
 
-then STEP 3 and STEP 4 above.
+then STEP 3 and STEP 4 above.  If that Python does not start, install
+one from python.org ("MANUAL PYTHON RESTORE" below, STEP 2) and type
+python for its path.
 
 Format + re-implementation details: source/docs/SHARE_FORMAT.md on
 the META disc.
@@ -861,10 +890,14 @@ not exist.  When the backups the disc lacks are only on another
 location's discs (its own location's discs are behind), the newer
 disc to put in is the highest-numbered disc kept at the other
 location.  A disc of ANOTHER LCSAS archive, none of whose backup
-sets is this archive's, is refused: its sets are not listed.  A disc
+sets is this archive's and whose metadata\RETIRED_SETS.txt names none
+that is, is refused: its sets are not listed.  If every
+data disc you have is refused so, it is the META disc that is another
+archive's: use the one that was kept with these discs.  A disc
 whose sets were all retired (the META disc's
-metadata\RETIRED_SETS.txt names them) is this archive's: it is used,
-and the script says which disc each retired set is restored from.
+metadata\RETIRED_SETS.txt, or a newer data disc's, names them) is this
+archive's: it is used, and the script says which disc each retired
+set is restored from.
 See RESTORE.txt, "A WRONG OR MIXED-UP DISC".
 
 ────────────────────────────────────────────────────────────────────
@@ -1088,45 +1121,7 @@ CASE B.  The console window flashes and disappears.
          press Enter), then run `restore.bat` so the error message
          stays on screen.
 
-CASE C.  "lcsas-restore.exe is not recognized as an internal or
-         external command."
-         restore.bat looks for the .exe under
-         recovery\bin\x86_64-pc-windows-gnu\.  If that path is empty
-         on your META disc, it was built without the Windows binary.
-         Options:
-
-           (a) Cross-build on another machine and copy the .exe in.
-               From a Linux/macOS host with the LCSAS source:
-                   cd recovery
-                   make windows
-                   cp bin/x86_64-windows/lcsas-restore.exe \
-                      /path/to/disc/recovery/bin/x86_64-pc-windows-gnu/
-               NOTE the two folder names differ on purpose:
-               bin/x86_64-windows/ is the build-host output dir in
-               the source tree; the disc stores binaries under the
-               rust target triple, bin\x86_64-pc-windows-gnu\.
-
-           (b) Use WSL.  Install WSL2 from the Microsoft Store (no
-               admin needed in recent Windows versions), then:
-                   wsl
-                   sh /mnt/d/restore.sh --restore-folder ~/restored
-               (replace /mnt/d with your disc mount point inside WSL;
-               RESTORE.txt on the disc describes that restore).
-
-           (c) Use the Python reader (manual; this is NOT chained
-               from restore.bat any more -- see "MANUAL PYTHON
-               RESTORE" below for details).  Install Python from
-               python.org, then run:
-                   python D:\python_reader.py ^
-                       --repo C:\lcsas-set\<id> ^
-                       --password-file C:\path\to\pw.txt ^
-                       --restore-folder C:\Users\me\restored ^
-                       --mount-point E:\
-               See "MANUAL PYTHON RESTORE" below for how to make
-               C:\lcsas-set\<id>, the password file and what
-               --mount-point means.
-
-CASE D.  The restore seems stuck: nothing new appears in the window
+CASE C.  The restore seems stuck: nothing new appears in the window
          for a long time, or the window's title starts with
          "Select".
          A click or a tap inside the black window starts selecting
@@ -1138,18 +1133,20 @@ CASE D.  The restore seems stuck: nothing new appears in the window
          data disc into the pack cache, can each take minutes with
          only a line at the start and one at the end.
 
-CASE E.  "ERROR: the restore program is missing" or "ERROR: the
+CASE D.  "ERROR: the restore program is missing" or "ERROR: the
          restore program is there but does not start" (exit code 64).
          Missing: lcsas-restore.exe is not in
          recovery\bin\x86_64-pc-windows-gnu\ (or in the copy in the
          tools folder).  Antivirus software may have removed it:
          restore it from the antivirus program's quarantine list, or
          allow it (see "SMARTSCREEN WARNING" above), then run
-         restore.bat again from the META disc.
+         restore.bat again from the META disc.  If that folder has no
+         lcsas-restore.exe on the META disc either, that disc was made
+         without it: try another META disc.
          Does not start: antivirus software or Smart App Control may
          be blocking it (see "SMART APP CONTROL" above), or this
          Windows cannot run it: it needs a 64-bit Windows.  Use
-         another Windows computer then, or the Python reader.
+         another Windows computer then, or one of the two ways below.
          Only that program can ask for the data discs one by
          one.  rustic-static.exe (tier 2) can restore a backup set
          read from the discs only when the pack cache, or one data
@@ -1163,10 +1160,24 @@ CASE E.  "ERROR: the restore program is missing" or "ERROR: the
          says why.  When rustic-static.exe ran and did not restore
          the set, or could not be run for it, the same message says
          so (and why), after the folder and the password, also with
-         exit code 64.  Without
-         lcsas-restore.exe, use the Python reader (CASE C (c) above).
+         exit code 64.  Without lcsas-restore.exe, two other ways
+         restore the set:
 
-CASE F.  The restore completes but some files appear truncated.
+           (a) Use WSL, Linux inside Windows.  Install WSL2 from the
+               Microsoft Store (no admin needed in recent Windows
+               versions), then:
+                   wsl
+                   sh /mnt/d/restore.sh --restore-folder ~/restored
+               (replace /mnt/d with your disc mount point inside WSL;
+               RESTORE.txt on the disc describes that restore).
+
+           (b) Use the Python reader, by hand: restore.bat does not
+               start it.  Nothing needs installing: the META disc has
+               a Python for Windows,
+               recovery\bin\x86_64-pc-windows-gnu\python\python.exe.
+               See "MANUAL PYTHON RESTORE" below.
+
+CASE E.  The restore completes but some files appear truncated.
          File a bug report with the SHA-256 of the affected file
          and the disc serial number.  This should not happen --
          every blob is authenticated and checked against its
@@ -1418,7 +1429,7 @@ same as for restore.sh; see RESTORE.txt):
     64  lcsas-restore.exe is missing (antivirus may have removed
         it) or does not start, so the backup set cannot be read from
         the discs; see
-        "WHAT IF restore.bat DOES NOT RUN?", CASE E
+        "WHAT IF restore.bat DOES NOT RUN?", CASE D
     65  you typed Q at a question restore.bat asked (the newest data
         disc, the backup set, another data disc for one that lists no
         backup of the set, the restore folder), or you did not
@@ -1463,20 +1474,16 @@ in order of effort:
      The Linux binary has NO UCRT dependency; it only needs glibc
      or musl, both universal on Linux.
 
-  D. Use the Python reader.  Install Python 3 from
-     python.org (Python 3.10 or newer; the script exits with a clear
-     message on anything older), then run:
-        python D:\python_reader.py ^
-            --repo C:\lcsas-set\<id> ^
-            --password-file C:\path\to\pw.txt ^
-            --restore-folder C:\Users\me\restored ^
-            --mount-point E:\
-     (C:\lcsas-set\<id> is the set's folder copied off your newest
-     data disc: see "MANUAL PYTHON RESTORE", STEP 4.)
+  D. Use the Python reader: see "MANUAL PYTHON RESTORE" below.
+     Install Python 3 from python.org for it (Python 3.10 or newer;
+     the script exits with a clear message on anything older).  The
+     Python on the META disc,
+     recovery\bin\x86_64-pc-windows-gnu\python\python.exe, needs the
+     same missing file, so it does not start here either.
      This works on any Windows that runs Python 3.10 or newer,
      which rules out Windows 7 and older.  Note that
      restore.bat does NOT chain to this script for you any more --
-     you invoke it directly.  See "MANUAL PYTHON RESTORE" below.
+     you invoke it directly.
 
   E. A separate .exe for older Windows is not planned.  On
      Windows XP, Vista or an unpatched Windows 7, use option A, B
@@ -1484,32 +1491,42 @@ in order of effort:
      install on Windows 7 or older.
 
 ────────────────────────────────────────────────────────────────────
-MANUAL PYTHON RESTORE (last resort, no binaries needed)
+MANUAL PYTHON RESTORE (last resort, none of the recovery programs)
 ────────────────────────────────────────────────────────────────────
 
 If both lcsas-restore.exe and rustic-static.exe are unusable on
 your host -- missing UCRT, antivirus quarantine, broken bits, wrong
 architecture -- you can still restore using the Python reader
-(python_reader.py) that ships on every META disc.
+(python_reader.py) that ships on every META disc, with a Python for
+Windows to run it.  Nothing needs installing, and no internet.
 
-restore.bat does NOT chain to this script.  Older versions did, but
-the chain required the `py` launcher to be on PATH, which is not a
-safe assumption on a stock Windows host that has never had Python
-installed.  We removed the chain so the .bat fails fast with a
-clear error instead of pretending a Python restore is automatic.
-The python_reader.py file is still on the META disc; you
-invoke it directly when you need it.
+restore.bat does NOT start this script: you invoke it directly, from
+a Command Prompt, when you need it.
 
-STEP 1.  Install Python 3 from https://www.python.org if it is not
-         already on the host.  Python 3.10 or newer is required (the
+STEP 1.  Open a Command Prompt.  With the META disc in drive D:, copy
+         its Python and the reader to this computer (a few minutes:
+         about 3000 small files), so that both stay when you swap
+         discs:
+
+             mkdir C:\lcsas-python
+             xcopy /e /i ^
+                 D:\recovery\bin\x86_64-pc-windows-gnu\python ^
+                 C:\lcsas-python
+             copy D:\python_reader.py C:\lcsas-python
+
+STEP 2.  See that this Python starts:
+
+             C:\lcsas-python\python.exe --version
+
+         It prints "Python" and a number.  If the META disc has no
+         such folder, or the program does not start (an old Windows
+         without the api-ms-win-crt-*.dll files, or Smart App Control
+         blocks it, for it is not signed), install Python 3 from
+         https://www.python.org.  Python 3.10 or newer is required (the
          script exits with a clear message on anything older).
-         Tick "Add Python to PATH" in the installer.
-
-STEP 2.  Open a Command Prompt at the META disc root.  For example,
-         if the disc is mounted at D::
-
-             D:
-             cd D:\
+         Tick "Add Python to PATH" in the installer, open a new
+         Command Prompt, and type python wherever
+         C:\lcsas-python\python.exe is written in STEP 5.
 
 STEP 3.  Put the password in a file.  The script reads the password
          from a file (--password-file); it never asks for it
@@ -1542,14 +1559,12 @@ STEP 4.  Copy the backup set's folder to this computer.  Each set's
          Keep <id> in the folder's name: the reader takes the set's id
          from it to tell this archive's disc catalogs from another
          archive's.
-         Every data disc carries python_reader.py too, so STEP 5
-         also works from a data disc's root.
 
 STEP 5.  Run the Python reader.  --repo, --password-file and
          --restore-folder are all required flags; there are no positional
          arguments.
 
-             python python_reader.py ^
+             C:\lcsas-python\python.exe C:\lcsas-python\python_reader.py ^
                  --repo C:\lcsas-set\<id> ^
                  --password-file C:\Users\me\pw.txt ^
                  --restore-folder C:\Users\me\restored ^
@@ -1564,12 +1579,14 @@ STEP 5.  Run the Python reader.  --repo, --password-file and
 STEP 6.  Wait for "Restore complete".  Files are byte-equal to the
          original snapshot.  Symlink, ACL, owner/group and other
          POSIX-specific metadata are dropped on Windows (same caveats
-         as the binary path).
+         as the binary path).  Then delete the folders C:\lcsas-python
+         and C:\lcsas-set, and the password file.
 
 The Python reader has NO external dependencies beyond the
 Python standard library; it implements AES-256 and the restic blob
 format directly.  It is slower than the C binary -- typically by a
-factor of 5-20x -- but works on any Windows that runs Python 3.
+factor of 5-20x -- but works on any Windows that runs Python 3.10
+or newer.
 
 ────────────────────────────────────────────────────────────────────
 PHYSICAL DISC PROBLEMS

@@ -63,7 +63,8 @@ You should see, among other things, `restore.sh` and
 `START_HERE.txt`.  If the disc is labelled `LCSAS_TEST_TINY_…`
 or similar, eject it and find the one labelled `LCSAS_META` first —
 that's the recovery toolchain.  If you have more than one
-`LCSAS_META` disc, use the newest; if its tools fail, use the one
+`LCSAS_META` disc, use the newest one that was kept
+with these data discs; if its tools fail, use the one
 burned closest in date to your data discs.
 
 > The META disc is the smallest one in your stack (~50–200 MB).
