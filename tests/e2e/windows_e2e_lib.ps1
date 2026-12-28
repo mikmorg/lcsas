@@ -179,17 +179,42 @@ function Test-TreeAgainstManifest {
     else { Write-Host "Restored tree is byte-identical to manifest ($($expected.Count) files)." }
 }
 
+# The pinned Windows CPython, as the meta build bundles it, written to
+# -Dest (a folder: python.exe and its DLLs at its top).
+function Install-PinnedPython {
+    param(
+        [string]$Pins,
+        [string]$Dest
+    )
+    $unpacked = Expand-PinnedArchive -Pins $Pins -What 'Windows CPython' -WorkName 'tier3-python' `
+        -Pattern '^([0-9a-f]{64})\s+python/x86_64-pc-windows-msvc/(cpython-[0-9.]+\+([0-9]+)-x86_64-pc-windows-msvc-install_only_stripped\.tar\.gz)\s*$' `
+        -Release 'https://github.com/astral-sh/python-build-standalone/releases/download/{0}'
+    $tree = Join-Path $unpacked 'python'
+    if (-not (Test-Path -LiteralPath (Join-Path $tree 'python.exe'))) { throw "the pinned CPython holds no python\python.exe" }
+    Copy-Item -LiteralPath $tree -Destination $Dest -Recurse
+}
+
 # #1100: tier 3 on Windows.  RESTORE_WINDOWS.txt, "MANUAL PYTHON
-# RESTORE", as written: the set's folder copied off the NEWEST data disc
-# (STEP 4), the password in a file with nothing else in it (STEP 3), and
-# the META disc's own python_reader.py run from the META disc's root with
-# one --mount-point per data disc (STEP 5), on this runner's Python with
-# nothing installed (the reader falls back to its pure-Python zstd).  No
-# other job ran tier 3 on Windows.  Checks exit 0, "Restore complete."
-# and the tree byte for byte against manifest.json.  Expects every ISO
-# mounted, as the happy path leaves them.
+# RESTORE", as written: the META disc's Python and its python_reader.py
+# copied to C:\lcsas-python (STEP 1), the password in a file with nothing
+# else in it (STEP 3), the set's folder copied off the NEWEST data disc
+# (STEP 4), and the reader run by that Python, by its full path, with one
+# --mount-point per data disc (STEP 5).  Nothing is installed (the reader
+# falls back to its pure-Python zstd) and no other Python is named, so a
+# Windows with none is what this proves (#1224).  The fixture's META disc
+# has no Python (its job has no upstream cache), so the pinned one, which
+# a real META disc carries, stands in; a disc that has one is used as it
+# is.  No other job ran tier 3 on Windows.  Checks exit 0, "Restore
+# complete." and the tree byte for byte against manifest.json.  Then the
+# same Python runs the META disc's combine_shares.py on two of the split
+# set's cards, and the password it writes must open that set.  Expects
+# every ISO mounted, as the happy path leaves them.
 function Invoke-Tier3PythonLeg {
-    param([string]$Fixture)
+    param(
+        [string]$Fixture,
+        # recovery/UPSTREAM.sha256, for a META disc with no Python.
+        [string]$Pins
+    )
     $problems = New-Object 'System.Collections.Generic.List[string]'
     $sets = Get-FixtureSets -Fixture $Fixture
     $meta = Find-MetaDrive
@@ -208,6 +233,22 @@ function Invoke-Tier3PythonLeg {
     $newestLetter = $letters[$newest]
     Write-Host "Newest data disc: $([IO.Path]::GetFileName($newest)) at ${newestLetter}:"
 
+    # STEP 1: the disc's Python and the reader, copied to this computer.
+    $pyDir = 'C:\lcsas-python'
+    if (Test-Path -LiteralPath $pyDir) { Remove-Item -LiteralPath $pyDir -Recurse -Force }
+    $onDisc = "${meta}:\recovery\bin\x86_64-pc-windows-gnu\python"
+    if (-not (Test-Path -LiteralPath "$onDisc\python.exe")) {
+        Write-Host "The META disc has no $onDisc; using the pinned one."
+        $onDisc = Join-Path $env:RUNNER_TEMP 'meta-python'
+        if (Test-Path -LiteralPath $onDisc) { Remove-Item -LiteralPath $onDisc -Recurse -Force }
+        Install-PinnedPython -Pins $Pins -Dest $onDisc
+    }
+    cmd /c "mkdir $pyDir & xcopy /e /i /q `"$onDisc`" $pyDir < nul & copy `"$reader`" $pyDir"
+    $py = "$pyDir\python.exe"
+    foreach ($f in @($py, "$pyDir\python_reader.py")) {
+        if (-not (Test-Path -LiteralPath $f)) { throw "STEP 1's commands left no $f" }
+    }
+
     # STEP 4: the set's folder, copied off the newest data disc.
     $id = $sets.restore.id
     $from = "${newestLetter}:\metadata\$id"
@@ -220,12 +261,13 @@ function Invoke-Tier3PythonLeg {
     $pw = (Get-Content (Join-Path $Fixture 'repo.pw') -Raw).Trim()
     [IO.File]::WriteAllText($pwFile, $pw)
 
-    # STEP 5, from the META disc's root, as a Command Prompt would.
+    # STEP 2 and STEP 5, as a Command Prompt would.
     $target = Join-Path $env:RUNNER_TEMP 'restored-tier3'
     $mounts = (@($letters.Values | Sort-Object) | ForEach-Object { "--mount-point ${_}:\" }) -join ' '
     $outFile = Join-Path $env:RUNNER_TEMP 'tier3-out.txt'
-    python --version
-    $cmd = "cd /d ${meta}:\ && python python_reader.py --repo `"$repo`" --password-file `"$pwFile`" " +
+    cmd /c "$py --version"
+    if ($LASTEXITCODE -ne 0) { throw "$py does not start (exit $LASTEXITCODE)" }
+    $cmd = "$py $pyDir\python_reader.py --repo `"$repo`" --password-file `"$pwFile`" " +
            "--restore-folder `"$target`" $mounts < nul > `"$outFile`" 2>&1"
     Write-Host "Running: $cmd"
     cmd /c $cmd
@@ -237,7 +279,27 @@ function Invoke-Tier3PythonLeg {
     if ($rc -ne 0) { $problems.Add("python_reader.py exited $rc") }
     if ($out -cnotmatch 'Restore complete\.') { $problems.Add("no 'Restore complete.' line") }
     Test-TreeAgainstManifest -Fixture $Fixture -Target $target -Problems $problems
+
+    # SHARE CARDS, the fallback: combine_shares.py off the META disc, its
+    # output in a file.  The file must open the split set.
+    $split = Get-SplitSet $sets
+    $cards = @($split.cards | ForEach-Object { Join-Path $Fixture $_ })
+    $sharePw = Join-Path $env:RUNNER_TEMP 'tier3-share-pw.txt'
+    $shareErr = Join-Path $env:RUNNER_TEMP 'tier3-share-err.txt'
+    cmd /c "$py ${meta}:\combine_shares.py `"$($cards[0])`" `"$($cards[2])`" > `"$sharePw`" 2> `"$shareErr`" < nul"
+    $rc = $LASTEXITCODE
+    Write-Host "combine_shares.py exit code: $rc"
+    Write-Host (Get-Content -LiteralPath $shareErr -Raw)
+    if ($rc -ne 0) { $problems.Add("combine_shares.py exited $rc") }
+    else {
+        cmd /c "$py $pyDir\python_reader.py --repo ${newestLetter}:\metadata\$($split.id) --password-file `"$sharePw`" --list-snapshots < nul"
+        if ($LASTEXITCODE -ne 0) { $problems.Add("the password combine_shares.py wrote does not open $($split.name_cmd) (exit $LASTEXITCODE)") }
+    }
+    Remove-Item -LiteralPath $sharePw -Force
+    Remove-Item -LiteralPath $pyDir -Recurse -Force
     if ($problems.Count -gt 0) { throw ($problems -join "`n") }
+    # A native command's exit code left here is not the step's result.
+    $global:LASTEXITCODE = 0
 }
 
 # The tools folder restore.bat copies itself into from a disc (#609), and
@@ -2313,29 +2375,31 @@ function Get-TreeHashes {
     return $h
 }
 
-# The pinned rustic for Windows, as the meta build bundles it: the
-# archive named by its line in recovery/UPSTREAM.sha256 (so the version
-# cannot drift from the pin), downloaded from rustic's release, its
-# SHA-256 checked against that line, unpacked with Windows' own tar.exe
-# (Git's GNU tar on the PATH reads "D:\..." as host:path), and its
-# rustic.exe, at the top of the archive or one folder down, written to
-# -Dest.
-function Install-PinnedRustic {
+# An archive pinned in recovery/UPSTREAM.sha256 (so the version cannot
+# drift from the pin), downloaded from its release, its SHA-256 checked
+# against that line, and unpacked with Windows' own tar.exe (Git's GNU tar
+# on the PATH reads "D:\..." as host:path).  -Pattern finds the line: its
+# groups are the SHA-256, the file name and the release's tag, which goes
+# into -Release at {0}.  Returns the folder it was unpacked in.
+function Expand-PinnedArchive {
     param(
         [string]$Pins,
-        [string]$Dest
+        [string]$What,
+        [string]$Pattern,
+        [string]$Release,
+        [string]$WorkName
     )
     if (-not $Pins -or -not (Test-Path -LiteralPath $Pins)) {
         throw "no pins file '$Pins': the checkout must include recovery/UPSTREAM.sha256"
     }
-    $re = '^([0-9a-f]{64})\s+rustic/x86_64-pc-windows-gnu/(rustic-(v[0-9][0-9.]*)-x86_64-pc-windows-gnu\.tar\.gz)\s*$'
     # (PowerShell names are not case-sensitive: $hits, never $pins.)
-    $hits = @(Get-Content -LiteralPath $Pins | ForEach-Object { [regex]::Match($_, $re) } | Where-Object { $_.Success })
-    if ($hits.Count -ne 1) { throw "$Pins has $($hits.Count) rustic x86_64-pc-windows-gnu lines (want 1)" }
+    $hits = @(Get-Content -LiteralPath $Pins | ForEach-Object { [regex]::Match($_, $Pattern) } | Where-Object { $_.Success })
+    if ($hits.Count -ne 1) { throw "$Pins has $($hits.Count) $What lines (want 1)" }
     $want = $hits[0].Groups[1].Value
     $file = $hits[0].Groups[2].Value
-    $url = "https://github.com/rustic-rs/rustic/releases/download/$($hits[0].Groups[3].Value)/$file"
-    $work = Join-Path $env:RUNNER_TEMP 'tier2-rustic'
+    # A "+" in a file name is %2B in its URL.
+    $url = ($Release -f $hits[0].Groups[3].Value) + '/' + [uri]::EscapeDataString($file)
+    $work = Join-Path $env:RUNNER_TEMP $WorkName
     if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force }
     $unpacked = Join-Path $work 'unpacked'
     New-Item -ItemType Directory -Force -Path $unpacked | Out-Null
@@ -2357,13 +2421,27 @@ function Install-PinnedRustic {
     if ($sha -ne $want) { throw "$file has SHA-256 $sha, but recovery/UPSTREAM.sha256 pins $want" }
     Write-Host "$file matches its pin ($want)"
     $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
-    & $tar -xzf $archive -C $unpacked
+    & $tar -xzf $archive -C $unpacked | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "tar.exe could not unpack $file (exit $LASTEXITCODE)" }
+    return $unpacked
+}
+
+# The pinned rustic for Windows, as the meta build bundles it: its
+# rustic.exe, at the top of the archive or one folder down, written to
+# -Dest.
+function Install-PinnedRustic {
+    param(
+        [string]$Pins,
+        [string]$Dest
+    )
+    $unpacked = Expand-PinnedArchive -Pins $Pins -What 'rustic x86_64-pc-windows-gnu' -WorkName 'tier2-rustic' `
+        -Pattern '^([0-9a-f]{64})\s+rustic/x86_64-pc-windows-gnu/(rustic-(v[0-9][0-9.]*)-x86_64-pc-windows-gnu\.tar\.gz)\s*$' `
+        -Release 'https://github.com/rustic-rs/rustic/releases/download/{0}'
     $exe = @(Get-ChildItem -LiteralPath $unpacked -Recurse -File -Filter 'rustic.exe' |
              Where-Object { $_.FullName.Substring($unpacked.Length).TrimStart('\').Split('\').Count -le 2 })
-    if ($exe.Count -ne 1) { throw "$file holds $($exe.Count) rustic.exe at its top or one folder down (want 1)" }
+    if ($exe.Count -ne 1) { throw "the pinned rustic holds $($exe.Count) rustic.exe at its top or one folder down (want 1)" }
     Copy-Item -LiteralPath $exe[0].FullName -Destination $Dest -Force
-    Write-Host "rustic-static.exe from $file ($((Get-Item -LiteralPath $Dest).Length) bytes)"
+    Write-Host "rustic-static.exe from the pinned rustic ($((Get-Item -LiteralPath $Dest).Length) bytes)"
 }
 
 function Invoke-Tier2JunctionLeg {

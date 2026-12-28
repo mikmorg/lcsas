@@ -540,7 +540,9 @@ If it is on, any one of these works:
   3. Use the Python reader, which runs none of these programs: see
      "MANUAL PYTHON RESTORE" below (for a password split into share
      cards, combine_shares.py: see "SHARE CARDS (SPLIT PASSWORDS)").
-     The installer from python.org is signed.
+     Install Python from python.org for it: that installer is signed,
+     and the Python on the META disc,
+     recovery\bin\x86_64-pc-windows-gnu\python\python.exe, is not.
 
 ────────────────────────────────────────────────────────────────────
 THE PASSWORD
@@ -723,15 +725,17 @@ rebuild the password into a file and give restore.bat that file:
            (The last line is the command the script showed when it
            stopped.)
 
-If lcsas-shares.exe will not run on your host, install Python 3
-(see "MANUAL PYTHON RESTORE" below for the python.org steps) and
-use the pure-Python fallback at the META disc root:
+If lcsas-shares.exe will not run on your host, use the pure-Python
+fallback at the META disc root, with the Python on that disc:
 
-               python D:\combine_shares.py ^
+               D:\recovery\bin\x86_64-pc-windows-gnu\python\python.exe ^
+                   D:\combine_shares.py ^
                    C:\Users\me\card1.txt C:\Users\me\card2.txt ^
                    > C:\Users\me\password.txt
 
-then STEP 3 and STEP 4 above.
+then STEP 3 and STEP 4 above.  If that Python does not start, install
+one from python.org ("MANUAL PYTHON RESTORE" below, STEP 1) and type
+python for its path.
 
 Format + re-implementation details: source/docs/SHARE_FORMAT.md on
 the META disc.
@@ -1163,15 +1167,10 @@ CASE D.  "ERROR: the restore program is missing" or "ERROR: the
                RESTORE.txt on the disc describes that restore).
 
            (b) Use the Python reader, by hand: restore.bat does not
-               start it.  Install Python from python.org, then run:
-                   python D:\python_reader.py ^
-                       --repo C:\lcsas-set\<id> ^
-                       --password-file C:\path\to\pw.txt ^
-                       --restore-folder C:\Users\me\restored ^
-                       --mount-point E:\
-               See "MANUAL PYTHON RESTORE" below for how to make
-               C:\lcsas-set\<id>, the password file and what
-               --mount-point means.
+               start it.  Nothing needs installing: the META disc has
+               a Python for Windows,
+               recovery\bin\x86_64-pc-windows-gnu\python\python.exe.
+               See "MANUAL PYTHON RESTORE" below.
 
 CASE E.  The restore completes but some files appear truncated.
          File a bug report with the SHA-256 of the affected file
@@ -1470,20 +1469,16 @@ in order of effort:
      The Linux binary has NO UCRT dependency; it only needs glibc
      or musl, both universal on Linux.
 
-  D. Use the Python reader.  Install Python 3 from
-     python.org (Python 3.10 or newer; the script exits with a clear
-     message on anything older), then run:
-        python D:\python_reader.py ^
-            --repo C:\lcsas-set\<id> ^
-            --password-file C:\path\to\pw.txt ^
-            --restore-folder C:\Users\me\restored ^
-            --mount-point E:\
-     (C:\lcsas-set\<id> is the set's folder copied off your newest
-     data disc: see "MANUAL PYTHON RESTORE", STEP 4.)
+  D. Use the Python reader: see "MANUAL PYTHON RESTORE" below.
+     Install Python 3 from python.org for it (Python 3.10 or newer;
+     the script exits with a clear message on anything older).  The
+     Python on the META disc,
+     recovery\bin\x86_64-pc-windows-gnu\python\python.exe, needs the
+     same missing file, so it does not start here either.
      This works on any Windows that runs Python 3.10 or newer,
      which rules out Windows 7 and older.  Note that
      restore.bat does NOT chain to this script for you any more --
-     you invoke it directly.  See "MANUAL PYTHON RESTORE" below.
+     you invoke it directly.
 
   E. A separate .exe for older Windows is not planned.  On
      Windows XP, Vista or an unpatched Windows 7, use option A, B
@@ -1491,32 +1486,42 @@ in order of effort:
      install on Windows 7 or older.
 
 ────────────────────────────────────────────────────────────────────
-MANUAL PYTHON RESTORE (last resort, no binaries needed)
+MANUAL PYTHON RESTORE (last resort, none of the recovery programs)
 ────────────────────────────────────────────────────────────────────
 
 If both lcsas-restore.exe and rustic-static.exe are unusable on
 your host -- missing UCRT, antivirus quarantine, broken bits, wrong
 architecture -- you can still restore using the Python reader
-(python_reader.py) that ships on every META disc.
+(python_reader.py) that ships on every META disc, with a Python for
+Windows to run it.  Nothing needs installing, and no internet.
 
-restore.bat does NOT chain to this script.  Older versions did, but
-the chain required the `py` launcher to be on PATH, which is not a
-safe assumption on a stock Windows host that has never had Python
-installed.  We removed the chain so the .bat fails fast with a
-clear error instead of pretending a Python restore is automatic.
-The python_reader.py file is still on the META disc; you
-invoke it directly when you need it.
+restore.bat does NOT start this script: you invoke it directly, from
+a Command Prompt, when you need it.
 
-STEP 1.  Install Python 3 from https://www.python.org if it is not
-         already on the host.  Python 3.10 or newer is required (the
+STEP 1.  Open a Command Prompt.  With the META disc in drive D:, copy
+         its Python and the reader to this computer (a few minutes:
+         about 3000 small files), so that both stay when you swap
+         discs:
+
+             mkdir C:\lcsas-python
+             xcopy /e /i ^
+                 D:\recovery\bin\x86_64-pc-windows-gnu\python ^
+                 C:\lcsas-python
+             copy D:\python_reader.py C:\lcsas-python
+
+STEP 2.  See that this Python starts:
+
+             C:\lcsas-python\python.exe --version
+
+         It prints "Python" and a number.  If the META disc has no
+         such folder, or the program does not start (an old Windows
+         without the api-ms-win-crt-*.dll files, or Smart App Control
+         blocks it, for it is not signed), install Python 3 from
+         https://www.python.org.  Python 3.10 or newer is required (the
          script exits with a clear message on anything older).
-         Tick "Add Python to PATH" in the installer.
-
-STEP 2.  Open a Command Prompt at the META disc root.  For example,
-         if the disc is mounted at D::
-
-             D:
-             cd D:\
+         Tick "Add Python to PATH" in the installer, open a new
+         Command Prompt, and type python wherever
+         C:\lcsas-python\python.exe is written in STEP 5.
 
 STEP 3.  Put the password in a file.  The script reads the password
          from a file (--password-file); it never asks for it
@@ -1549,14 +1554,12 @@ STEP 4.  Copy the backup set's folder to this computer.  Each set's
          Keep <id> in the folder's name: the reader takes the set's id
          from it to tell this archive's disc catalogs from another
          archive's.
-         Every data disc carries python_reader.py too, so STEP 5
-         also works from a data disc's root.
 
 STEP 5.  Run the Python reader.  --repo, --password-file and
          --restore-folder are all required flags; there are no positional
          arguments.
 
-             python python_reader.py ^
+             C:\lcsas-python\python.exe C:\lcsas-python\python_reader.py ^
                  --repo C:\lcsas-set\<id> ^
                  --password-file C:\Users\me\pw.txt ^
                  --restore-folder C:\Users\me\restored ^
@@ -1571,12 +1574,14 @@ STEP 5.  Run the Python reader.  --repo, --password-file and
 STEP 6.  Wait for "Restore complete".  Files are byte-equal to the
          original snapshot.  Symlink, ACL, owner/group and other
          POSIX-specific metadata are dropped on Windows (same caveats
-         as the binary path).
+         as the binary path).  Then delete the folders C:\lcsas-python
+         and C:\lcsas-set, and the password file.
 
 The Python reader has NO external dependencies beyond the
 Python standard library; it implements AES-256 and the restic blob
 format directly.  It is slower than the C binary -- typically by a
-factor of 5-20x -- but works on any Windows that runs Python 3.
+factor of 5-20x -- but works on any Windows that runs Python 3.10
+or newer.
 
 ────────────────────────────────────────────────────────────────────
 PHYSICAL DISC PROBLEMS

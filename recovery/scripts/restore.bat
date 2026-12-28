@@ -32,10 +32,9 @@ REM "Resume LCSAS restore.bat" in that folder and on the Desktop (#609).
 REM
 REM If both tiers are missing or fail, the script exits non-zero with a
 REM clear error including a manual-restore hint.  The tier-3 Python
-REM reader ships on the disc but is NOT orchestrated from
-REM this .bat (it would depend on a Python install that is not
-REM guaranteed on a Windows host used for a restore); see
-REM recovery/docs/RESTORE_WINDOWS.txt for the manual invocation.
+REM reader and a Python to run it ship on the META disc but are NOT
+REM orchestrated from this .bat; see recovery/docs/RESTORE_WINDOWS.txt
+REM for the manual invocation.
 REM
 REM The order of the questions: the newest data disc (#605), the backup
 REM set, by its name (#606), the folder, then the password or the share
@@ -2520,7 +2519,7 @@ echo  Antivirus software or Windows may have removed or blocked a program:
 echo  see "SMARTSCREEN WARNING" in the guide named below.
 echo.
 echo  A manual restore with the tier-3 Python reader on the disc
-echo  (requires a Python 3 install on this host) is described in
+echo  (the META disc has a Python for Windows to run it) is described in
 echo  !RECOVERY!\docs\RESTORE_WINDOWS.txt -- this .bat does not
 echo  launch it for you.
 if exist "%TARGET%\LCSAS_NOT_FINISHED.txt" echo.

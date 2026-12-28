@@ -122,6 +122,35 @@ def test_recover_windows_says_how_to_save_the_password_in_utf8():
         assert "Encoding" in section and "1903" in section, heading
 
 
+def test_recover_windows_uses_the_python_on_the_meta_disc():
+    """#1224: the META disc carries a Python for Windows, and the guide
+    named it nowhere: each of the four places sent the reader to
+    python.org, on a computer that may have no internet.  Where the disc's
+    Python cannot start (no UCRT) or may be blocked (it is not signed),
+    the place says so and python.org stays the way."""
+    disc_python = "recovery\\bin\\x86_64-pc-windows-gnu\\python\\python.exe"
+
+    def part(start: str, end: str) -> str:
+        at = _RECOVER_WIN.index(start)
+        return _RECOVER_WIN[at:_RECOVER_WIN.index(end, at)]
+
+    cards = part("If lcsas-shares.exe will not run", "Format + re-implementation")
+    assert f"D:\\{disc_python} ^\n" in cards
+    assert disc_python in part("(b) Use the Python reader", "\nCASE E.")
+    for start, end in (("\nSMART APP CONTROL (Windows 11)", "\nTHE PASSWORD\n"),
+                       ("  D. Use the Python reader", "\n  E. ")):
+        section = part(start, end)
+        assert disc_python in section and "python.org" in section, start
+    manual = part("\nMANUAL PYTHON RESTORE (", "\nPHYSICAL DISC PROBLEMS\n")
+    copied = manual.index("D:\\recovery\\bin\\x86_64-pc-windows-gnu\\python ^\n")
+    assert copied < manual.index("https://www.python.org") < manual.index("STEP 3.")
+    assert "copy D:\\python_reader.py C:\\lcsas-python\n" in manual
+    assert "C:\\lcsas-python\\python.exe C:\\lcsas-python\\python_reader.py ^\n" in manual
+    # restore.bat's own last words do not ask for an install.
+    assert "requires a Python 3 install" not in _RESTORE_BAT
+    assert "echo  (the META disc has a Python for Windows to run it)" in _RESTORE_BAT
+
+
 def test_recover_windows_names_every_unsigned_program():
     """#1199: Smart App Control blocks rustic-static.exe as well, so tier
     2 is no way out; the guide named only our three programs."""

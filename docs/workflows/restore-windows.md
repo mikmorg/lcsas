@@ -657,36 +657,40 @@ reports as 5, #887).
 **Purpose:** Restore when both `lcsas-restore.exe` (Tier 1) and the
 vendored `rustic-static.exe` (Tier 2) are unavailable on the host —
 e.g. older Windows missing UCRT, antivirus quarantine, or broken
-.exe bits — and the heir is willing to install Python 3 themselves.
+.exe bits. The META disc carries a Python for Windows, so nothing needs
+installing, unless that Python does not start either.
 
 The Python reader (`python_reader.py`) still ships on every META
-disc, but `restore.bat` no longer launches it. The previous inner
-cascade depended on the `py` launcher being installed on the target
-Windows host, which is not a safe assumption for the
-headless-restore scenario the script targets; on a stock Windows
-machine the launcher is absent and the cascade was effectively
-unreachable. The heir invokes the Python path explicitly when they
-need it.
+disc, but `restore.bat` does not launch it. The heir invokes the
+Python path explicitly when they need it.
 
 **Prerequisites:**
 
 - Any Windows that runs Python 3.10 or newer, which rules out
   Windows 7 and older (`recovery/docs/RESTORE_WINDOWS.txt`).
-- Python 3 installed from python.org (which adds `python` and `py`
-  to `PATH` by default).
+- The Python on the META disc,
+  `recovery\bin\x86_64-pc-windows-gnu\python\python.exe` (CPython
+  3.12). It needs the UCRT (the `api-ms-win-crt-*.dll` files) and is not
+  signed. On a Windows without the UCRT, or with Smart App Control on,
+  install Python 3 from python.org instead, ticking "Add Python to
+  PATH" in the installer.
 - `python_reader.py` on the META disc (it is bundled by the
   META disc builder; see `meta/`).
 
 **Steps:**
 
-1. Install Python 3 from python.org. The standard installer adds
-   `python` to `PATH`.
-2. Open a Command Prompt at the META disc root, e.g.:
+1. Open a Command Prompt. With the META disc in D:, copy its Python and
+   the reader to this computer, so that both stay when the discs are
+   swapped:
 
    ```
-   D:
-   cd D:\
+   mkdir C:\lcsas-python
+   xcopy /e /i D:\recovery\bin\x86_64-pc-windows-gnu\python C:\lcsas-python
+   copy D:\python_reader.py C:\lcsas-python
    ```
+
+2. See that it starts: `C:\lcsas-python\python.exe --version`. If not,
+   install Python from python.org and type `python` for that path below.
 
 3. Put the password in a file (the script only reads it via
    `--password-file`; it never asks for it interactively), then
@@ -695,17 +699,17 @@ need it.
    are no positional arguments:
 
    ```
-   python python_reader.py ^
-       --repo C:\lcsas-set ^
+   C:\lcsas-python\python.exe C:\lcsas-python\python_reader.py ^
+       --repo C:\lcsas-set\<id> ^
        --password-file C:\path\to\pw.txt ^
        --restore-folder C:\Users\me\restored ^
        --mount-point E:\
    ```
 
-   `C:\lcsas-set` is a copy of the set's `metadata\<id>\` folder
+   `C:\lcsas-set\<id>` is a copy of the set's `metadata\<id>\` folder
    (the directory containing `keys\` and `index\`), taken from the
    newest data disc, which has the newest snapshots:
-   `xcopy /e /i E:\metadata\<id> C:\lcsas-set`. The `name=` line of
+   `xcopy /e /i E:\metadata\<id> C:\lcsas-set\<id>`. The `name=` line of
    each folder's `LCSAS_BACKUP_SET.txt` says which set it is:
    `findstr /s /b /c:"name=" E:\metadata\LCSAS_BACKUP_SET.txt`. A copy on
    C: stays readable while the discs are swapped (RESTORE_WINDOWS.txt,
@@ -714,7 +718,8 @@ need it.
    disc — the disc-swap pause re-scans the mount points after a swap.
    Use `--snapshot <id>` to pick a specific snapshot (default:
    latest), or `--list-snapshots` to enumerate them.  See
-   `python python_reader.py --help` for the full flag surface.
+   `C:\lcsas-python\python.exe C:\lcsas-python\python_reader.py --help`
+   for the full flag surface.
 
 4. The `restore.bat` orchestrator is **not** involved in this path.
    If you have already double-clicked `restore.bat` and watched it
@@ -722,8 +727,7 @@ need it.
    manual Python invocation above is the documented next step.
 
 **Expected outcome:** Files restored via the Python reader (pure-Python
-AES/zstd, with no external binary dependencies and no UCRT
-requirement). Symlink and ACL caveats from
+AES/zstd, with none of the recovery programs). Symlink and ACL caveats from
 [Path / drive-letter handling](#path--drive-letter-handling-differences-from-linux)
 still apply.
 
@@ -731,7 +735,7 @@ still apply.
 
 - **OS:** any Windows that runs Python 3.10 or newer (Windows 8.1, 10
   and 11). This **is** the path for a Windows 8.1 host that never
-  received KB2999226 (UCRT); Windows 7 and older cannot install
+  received KB2999226 (UCRT), with Python from python.org; Windows 7 and older cannot install
   Python 3.10.
 - **Optical drive count:** Manual; the heir is responsible for
   pointing the Python reader at whichever drive has the
@@ -742,8 +746,10 @@ still apply.
   where both Tier 1 and Tier 2 are unusable.
 
 **Test coverage:** The Python reader is exercised by the
-Linux-side pytest suite (`src/lcsas/restore/restic_fallback.py`); there is
-no automated Wine/Windows test of the manual invocation path. The
+Linux-side pytest suite (`src/lcsas/restore/restic_fallback.py`).
+`Invoke-Tier3PythonLeg` in `windows-e2e.yml` runs these steps as written
+on real Windows, with the pinned Python the META disc carries, and
+`combine_shares.py` with it (#1100, #1224). The
 `Phase W5 — legacy msvcrt build` in
 `docs/development/recovery/WINDOWS_RECOVERY_PLAN.txt` in the source repository (a native binary for XP/Vista)
 is not planned: it was decided against in #491. This path does not
