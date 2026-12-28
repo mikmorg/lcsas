@@ -156,20 +156,21 @@ def to_catch_up(
     tables for :func:`restage_command` (None: not known).
 
     With a collection kept there, that is the sets it lists and the sets
-    the volume held; another set is not at the location on purpose.  A
-    retired repository's packs stay in the list, but no stage takes them,
-    so no table is given for them.  With no collection there, or a volume
+    the volume held; another set is not at the location on purpose.  The
+    packs of a retired repository the volume held stay in the list, but no
+    stage takes them, so no table is given for them.  With no collection there, or a volume
     whose sets are not known, every pack counts, as before."""
     packs = list(lacking)
     if not _names_at(location):
         return packs, None
     names, retired = _tables_and_retired(conn)
-    held = _repos_on(conn, label) - retired
+    on_it = _repos_on(conn, label)
+    held = on_it - retired
     if not held <= names.keys():
         return packs, None
     listed = {t for name in _names_at(location) for t in _tables_of(name)}
     wanted = (held | {r for r, t in names.items() if t in listed}) - retired
-    return ([p for p in packs if p.repo_id in wanted | retired],
+    return ([p for p in packs if p.repo_id in wanted | on_it],
             frozenset(names[p.repo_id] for p in packs if p.repo_id in wanted))
 
 

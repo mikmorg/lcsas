@@ -221,8 +221,9 @@ def cmd_burn_session(args: argparse.Namespace) -> int:
             logger.info("Another collection gets volumes of its own: %s",
                         elsewhere)
     logger.info(
-        "When every location has its discs, remove the ISOs with: "
-        "lcsas stage --clean --session %s", sid,
+        "When %s, remove the ISOs with: lcsas stage --clean --session %s",
+        "every location has its discs" if elsewhere is None
+        else "you need no more discs of it", sid,
     )
     return 0
 
