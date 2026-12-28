@@ -256,6 +256,50 @@ def test_a_rerun_fills_a_read_only_folder(tmp_path: Path) -> None:
             (target / "ro").chmod(0o755)
 
 
+@pytest.mark.skipif(os.name != "posix", reason="POSIX modes")
+@pytest.mark.parametrize("left_by_an_earlier_run", [False, True])
+def test_a_folder_is_private_while_it_is_filled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    left_by_an_earlier_run: bool,
+) -> None:
+    """#1219: a 0700 folder was 0755 (by the umask) until its last file
+    was restored: other users of the computer could read what was in it.
+    As in tier 1, it has its own mode, plus the owner's 0700, from the
+    start."""
+    modes = {"private": 0o700, "shared": 0o750, "ro": 0o555}
+    repo = build_repo(
+        tmp_path, {name: {"f": name.encode()} for name in modes},
+        dir_modes=modes)
+    target = tmp_path / "out"
+    if left_by_an_earlier_run:
+        for name in modes:
+            (target / name).mkdir(parents=True)
+            (target / name).chmod(0o755)
+    seen: dict[str, int] = {}
+    real = fb.PurePythonRestorer._restore_file
+
+    def spy(self: fb.PurePythonRestorer, node: dict[str, Any],
+            path: Path) -> None:
+        seen[path.parent.name] = path.parent.stat().st_mode & 0o777
+        real(self, node, path)
+
+    monkeypatch.setattr(fb.PurePythonRestorer, "_restore_file", spy)
+    before = os.umask(0o022)
+    try:
+        restorer = fb.PurePythonRestorer(repo, password=PASSWORD,
+                                         interactive=False)
+        restorer.restore(target)
+    finally:
+        os.umask(before)
+    try:
+        assert restorer.failures == 0
+        assert seen == {"private": 0o700, "shared": 0o750, "ro": 0o755}
+        assert {name: (target / name).stat().st_mode & 0o777
+                for name in modes} == modes
+    finally:
+        (target / "ro").chmod(0o755)
+
+
 # ---------------------------------------------------------------------------
 # #1192: a hardlinked file an earlier run restored is kept.  On FAT or
 # exFAT (no hardlinks) the second name was restored as a copy; a resume

@@ -849,19 +849,29 @@ def _case_clash(path: Path, other: Path) -> bool:
     return (st.st_dev, st.st_ino) == (so.st_dev, so.st_ino)
 
 
-def _owner_rwx(folder: Path) -> None:
-    """#1073: give the owner read, write and search on *folder* (a
-    folder this restore made or an earlier one left, never a link) while
-    its items are restored: a rerun could not make a file in a read-only
-    folder.  The node's mode is applied after its items, as before.  As
-    tier 1 (#654, tree.c), and rustic.  Windows: a folder's read-only
-    flag does not stop files being made in it, so nothing is done."""
+def _make_folder(folder: Path, node: Mapping[str, Any]) -> None:
+    """Make *folder* (or keep the one there, never a link) for the items
+    of *node*, with the mode it has while they are restored: the node's
+    own, plus read, write and search for the owner, as tier 1 (tree.c).
+
+    #1073: without the owner's part a rerun could not make a file in a
+    read-only folder.  #1219: with more than the node's part, others
+    could read the files of a private folder until it was filled.  A
+    node with no usable mode has 0755.  The node's mode is applied after
+    the items (``_apply_metadata``).
+
+    Windows: neither a mode nor a folder's read-only flag matters there,
+    and Python 3.13 makes a 0700 folder one that only this user can
+    open: a plain mkdir."""
     if os.name == "nt":
+        folder.mkdir(exist_ok=True)
         return
+    folder.mkdir(mode=0o700, exist_ok=True)
+    mode = node.get("mode")
+    mode = _mode_from_go(mode) if _plain_int(mode) else 0o755
     with contextlib.suppress(OSError):
-        st = os.lstat(folder)
-        if stat.S_ISDIR(st.st_mode) and st.st_mode & 0o700 != 0o700:
-            os.chmod(folder, stat.S_IMODE(st.st_mode) | 0o700)
+        if stat.S_ISDIR(os.lstat(folder).st_mode):
+            os.chmod(folder, mode & 0o7777 | 0o700)
 
 
 def _clear_read_only(path: Path) -> None:
@@ -2848,7 +2858,7 @@ class PurePythonRestorer:
 
                 elif node_type == "dir":
                     try:
-                        node_path.mkdir(exist_ok=True)
+                        _make_folder(node_path, node)
                     except OSError as exc:
                         if (exc.errno in _DISK_FULL_ERRNOS or self._strict
                                 or _target_error_reason(
@@ -2861,10 +2871,6 @@ class PurePythonRestorer:
                             _target_fail_reason(exc, _FOLDER_NOT_MADE,
                                                 writing=False))
                         continue
-                    # #1073: a read-only folder an earlier run finished
-                    # (0555, as Go's module cache) is opened up while
-                    # it is filled; its own mode is set again below.
-                    _owner_rwx(node_path)
                     if "subtree" in node:
                         yield node["subtree"], node_path
                     # Restore directory permissions after contents
