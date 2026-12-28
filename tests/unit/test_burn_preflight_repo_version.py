@@ -467,7 +467,8 @@ def test_stage_aborts_on_v3_before_iso(tmp_path):
 
 
 def _add_key(tmp_path: Path, password: bytes, name: str) -> None:
-    """Another key file in the mirror's keys/, for the same master key."""
+    """Another key file in the mirror's keys/.  It holds a master key of
+    its own, so one that PASSWORD opens must sort after the real one."""
     from tests.unit.test_cli_key import _make_key_file as make
 
     make(tmp_path / "mirror" / "family" / "keys", password, name)
@@ -515,13 +516,13 @@ def test_stage_names_a_key_file_of_another_password_and_goes_on(
 
 def test_stage_counts_key_files_of_the_same_password(tmp_path, caplog):
     orch, _xorriso = _stage_env(tmp_path)
-    _add_key(tmp_path, PASSWORD, "0b" * 32)
+    _add_key(tmp_path, PASSWORD, "fe" * 32)
     with caplog.at_level(logging.WARNING):
         orch.stage()
     (said,) = [m for m in _said(caplog) if "key files" in m]
     assert said.startswith("Repository 'Family' has 2 key files")
     assert said.endswith("opens each of them.")
-    assert "0b" * 32 not in said and "key remove" not in said
+    assert "fe" * 32 not in said and "key remove" not in said
 
 
 @pytest.mark.parametrize("password,warned", [
