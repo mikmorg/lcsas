@@ -992,9 +992,11 @@ transparently (re-burning a `VERIFIED` volume only adds a new
 - `tests/unit/test_rc7_staged_for_1204.py` — a session staged by
   v1.0.0-rc7 or older after an upgrade: `status`, `burn` and
   `stage --for-location` (#1204).
-- Gaps: no test combines `--for-location` with `--repo`, and none exercises a multi-location plan where the same
-  volume appears as a re-burn on one location and a fresh burn on another
-  in the same session.
+- `tests/unit/test_stage_full_copy_1292.py` — a stage for one location and
+  one repository, and which snapshots its discs carry (#1292).
+- Gaps: no test exercises a multi-location plan where the same volume
+  appears as a re-burn on one location and a fresh burn on another in the
+  same session.
 
 **Source refs:** `cmd_stage` (`--for-location`) and `cmd_burn_session`
 (`--location`) in `src/lcsas/cli/commands/burn.py` and `src/lcsas/cli/commands/stage.py`; `BurnOrchestrator.stage` and

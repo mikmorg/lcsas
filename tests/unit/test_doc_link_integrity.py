@@ -189,3 +189,32 @@ def test_doc_anchors_resolve() -> None:
                     broken.append(f"{doc.relative_to(REPO_ROOT)}:{n}: {target}")
     assert checked > 100, f"only {checked} anchors found: scanner broken?"
     assert not broken, "links to a section that is not there:\n" + "\n".join(broken)
+
+
+def _wrong_way_links(text: str) -> list[str]:
+    """Links that say "below" or "above" to a section on the other side."""
+    lines = _prose_lines(text)
+    at: dict[str, int] = {}
+    for n, line in lines:
+        m = re.match(r"#{1,6} +", line)
+        if m:
+            for slug in _anchors(line):
+                at.setdefault(slug, n)
+    bad = []
+    for n, line in lines:
+        for word, slug in re.findall(r"\[(below|above)\]\(#([^)]+)\)", line):
+            if slug in at and (at[slug] > n) != (word == "below"):
+                bad.append(f"{n}: [{word}](#{slug})")
+    return bad
+
+
+def test_below_and_above_point_the_right_way() -> None:
+    """A page read as plain text on the META disc has no links to click:
+    "see below" must be below (#1224, owner-docs-4)."""
+    assert _wrong_way_links("[below](#a)\n# A\n[above](#a)\n") == []
+    assert _wrong_way_links("[above](#a)\n# A\n[below](#a)\n") == [
+        "1: [above](#a)", "3: [below](#a)"]
+    bad = [f"{doc.relative_to(REPO_ROOT)}:{hit}"
+           for doc in sorted((REPO_ROOT / "docs").rglob("*.md"))
+           for hit in _wrong_way_links(doc.read_text(encoding="utf-8"))]
+    assert not bad, "the section is on the other side:\n" + "\n".join(bad)

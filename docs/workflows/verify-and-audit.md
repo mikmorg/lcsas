@@ -86,15 +86,14 @@ one place that decides it
 - **Media type:** ISO-mode verification is media-agnostic (it just reads the ISO image file). The disc check reads physical media and is therefore sensitive to drive capability — Blu-ray media (BD25, MDISC100) needs a BD-capable drive at `--device`. DVDisaster RS03 ECC applies to any ISO image regardless of target media, so the same verification machinery is exercised for TEST_TINY images during development.
 - **Multi-repository:** This command operates on a single disc (or ISO image); the disc may carry packs from several repositories. Verification works on the image's bytes (the ECC and SHA-256 layers), not on repositories, so it is repository-blind by design — a single `VERIFY_PASS` covers every repository's packs on the disc.
 - **Optical drive count:** Single-drive setups must serialize disc checks (one drive, one disc at a time). Multi-drive setups can run several `lcsas verify` processes in parallel as long as each names a distinct `--device`; the catalog write path uses `locked_connection` so concurrent event writes are serialized at the SQLite level (`cmd_verify`, `src/lcsas/cli/commands/verify.py`).
-- **Multi-copy:** This command verifies *one* disc at a time. To re-verify every disc of one volume you must run it once per disc with the appropriate `--device` and `--detail` describing which disc was checked. Discs are tracked in `volume_copies`; `verify` does not iterate them automatically. (See "Gaps" below.)
+- **Multi-copy:** This command verifies *one* disc at a time. To re-verify every disc of one volume you must run it once per disc with the appropriate `--device` and `--detail` describing which disc was checked. Discs are tracked in `volume_copies`; `lcsas verify --all` goes through all of them, one prompt for each disc.
 - **ECC:** ISO mode runs the FMT-01 chain — real `dvdisaster` RS03 (detect + repair) if installed, else the bundled in-house `lcsas-ecc` (decode-only), else a portable SHA-256 compare against the recorded hash. The disc check does the identity gate + device read-back SHA-256 (`-check_media` only where no hash is on record, #1081). Either way the repair margin comes from the RS03 parity wrapped around the burned image at stage time.
 - **Storage stage:** This checks the discs (or, in ISO mode, their ISO images); it does not touch the mirrors. A pass here only guarantees the disc is readable — it does not guarantee `rustic restore` will succeed (that's covered by the restore workflows).
 
 **Test coverage:**
 - Existing: `tests/unit/test_db_verify.py` exhaustively covers `_collect_disc_pack_paths` (`TestCollectDiscPacks`) and `validate_disc` (`TestValidateDisc`) — the catalog/disc cross-check used by `lcsas catalog validate`. Event insertion paths used by `cmd_verify` are covered by `tests/unit/test_db_volume_events.py::TestAddEvent`.
+- `tests/unit/test_cli_verify.py` runs the whole command: the disc check, the ISO check (`test_bare_iso_checks_the_staged_iso_and_reads_no_disc` takes the ISO image from `session_volumes`), `--all`, and `--mark-verified` / `--mark-failed`. `tests/unit/test_mark_verified_records_disc.py` covers `--mark-verified` on a `STAGING` and on a `BURNED` volume, and `tests/unit/test_volume_lifecycle_table.py` the status each check leaves.
 - Gaps:
-  - No unit test exercises `cmd_verify` end-to-end (the CLI handler is uncovered) — the `BURNED → VERIFIED` promotion and the `STAGING → VERIFIED` split-machine path (`cmd_verify`, `src/lcsas/cli/commands/verify.py`) are tested only manually.
-  - No test for the auto-resolution of `iso_path` from `session_volumes` (`cmd_verify`, `src/lcsas/cli/commands/verify.py`).
   - No injection point: `SubprocessXorrisoRunner` / `SubprocessDVDisasterRunner` are instantiated inline rather than passed as a `Protocol` — verification of `--disc` and ISO-mode in tests requires monkey-patching.
 
 **Source refs:**
@@ -238,9 +237,7 @@ one place that decides it
 - **Storage stage:** None; catalog-only, no disc is touched.
 
 **Test coverage:**
-- Existing: `get_archive_status_summary`, `list_volumes`, `find_stale_copies`, `get_redundancy_report` are covered by the queries/volumes/volume_copies suites.
-- Gaps:
-  - No CLI-level smoke test for the `--stale-discs` / `--redundancy` branches of `cmd_status`. `--json`, and the text summary's first line, are pinned by `tests/unit/test_collections.py::TestStatusJson`.
+- Existing: `get_archive_status_summary`, `list_volumes`, `find_stale_copies`, `get_redundancy_report` are covered by the queries/volumes/volume_copies suites. `tests/unit/test_cli_status.py` runs the command: the summary, `--stale-discs` and `--redundancy`. `--json`, and the text summary's first line, are pinned by `tests/unit/test_collections.py::TestStatusJson`.
 
 **Source refs:**
 - `build_parser()` (`status` subparser), `cmd_status`, `_print_stale_copies`, `_print_redundancy_report` (`src/lcsas/cli/commands/status.py` and `src/lcsas/cli/parser.py`)
@@ -382,7 +379,7 @@ These are worked out from the drive speeds, not measured. Many drives read 100 G
 **Variant axes that apply:**
 - **Media type:** Both schedules apply to every media type. No disc is re-burned because of its age, whatever its media type; a disc still in service is re-burned only after a read error. LCSAS does not set a shorter schedule for BD-R LTH (organic dye) than for M-DISC; an owner who wants one can read those discs more often.
 - **Multi-repository:** The schedules are per disc, not per repository. Reading a disc back covers every repository with packs on it.
-- **Optical drive count:** Drive count and media type set how long the reading takes: see [below](#how-long-reading-takes).
+- **Optical drive count:** Drive count and media type set how long the reading takes: see [above](#how-long-reading-takes).
 - **Multi-copy:** Do not take both discs of a volume out of storage at the same time; that defeats having a second disc.
 - **ECC:** The RS03 margin is for restoring from a damaged disc, not a reason to keep using it. Any read error means re-burn, even when RS03 could still repair the disc.
 - **Storage stage:** These schedules cover the discs only; nothing checks the mirror by itself. `rustic check` does it when you run it (`--read-data-subset 1/12` reads a twelfth of it).
