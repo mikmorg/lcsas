@@ -514,6 +514,12 @@ WINDOWS_E2E_FILE_BYTES = 512 * 1024
 # (the escape, once and twice).  windows-e2e's typed-password leg types
 # it at restore.bat's password prompt on real cmd.  ASCII, no space.
 WINDOWS_E2E_TYPED_PASSWORD = "typed!TEMP!pw%PATH%x^y^^z!"
+# #1062: a third password of that set with letters outside ASCII (one of
+# them, U+0142, in neither code page 437 nor 850) and what cmd treats
+# specially.  The env-password leg gives it in LCSAS_PASSWORD: a variable
+# holds the letters whole, as the prompt does for a typed password, where
+# an answers file would be decoded in the active code page first.
+WINDOWS_E2E_ENV_PASSWORD = 'J\u00fcrgen!TEMP!\u0142%PATH%^&"\u00e9'
 
 
 @dataclass(frozen=True)
@@ -561,6 +567,8 @@ class WindowsFixture:
     #: ``repo-typed.pw``: the restored set's second password, when the
     #: fixture was built with *typed_password* (#967).
     typed_password_file: Path | None = None
+    #: ``repo-env.pw``: its third password, UTF-8 (*env_password*, #1062).
+    env_password_file: Path | None = None
 
 
 def build_windows_fixture(
@@ -573,6 +581,7 @@ def build_windows_fixture(
     other_set_names: tuple[str, ...] = (),
     split_sets: Mapping[str, tuple[int, int]] | None = None,
     typed_password: str | None = None,
+    env_password: str | None = None,
 ) -> WindowsFixture:
     """Build a complete TEST_TINY fixture for the Windows restore-journey
     gate, with NO root/cdemu/privileged steps.
@@ -597,6 +606,7 @@ def build_windows_fixture(
       * ``cards/``                       — the printed share cards of each
                                            set in *split_sets*
       * ``repo-typed.pw``                — *typed_password*, when given
+      * ``repo-env.pw``                  — *env_password*, when given (UTF-8)
 
     Every set is registered with ``lcsas repo add`` (:func:`add_repo`), so
     its id is a UUID and its ``metadata/<id>/`` folder on the discs is not
@@ -628,6 +638,7 @@ def build_windows_fixture(
     before anything is staged, so every disc's copy of its keys has it,
     and is written to ``repo-typed.pw`` (#967: a password with the
     characters cmd treats specially, typed at restore.bat's prompt).
+    *env_password* is a third one, in ``repo-env.pw`` (#1062).
     """
     _ensure_src_on_path()
     from lcsas.burn.orchestrator import BurnOrchestrator
@@ -676,12 +687,18 @@ def build_windows_fixture(
             mirror=mirror_base / slug, password_file=pw,
             source_tree=sources / slug,
         )
-        if typed_password is not None and slug == "win":
-            typed_pw = workdir / "repo-typed.pw"
-            typed_pw.write_bytes(typed_password.encode("ascii"))
-            typed_pw.chmod(0o600)
+        extra = {
+            "repo-typed.pw": typed_password and typed_password.encode("ascii"),
+            "repo-env.pw": env_password and env_password.encode("utf-8"),
+        }
+        for pw_name, raw in extra.items() if slug == "win" else ():
+            if not raw:
+                continue
+            extra_pw = workdir / pw_name
+            extra_pw.write_bytes(raw)
+            extra_pw.chmod(0o600)
             subprocess.run(
-                ["rustic", "key", "add", "--new-password-file", str(typed_pw)],
+                ["rustic", "key", "add", "--new-password-file", str(extra_pw)],
                 check=True, env={**os.environ,
                                   "RUSTIC_REPOSITORY": str(mirror_base / slug),
                                   "RUSTIC_PASSWORD_FILE": str(pw)},
@@ -831,6 +848,8 @@ def build_windows_fixture(
         sets_path=sets_path,
         typed_password_file=(workdir / "repo-typed.pw"
                              if typed_password is not None else None),
+        env_password_file=(workdir / "repo-env.pw"
+                           if env_password is not None else None),
     )
 
 

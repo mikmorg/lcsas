@@ -389,6 +389,7 @@ function Get-TempNames {
 #
 # -PasswordFile (#967): the fixture file whose password is typed (default
 # repo.pw); repo-typed.pw holds the set's second password, with ! % ^.
+# -EnvPassword gives it in LCSAS_PASSWORD instead (#1062: repo-env.pw).
 # ---------------------------------------------------------------------
 function Invoke-RelocationLeg {
     param(
@@ -401,7 +402,9 @@ function Invoke-RelocationLeg {
         # shows (name_cmd), which it must match too (#606).
         [ValidateSet('id', 'name_cmd')]
         [string]$PickBy = 'id',
-        [string]$PasswordFile = 'repo.pw'
+        [string]$PasswordFile = 'repo.pw',
+        # Give the password in LCSAS_PASSWORD, not as an answer (#1062).
+        [switch]$EnvPassword
     )
     $ErrorActionPreference = 'Stop'
     $PSNativeCommandUseErrorActionPreference = $false
@@ -434,24 +437,35 @@ function Invoke-RelocationLeg {
     $target = Join-Path $env:RUNNER_TEMP $TargetName
     if (Test-Path -LiteralPath $target) { Remove-Item -Recurse -Force -LiteralPath $target }
     New-Item -ItemType Directory -Force -Path $target | Out-Null
-    $pw = (Get-Content (Join-Path $Fixture $PasswordFile) -Raw).Trim()
+    $pw = (Get-Content (Join-Path $Fixture $PasswordFile) -Raw -Encoding utf8).Trim()
     $answers = Join-Path $env:RUNNER_TEMP "answers-$TargetName.txt"
     # rc14 Q10: every ISO is mounted, so a data disc is in: the first
     # answer is ENTER at "The disc in the drive is ...", keeping it.
     $lines = @('', $target)
     if ($WrongFirst) { $lines += 'definitely-the-wrong-password' }
-    $lines += @($pw, '', '', '', '', '', '')
+    if (-not $EnvPassword) { $lines += $pw }
+    $lines += @('', '', '', '', '', '')
     $lines | Set-Content -Path $answers -Encoding ascii
     $outFile = Join-Path $env:RUNNER_TEMP "out-$TargetName.txt"
+    if ($EnvPassword) {
+        # In UTF-8 already, a wrong write would go unseen: set an OEM page.
+        cmd /c 'chcp 437 >nul'
+        $cp = (cmd /c 'chcp') -replace '\D', ''
+        if ($cp -ne '437') { throw "the active code page is $cp, not 437: this leg would prove nothing" }
+    }
 
     $pwBefore  = Get-TempNames 'lcsas-pw-*'
 
     Write-Host "Running (no LCSAS_NO_RELOCATE, cwd ${meta}:\): $bat"
     Push-Location -LiteralPath "${meta}:\"
     try {
+        if ($EnvPassword) { $env:LCSAS_PASSWORD = $pw }
         cmd /c "`"$bat`" < `"$answers`" > `"$outFile`" 2>&1"
         $rc = $LASTEXITCODE
-    } finally { Pop-Location }
+    } finally {
+        Pop-Location
+        Remove-Item Env:LCSAS_PASSWORD -ErrorAction SilentlyContinue
+    }
     $out = Get-Content $outFile -Raw
     Write-Host '----- restore.bat output -----'
     Write-Host $out
@@ -487,6 +501,9 @@ function Invoke-RelocationLeg {
         if ($out -match 'none of its files were restored this time') {
             $problems.Add('the run gave up after the wrong password instead of asking again')
         }
+    }
+    if ($EnvPassword -and $out -notmatch 'using the password in LCSAS_PASSWORD') {
+        $problems.Add('restore.bat did not take the password from LCSAS_PASSWORD (#1062)')
     }
     Assert-OnlyThisPlatform -Out $out -Problems $problems
     Assert-NoAccessDenied -Out $out -Problems $problems
