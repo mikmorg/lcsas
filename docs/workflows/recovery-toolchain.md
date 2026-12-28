@@ -94,6 +94,7 @@ recovery/
 ├── build/                         # transient build objects (NOT in the manifest)
 ├── scripts/
 │   ├── restore.sh  restore_auto.sh  restore.bat   # the tier dispatchers
+│   ├── check_vendored.sh          # vendored source == the sqlite and zstd releases (CI, weekly)
 │   └── fetch_upstream.sh          # pinned upstream downloader (rustic, CPython, ...)
 ├── tests/                         # C unit tests + bare-path / fault-inject gates
 └── docs/

@@ -230,6 +230,8 @@ DEV_ONLY_RECOVERY_FILES = frozenset({
     "scripts/run_coverage_fault_inject.sh",
     "scripts/run_fault_inject.py",
     "scripts/scaling_bench.py",
+    # #1223: downloads the sqlite and zstd releases to compare them.
+    "scripts/check_vendored.sh",
 })
 DEV_ONLY_DOC_DIRS = frozenset({"development/recovery"})
 

@@ -20,6 +20,10 @@ on:
     paths:
       - "recovery/UPSTREAM.sha256"
       - "recovery/scripts/fetch_upstream.sh"
+      # The third-party source we compile, and the check of its origin.
+      - "recovery/vendored/**"
+      - "recovery/VENDORED.sha256"
+      - "recovery/scripts/check_vendored.sh"
       - ".github/workflows/upstream-canary.yml"
 
 jobs:
@@ -38,6 +42,10 @@ jobs:
           sh recovery/scripts/fetch_upstream.sh \
             --no-extract \
             --cache "$RUNNER_TEMP/upstream-cache"
+      - name: The vendored sqlite and zstd source is the released one (#1223)
+        # Downloads both releases, checks the SHA-256 in each README.txt,
+        # makes zstddeclib.c again and compares every file.
+        run: sh recovery/scripts/check_vendored.sh
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"

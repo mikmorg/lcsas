@@ -60,6 +60,7 @@ DEV_TOOLS = (
     "run_coverage_fault_inject.sh",
     "run_fault_inject.py",
     "scaling_bench.py",
+    "check_vendored.sh",
 )
 DELETED = ("DEFERRED_WORK.txt", "AUDIT_FINDINGS.md")
 

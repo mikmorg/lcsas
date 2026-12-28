@@ -629,7 +629,9 @@ open('$(abspath $(BUILD))/coverage.txt', 'w').write(line + '\n')"
 # VENDORED.sha256 pins the third-party C source we compile into tier 1
 # (vendored/sqlite, vendored/zstd).  It IS committed: a change to a
 # vendored file must come with a change to the pin, which makes it
-# visible in review.  `make vendored-pin` rewrites it;
+# visible in review.  Each folder's README.txt names the release it comes
+# from, and scripts/check_vendored.sh compares the two (upstream-canary.yml).
+# `make vendored-pin` rewrites the pin;
 # tests/recovery_hardening/test_vendored_pin.py fails when they differ.
 manifest:
 	@cd .. && PYTHONPATH=src python3 -m lcsas.meta.manifest_preview \
