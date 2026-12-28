@@ -92,7 +92,7 @@ def test_the_summary_and_the_json_count_the_same(tmp_path, capsys) -> None:
     capsys.readouterr()
     assert main(["--config", str(cfg), "status"]) == 0
     assert ("WARNING: 2 disc(s) not verified in the last 365 days (1095 "
-            "days at Bank_Box) — run") in capsys.readouterr().out
+            "days at Bank_Box) — run") in capsys.readouterr().err
     assert main(["--config", str(cfg), "status", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["stale_discs"] == {
         "count": 2, "older_than_days": 365,

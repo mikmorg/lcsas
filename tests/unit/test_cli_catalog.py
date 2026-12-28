@@ -105,10 +105,10 @@ class TestCmdCatalogValidate:
 
         result = main(["catalog", "validate", str(disc)])
         assert result != 0
-        out = capsys.readouterr().out
-        assert "ORPHAN" in out
-        assert "cc" * 32 in out
-        assert "Catalog validation FAILED" in out
+        err = capsys.readouterr().err
+        assert "ORPHAN" in err
+        assert "cc" * 32 in err
+        assert "Catalog validation FAILED" in err
 
     def test_catalog_validate_missing_packs(self, tmp_path, capsys):
         """Catalog references packs that are absent on disc -> reported missing."""
@@ -124,10 +124,10 @@ class TestCmdCatalogValidate:
 
         result = main(["catalog", "validate", str(disc)])
         assert result != 0
-        out = capsys.readouterr().out
-        assert "MISSING" in out
-        assert "bb" * 32 in out
-        assert "Catalog validation FAILED" in out
+        err = capsys.readouterr().err
+        assert "MISSING" in err
+        assert "bb" * 32 in err
+        assert "Catalog validation FAILED" in err
 
     def test_catalog_validate_unknown_path_errors(self, tmp_path, capsys):
         """`catalog validate /nonexistent` exits non-zero with a clear error."""
@@ -136,9 +136,9 @@ class TestCmdCatalogValidate:
 
         result = main(["catalog", "validate", str(missing)])
         assert result != 0
-        out = capsys.readouterr().out
-        assert "does not exist" in out or "not a directory" in out
-        assert str(missing) in out
+        err = capsys.readouterr().err
+        assert "does not exist" in err or "not a directory" in err
+        assert str(missing) in err
 
 
 def _build_fake_disc_for_rebuild(
@@ -300,18 +300,19 @@ class TestCmdCatalogRebuild:
         ]) == 1
         assert out_db.read_bytes() == before
 
-        out = " ".join(capsys.readouterr().out.split())
+        got = capsys.readouterr()
+        err = " ".join(got.err.split())
         assert (f"The catalog at {out_db} already holds 1 volume(s) and 1 "
-                f"backup set(s).") in out
-        assert "Nothing was rebuilt." in out
+                f"backup set(s).") in err
+        assert "Nothing was rebuilt." in err
         assert ("If this is the catalog you use, it needs no rebuild: "
                 f"record a disc you found with 'lcsas --catalog {out_db} "
-                "verify <label> --disc --location <where it is kept>'.") in out
+                "verify <label> --disc --location <where it is kept>'.") in err
         assert ("move master.db, master.db-wal and master.db-shm (those "
-                f"that are there) out of {tmp_path} into another folder") in out
+                f"that are there) out of {tmp_path} into another folder") in err
         assert (f"'lcsas catalog rebuild <its folder> --output {out_db}'"
-                in out)
-        assert "Catalog rebuild complete" not in out
+                in err)
+        assert "Catalog rebuild complete" not in got.out
 
     def test_catalog_rebuild_refuses_discs_of_two_archives(
         self, tmp_path, capsys,
@@ -345,15 +346,15 @@ class TestCmdCatalogRebuild:
             str(theirs), str(ours),
         ]) == 1
         assert not out_db.exists()
-        out = " ".join(capsys.readouterr().out.split())
+        err = " ".join(capsys.readouterr().err.split())
         assert (
             "These discs are of 2 different archives: no backup set and no "
             "volume is listed by discs of two of them. "
             f"Archive 1: disc at {ours} (backup sets: family). "
             f"Archive 2: disc at {theirs} (backup sets: taxes). "
             "A catalog is of one archive, so nothing was rebuilt."
-        ) in out
-        assert "Rebuild again with only the discs of the archive" in out
+        ) in err
+        assert "Rebuild again with only the discs of the archive" in err
 
     def test_catalog_rebuild_unknown_dir_errors(self, tmp_path, capsys):
         """A non-existent disc dir trips the sanity check and exits non-zero."""
@@ -368,9 +369,9 @@ class TestCmdCatalogRebuild:
         ])
         assert result != 0
 
-        out = capsys.readouterr().out
-        assert "Not a directory" in out
-        assert str(missing) in out
+        err = capsys.readouterr().err
+        assert "Not a directory" in err
+        assert str(missing) in err
         # The handler bails BEFORE creating the master DB.
         assert not out_db.exists()
 
@@ -402,13 +403,13 @@ class TestCmdCatalogRebuild:
         # rebuild_catalog appends to result.errors -> handler returns 1.
         assert result != 0
 
-        out = capsys.readouterr().out
+        got = capsys.readouterr()
         # The good disc was still processed.
-        assert "Discs processed  : 1" in out
-        assert "Discs skipped    : 1" in out
+        assert "Discs processed  : 1" in got.out
+        assert "Discs skipped    : 1" in got.err
         # The error mentioning the bad disc is reported.
-        assert "No catalog.db" in out
-        assert str(bad) in out
+        assert "No catalog.db" in got.err
+        assert str(bad) in got.err
 
         # The good disc's contents made it into the master catalog.
         counts = _master_catalog_counts(str(out_db))
@@ -465,13 +466,13 @@ def test_catalog_reconcile_reports_and_fixes_ghosts(tmp_path, capsys):
     # Report-only: ghost listed, nonzero exit (needs attention), no change.
     rc = main(["--catalog", str(db), "catalog", "reconcile"])
     assert rc == 1
-    out = capsys.readouterr().out
-    assert "GHOST_VOL" in out
-    assert "--fix" in out
+    err = capsys.readouterr().err
+    assert "GHOST_VOL" in err
+    assert "--fix" in err
     # #1222: --dry-run is that same report.
     for flag in ("--dry-run", "-n"):
         assert main(["--catalog", str(db), "catalog", "reconcile", flag]) == 1
-        assert capsys.readouterr().out == out
+        assert capsys.readouterr().err == err
 
     # Fix: ghost volume deleted, packs reclaimed.
     rc = main(["--catalog", str(db), "catalog", "reconcile", "--fix", "--yes"])
@@ -1193,11 +1194,11 @@ class TestMalformedReceiptFile:
 
         rc = _run(cfg, bad)
 
-        out = capsys.readouterr().out
+        got = capsys.readouterr()
         assert rc == 1  # #669: a skipped receipt is a non-zero exit
-        assert "Failed to read receipt" in out
-        assert str(bad) in out
-        assert "Imported 0 receipt(s)." in out
+        assert "Failed to read receipt" in got.err
+        assert str(bad) in got.err
+        assert "Imported 0 receipt(s)." in got.out
         assert _dump(db) == before
 
     def test_nonexistent_file_is_skipped_with_warning(self, env, capsys):
@@ -1206,10 +1207,10 @@ class TestMalformedReceiptFile:
 
         rc = _run(cfg, tmp_path / "never-written.json")
 
-        out = capsys.readouterr().out
+        got = capsys.readouterr()
         assert rc == 1
-        assert "Failed to read receipt" in out
-        assert "Imported 0 receipt(s)." in out
+        assert "Failed to read receipt" in got.err
+        assert "Imported 0 receipt(s)." in got.out
         assert _dump(db) == before
 
     def test_a_directory_in_place_of_a_receipt_is_skipped(self, env, capsys):
@@ -1220,7 +1221,7 @@ class TestMalformedReceiptFile:
         rc = _run(cfg, tmp_path / "adir")
 
         assert rc == 1
-        assert "Failed to read receipt" in capsys.readouterr().out
+        assert "Failed to read receipt" in capsys.readouterr().err
         assert _dump(db) == before
 
     @pytest.mark.parametrize(
@@ -1236,9 +1237,9 @@ class TestMalformedReceiptFile:
 
         rc = _run(cfg, _receipt(tmp_path, "weird.json", body))
 
-        out = capsys.readouterr().out
+        err = capsys.readouterr().err
         assert rc == 1
-        assert message in out
+        assert message in err
         assert _dump(db) == before
 
     @pytest.mark.parametrize(
@@ -1255,8 +1256,8 @@ class TestMalformedReceiptFile:
 
         _run(cfg, bad, good)
 
-        out = capsys.readouterr().out
-        assert "Unexpected error" not in out
+        err = capsys.readouterr().err
+        assert "Unexpected error" not in err
         _assert_imported(db, "VOL_GOOD", "Offsite")
 
     @pytest.mark.parametrize("body", ["null", "42", "true"])
@@ -1269,8 +1270,8 @@ class TestMalformedReceiptFile:
 
         _run(cfg, bad, good)
 
-        out = capsys.readouterr().out
-        assert "Unexpected error" not in out
+        err = capsys.readouterr().err
+        assert "Unexpected error" not in err
         _assert_imported(db, "VOL_GOOD", "Offsite")
 
     @pytest.mark.parametrize("size", ["abc", -5, True, [2048], {"n": 1}, "2.5"])
@@ -1284,9 +1285,9 @@ class TestMalformedReceiptFile:
 
         assert _run(cfg, bad, good) == 1
 
-        out = capsys.readouterr().out
-        assert "Unexpected error" not in out
-        assert "invalid iso_size_bytes" in out
+        err = capsys.readouterr().err
+        assert "Unexpected error" not in err
+        assert "invalid iso_size_bytes" in err
         assert not [row for row in _dump(db)["locations"] if "Vault_Q" in row]
         assert _dump(db)["volume_copies"] != before["volume_copies"]
         _assert_imported(db, "VOL_GOOD", "Offsite")
@@ -1327,9 +1328,9 @@ class TestMalformedReceiptFile:
 
         assert _run(cfg, bad) == 1
 
-        out = capsys.readouterr().out
-        assert "Unexpected error" not in out
-        assert f"invalid {field}" in out
+        err = capsys.readouterr().err
+        assert "Unexpected error" not in err
+        assert f"invalid {field}" in err
         assert _dump(db) == before
 
 
@@ -1349,17 +1350,17 @@ class TestMissingKeys:
 
         rc = _run(cfg, _receipt(tmp_path, "incomplete.json", body))
 
-        out = capsys.readouterr().out
+        got = capsys.readouterr()
         assert rc == 1
-        assert "missing keys" in out
+        assert "missing keys" in got.err
         for key in named:
-            assert key in out
+            assert key in got.err
         # The key that IS present must not be reported as missing.
         present = {"volume_label", "location"} - set(named)
-        line = next(ln for ln in out.splitlines() if "missing keys" in ln)
+        line = next(ln for ln in got.err.splitlines() if "missing keys" in ln)
         for key in present:
             assert key not in line.split("missing keys:")[1]
-        assert "Imported 0 receipt(s)." in out
+        assert "Imported 0 receipt(s)." in got.out
         assert _dump(db) == before
 
     def test_optional_keys_are_not_required(self, env, capsys):
@@ -1384,10 +1385,10 @@ class TestOrphanReceipt:
 
         rc = _run(cfg, orphan)
 
-        out = capsys.readouterr().out
+        got = capsys.readouterr()
         assert rc == 1
-        assert "Volume 'VOL_NOT_IN_CATALOG' not found" in out
-        assert "Imported 0 receipt(s)." in out
+        assert "Volume 'VOL_NOT_IN_CATALOG' not found" in got.err
+        assert "Imported 0 receipt(s)." in got.out
         after = _dump(db)
         assert after == before
         # In particular the receipt's location was NOT created as a side effect.
@@ -1407,8 +1408,8 @@ class TestOrphanReceipt:
         _run(cfg, _receipt(tmp_path, "a.json", _good("VOL_GOO")),
              _receipt(tmp_path, "b.json", _good("VOL_GOOD2")))
 
-        out = capsys.readouterr().out
-        assert out.count("not found, skipping") == 2
+        err = capsys.readouterr().err
+        assert err.count("not found, skipping") == 2
         assert _dump(db) == before
 
 
@@ -1489,12 +1490,12 @@ class TestMixedBatch:
 
         rc = _run(cfg, rejected, fine)
 
-        out = capsys.readouterr().out
+        got = capsys.readouterr()
         assert rc == 1
-        assert "does not match previously recorded hash" in out
-        assert "read it with 'lcsas burn-iso ISO --verify-only'" in out
-        assert "Rejected 1 receipt(s)" in out
-        assert "Imported 1 receipt(s)." in out
+        assert "does not match previously recorded hash" in got.err
+        assert "read it with 'lcsas burn-iso ISO --verify-only'" in got.err
+        assert "Rejected 1 receipt(s)" in got.err
+        assert "Imported 1 receipt(s)." in got.out
         _assert_imported(db, "VOL_OTHER", "Vault_C")
         conn = get_connection(db)
         try:
@@ -1537,7 +1538,7 @@ class TestReceiptLastVerified:
             conn.close()
         capsys.readouterr()
         assert main(["--config", str(cfg), "status"]) == 0
-        assert "not verified" not in capsys.readouterr().out
+        assert "not verified" not in capsys.readouterr().err
 
     def test_unverified_receipt_leaves_it_null(self, env):
         tmp_path, cfg, db = env
@@ -1620,9 +1621,9 @@ class TestStagedIsoCheck:
     def test_matching_hash_imports_and_verifies(self, staged_env, capsys):
         tmp_path, cfg, db = staged_env
         rc = _run(cfg, _receipt(tmp_path, "r.json", _good("VOL_NEW", "Bank_Box")))
-        out = capsys.readouterr().out
+        err = capsys.readouterr().err
         assert rc == 0
-        assert "SKIPPED" not in out
+        assert "SKIPPED" not in err
         _assert_imported(db, "VOL_NEW", "Bank_Box")
         assert _status(db, "VOL_NEW") == "VERIFIED"
 
@@ -1632,11 +1633,11 @@ class TestStagedIsoCheck:
         before = _dump(db)
         bad = dict(_good("VOL_NEW", "Bank_Box"), iso_sha256="c" * 64)
         rc = _run(cfg, _receipt(tmp_path, "bad.json", bad))
-        out = capsys.readouterr().out
+        err = capsys.readouterr().err
         assert rc == 1
-        assert "does not match the ISO staged" in out
-        assert "c" * 64 in out and "a" * 64 in out
-        assert "Rejected 1 receipt(s)" in out
+        assert "does not match the ISO staged" in err
+        assert "c" * 64 in err and "a" * 64 in err
+        assert "Rejected 1 receipt(s)" in err
         assert _dump(db) == before
         assert _status(db, "VOL_NEW") == "STAGING"
 
@@ -1645,9 +1646,9 @@ class TestStagedIsoCheck:
         before = _dump(db)
         bad = dict(_good("VOL_NEW", "Bank_Box"), iso_size_bytes=4096)
         rc = _run(cfg, _receipt(tmp_path, "bad.json", bad))
-        out = capsys.readouterr().out
+        err = capsys.readouterr().err
         assert rc == 1
-        assert "iso_size_bytes 4096" in out
+        assert "iso_size_bytes 4096" in err
         assert _dump(db) == before
 
     def test_mismatch_does_not_stop_the_batch(self, staged_env, capsys):
@@ -1673,7 +1674,7 @@ class TestStagedIsoCheck:
         _stage_record(db, "VOL_NEW", "d" * 64, 2048, session_id="sess-2")
         rc = _run(cfg, _receipt(tmp_path, "old.json", _good("VOL_NEW", "Bank_Box")))
         assert rc == 1
-        assert "does not match the ISO staged" in capsys.readouterr().out
+        assert "does not match the ISO staged" in capsys.readouterr().err
         newer = dict(_good("VOL_NEW", "Bank_Box"), iso_sha256="d" * 64)
         assert _run(cfg, _receipt(tmp_path, "new.json", newer)) == 0
 
@@ -1687,14 +1688,14 @@ class TestStagedIsoCheck:
         # #669: without a hash the volume does not become VERIFIED ...
         before = _dump(db)
         assert _run(cfg, nohash) == 1
-        out = capsys.readouterr().out
-        assert "carries no iso_sha256" in out and "--allow-unhashed" in out
+        err = capsys.readouterr().err
+        assert "carries no iso_sha256" in err and "--allow-unhashed" in err
         assert _dump(db) == before
         # ... unless the owner says so.
         rc = _run(cfg, nohash, flags=("--allow-unhashed",))
-        out = capsys.readouterr().out
+        err = capsys.readouterr().err
         assert rc == 0
-        assert "carries no iso_sha256" in out and "SKIPPED" in out
+        assert "carries no iso_sha256" in err and "SKIPPED" in err
         _assert_imported(db, "VOL_NEW", "Bank_Box")
         assert _status(db, "VOL_NEW") == "VERIFIED"
 
@@ -1704,9 +1705,9 @@ class TestStagedIsoCheck:
         """env's volumes have no burn session at all (e.g. an older catalog)."""
         tmp_path, cfg, db = env
         rc = _run(cfg, _receipt(tmp_path, "r.json", _good("VOL_GOOD", "Bank_Box")))
-        out = capsys.readouterr().out
+        err = capsys.readouterr().err
         assert rc == 0
-        assert "no ISO hash was recorded" in out and "SKIPPED" in out
+        assert "no ISO hash was recorded" in err and "SKIPPED" in err
         _assert_imported(db, "VOL_GOOD", "Bank_Box")
 
     def test_empty_staged_hash_counts_as_none(self, tmp_path, capsys):
@@ -1718,10 +1719,10 @@ class TestStagedIsoCheck:
         # #665: a never-burned volume with no ISO hash is a stage that did
         # not finish; its receipt needs --allow-incomplete-staging too.
         assert _run(cfg, r) == 1
-        assert "did not finish" in capsys.readouterr().out
+        assert "did not finish" in capsys.readouterr().err
         assert _run(cfg, r, flags=("--allow-unhashed",
                                    "--allow-incomplete-staging")) == 0
-        assert "no ISO hash was recorded" in capsys.readouterr().out
+        assert "no ISO hash was recorded" in capsys.readouterr().err
 
 
 def _copy(db: Path, label: str, location: str):
@@ -1797,8 +1798,8 @@ class TestReimport:
 
         assert _run(cfg, r) == 0
 
-        out = capsys.readouterr().out
-        assert "already imported" in out and "stays so" in out
+        err = capsys.readouterr().err
+        assert "already imported" in err and "stays so" in err
         assert _dump(db) == before
         assert _copy(db, "VOL_GOOD", "Offsite").status == "DESTROYED"
 
@@ -1816,8 +1817,8 @@ class TestReimport:
 
         assert _run(cfg, _receipt(tmp_path, "older.json", older)) == 1
 
-        out = capsys.readouterr().out
-        assert "is not later" in out and "It stays DESTROYED" in out
+        err = capsys.readouterr().err
+        assert "is not later" in err and "It stays DESTROYED" in err
         assert _dump(db) == before
 
     def test_reburn_after_the_loss_puts_a_disc_back_in_service(self, env, capsys):
@@ -1846,8 +1847,8 @@ class TestStrictReceipt:
 
         assert _run(cfg, _receipt(tmp_path, "r.json", body)) == 1
 
-        out = capsys.readouterr().out
-        assert "verify_passed must be JSON true, false or null" in out
+        err = capsys.readouterr().err
+        assert "verify_passed must be JSON true, false or null" in err
         assert _dump(db) == before
         assert _status(db, "VOL_NEW") == "STAGING"
 
@@ -1859,7 +1860,7 @@ class TestStrictReceipt:
 
         assert _run(cfg, _receipt(tmp_path, "r.json", body)) == 1
 
-        assert "got nothing" in capsys.readouterr().out
+        assert "got nothing" in capsys.readouterr().err
         assert _dump(db) == before
 
     def test_unknown_location_is_refused_and_known_ones_are_listed(
@@ -1870,12 +1871,12 @@ class TestStrictReceipt:
 
         rc = _run(cfg, _receipt(tmp_path, "r.json", _good("VOL_GOOD", "Ofsite")))
 
-        out = capsys.readouterr().out
+        err = capsys.readouterr().err
         assert rc == 1
-        assert "unknown location 'Ofsite'" in out
-        assert "Did you mean: Offsite?" in out
-        assert "Known locations: " + ", ".join(sorted(_LOCATIONS)) in out
-        assert "lcsas location add Ofsite" in out
+        assert "unknown location 'Ofsite'" in err
+        assert "Did you mean: Offsite?" in err
+        assert "Known locations: " + ", ".join(sorted(_LOCATIONS)) in err
+        assert "lcsas location add Ofsite" in err
         assert _dump(db) == before  # no location was created
 
     def test_refused_receipt_exits_nonzero_but_valid_ones_still_import(
@@ -1888,9 +1889,9 @@ class TestStrictReceipt:
 
         rc = _run(cfg, bad, good)
 
-        out = capsys.readouterr().out
+        got = capsys.readouterr()
         assert rc == 1
-        assert "Imported 1 receipt(s)." in out and "Rejected 1 receipt(s)" in out
+        assert "Imported 1 receipt(s)." in got.out and "Rejected 1 receipt(s)" in got.err
         _assert_imported(db, "VOL_GOOD", "Offsite")
 
     def test_location_other_than_staged_for_is_refused_unless_allowed(
@@ -1902,9 +1903,9 @@ class TestStrictReceipt:
 
         assert _run(cfg, r) == 1
 
-        out = capsys.readouterr().out
-        assert "was staged for location Bank_Box" in out
-        assert "--allow-other-location" in out
+        err = capsys.readouterr().err
+        assert "was staged for location Bank_Box" in err
+        assert "--allow-other-location" in err
         assert _dump(db) == before
 
         assert _run(cfg, r, flags=("--allow-other-location",)) == 0
@@ -2036,17 +2037,17 @@ class TestFailedBurnNextStep:
         # 1. The laptop burn failed its verify.
         failed = dict(_good("VOL_NEW", "Bank_Box"), verify_passed=False)
         assert _run(cfg, _receipt(tmp_path, "fail.json", failed)) == 0
-        out = capsys.readouterr().out
-        assert "FAILED verification" in out and next_step in out
+        err = capsys.readouterr().err
+        assert "FAILED verification" in err and next_step in err
 
         # 2. status lists it under needs re-burn, with the same next step,
         #    and not as waiting to be burned.
         assert main(["--config", str(cfg), "status"]) == 0
-        out = capsys.readouterr().out
-        assert "VOL_NEW needs re-burn at Bank_Box" in out
-        assert next_step in out
-        assert "waiting to be burned" not in out
-        assert "catalog reconcile" not in out  # no second, different step
+        err = capsys.readouterr().err
+        assert "VOL_NEW needs re-burn at Bank_Box" in err
+        assert next_step in err
+        assert "waiting to be burned" not in err
+        assert "catalog reconcile" not in err  # no second, different step
 
         # ... and `stage --for-location` leaves its packs out for that
         # burn (#1216), until the ISO is gone.
@@ -2071,7 +2072,7 @@ class TestFailedBurnNextStep:
 
         # 4. status no longer lists it.
         assert main(["--config", str(cfg), "status"]) == 0
-        assert "needs re-burn" not in capsys.readouterr().out
+        assert "needs re-burn" not in capsys.readouterr().err
 
     def test_doing_the_named_step_clears_the_warning(self, staged_env, capsys):
         """After `stage --for-location` put the packs on a new volume, the
@@ -2093,7 +2094,7 @@ class TestFailedBurnNextStep:
         assert _run(cfg, _receipt(tmp_path, "fail.json", failed)) == 0
         capsys.readouterr()
         assert main(["--config", str(cfg), "status"]) == 0
-        assert "VOL_NEW needs re-burn at Bank_Box" in capsys.readouterr().out
+        assert "VOL_NEW needs re-burn at Bank_Box" in capsys.readouterr().err
 
         # What `lcsas stage --for-location Bank_Box` does: a new volume,
         # staged for Bank_Box, holding the same pack.
@@ -2106,7 +2107,7 @@ class TestFailedBurnNextStep:
             conn.close()
 
         assert main(["--config", str(cfg), "status"]) == 0
-        assert "needs re-burn" not in capsys.readouterr().out
+        assert "needs re-burn" not in capsys.readouterr().err
 
     def test_pass_at_another_location_does_not_clear_a_failure(self, env, capsys):
         """The newest verify result counts location by location."""
@@ -2120,9 +2121,9 @@ class TestFailedBurnNextStep:
 
         assert main(["--config", str(cfg), "status"]) == 0
 
-        out = capsys.readouterr().out
-        assert "VOL_GOOD needs re-burn at Vault" in out
-        assert "needs re-burn at Offsite" not in out
+        err = capsys.readouterr().err
+        assert "VOL_GOOD needs re-burn at Vault" in err
+        assert "needs re-burn at Offsite" not in err
 
     def test_a_failed_replacement_keeps_the_disc_there(
         self, staged_env, caplog,
@@ -2235,9 +2236,9 @@ class TestFailedBurnNextStep:
 
         capsys.readouterr()
         assert main(["--config", str(cfg), "status"]) == 0
-        out = " ".join(capsys.readouterr().out.split())
+        err = " ".join(capsys.readouterr().err.split())
         assert ("VOL_NEW needs re-burn at Bank_Box: its disc there failed "
-                "verification.") in out
+                "verification.") in err
 
         # A second import of the receipt changes nothing.
         assert _run(cfg, tmp_path / "fail.json") == 0
@@ -2250,7 +2251,7 @@ class TestFailedBurnNextStep:
         assert _run(cfg, _receipt(tmp_path, "again.json", again)) == 0
         capsys.readouterr()
         assert main(["--config", str(cfg), "status"]) == 0
-        assert "needs re-burn" not in capsys.readouterr().out
+        assert "needs re-burn" not in capsys.readouterr().err
 
     @pytest.mark.parametrize("order", [("pass.json", "fail.json"),
                                        ("fail.json", "pass.json")],
@@ -2274,11 +2275,12 @@ class TestFailedBurnNextStep:
         _receipt(tmp_path, "fail.json", failed)
         capsys.readouterr()
         assert _run(cfg, *(tmp_path / name for name in order)) == 0
-        out = " ".join(capsys.readouterr().out.split())
-        assert "Imported 2 receipt(s)." in out
+        got = capsys.readouterr()
+        err = " ".join(got.err.split())
+        assert "Imported 2 receipt(s)." in got.out
         assert "The failed check was recorded against the disc in service" \
-            in out
-        assert "No disc was recorded" not in out
+            in err
+        assert "No disc was recorded" not in err
         conn = get_connection(db)
         try:
             vol = get_volume_by_label(conn, "VOL_NEW")
@@ -2297,7 +2299,7 @@ class TestFailedBurnNextStep:
             conn.close()
         assert main(["--config", str(cfg), "status"]) == 0
         assert ("VOL_NEW needs re-burn at Bank_Box: its disc there failed "
-                "verification.") in " ".join(capsys.readouterr().out.split())
+                "verification.") in " ".join(capsys.readouterr().err.split())
 
     def test_checks_in_one_run_are_imported_in_the_order_of_their_times(
         self, staged_env, capsys,
@@ -2328,7 +2330,7 @@ class TestFailedBurnNextStep:
             conn.close()
         capsys.readouterr()
         assert main(["--config", str(cfg), "status"]) == 0
-        assert "needs re-burn" not in capsys.readouterr().out
+        assert "needs re-burn" not in capsys.readouterr().err
 
     def test_a_failed_read_back_long_after_the_pass_keeps_its_date(
         self, staged_env,

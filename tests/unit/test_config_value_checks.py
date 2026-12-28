@@ -90,11 +90,11 @@ def test_bad_defaults_value_fails_config_check_naming_the_key(
 
     capsys.readouterr()
     rc = main(["--config", str(cfg), "config", "check"])
-    out = capsys.readouterr().out
+    err = capsys.readouterr().err
 
     assert rc != 0
-    assert key in out
-    assert "Unexpected error" not in out  # no traceback path
+    assert key in err
+    assert "Unexpected error" not in err  # no traceback path
 
 
 def test_media_type_number_fails_naming_the_key(tmp_path, capsys):
@@ -103,11 +103,11 @@ def test_media_type_number_fails_naming_the_key(tmp_path, capsys):
 
     capsys.readouterr()
     rc = main(["--config", str(cfg), "config", "check"])
-    out = capsys.readouterr().out
+    err = capsys.readouterr().err
 
     assert rc != 0
-    assert "media_type" in out
-    assert "Unexpected error" not in out
+    assert "media_type" in err
+    assert "Unexpected error" not in err
 
 
 def test_duplicate_mirror_path_fails_naming_both_repositories(tmp_path, capsys):
@@ -122,12 +122,12 @@ def test_duplicate_mirror_path_fails_naming_both_repositories(tmp_path, capsys):
 
     capsys.readouterr()
     rc = main(["--config", str(cfg), "config", "check"])
-    out = capsys.readouterr().out
+    err = capsys.readouterr().err
 
     assert rc != 0
-    assert "[repos.photos] mirror_path" in out
-    assert "[repos.family]" in out
-    assert "Unexpected error" not in out
+    assert "[repos.photos] mirror_path" in err
+    assert "[repos.family]" in err
+    assert "Unexpected error" not in err
 
 
 def test_repo_override_with_impossible_pair_names_the_repository(tmp_path):
@@ -200,9 +200,9 @@ def test_config_check_names_a_catalog_file_that_is_no_catalog(
     db = tmp_path / "catalog.db"
     db.write_bytes(b"not a database at all" * 100)
     assert main(["--config", str(cfg), "config", "check"]) == 1
-    out = capsys.readouterr().out
-    assert f"The catalog at {db} is damaged or is not a catalog" in out
-    assert "Configuration is valid." not in out
+    got = capsys.readouterr()
+    assert f"The catalog at {db} is damaged or is not a catalog" in got.err
+    assert "Configuration is valid." not in got.out
 
 
 def test_config_check_names_an_empty_file_at_the_catalogs_path(
@@ -212,9 +212,9 @@ def test_config_check_names_an_empty_file_at_the_catalogs_path(
     (tmp_path / "mirror" / "family").mkdir(parents=True, exist_ok=True)
     (tmp_path / "catalog.db").touch()
     assert main(["--config", str(cfg), "config", "check"]) == 1
-    out = capsys.readouterr().out
-    assert "is not an LCSAS catalog" in out
-    assert "Configuration is valid." not in out
+    got = capsys.readouterr()
+    assert "is not an LCSAS catalog" in got.err
+    assert "Configuration is valid." not in got.out
 
 
 def test_defaults_one_share_is_fine_when_every_repository_differs(tmp_path):

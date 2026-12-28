@@ -108,7 +108,7 @@ class TestBurnIsoReadBack:
         assert receipt["verify_passed"] is False
         assert receipt["device_sha256"] == hashlib.sha256(bytes(data)).hexdigest()
         assert receipt["device_sha256"] != receipt["iso_sha256"]
-        assert "does not match the ISO" in capsys.readouterr().out
+        assert "does not match the ISO" in capsys.readouterr().err
 
     def test_reads_exactly_the_iso_length(self, tmp_path, iso):
         """A drive reports more than the image (padding after it): only the
@@ -138,7 +138,7 @@ class TestBurnIsoReadBack:
             assert _run(iso, device, out) == 1
 
         assert not out.exists() or not list(out.iterdir())
-        text = " ".join(capsys.readouterr().out.split())
+        text = " ".join(capsys.readouterr().err.split())
         assert "did not show the disc it has just burned" in text
         # #1303: no tray step was made, so no word of a truncated burn.
         assert (f"just burned: it shows only {32 * _SECTOR:,} bytes of it"
@@ -168,7 +168,7 @@ class TestBurnIsoReadBack:
 
         reader.assert_not_called()
         assert not out.exists() or not list(out.iterdir())
-        text = " ".join(capsys.readouterr().out.split())
+        text = " ".join(capsys.readouterr().err.split())
         assert "it reports no disc, or one with no volume ID" in text
         assert "--verify-only added" in text
         assert "Verify: FAIL" not in text
@@ -191,7 +191,7 @@ class TestBurnIsoReadBack:
             assert _run(iso, device, out) == 1
 
         assert not out.exists() or not list(out.iterdir())
-        text = " ".join(capsys.readouterr().out.split())
+        text = " ".join(capsys.readouterr().err.split())
         assert "No medium found" in text
         assert "--verify-only added" in text
 
@@ -214,7 +214,7 @@ class TestBurnIsoReadBack:
             assert _run(iso, device, out) == 1
 
         assert _receipt(out)["verify_passed"] is False
-        text = " ".join(capsys.readouterr().out.split())
+        text = " ".join(capsys.readouterr().err.split())
         assert "Verify: FAIL" in text
         assert "--verify-only added" not in text
         assert "do not keep it with the others" in text
@@ -323,7 +323,7 @@ class TestVerifyOnly:
         assert receipt["verify_only"] is True
         assert receipt["verify_passed"] is False
         assert receipt["device_sha256"] is None
-        text = " ".join(capsys.readouterr().out.split())
+        text = " ".join(capsys.readouterr().err.split())
         assert "Verify: FAIL" in text
         assert "(truncated burn?)" in text  # #1303: a real failure
         assert "did not show the disc" not in text
@@ -347,7 +347,7 @@ class TestVerifyOnly:
 
         reader.assert_not_called()
         assert not out.exists() or not list(out.iterdir())
-        text = " ".join(capsys.readouterr().out.split())
+        text = " ".join(capsys.readouterr().err.split())
         assert (
             f"The drive {device} shows no disc (no volume ID could be "
             f"read), so nothing was checked. That does not say the disc is "
@@ -375,7 +375,7 @@ class TestVerifyOnly:
             assert _run(iso, device, out, "--verify-only") == 1
 
         assert _receipt(out)["verify_passed"] is False
-        text = " ".join(capsys.readouterr().out.split())
+        text = " ".join(capsys.readouterr().err.split())
         assert "identifies as 'VOL_OTHER_0009'" in text
         assert "Verify: FAIL" in text
 
@@ -387,7 +387,7 @@ class TestVerifyOnly:
         assert rc == 2
         mocks["burn_iso"].assert_not_called()
         assert not (tmp_path / "receipts").exists()
-        assert "--verify-only" in capsys.readouterr().out
+        assert "--verify-only" in capsys.readouterr().err
 
 
 class TestTrayCycle:
@@ -468,14 +468,16 @@ class TestTrayCycle:
         assert done == ["burn", "volume id", f"eject {device}",
                         f"close {device}", "volume id", "volume id"]
         assert _receipt(out)["verify_passed"] is True
-        text = " ".join(capsys.readouterr().out.split())
+        got = capsys.readouterr()
+        out_text = " ".join(got.out.split())
+        err_text = " ".join(got.err.split())
         assert (f"The drive {device} does not show the new disc yet (it "
-                f"reports no disc, or one with no volume ID).") in text
+                f"reports no disc, or one with no volume ID).") in out_text
         assert (f"Opened and closed the tray of {device}, so that the "
-                f"drive reads the new disc afresh.") in text
-        assert "Reading the disc once more ..." in text
-        assert "Verify: PASS" in text
-        assert "did not show the disc it has just burned" not in text
+                f"drive reads the new disc afresh.") in out_text
+        assert "Reading the disc once more ..." in out_text
+        assert "Verify: PASS" in out_text
+        assert "did not show the disc it has just burned" not in err_text
 
     def test_the_tray_step_does_not_call_the_disc_truncated(
         self, tmp_path, iso, tray, monkeypatch, capsys,
@@ -497,12 +499,14 @@ class TestTrayCycle:
         monkeypatch.setattr("lcsas.burn.operator.close_tray", loaded)
         with _drive():
             assert _run(iso, device, tmp_path / "receipts") == 0
-        text = " ".join(capsys.readouterr().out.split())
+        got = capsys.readouterr()
+        out_text = " ".join(got.out.split())
+        err_text = " ".join(got.err.split())
         assert (f"does not show the new disc yet (it shows only "
-                f"{32 * _SECTOR:,} bytes of it)") in text
-        assert "some drives need the tray opened and closed first" in text
-        assert "truncated" not in text
-        assert "Verify: PASS" in text
+                f"{32 * _SECTOR:,} bytes of it)") in out_text
+        assert "some drives need the tray opened and closed first" in out_text
+        assert "truncated" not in out_text + err_text
+        assert "Verify: PASS" in out_text
 
         # Still short after the tray step: the full words.
         monkeypatch.setattr("lcsas.burn.operator.close_tray", lambda _d: True)
@@ -510,7 +514,7 @@ class TestTrayCycle:
         device.write_bytes(iso.read_bytes()[: 32 * _SECTOR])
         with _drive():
             assert _run(iso, device, tmp_path / "again") == 1
-        text = " ".join(capsys.readouterr().out.split())
+        text = " ".join(capsys.readouterr().err.split())
         assert "(truncated burn?)" in text.split("Reading the disc once more")[1]
         assert "(truncated burn?)" not in text.split(
             "Reading the disc once more")[0]
@@ -564,12 +568,14 @@ class TestTrayCycle:
 
         assert done == ["burn", "volume id", f"eject {device}"]
         assert not out.exists() or not list(out.iterdir())
-        text = " ".join(capsys.readouterr().out.split())
-        assert "Opened and closed the tray" not in text
-        assert "push it closed" not in text
-        assert "once more" not in text
-        assert "--verify-only added" in text
-        assert "Verify: NOT DONE" in text
+        got = capsys.readouterr()
+        out_text = " ".join(got.out.split())
+        err_text = " ".join(got.err.split())
+        assert "Opened and closed the tray" not in out_text
+        assert "push it closed" not in out_text
+        assert "once more" not in out_text
+        assert "--verify-only added" in err_text
+        assert "Verify: NOT DONE" in err_text
 
     def test_a_disc_still_not_seen_after_the_cycle_ends_not_done(
         self, tmp_path, iso, tray, monkeypatch, capsys,
@@ -590,12 +596,14 @@ class TestTrayCycle:
 
         assert done == [f"eject {device}", f"close {device}"]
         assert not out.exists() or not list(out.iterdir())
-        text = " ".join(capsys.readouterr().out.split())
-        assert "Reading the disc once more ..." in text
-        assert "did not show the disc it has just burned" in text
-        assert "--verify-only added" in text
-        assert "Verify: NOT DONE" in text
-        assert "Verify: FAIL" not in text
+        got = capsys.readouterr()
+        out_text = " ".join(got.out.split())
+        err_text = " ".join(got.err.split())
+        assert "Reading the disc once more ..." in out_text
+        assert "did not show the disc it has just burned" in err_text
+        assert "--verify-only added" in err_text
+        assert "Verify: NOT DONE" in err_text
+        assert "Verify: FAIL" not in err_text
 
     def test_a_disc_that_differs_fails_at_once_and_the_tray_stays_shut(
         self, tmp_path, iso, tray,
@@ -644,7 +652,7 @@ class TestTrayCycle:
 
         assert done == []
         assert not out.exists() or not list(out.iterdir())
-        text = capsys.readouterr().out
+        text = capsys.readouterr().err
         assert "Verify: NOT DONE" in text
         assert "Verify: FAIL" not in text
 

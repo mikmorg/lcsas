@@ -63,7 +63,7 @@ def test_no_disc_and_no_location_is_refused(tmp_path, capsys, status):
 
     assert main(["--catalog", str(db), "verify", "VOL_MV", "--mark-verified"]) == 1
 
-    assert "--location" in capsys.readouterr().out
+    assert "--location" in capsys.readouterr().err
     vol, copies, passes = _state(db)
     assert vol.status == status
     assert copies == [] and passes == []
@@ -129,7 +129,7 @@ def test_location_without_a_disc_there_is_refused(tmp_path, capsys):
     assert main(["--catalog", str(db), "verify", "VOL_MV", "--mark-verified",
                  "--location", "Offsite_Safe"]) == 1
 
-    assert "not at Offsite_Safe" in capsys.readouterr().out
+    assert "not at Offsite_Safe" in capsys.readouterr().err
     vol, copies, passes = _state(db)
     assert vol.status == "BURNED"
     assert [c.location for c in copies] == ["Home"]
@@ -176,9 +176,9 @@ def test_a_mistyped_location_is_refused_not_created(tmp_path, capsys):
     assert main(["--catalog", str(db), "verify", "VOL_MV", "--mark-verified",
                  "--location", "Ofsite_Safe", "--allow-unhashed",
                  "--allow-other-location"]) == 1
-    out = capsys.readouterr().out
-    assert "--location: location 'Ofsite_Safe' is not registered" in out
-    assert "Offsite_Safe" in out  # the close match
+    err = capsys.readouterr().err
+    assert "--location: location 'Ofsite_Safe' is not registered" in err
+    assert "Offsite_Safe" in err  # the close match
     assert _locations(db) == ["Home", "Offsite_Safe"]
     _assert_unchanged(db)
 
@@ -189,8 +189,8 @@ def test_no_staged_iso_hash_needs_allow_unhashed(tmp_path, capsys):
     args = ["--catalog", str(db), "verify", "VOL_MV", "--mark-verified",
             "--location", "Home"]
     assert main(args) == 1
-    out = capsys.readouterr().out
-    assert "No ISO hash was recorded" in out and "--allow-unhashed" in out
+    err = capsys.readouterr().err
+    assert "No ISO hash was recorded" in err and "--allow-unhashed" in err
     _assert_unchanged(db)
 
     assert main([*args, "--allow-unhashed"]) == 0
@@ -210,9 +210,9 @@ def test_another_location_than_staged_for_needs_the_flag(
     args = ["--catalog", str(db), "verify", "VOL_MV", "--mark-verified",
             "--location", "Offsite_Safe"]
     assert main(args) == 1
-    out = capsys.readouterr().out
-    assert "was staged for location Home, not Offsite_Safe" in out
-    assert "--allow-other-location" in out
+    err = capsys.readouterr().err
+    assert "was staged for location Home, not Offsite_Safe" in err
+    assert "--allow-other-location" in err
     _assert_unchanged(db, status)
 
 
@@ -228,8 +228,8 @@ def test_an_unfinished_stage_needs_allow_incomplete_staging(tmp_path, capsys):
     args = ["--catalog", str(db), "verify", "VOL_MV", "--mark-verified",
             "--location", "Home", "--allow-unhashed"]
     assert main(args) == 1
-    out = capsys.readouterr().out
-    assert "did not finish" in out and "--allow-incomplete-staging" in out
+    err = capsys.readouterr().err
+    assert "did not finish" in err and "--allow-incomplete-staging" in err
     _assert_unchanged(db)
     assert main([*args, "--allow-incomplete-staging"]) == 0
     assert _state(db)[0].status == "VERIFIED"

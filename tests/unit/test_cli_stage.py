@@ -44,8 +44,8 @@ class TestCmdStage:
     def test_stage_requires_config(self, capsys):
         result = main(["stage"])
         assert result == 1
-        out = capsys.readouterr().out
-        assert "required" in out.lower()
+        err = capsys.readouterr().err
+        assert "required" in err.lower()
 
     def test_stage_unknown_media(self, tmp_path, capsys):
         cfg = _write_config(tmp_path)
@@ -56,8 +56,8 @@ class TestCmdStage:
 
         result = main(["--config", str(cfg), "stage", "--media-type", "BOGUS_TYPE"])
         assert result == 2
-        out = capsys.readouterr().out
-        assert "Unknown media type" in out
+        err = capsys.readouterr().err
+        assert "Unknown media type" in err
 
     def test_stage_dry_run(self, tmp_path, capsys):
         """Dry-run produces plan output but no DB/FS changes."""

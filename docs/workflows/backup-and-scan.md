@@ -205,7 +205,7 @@ catalogued yet?" command.
   unavailable) flip back to `is_pruned = 0`, and the next `lcsas stage`
   selects them if they are not on a disc (#667).
 - Snapshots are upserted into the `snapshots` table.
-- stdout per repository:
+- stdout per repository (warnings and errors go to stderr, #1221):
   ```
   <name>:
     Packs on disk:  N

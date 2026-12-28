@@ -50,10 +50,10 @@ def _volume(conn, label: str, status: str, place: str | None) -> int:
 
 
 def _table(db: Path, capsys: pytest.CaptureFixture[str], *flags: str) -> str:
-    """The text of ``status`` up to its first WARNING."""
+    """The text of ``status``; its warnings are on stderr."""
     capsys.readouterr()
     assert main(["--catalog", str(db), "status", *flags]) == 0
-    return capsys.readouterr().out.split("WARNING")[0]
+    return capsys.readouterr().out
 
 
 def test_thirty_volumes_have_a_line_each(tmp_path, capsys) -> None:

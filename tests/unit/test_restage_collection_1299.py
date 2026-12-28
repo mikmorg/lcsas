@@ -132,7 +132,7 @@ def test_disc_destroy_and_status_name_it(
                  "--lost", "--yes"]) == 0
     assert f"back up to date, run: {want}" in capsys.readouterr().out
     assert main(["--config", str(cfg), "status"]) == 0
-    assert f"of their pack(s): run '{want}'" in capsys.readouterr().out
+    assert f"of their pack(s): run '{want}'" in capsys.readouterr().err
     # Nothing is kept for the next command of this process.
     assert stage_command("Bank_Box") == "lcsas stage --for-location Bank_Box"
 
@@ -149,7 +149,7 @@ def test_a_stage_that_bypasses_a_collection_says_so(
 ) -> None:
     cfg, _db = _setup(tmp_path, _BANK, locations=("Bank_Box", "Attic"))
     assert main(["--config", str(cfg), *STAGE, "--dry-run", *args]) == 0
-    text = capsys.readouterr().out
+    text = capsys.readouterr().err
     found = re.search(r"this stage uses no collection.*run: (.*)", text)
     assert (found.group(1) if found else None) == warned
 
@@ -159,7 +159,7 @@ def test_a_config_without_collections_does_not_warn(
 ) -> None:
     cfg, _db = _setup(tmp_path)
     assert main(["--config", str(cfg), *STAGE, "--dry-run"]) == 0
-    assert "uses no collection" not in capsys.readouterr().out
+    assert "uses no collection" not in capsys.readouterr().err
 
 
 def test_a_replacement_passes_the_minimum_fill(tmp_path: Path) -> None:
@@ -314,7 +314,7 @@ def test_lost_disc_texts_name_the_stage_of_every_set(
             + "\n") in out
     assert main(["--config", str(cfg), "status"]) == 0
     assert (f"of their pack(s): run {said} and burn the new volume"
-            ) in capsys.readouterr().out
+            ) in capsys.readouterr().err
 
 
 def test_the_steps_after_a_failed_disc_name_every_set(tmp_path: Path) -> None:
@@ -349,9 +349,9 @@ def test_the_command_for_a_set_outside_draws_no_collection_warning(
     base = ["--config", str(cfg), *STAGE, "--dry-run", "--for-location",
             "Bank_Box", "--media-type", "TEST_TINY", "--repo"]
     assert main([*base, "work"]) == 0
-    assert "uses no collection" not in capsys.readouterr().out
+    assert "uses no collection" not in capsys.readouterr().err
     assert main([*base, "work", "fam"]) == 0
-    assert "uses no collection" in capsys.readouterr().out
+    assert "uses no collection" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(("moved", "lacks", "want"), [

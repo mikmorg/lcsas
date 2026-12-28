@@ -77,7 +77,7 @@ one place that decides it
 14. Return `0` on pass, `1` on fail.
 
 **Expected outcome:**
-- Stdout shows `Verifying ISO: <path>` (or `Verifying disc on <device> ...`) and a `PASS`/`FAIL` line.
+- Stdout shows `Verifying ISO: <path>` (or `Verifying disc on <device> ...`) and, when the check passes, a `PASS` line. A `FAIL` line and its reason go to stderr, as every warning and error does (#1221).
 - For a previously-`BURNED` volume whose disc passes, log line `Volume <label>: promoted BURNED → VERIFIED`.  An ISO check leaves it `BURNED` (#906).
 - A new row appears in `volume_events` with `event_type` set to `VERIFY_PASS` or `VERIFY_FAIL`, today's UTC `event_date`, and the path or device in `detail`.
 - Exit code `0` on pass, `1` on fail or argument error.

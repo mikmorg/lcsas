@@ -155,7 +155,7 @@ def test_cli_location_rename_remove_and_unknown_status(tmp_path, capsys):
     assert main([*c, "location", "add", "Old_Shelf"]) == 0
     assert main([*c, "location", "rename", "Old_Shelf", "New_Shelf"]) == 0
     assert main([*c, "location", "status", "Old_Shelf"]) == 1
-    assert "not found" in capsys.readouterr().out
+    assert "not found" in capsys.readouterr().err
     assert main([*c, "location", "status", "New_Shelf"]) == 0
     assert main([*c, "location", "remove", "New_Shelf"]) == 0
     assert main([*c, "location", "remove", "New_Shelf"]) == 1

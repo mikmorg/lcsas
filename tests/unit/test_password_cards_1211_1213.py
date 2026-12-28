@@ -89,10 +89,10 @@ def _split_id(card: Path) -> int:
 def test_a_first_split_does_not_ask(tmp_path: Path, capsys) -> None:
     cfg = _config(tmp_path)
     assert _split(cfg, tmp_path / "s1") == 0
-    out = capsys.readouterr().out
-    assert "already records" not in out
-    assert "Type 'yes'" not in out
-    assert " It replaces " not in out
+    got = capsys.readouterr()
+    assert "already records" not in got.err
+    assert "Type 'yes'" not in got.out
+    assert " It replaces " not in got.err
     (card,) = _share_card_files(tmp_path / "s1")[:1]
     assert _recorded(tmp_path) == [(2, 3, _split_id(card))]
 
@@ -106,19 +106,19 @@ def test_a_second_split_with_no_terminal_is_refused(
     capsys.readouterr()
 
     assert _split(cfg, tmp_path / "s2") == 1
-    out = capsys.readouterr().out
+    err = capsys.readouterr().err
     assert (
         f"The catalog already records a 2-of-3 split of repository 'alpha' "
         f"(split ID {first:05d}, split on "
-    ) in out
+    ) in err
     assert ("A new split replaces that record: discs staged from now on name "
             "the new split ID, and the new share cards cannot be combined "
-            "with the old ones, so give every share holder a new card.") in out
-    assert '"A SHARE CARD IS LOST" in docs/ESTATE_PLANNING.md' in out
+            "with the old ones, so give every share holder a new card.") in err
+    assert '"A SHARE CARD IS LOST" in docs/ESTATE_PLANNING.md' in err
     assert ("No terminal available for confirmation (redirected input). No "
             "shares were written. Run it from a terminal, or add --yes to "
-            "replace the recorded split without asking.") in out
-    assert "Unexpected error" not in out
+            "replace the recorded split without asking.") in err
+    assert "Unexpected error" not in err
     assert not (tmp_path / "s2").exists()
     assert _recorded(tmp_path) == [(2, 3, first)]
 
@@ -150,14 +150,14 @@ def test_a_confirmed_second_split_replaces_the_record(
         extra = ()
     capsys.readouterr()
     assert _split(cfg, tmp_path / "s2", *extra) == 0
-    out = capsys.readouterr().out
+    err = capsys.readouterr().err
     second = _split_id(_share_card_files(tmp_path / "s2")[0])
     assert second != first
     assert _recorded(tmp_path) == [(2, 3, second)]
-    assert "The catalog already records a 2-of-3 split" in out
+    assert "The catalog already records a 2-of-3 split" in err
     assert re.search(
         rf"It replaces the 2-of-3 split recorded on \d{{4}}-\d\d-\d\d "
-        rf"\(split ID {first:05d}\)\.", out), out
+        rf"\(split ID {first:05d}\)\.", err), err
 
 
 def _change_password(tmp_path: Path, new: bytes) -> None:
@@ -183,16 +183,16 @@ def test_after_a_password_change_the_new_split_still_asks(
     capsys.readouterr()
 
     assert _split(cfg, tmp_path / "s2") == 1
-    out = capsys.readouterr().out
+    err = capsys.readouterr().err
     assert (f"The catalog already records a 2-of-3 split of repository "
-            f"'alpha' (split ID {first:05d}, split on ") in out
+            f"'alpha' (split ID {first:05d}, split on ") in err
     assert ("The key file recorded for the repository is no longer in the "
             "mirror: its password was changed, or that key file was "
-            "removed.") in out
+            "removed.") in err
     assert ("Keep the old cards until a disc staged after the new split is "
-            "burned and a restore from it has passed") in out
-    assert "made before the password changed" not in out
-    assert "No terminal available for confirmation" in out
+            "burned and a restore from it has passed") in err
+    assert "made before the password changed" not in err
+    assert "No terminal available for confirmation" in err
     assert _recorded(tmp_path)[0][2] == first
 
     assert _split(cfg, tmp_path / "s3", "--yes") == 0
@@ -213,10 +213,10 @@ def test_a_split_after_an_unchecked_split_asks(tmp_path: Path, capsys) -> None:
     capsys.readouterr()
 
     assert _split(cfg, tmp_path / "s3") == 1
-    out = capsys.readouterr().out
+    err = capsys.readouterr().err
     assert (f"The catalog already records a 2-of-3 split of repository "
-            f"'alpha' (split ID {handed_out:05d}, split on ") in out
-    assert "No terminal available for confirmation" in out
+            f"'alpha' (split ID {handed_out:05d}, split on ") in err
+    assert "No terminal available for confirmation" in err
     assert _recorded(tmp_path) == [(2, 3, handed_out)]
     assert not (tmp_path / "s3").exists() or not _share_card_files(
         tmp_path / "s3")
@@ -252,25 +252,26 @@ def test_verify_warns_of_cards_of_another_split(tmp_path: Path, capsys) -> None:
     first, second = _split_id(old[0]), _split_id(new[0])
     capsys.readouterr()
 
-    def verify(cards: list[Path]) -> tuple[int, str]:
+    def verify(cards: list[Path]) -> tuple[int, str, str]:
         rc = main(["--config", str(cfg), "password", "verify", "--repo",
                    "alpha", "--share-file", str(cards[0]),
                    "--share-file", str(cards[1])])
-        return rc, capsys.readouterr().out
+        got = capsys.readouterr()
+        return rc, got.out, got.err
 
-    rc, out = verify(old)
+    rc, out, err = verify(old)
     assert rc == 0  # the old cards still rebuild a password that opens it
     assert (f"These cards are of split {first:05d}, but the catalog records "
-            f"split {second:05d} of repository 'alpha' (2-of-3, split on ") in out
+            f"split {second:05d} of repository 'alpha' (2-of-3, split on ") in err
     assert (f"Make sure every share holder has a card of split "
-            f"{second:05d}.") in out
+            f"{second:05d}.") in err
     assert "password split --repo alpha --record-existing --share-file " \
-        f"{old[0]}" in out
+        f"{old[0]}" in err
     assert "OK: these 2 share(s) reconstruct" in out
 
-    rc, out = verify(new)
+    rc, _out, err = verify(new)
     assert rc == 0
-    assert "These cards are of split" not in out
+    assert "These cards are of split" not in err
 
 
 def test_verify_reads_a_utf16_card(tmp_path: Path, capsys) -> None:
@@ -402,17 +403,17 @@ def test_a_card_whose_password_does_not_open_the_repository_is_refused(
     cfg = _config(tmp_path, keys_password=b"the password of today")
     out_file = tmp_path / "card.txt"
     assert _card(cfg, "--output", str(out_file)) == 1
-    out = capsys.readouterr().out
+    err = capsys.readouterr().err
     assert (f"The password in {tmp_path / 'alpha.pw'} does NOT unlock "
             "repository 'alpha' (1 key file(s) checked under "
             f"{tmp_path / 'mirror' / 'keys'}). A card of it would not open "
-            "the discs.") in out
-    assert "could not be read" not in out
+            "the discs.") in err
+    assert "could not be read" not in err
     assert (f"lcsas --config {cfg} password verify --repo alpha "
-            "--password-file <file>.") in out
+            "--password-file <file>.") in err
     assert ("To make the card without this check, add --allow-unchecked-password. No "
-            "card was printed.") in out
-    assert "Unexpected error" not in out
+            "card was printed.") in err
+    assert "Unexpected error" not in err
     assert not out_file.exists()
 
     assert _card(cfg) == 1
@@ -447,12 +448,12 @@ def test_a_card_whose_key_files_cannot_be_read_is_refused(
     keys.mkdir()
     (keys / ("e0" * 32)).write_text("not a key file")
     assert _card(cfg) == 1
-    out = capsys.readouterr().out
+    got = capsys.readouterr()
     assert ("cannot check the password for repository 'alpha': every key "
-            f"file under {keys} is unreadable or corrupt") in out
-    assert "Repair the mirror's keys/." in out
-    assert "No card was printed." in out
-    assert "LCSAS PASSWORD CARD" not in out
+            f"file under {keys} is unreadable or corrupt") in got.err
+    assert "Repair the mirror's keys/." in got.err
+    assert "No card was printed." in got.err
+    assert "LCSAS PASSWORD CARD" not in got.out
 
 
 def test_a_card_refused_beside_an_unreadable_key_file_says_to_repair_it(
@@ -466,13 +467,13 @@ def test_a_card_refused_beside_an_unreadable_key_file_says_to_repair_it(
     (tmp_path / "mirror" / "keys" / ("e9" * 32)).write_text(
         "not a key file")
     assert _card(cfg) == 1
-    out = capsys.readouterr().out
+    got = capsys.readouterr()
     assert (f"The password in {tmp_path / 'alpha.pw'} does NOT unlock "
-            "repository 'alpha' (1 key file(s) checked under ") in out
-    assert "1 more could not be read, so were not checked: " in out
+            "repository 'alpha' (1 key file(s) checked under ") in got.err
+    assert "1 more could not be read, so were not checked: " in got.err
     assert ("Repair the mirror's keys/ first: the key file this password "
-            "opens may be one that could not be read.") in out
-    assert "LCSAS PASSWORD CARD" not in out
+            "opens may be one that could not be read.") in got.err
+    assert "LCSAS PASSWORD CARD" not in got.out
 
 
 def test_a_card_says_what_cannot_be_typed_back(tmp_path: Path, capsys) -> None:

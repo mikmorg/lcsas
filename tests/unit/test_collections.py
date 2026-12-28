@@ -238,34 +238,34 @@ class TestConfig:
     ):
         cfg, _db = _setup(tmp_path, "[collections.bank]\n" + body)
         rc = main(["--config", str(cfg), "config", "check"])
-        out = capsys.readouterr().out
+        err = capsys.readouterr().err
         assert rc == 1
-        assert "[collections.bank]" in out
-        assert named in out
-        assert "Unexpected error" not in out
+        assert "[collections.bank]" in err
+        assert named in err
+        assert "Unexpected error" not in err
 
     def test_sources_must_be_a_list_of_strings(self, tmp_path, capsys):
         cfg, _db = _setup(tmp_path)
         cfg.write_text(cfg.read_text().replace(
             'sources = ["/srv/photos", "/srv/letters"]', 'sources = "/srv"'))
         rc = main(["--config", str(cfg), "config", "check"])
-        out = capsys.readouterr().out
+        err = capsys.readouterr().err
         assert rc == 1
-        assert "[repos.fam] sources must be a list of quoted strings" in out
+        assert "[repos.fam] sources must be a list of quoted strings" in err
 
     def test_collection_key_typo_fails_the_check(self, tmp_path, capsys):
         cfg, _db = _setup(tmp_path, _BANK + "min_fill = 90\n")
         rc = main(["--config", str(cfg), "config", "check"])
-        out = capsys.readouterr().out
+        err = capsys.readouterr().err
         assert rc == 1
-        assert "Unknown [collections.bank] keys: ['min_fill']" in out
+        assert "Unknown [collections.bank] keys: ['min_fill']" in err
 
     def test_collections_not_a_table(self, tmp_path, capsys):
         cfg, _db = _setup(tmp_path)
         cfg.write_text('collections = "bank"\n' + cfg.read_text())
         rc = main(["--config", str(cfg), "config", "check"])
         assert rc == 1
-        assert "[collections] must be a table" in capsys.readouterr().out
+        assert "[collections] must be a table" in capsys.readouterr().err
 
 
 class TestConfigCheckCatalog:
@@ -278,18 +278,18 @@ class TestConfigCheckCatalog:
     def test_unknown_location_fails(self, tmp_path, capsys):
         cfg, _db = _setup(tmp_path, _BANK.replace("Bank_Box", "Bank_Bx"))
         rc = main(["--config", str(cfg), "config", "check"])
-        out = capsys.readouterr().out
+        err = capsys.readouterr().err
         assert rc == 1
-        assert "location 'Bank_Bx' is not registered" in out
-        assert "did you mean: Bank_Box" in out
+        assert "location 'Bank_Bx' is not registered" in err
+        assert "did you mean: Bank_Box" in err
 
     def test_unregistered_repo_fails(self, tmp_path, capsys):
         cfg, _db = _setup(tmp_path, _BANK.replace('["fam"]', '["fam", "work"]'),
                           register=("fam",))
         rc = main(["--config", str(cfg), "config", "check"])
-        out = capsys.readouterr().out
+        err = capsys.readouterr().err
         assert rc == 1
-        assert "repository 'work' is not registered in the catalog" in out
+        assert "repository 'work' is not registered in the catalog" in err
 
     def test_retired_repo_fails(self, tmp_path, capsys):
         cfg, db = _setup(tmp_path, _BANK)
@@ -300,23 +300,23 @@ class TestConfigCheckCatalog:
         conn.close()
         rc = main(["--config", str(cfg), "config", "check"])
         assert rc == 1
-        assert "repository 'fam' is retired" in capsys.readouterr().out
+        assert "repository 'fam' is retired" in capsys.readouterr().err
 
     def test_missing_password_file_setting_fails(self, tmp_path, capsys):
         cfg, _db = _setup(tmp_path, _BANK)
         rc = main(["--config", str(cfg), "config", "check"])
-        out = capsys.readouterr().out
+        err = capsys.readouterr().err
         assert rc == 1
-        assert "collection 'bank': repository 'fam' has no password_file" in out
+        assert "collection 'bank': repository 'fam' has no password_file" in err
 
     def test_no_catalog_is_a_note_not_an_error(self, tmp_path, capsys):
         cfg, db = _setup(tmp_path, _BANK.replace("Bank_Box", "Nowhere"))
         db.unlink()
         with_password_files(cfg, tmp_path)
         rc = main(["--config", str(cfg), "config", "check"])
-        out = capsys.readouterr().out
-        assert rc == 0, out
-        assert "not checked" in out
+        err = capsys.readouterr().err
+        assert rc == 0, err
+        assert "not checked" in err
         assert not db.exists()
 
 
@@ -339,9 +339,9 @@ class TestStageCollection:
         assert _stage(cfg, "--collection", "bank") == 0
         assert _stage(cfg, "--collection", "bank") == 1
         assert len(_volumes(db)) == 1
-        out = capsys.readouterr().out
-        assert "No packs need staging" in out
-        assert "Unexpected error" not in out
+        err = capsys.readouterr().err
+        assert "No packs need staging" in err
+        assert "Unexpected error" not in err
 
     def test_second_run_names_the_volume_that_waits(self, tmp_path, capsys):
         """#1318: with the location's packs on a volume staged for it and
@@ -359,14 +359,14 @@ class TestStageCollection:
             conn.close()
         capsys.readouterr()
         assert _stage(cfg, "--collection", "bank") == 1
-        out = " ".join(capsys.readouterr().out.split())
+        err = " ".join(capsys.readouterr().err.split())
         assert (
             f"No packs need staging for Bank_Box now, but Bank_Box is not "
             f"up to date: 2 pack(s) it lacks are on volume(s) staged for it "
             f"that have no disc recorded yet ({label} in session {sid}). A "
             f"stage does not take those packs again while their volumes "
             f"may still get a disc."
-        ) in out
+        ) in err
         assert (
             f"Hint: Burn session {sid} ({label}): Burn it (lcsas burn "
             f"--session {sid} --location Bank_Box); or, if its discs were "
@@ -374,7 +374,7 @@ class TestStageCollection:
             f"catalog import-receipts <receipt files>); or, only if no disc "
             f"of it was burned, discard it (lcsas session abort {sid}) and "
             f"stage again."
-        ) in out
+        ) in err
         assert len(_volumes(db)) == 1
 
     def test_a_killed_stage_and_a_lost_iso_get_their_own_step(
@@ -395,24 +395,24 @@ class TestStageCollection:
         manifest.unlink()
         capsys.readouterr()
         assert _stage(cfg, "--collection", "bank") == 1
-        out = " ".join(capsys.readouterr().out.split())
-        assert "but Bank_Box is not up to date: 2 pack(s) it lacks" in out
+        err = " ".join(capsys.readouterr().err.split())
+        assert "but Bank_Box is not up to date: 2 pack(s) it lacks" in err
         assert (f"Its stage did not finish, so do not burn it: discard the "
-                f"session (lcsas session abort {sid}).") in out
+                f"session (lcsas session abort {sid}).") in err
 
         manifest.write_bytes(kept)
         for iso in folder.glob("*.iso"):
             iso.unlink()
         assert _stage(cfg, "--collection", "bank") == 1
-        out = " ".join(capsys.readouterr().out.split())
-        assert "but Bank_Box is not up to date: 2 pack(s) it lacks" in out
+        err = " ".join(capsys.readouterr().err.split())
+        assert "but Bank_Box is not up to date: 2 pack(s) it lacks" in err
         assert (
             "Its ISO images are gone, so it cannot be burned: if the discs "
             "were burned on another computer, import their receipts (lcsas "
             "catalog import-receipts <receipt files>); otherwise lcsas "
             "catalog reconcile --fix deletes its volumes from the catalog "
             "and returns the packs to the unarchived pool."
-        ) in out
+        ) in err
 
     def test_a_location_with_everything_keeps_the_plain_message(
             self, tmp_path, capsys):
@@ -433,9 +433,9 @@ class TestStageCollection:
         capsys.readouterr()
         for preview in ([], ["--dry-run"]):
             assert _stage(cfg, "--collection", "bank", *preview) == 0
-            out = capsys.readouterr().out
-            assert "No packs need staging." in out
-            assert "is not up to date" not in out
+            got = capsys.readouterr()
+            assert "No packs need staging." in got.out
+            assert "is not up to date" not in got.err
 
     @pytest.mark.parametrize("flag", [
         ["--repo", "work"], ["--for-location", "Bank_Box"], ["--media-type", "BD25"],
@@ -443,20 +443,20 @@ class TestStageCollection:
     def test_flags_the_collection_sets_are_refused(self, tmp_path, capsys, flag):
         cfg, db = _setup(tmp_path, _BANK)
         assert _stage(cfg, "--collection", "bank", *flag) == 2
-        assert f"do not also pass {flag[0]}" in capsys.readouterr().out
+        assert f"do not also pass {flag[0]}" in capsys.readouterr().err
         assert _volumes(db) == []
 
     def test_unknown_collection(self, tmp_path, capsys):
         cfg, db = _setup(tmp_path, _BANK)
         assert _stage(cfg, "--collection", "bnak") == 1
-        out = capsys.readouterr().out
-        assert "Unknown collection 'bnak'" in out
-        assert "its collections: bank" in out
+        err = capsys.readouterr().err
+        assert "Unknown collection 'bnak'" in err
+        assert "its collections: bank" in err
 
     def test_unregistered_location_stages_nothing(self, tmp_path, capsys):
         cfg, db = _setup(tmp_path, _BANK, locations=())
         assert _stage(cfg, "--collection", "bank") == 1
-        assert "location 'Bank_Box' is not registered" in capsys.readouterr().out
+        assert "location 'Bank_Box' is not registered" in capsys.readouterr().err
         conn = get_connection(db)
         try:
             assert conn.execute(
@@ -468,7 +468,7 @@ class TestStageCollection:
         cfg, db = _setup(tmp_path, _BANK.replace('["fam"]', '["fam", "work"]'),
                          register=("fam",))
         assert _stage(cfg, "--collection", "bank") == 1
-        assert "repository 'work' is not registered" in capsys.readouterr().out
+        assert "repository 'work' is not registered" in capsys.readouterr().err
         assert _volumes(db) == []
 
 
@@ -496,15 +496,15 @@ class TestMinFill:
     def test_last_volume_below_min_fill_is_held_back(self, tmp_path, capsys):
         cfg, db = _setup(tmp_path, sizes=self._sizes())
         assert _stage(cfg, "--media-type", "TEST_TINY", "--min-fill", "80") == 0
-        out = capsys.readouterr().out
+        got = capsys.readouterr()
         [(_label, _m, _loc, _r)] = _volumes(db)
         assert _unstaged(db) == 1
-        assert "Not staging the last volume" in out
-        assert f"1 pack(s), {_big():,} bytes" in out
-        assert "44.5% of a TEST_TINY volume's pack space" in out
-        assert "below the minimum fill of 80%" in out
-        assert "--partial" in out
-        assert "Staged 1 volume(s)" in out
+        assert "Not staging the last volume" in got.err
+        assert f"1 pack(s), {_big():,} bytes" in got.err
+        assert "44.5% of a TEST_TINY volume's pack space" in got.err
+        assert "below the minimum fill of 80%" in got.err
+        assert "--partial" in got.err
+        assert "Staged 1 volume(s)" in got.out
 
     def test_partial_stages_it(self, tmp_path):
         cfg, db = _setup(tmp_path, sizes=self._sizes())
@@ -531,10 +531,10 @@ class TestMinFill:
         cfg, db = _setup(tmp_path, sizes=self._sizes())
         assert _stage(cfg, "--media-type", "TEST_TINY", "--min-fill", "80",
                       "--dry-run") == 0
-        out = capsys.readouterr().out
-        assert "[DRY RUN] Not staging the last volume" in out
-        assert "[DRY RUN] 1 volume(s) planned" in out
-        assert "89.0% of its pack space" in out
+        got = capsys.readouterr()
+        assert "[DRY RUN] Not staging the last volume" in got.err
+        assert "[DRY RUN] 1 volume(s) planned" in got.out
+        assert "89.0% of its pack space" in got.out
         assert _volumes(db) == []
 
     def test_full_volume_meets_min_fill(self, tmp_path):
@@ -553,7 +553,7 @@ class TestMinFill:
         # Only the last volume is checked: 89.0% is staged, 44.5% waits.
         assert len(_volumes(db)) == 1
         assert _unstaged(db) == 1
-        assert "below the minimum fill of 90%" in capsys.readouterr().out
+        assert "below the minimum fill of 90%" in capsys.readouterr().err
 
     def test_collection_max_volumes_applies(self, tmp_path, capsys):
         """#965: the collection's max_volumes caps the volumes staged."""
@@ -584,7 +584,7 @@ class TestMinFill:
     def test_min_fill_range(self, tmp_path, capsys, value):
         cfg, _db = _setup(tmp_path)
         assert _stage(cfg, "--min-fill", value) == 2
-        assert "--min-fill must be between 0 and 100" in capsys.readouterr().out
+        assert "--min-fill must be between 0 and 100" in capsys.readouterr().err
 
     def test_fill_is_measured_against_pack_space_not_capacity(self, tmp_path):
         """A BD25 volume packed full is 100%, though it is ~85% of the disc."""

@@ -426,7 +426,8 @@ def test_repo_add_with_no_table_or_no_password_file_names_no_card(
     cfg = _repo_config(tmp_path, db, table.format(m=mirror))
     assert main(["--config", str(cfg), "repo", "add", "music",
                  str(mirror)]) == 0
-    assert "password card" not in capsys.readouterr().out
+    got = capsys.readouterr()
+    assert "password card" not in got.out + got.err
 
 
 # -- EDIT ME left in the survivability text ----------------------------------

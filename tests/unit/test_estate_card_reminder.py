@@ -54,15 +54,15 @@ def test_password_split_reminds_last_on_stdout(tmp_path: Path, capsys) -> None:
     # error that says how to record it comes after the reminder.
     assert main(argv) == 1
     out, err = capsys.readouterr()
+    assert "the split was NOT recorded" in err.rstrip("\n").splitlines()[-1]
     lines = out.rstrip("\n").splitlines()
-    assert "the split was NOT recorded" in lines[-1]
-    assert lines[-2] == (
+    assert lines[-1] == (
         "Next: print the estate card again (lcsas estate card --output "
         "<your cards folder>/estate-card.txt) so it shows the share cards "
         "of repository photos."
     )
     # After the config step it depends on.
-    assert lines[-3].startswith("NEXT STEP: set split = true")
+    assert lines[-2].startswith("NEXT STEP: set split = true")
     assert LEAD not in err
 
     # A second split into the same folder is refused: no reminder.

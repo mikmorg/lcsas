@@ -63,9 +63,9 @@ def test_config_check_says_it_and_stays_valid(
         f'[repos.photos]\nmirror_path = "{mirror}"\n'
         f'password_file = "{password}"\n')
     assert main(["--config", str(cfg), "config", "check"]) == 0
-    out = capsys.readouterr().out
-    assert f"Run: chmod 600 {password}" in out
-    assert "Configuration is valid." in out
+    got = capsys.readouterr()
+    assert f"Run: chmod 600 {password}" in got.err
+    assert "Configuration is valid." in got.out
     password.chmod(0o600)
     assert main(["--config", str(cfg), "config", "check"]) == 0
-    assert "chmod" not in capsys.readouterr().out
+    assert "chmod" not in capsys.readouterr().err

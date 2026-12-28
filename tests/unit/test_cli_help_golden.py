@@ -108,9 +108,10 @@ def test_bare_group_prints_usage(
         rc = main(argv)
     assert rc == 2
     assert [r.getMessage() for r in caplog.records] == [usage]
-    # The log handler writes to stdout: the usage line is all there is.
-    out, _ = capsys.readouterr()
-    assert out.splitlines() == [usage]
+    # An error: on stderr, and the usage line is all there is.
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert err.splitlines() == [usage]
 
 
 def test_bare_location_needs_config(caplog: pytest.LogCaptureFixture) -> None:

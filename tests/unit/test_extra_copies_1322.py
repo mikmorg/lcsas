@@ -673,7 +673,8 @@ class TestStage:
         capsys.readouterr()
         assert _stage(cfg, "--collection", "box", "--no-fill") == 0
         assert _sizes_on(db)[1] == [3000]
-        assert "extra cop" not in capsys.readouterr().out.lower()
+        got = capsys.readouterr()
+        assert "extra cop" not in (got.out + got.err).lower()
 
     def test_a_dry_run_says_what_the_stage_does(self, box, capsys) -> None:
         cfg, db = box
@@ -769,10 +770,10 @@ class TestStage:
                       "--for-location", "Bank_Box") == 0
         assert _sizes_on(db)[1] == [4000]
         assert asked == [(["work"], [4000]), (["fam"], [])]
-        out = capsys.readouterr().out
+        got = capsys.readouterr()
         assert ("WARNING: no extra copies of repository 'fam' on the last "
-                "volume: the password does not open it.\n") in out
-        assert "Extra copies on" not in out
+                "volume: the password does not open it.\n") in got.err
+        assert "Extra copies on" not in got.out
 
     def test_a_damaged_extra_copy_is_left_out_and_named(self, box, capsys) -> None:
         """Damage in a pack the stage did not need never fails it."""
@@ -783,12 +784,12 @@ class TestStage:
         capsys.readouterr()
         assert _stage(cfg, "--collection", "box") == 0
         assert _sizes_on(db)[1] == [1000, 3000]
-        out = capsys.readouterr().out
-        assert "gets no extra copy of them" in out
-        [row] = [ln for ln in out.splitlines()
+        got = capsys.readouterr()
+        assert "gets no extra copy of them" in got.err
+        [row] = [ln for ln in got.err.splitlines()
                  if ln.startswith("  ") and bad.name in ln]
         assert "(on T_TEST_TINY_" in row
-        assert " + 1 extra copy) on TEST_TINY" in out
+        assert " + 1 extra copy) on TEST_TINY" in got.out
         # The mirror's file is as it was: only the staged link went.
         assert bad.read_bytes() == b"Z" * 2000
         assert [p.parents[2].name for p in (db.parent / "staging").glob(
@@ -817,7 +818,7 @@ class TestStage:
         capsys.readouterr()
         assert _stage(cfg, "--collection", "box") == 0
         assert _sizes_on(db)[1] == [3000]
-        assert "No extra copies on the last volume" in capsys.readouterr().out
+        assert "No extra copies on the last volume" in capsys.readouterr().err
 
     def test_the_order_is_the_same_each_time(self, tmp_path) -> None:
         runs = []
@@ -863,7 +864,7 @@ class TestSettings:
         cfg.write_text(text.replace(old, 'fill_last_volume = "yes"'))
         assert main(["--config", str(cfg), "config", "check"]) == 1
         assert (f"[{where}] fill_last_volume must be true or false without "
-                "quotes") in capsys.readouterr().out
+                "quotes") in capsys.readouterr().err
 
     @pytest.mark.parametrize(("argv", "own", "default", "expect"), [
         ([], None, True, True), ([], None, False, False),
@@ -1027,9 +1028,9 @@ class TestLocation:
         cfg, _db = two_copies
         base = ["--config", str(cfg), "location", "copies"]
         assert main([*base, "Nowhere"]) == 1
-        assert "See `lcsas location list`" in capsys.readouterr().out
+        assert "See `lcsas location list`" in capsys.readouterr().err
         assert main([*base, "Bank_Box", "--max", "0"]) == 2
-        assert "--max must be 1 or more" in capsys.readouterr().out
+        assert "--max must be 1 or more" in capsys.readouterr().err
 
     def test_copies_of_one_repository(self, two_copies, capsys) -> None:
         cfg, _db = two_copies

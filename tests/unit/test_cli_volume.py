@@ -103,9 +103,9 @@ class TestVolumeImpact:
             conn.close()
 
         assert main(["--catalog", str(db), "volume", "impact", "VOL_SINGLE"]) == 0
-        out = capsys.readouterr().out
-        assert "2 pack(s) (1.5 MB) become unrestorable" in out
-        assert "1 pack(s) (2.5 KB)" in out
+        err = capsys.readouterr().err
+        assert "2 pack(s) (1.5 MB) become unrestorable" in err
+        assert "1 pack(s) (2.5 KB)" in err
         assert main(["--catalog", str(db), "status", "--redundancy"]) == 0
         out = capsys.readouterr().out
         assert "only durable holder of 2 pack(s) (1.5 MB)" in out
