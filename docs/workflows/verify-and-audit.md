@@ -86,7 +86,7 @@ one place that decides it
 - **Media type:** ISO-mode verification is media-agnostic (it just reads the ISO image file). The disc check reads physical media and is therefore sensitive to drive capability — Blu-ray media (BD25, MDISC100) needs a BD-capable drive at `--device`. DVDisaster RS03 ECC applies to any ISO image regardless of target media, so the same verification machinery is exercised for TEST_TINY images during development.
 - **Multi-repository:** This command operates on a single disc (or ISO image); the disc may carry packs from several repositories. Verification works on the image's bytes (the ECC and SHA-256 layers), not on repositories, so it is repository-blind by design — a single `VERIFY_PASS` covers every repository's packs on the disc.
 - **Optical drive count:** Single-drive setups must serialize disc checks (one drive, one disc at a time). Multi-drive setups can run several `lcsas verify` processes in parallel as long as each names a distinct `--device`; the catalog write path uses `locked_connection` so concurrent event writes are serialized at the SQLite level (`cmd_verify`, `src/lcsas/cli/commands/verify.py`).
-- **Multi-copy:** This command verifies *one* disc at a time. To re-verify every disc of one volume you must run it once per disc with the appropriate `--device` and `--detail` describing which disc was checked. Discs are tracked in `volume_copies`; `lcsas verify --all` goes through all of them, one prompt for each disc.
+- **Multi-copy:** This command verifies *one* disc at a time. To read every disc of one volume, run it once for each, with `--location` (and `--disc-number` when two are at one location). `lcsas verify --all [--location NAME]` asks for every disc of every volume in turn.
 - **ECC:** ISO mode runs the FMT-01 chain — real `dvdisaster` RS03 (detect + repair) if installed, else the bundled in-house `lcsas-ecc` (decode-only), else a portable SHA-256 compare against the recorded hash. The disc check does the identity gate + device read-back SHA-256 (`-check_media` only where no hash is on record, #1081). Either way the repair margin comes from the RS03 parity wrapped around the burned image at stage time.
 - **Storage stage:** This checks the discs (or, in ISO mode, their ISO images); it does not touch the mirrors. A pass here only guarantees the disc is readable — it does not guarantee `rustic restore` will succeed (that's covered by the restore workflows).
 
@@ -251,13 +251,13 @@ one place that decides it
 
 **Prerequisites:**
 - Catalog initialized.
-- `--config` is **required** — `cmd_session_list` errors out without it (this is inconsistent with `status`/`verify`, which fall back to `catalog.db`). See "Gaps".
+- A config, found as for every command ([init-and-config.md](init-and-config.md)), or `--catalog PATH`: with `--catalog` the list needs no config (#1096).
 
 **Steps:**
 1. Argparse: `session` subcommand with `list` (optional `--status` filter) and `abort` sub-commands (`build_parser()`, `src/lcsas/cli/parser.py`).
 2. Dispatch: `args.command == "session"` and `args.session_command == "list"` → `cmd_session_list` (`src/lcsas/cli/commands/session.py`).
-3. Refuse to run without `--config`.
-4. Load config, open a connection on `config.db_path`.
+3. Refuse to run when no config is found and no `--catalog` is given.
+4. Open the catalog: `--catalog`, else `config.db_path`.
 5. Call `list_sessions(conn, status_filter=args.status)` which reads every burn session in the order it was made, with its status worked out from its volumes (#1216), and keeps those with the status asked for (`src/lcsas/db/sessions.py`).
 6. For each session, also fetch `get_session_volumes` (`src/lcsas/db/sessions.py`) and render a one-line header plus an indented `volumes(N): ...` line.
 7. Return `0`.
@@ -275,8 +275,7 @@ one place that decides it
 
 **Test coverage:**
 - Existing: `tests/unit/test_cli_session.py::TestCmdSessionList::test_session_list_prints_volume_labels` (#748) checks the volumes line names labels, not ids. `tests/unit/test_db_sessions.py::TestSessionCRUD` covers `list_sessions` (`tests/unit/test_db_sessions.py:80-94`), including the status filter, `TestSessionProgress` the status of each state of its volumes, plus all neighbouring CRUD ops (`tests/unit/test_db_sessions.py:23-100`). Session-volume linkage is covered by `TestSessionVolumes` (`tests/unit/test_db_sessions.py:103-140`).
-- Gaps:
-  - No test for the `--config required` error path.
+- `tests/unit/test_config_lookup.py` runs the command with no config found: it is refused and no file is created.
 
 **Source refs:**
 - `build_parser()` (`session list` subparser), `cmd_session_list` (`src/lcsas/cli/commands/session.py` and `src/lcsas/cli/parser.py`)

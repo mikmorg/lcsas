@@ -346,11 +346,13 @@ def test_no_config_and_no_catalog_names_the_ways_to_give_one(
     assert not (tmp_path / "cwd" / "catalog.db").exists()
 
 
+@pytest.mark.parametrize("name", ["scan", "session list"])
 def test_a_command_that_needs_a_config_names_the_ways_to_give_one(
-    tmp_path: Path, home: Path, caplog: pytest.LogCaptureFixture,
+    name: str, tmp_path: Path, home: Path, caplog: pytest.LogCaptureFixture,
 ) -> None:
-    assert main(["scan"]) == 1
-    assert "A config is required for scan, and none was found" in caplog.text
+    assert main(name.split()) == 1
+    assert (f"A config is required for {name}, and none was found"
+            in caplog.text)
     assert "LCSAS_CONFIG" in caplog.text
 
 
