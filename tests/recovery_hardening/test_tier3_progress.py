@@ -147,8 +147,8 @@ def _clock(monkeypatch, step: float) -> None:
 def test_a_slow_restore_says_progress_by_time_with_the_time_left(
         tmp_path, capsys, monkeypatch):
     """#967: a slow restore prints a line once the first-line delay has
-    passed, saying of how much and how long is left at the rate so far.  The reviewer saw 9 MB in 75 s with no
-    line at all.  The clock here moves 10 s per reading."""
+    passed, saying of how much and how long is left at the rate so far.  The
+    reviewer saw 9 MB in 75 s with no line at all.  The clock here moves 10 s per reading."""
     monkeypatch.setenv("LCSAS_PROGRESS", "1")
     _clock(monkeypatch, 10.0)
 
