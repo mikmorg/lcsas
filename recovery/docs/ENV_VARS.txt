@@ -633,7 +633,9 @@ LCSAS_PROGRESS
   Since:    Phase 22
   Read by:  tier 3 only
   What:     Controls the periodic progress output on stderr of the
-            tier-3 Python reader ("N/M files, X MB").
+            tier-3 Python reader ("N/M files, X MB of Y MB"; without
+            M and Y for a snapshot that does not say its totals.
+            rustic always writes them).
             Set LCSAS_PROGRESS=0 to silence it.  Any other value
             (including unset) enables it.  Tier 1 does not read this
             variable: lcsas-restore always prints its

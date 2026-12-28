@@ -299,8 +299,7 @@ class TestMissingPacks:
         ``interactive=False`` opts out of the #234 disc-swap prompt loop
         -- this test pins the raise-on-miss contract for non-tty callers.
         ``strict=True`` because the default tolerant mode (RST-03) records
-        the miss and continues; until #481 the progress pre-pass raised
-        before tolerant traversal began, which is what this test saw.
+        the miss and continues.
         """
         repo, pw, pack_id = _build_repo(tmp_path)
         pack_path = repo / "data" / pack_id[:2] / pack_id
