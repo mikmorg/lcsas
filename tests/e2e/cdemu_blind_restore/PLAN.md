@@ -574,7 +574,8 @@ cost-gated). The variant set: `default`/`single-key`, `single-tenant`,
 (`make blind-restore-single-key`, `blind-restore-split-2of5`,
 `blind-restore-split-docs`, `blind-restore-mixed-split`,
 `blind-restore-split-alike`, `blind-restore-two-copies`,
-`blind-restore-windows`, `blind-restore-variants`). Expected scores and the XFAIL ledger are
+`blind-restore-windows`); `scripts/release_gate.sh sweep` runs every
+variant but `windows` before a release. Expected scores and the XFAIL ledger are
 tracked in `VARIANT_FLAKE_NOTES.md` + `XFAIL.list`.
 
 Expected runtime: ~5 min for setup (urandom + burn + ECC), 5–15 min for

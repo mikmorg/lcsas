@@ -52,8 +52,9 @@ run to *landed* or *escalated*, never to half-done.
     run (CDEmu, root, a real-binary spot check of the changed flow); CI's
     recovery-hardening, windows-e2e and audit-gate carry the rest.
   - Before a tag, skip the local `make gate` when CI is green on master's
-    merge commit. Keep the blind sweep (split-key-docs twice),
-    `verify-burn-e2e` and the meta disc build.
+    merge commit. Keep the steps of `scripts/release_gate.sh`: the
+    blind sweep (split-key-docs twice), the CDEmu tests, the META disc,
+    the kits and the image.
   - Memory and the home2 sync happen once per landed PR; tracker comments
     wait for the tag.
 - **Non-viable (escalate on sight, never attempt):** needs physical

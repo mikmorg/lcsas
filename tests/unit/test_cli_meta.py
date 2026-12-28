@@ -178,7 +178,7 @@ class TestCmdMetaVerify:
         extra.  `make -C recovery manifest` excludes both manifests from
         MANIFEST.sha256 by rule (a manifest cannot list itself), so every
         real build ships docs/MANIFEST.sha256 unlisted; counting it made
-        `make meta-gate` fail on every build since #432."""
+        the release's strict check fail on every build since #432."""
         from lcsas.meta.required_contents import (
             APPROVED_TARGETS,
             required_meta_paths,

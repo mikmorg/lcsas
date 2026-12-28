@@ -10,7 +10,7 @@ The words in this file follow `CONTEXT.md`, the project glossary.
 
 | | **Lab** (vm-desk1) | **Field** (you) |
 |---|---|---|
-| Does | code changes, CI follow-up, heavy gates: blind-restore runs, cross-builds and bin-parity, `make audit-gate`, `make meta-gate`, CDEmu drills | release drills on real hardware, the burn of the full-size rehearsal (#1303), and after final the real burns, the owner's meta discs and the yearly reads; findings |
+| Does | code changes, CI follow-up, heavy gates: blind-restore runs, cross-builds and bin-parity, `make audit-gate`, the release's gates (`scripts/release_gate.sh`), CDEmu drills | release drills on real hardware, the burn of the full-size rehearsal (#1303), and after final the real burns, the owner's meta discs and the yearly reads; findings |
 | Doesn't | burn real media (it has no writer) | run heavy gates; land restore-path code |
 
 ## Where things stand

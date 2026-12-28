@@ -401,8 +401,8 @@ def test_completeness_gate_fails_when_lcsas_ecc_missing(
 # fully-provisioned host with the upstream cache fetched + all six
 # binaries built) to assert the BUILT output — not just the source tree —
 # satisfies the required-contents contract.  Unset by default: most hosts
-# lack the ~600 MB upstream cache, so this is a release-prep / meta-gate
-# check rather than an every-commit one.
+# lack the ~600 MB upstream cache, so this is a release check
+# (`scripts/release_gate.sh meta`) rather than an every-commit one.
 _BUILT_DIR_ENV = os.environ.get("LCSAS_META_BUILT_DIR", "").strip()
 
 
@@ -428,7 +428,7 @@ def test_built_meta_volume_satisfies_required_contents() -> None:
         f"{built} is missing required-contents artifacts:\n"
         + "\n".join(f"  ABSENT {p}" for p in absent)
         + "\n\nRun `make fetch-recovery` and rebuild, or "
-        "see `make meta-gate`."
+        "see `scripts/release_gate.sh meta`."
     )
 
     # #1008: the top level is the owner's listing, plus what a config
@@ -456,8 +456,9 @@ def test_built_meta_volume_satisfies_required_contents() -> None:
 # no gnu build).  The per-target staging loop iterates rust triples keyed
 # to rustic, so without PYTHON_TRIPLE_OVERRIDE the Windows python is never
 # found on a freshly-fetched cache and a complete meta build fails loud
-# (RST-05).  These are the fixture-only guards so `make meta-gate` (which
-# needs the ~600 MB cache) isn't the only thing exercising the remap.
+# (RST-05).  These are the fixture-only guards so
+# `scripts/release_gate.sh meta` (which needs the ~600 MB cache)
+# isn't the only thing exercising the remap.
 
 
 def _make_builder(tmp_path: Path) -> MetaVolumeBuilder:
