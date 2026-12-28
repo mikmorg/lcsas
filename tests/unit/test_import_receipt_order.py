@@ -181,7 +181,7 @@ def test_receipt_fills_the_hash_of_a_disc_recorded_by_verify(
     assert iso_hash is None and vstatus == "VERIFIED"
 
     out = _import(cfg, receipt, caplog)
-    assert "ISO hash and size were added" in out
+    assert "The ISO hash and size it gives were added" in out
     r = json.loads(receipt.read_text())
     assert _disc(db, label) == (
         "ACTIVE", burn_date, verified_at, r["iso_sha256"],

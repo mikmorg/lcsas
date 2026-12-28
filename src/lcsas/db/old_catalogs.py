@@ -289,7 +289,7 @@ def told_lost(conn: sqlite3.Connection, volume_id: int, location: str) -> bool:
         (volume_id, location),
     ):
         if _FATE.match(detail):
-            return detail.split(" recorded as ")[-1].startswith("lost")
+            return str(detail).split(" recorded as ")[-1].startswith("lost")
     return False
 
 

@@ -216,8 +216,9 @@ def multi_vol_env(tmp_path):
                       str(config.repositories[name].mirror_path))
 
     # TEST_TINY capacity = 2_097_152 bytes, usable = 2_097_152 (0% ecc).
-    # 3 packs @ 800KB = 2.4MB > 2MB → needs 2 volumes.
-    packs = _seed_packs(conn, config, num_packs=3, pack_size=800_000)
+    # 3 packs @ 700KB = 2.1MB, plus 1.3MB of metadata on each disc:
+    # one pack a volume.
+    packs = _seed_packs(conn, config, num_packs=3, pack_size=700_000)
 
     xorriso = MagicMock()
     # create_iso must produce a real file so the ISO-existence check passes
@@ -1419,7 +1420,8 @@ class TestMidStageCompensation:
         vols = conn.execute("SELECT volume_id FROM volumes").fetchall()
         assert len(vols) == 1
         sv = conn.execute(
-            "SELECT * FROM session_volumes WHERE volume_id = ?",
+            "SELECT v.iso_sha256 FROM session_volumes sv "
+            "JOIN volumes v USING (volume_id) WHERE sv.volume_id = ?",
             (vols[0]["volume_id"],),
         ).fetchone()
         assert sv is not None

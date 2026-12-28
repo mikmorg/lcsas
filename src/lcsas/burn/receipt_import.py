@@ -370,6 +370,21 @@ def killed_stage_of(
     return session_id
 
 
+def _other_iso(
+    receipt_file: object, receipt_hash: str, known_hash: str, label: str,
+) -> str:
+    """Why a receipt is refused whose ISO is not the one an earlier receipt
+    or a disc gave for the volume."""
+    return (
+        f"Receipt '{receipt_file}' iso_sha256 {receipt_hash} does not match "
+        f"previously recorded hash {known_hash} for volume '{label}'; "
+        "rejecting.  Find out which ISO is on this disc: read it with "
+        "'lcsas burn-iso ISO --verify-only' against the ISO you burned the "
+        "volume's other disc from. If it does not match, burn that ISO on a "
+        "new disc."
+    )
+
+
 class ReceiptImport:
     """One ``catalog import-receipts`` run on a catalog.
 
@@ -655,7 +670,15 @@ class ReceiptImport:
             unchecked = "the receipt carries no iso_sha256"
         else:
             staged_hash, staged_size = staged.sha256, staged.size_bytes
-            if receipt_hash != staged_hash:
+            if (receipt_hash != staged_hash
+                    and not self._staged_here(vol.volume_id)):
+                # The hash on record came from a receipt or a disc, not
+                # from a stage of this catalog: which of the two ISOs is
+                # the right one is not known.
+                logger.error(
+                    _other_iso(receipt_file, receipt_hash, staged_hash, label))
+                hash_mismatch = True
+            elif receipt_hash != staged_hash:
                 # #1159: never a re-burn that 'burn' refuses as staged
                 # before a password split: the split's fix (#1265: after
                 # the other volumes' receipts).  Another refusal leaves
@@ -705,16 +728,8 @@ class ReceiptImport:
                     continue
                 prior_hash = prior_detail.get("iso_sha256") or ""
                 if prior_hash and prior_hash != receipt_hash:
-                    logger.error(
-                        f"Receipt '{receipt_file}' iso_sha256 "
-                        f"{receipt_hash} does not match previously "
-                        f"recorded hash {prior_hash} for volume "
-                        f"'{label}'; rejecting.  Find out which ISO is on "
-                        "this disc: read it with 'lcsas burn-iso ISO "
-                        "--verify-only' against the ISO you burned the "
-                        "volume's other disc from. If it does not match, "
-                        "burn that ISO on a new disc."
-                    )
+                    logger.error(_other_iso(
+                        receipt_file, receipt_hash, prior_hash, label))
                     hash_mismatch = True
                     break
         if hash_mismatch:
@@ -947,6 +962,12 @@ class ReceiptImport:
                                verify_failed, rechecked,
                                old_copy is not None))
         return Imported.FAILED_DISC if verify_failed else Imported.DISC
+
+    def _staged_here(self, volume_id: int) -> bool:
+        """True when a burn session of this catalog staged the volume."""
+        return self._conn.execute(
+            "SELECT 1 FROM session_volumes WHERE volume_id = ? LIMIT 1",
+            (volume_id,)).fetchone() is not None
 
     def _record_passed_check(
         self, vol: Volume, discs: Sequence[VolumeCopy],
