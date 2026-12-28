@@ -1520,7 +1520,8 @@ REM ----- Pack cache and the local copy of the catalog (#610) ---------
 REM Both live in the tools folder, TOOLS (see "The tools folder" above).
 REM
 REM The pack cache: the first time tier 1 finds a pack on a disc, it
-REM copies every pack on that disc into this folder, so each disc is
+REM copies the backup set's packs on that disc into this folder (and the
+REM other sets', when there is room to spare, #1219), so each disc is
 REM asked for about once instead of once per file.  restore.bat makes
 REM the folder itself and checks it is there: tier 1 can only make the
 REM last folder of the path.  (cmd cannot set a variable to an empty
@@ -4845,6 +4846,13 @@ if "%RC%"=="75" echo  You stopped it at the disc box.
 if "%RC%"=="-1073741510" echo  It was stopped with Ctrl-C.
 if "%RC%"=="74" echo  The disk is full.  Free some space ^(or restore to a bigger
 if "%RC%"=="74" echo  disk^), then carry on as below.
+REM #1219: the pack cache is often the biggest thing on that disk.
+if "%RC%"=="74" if defined CACHE_OK (
+    echo  The pack cache, the copies of the discs read so far, is in
+    echo    !LCSAS_PACK_CACHE_DIR!
+    echo  What is in it can be deleted to make room; the restore then
+    echo  asks for those discs again.
+)
 echo.
 echo  The files restored so far are kept in:
 echo    !TARGET!

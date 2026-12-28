@@ -179,7 +179,7 @@ layout) or several.
 - Free space on the drive that holds `%LOCALAPPDATA%` (usually C:) for
   the tools folder: about 25 MB for the programs and the backup sets'
   metadata, plus the pack cache, which grows to about the size of the
-  data discs read. `restore.bat` checks the space before the password
+  backup set (and, with room to spare, of the data discs read, #1219). `restore.bat` checks the space before the password
   (#660): the folder and the pack cache each need about the chosen
   set's size (from the catalog, through `--list-pending-packs
   --repo-id`, #798; the whole archive's when the catalog does not know

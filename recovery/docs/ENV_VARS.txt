@@ -252,14 +252,17 @@ LCSAS_PACK_CACHE_DIR
               <path>  → use that exact path (persists across runs).
               ''      (explicitly empty) → cache off.
             When active, every successful pack-file locate causes the
-            rest of that disc's data/ subtree to be copied into the
-            cache.  Subsequent packs from the same disc are served from
+            rest of that disc's packs of the backup set to be copied
+            into the cache.  Tier 1 copies the disc's packs of other
+            backup sets too, when the drive then still has room for
+            twice the set (#1219; before rc18 always, which could fill
+            a drive that had passed the space check).  Subsequent packs from the same disc are served from
             local storage; the disc-swap count drops from O(N_blobs)
             to O(N_discs).  A data disc that tier 1 finds for the first
             time is copied at once, even before one of its packs is
             needed, so no disc has to go back in later.  The copy
             prints how many MB are done, and is skipped when the
-            cache's drive lacks room for the disc plus 5% of the
+            cache's drive lacks room for that copy plus 5% of the
             drive (at most 1 GB) to spare (#634; before rc7: when the
             drive was under 10% free).
             Tier 3 (python_reader.py) reads the same variable

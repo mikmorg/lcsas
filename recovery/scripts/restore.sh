@@ -1782,8 +1782,9 @@ export LCSAS_MOUNT_DIRS="$LCSAS_MOUNT_DIRS_EFFECTIVE"
 
 # Opportunistic pack cache.  ON by default — without it the tier-1
 # binary asks the heir to swap discs once per blob in the worst
-# case (the v3 blind run took 16 swaps for 3 discs).  With it, the
-# rest of each disc's data/ subtree is drained into a local cache
+# case (the v3 blind run took 16 swaps for 3 discs).  With it, each
+# disc's packs of the backup set (and of the other sets, when there is
+# room to spare, #1219) are drained into a local cache
 # on first contact; subsequent packs from the same disc resolve
 # locally and the disc-swap count drops to O(N_discs).  Tier 3 (the
 # Python reader) reads the same exported variable and copies the
@@ -6491,6 +6492,13 @@ tier_ended() {
                 write_session_log "$1" disk-full
                 printf '[tier %s] the disk is full.  Free some space (or restore to a\n' "$1" >&2
                 printf '         bigger disk), then carry on as below.\n' >&2
+                if [ -d "${LCSAS_PACK_CACHE_DIR:-}/data" ]; then
+                    # #1219: often the biggest thing on that disk.
+                    printf '         The pack cache, the copies of the discs read so far, is in\n' >&2
+                    printf '           %s\n' "$LCSAS_PACK_CACHE_DIR" >&2
+                    printf '         What is in it can be deleted to make room; the restore then\n' >&2
+                    printf '         asks for those discs again.\n' >&2
+                fi
                 exit 74
             fi
             # The tier finished, but some items were not restored: tier

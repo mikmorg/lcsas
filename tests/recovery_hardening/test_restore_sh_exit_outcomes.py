@@ -336,9 +336,16 @@ def test_disk_full_exit_74(tmp_path: Path, tier: str) -> None:
     else:
         _python(tmp_path / "stubbin", "exit 74\n")
 
-    res = _run(recovery, tmp_path, LCSAS_TIER_FALLBACK="1")
+    cache = tmp_path / "the cache"
+    (cache / "data").mkdir(parents=True)
+
+    res = _run(recovery, tmp_path, LCSAS_TIER_FALLBACK="1",
+               LCSAS_PACK_CACHE_DIR=str(cache))
 
     assert res.returncode == 74, res.stderr
+    # #1219: what may be deleted to make room.
+    assert "The pack cache, the copies of the discs read so far, is in\n" \
+        f"           {cache}\n" in res.stderr, res.stderr
     assert f"[tier {tier}] the disk is full." in res.stderr, res.stderr
     assert "resume.sh" in res.stderr, res.stderr
     assert "falling through" not in res.stderr, res.stderr

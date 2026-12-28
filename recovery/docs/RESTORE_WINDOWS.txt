@@ -25,10 +25,11 @@ You DO need:
     a drive that says it reads BDXL: many Blu-ray drives do not.
   * The password.
   * Free disk space of about the size of the whole archive, plus
-    the size of the files you restore.  While it runs, the restore
-    keeps a copy of the packs of each data disc it reads, and that
-    copy can grow to the size of the discs it reads (see "RESTORE
-    FOLDER NOTES" below).  START_HERE.txt on the META disc may give
+    the size of the files you restore.  That restores every backup
+    set with each disc put in about once.  One backup set needs about
+    twice its own size: the files, and the restore's copy of what it
+    reads from the discs (see "RESTORE FOLDER NOTES" below).
+    START_HERE.txt on the META disc may give
     an estimate of the archive's size.
 
 ────────────────────────────────────────────────────────────────────
@@ -888,11 +889,14 @@ RESTORE FOLDER NOTES
     has one, the default folder is C:\restored and the tools folder
     C:\lcsas-tools instead.
 
-  * While it runs, the restore also keeps a copy of the packs of
-    each data disc it has read, in the tools folder
+  * While it runs, the restore also keeps a copy of what it has read
+    from the data discs, in the tools folder
     (%LOCALAPPDATA%\lcsas-tools, usually on drive C:).  That needs
-    free space too: about the size of those discs.  It is deleted
-    when the restore has finished.
+    free space too: about the size of the backup set.  When there is
+    room to spare, it copies the other backup sets on those discs as
+    well, so that restoring another one needs no disc again; when
+    there is not, it says so once.  The copy is deleted when the
+    restore has finished.
 
   * If the original archive has more data than you have free disk
     space, the restore would fail partway through.  restore.bat
