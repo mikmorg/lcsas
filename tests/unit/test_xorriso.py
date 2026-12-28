@@ -175,23 +175,6 @@ class TestXorrisoMocked:
         ):
             runner.burn_iso(iso, "/dev/sr0")
 
-    def test_check_binary_raises_when_not_on_path(self):
-        """check_binary raises RuntimeError when the tool is not on PATH."""
-        import pytest
-
-        runner = SubprocessXorrisoRunner()
-        with (
-            patch("shutil.which", return_value=None),
-            pytest.raises(RuntimeError, match="xorriso"),
-        ):
-            runner.check_binary()
-
-    def test_check_binary_passes_when_on_path(self):
-        """check_binary succeeds silently when the tool exists."""
-        runner = SubprocessXorrisoRunner()
-        with patch("shutil.which", return_value="/usr/bin/xorriso"):
-            assert runner.check_binary() is None  # should not raise
-
 
 class TestReadDiscVolumeId:
     """FMA-03: PVD Volume ID read for the wrong-disc identity check."""

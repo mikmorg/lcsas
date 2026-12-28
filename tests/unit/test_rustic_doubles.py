@@ -64,7 +64,7 @@ def test_doubles_define_only_what_the_adapter_has() -> None:
 
 def test_protocol_matches_the_adapter() -> None:
     """The Protocol lists exactly the rustic operations the adapter
-    defines (its base class adds helpers such as ``check_binary``)."""
+    defines itself, not what its base class adds."""
 
     def own(cls: type) -> set[str]:
         return {

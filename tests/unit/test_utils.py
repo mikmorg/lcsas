@@ -18,7 +18,7 @@ from lcsas.utils.fs import (
     safe_remove_tree,
 )
 from lcsas.utils.hashing import sha256_bytes, sha256_file
-from lcsas.utils.labels import generate_uuid, generate_volume_label, next_seq_num
+from lcsas.utils.labels import generate_uuid, generate_volume_label
 
 
 class TestHashing:
@@ -125,17 +125,6 @@ class TestLabels:
         uid = generate_uuid()
         assert len(uid) == 36
         assert uid.count("-") == 4
-
-    def test_next_seq_num_empty(self):
-        assert next_seq_num([], "LCSAS") == 1
-
-    def test_next_seq_num_increments(self):
-        labels = ["LCSAS_BD_2026_001", "LCSAS_BD_2026_003", "LCSAS_MD_2026_002"]
-        assert next_seq_num(labels, "LCSAS") == 4
-
-    def test_next_seq_num_ignores_other_prefix(self):
-        labels = ["OTHER_BD_2026_005", "LCSAS_BD_2026_002"]
-        assert next_seq_num(labels, "LCSAS") == 3
 
 
 class TestSanitizeName:

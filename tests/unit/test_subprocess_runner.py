@@ -7,25 +7,7 @@ import subprocess
 from pathlib import Path
 from unittest.mock import patch
 
-import pytest
-
 from lcsas.utils.subprocess import SubprocessRunnerBase
-
-
-class TestCheckBinary:
-    def test_raises_when_binary_not_on_path(self):
-        runner = SubprocessRunnerBase("__nonexistent_binary_xyz__")
-        with pytest.raises(RuntimeError, match="not found on PATH"):
-            runner.check_binary()
-
-    def test_passes_when_binary_exists(self):
-        runner = SubprocessRunnerBase("python3")
-        assert runner.check_binary() is None  # Should not raise
-
-    def test_error_message_contains_binary_name(self):
-        runner = SubprocessRunnerBase("my_missing_tool")
-        with pytest.raises(RuntimeError, match="my_missing_tool"):
-            runner.check_binary()
 
 
 class TestEnv:

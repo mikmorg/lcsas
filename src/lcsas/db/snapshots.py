@@ -52,40 +52,6 @@ def _row_to_snapshot(row: sqlite3.Row) -> Snapshot:
     )
 
 
-def upsert_snapshot(
-    conn: sqlite3.Connection,
-    snapshot_id: str,
-    repo_id: str,
-    hostname: str = "",
-    timestamp: str = "",
-    paths: str = "[]",
-    tags: str = "[]",
-    description: str = "",
-    *,
-    commit: bool = True,
-) -> Snapshot:
-    """Insert or replace a snapshot row."""
-    conn.execute(
-        """
-        INSERT OR REPLACE INTO snapshots
-            (snapshot_id, repo_id, hostname, timestamp, paths, tags, description)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-        """,
-        (snapshot_id, repo_id, hostname, timestamp, paths, tags, description),
-    )
-    if commit:
-        conn.commit()
-    return Snapshot(
-        snapshot_id=snapshot_id,
-        repo_id=repo_id,
-        hostname=hostname,
-        timestamp=timestamp,
-        paths=paths,
-        tags=tags,
-        description=description,
-    )
-
-
 def bulk_upsert_snapshots(
     conn: sqlite3.Connection,
     snapshots: list[Snapshot],
@@ -153,20 +119,6 @@ def list_snapshots(
         " timestamp, snapshot_id", params,
     ).fetchall()
     return [_row_to_snapshot(r) for r in rows]
-
-
-def get_snapshot(
-    conn: sqlite3.Connection,
-    snapshot_id: str,
-) -> Snapshot | None:
-    """Return a single snapshot by ID, or None if not found."""
-    row = conn.execute(
-        "SELECT * FROM snapshots WHERE snapshot_id = ?",
-        (snapshot_id,),
-    ).fetchone()
-    if row is None:
-        return None
-    return _row_to_snapshot(row)
 
 
 def delete_snapshots_for_repo(conn: sqlite3.Connection, repo_id: str) -> int:

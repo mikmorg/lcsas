@@ -10,7 +10,7 @@ import pytest
 from lcsas.db.schema import create_all
 from lcsas.db.verify import (
     CatalogValidationResult,
-    _collect_disc_packs,
+    _collect_disc_pack_paths,
     validate_disc,
 )
 
@@ -25,7 +25,7 @@ class TestCollectDiscPacks:
         (data_dir / pack_sha1).write_bytes(b"pack1")
         (data_dir / pack_sha2).write_bytes(b"pack2")
 
-        result = _collect_disc_packs(data_dir)
+        result = set(_collect_disc_pack_paths(data_dir))
         assert result == {pack_sha1, pack_sha2}
 
     def test_two_level_layout(self, tmp_path):
@@ -36,7 +36,7 @@ class TestCollectDiscPacks:
         subdir.mkdir(parents=True)
         (subdir / pack_sha).write_bytes(b"pack_data")
 
-        result = _collect_disc_packs(data_dir)
+        result = set(_collect_disc_pack_paths(data_dir))
         assert result == {pack_sha}
 
     def test_mixed_flat_and_two_level(self, tmp_path):
@@ -52,7 +52,7 @@ class TestCollectDiscPacks:
         subdir.mkdir()
         (subdir / pack_nested).write_bytes(b"nested")
 
-        result = _collect_disc_packs(data_dir)
+        result = set(_collect_disc_pack_paths(data_dir))
         assert result == {pack_flat, pack_nested}
 
     def test_skips_non_hex_files(self, tmp_path):
@@ -67,38 +67,34 @@ class TestCollectDiscPacks:
         (data_dir / "README.txt").write_bytes(b"readme")
         (data_dir / "shortname").write_bytes(b"too_short")
 
-        result = _collect_disc_packs(data_dir)
+        result = set(_collect_disc_pack_paths(data_dir))
         assert result == {valid_pack}
 
-    def test_skips_uppercase_hex_chars(self, tmp_path):
-        """Pack files with uppercase hex are skipped (lowercase-only check)."""
+    def test_uppercase_name_is_the_lowercase_pack_id(self, tmp_path):
+        """A pack file named in uppercase hex counts under its pack ID."""
         data_dir = tmp_path / "data"
         data_dir.mkdir()
 
-        # Lowercase pack (accepted)
         pack_lower = "abcdef" + "0" * 58
         (data_dir / pack_lower).write_bytes(b"lower")
 
-        # Uppercase pack (should be skipped, but ideally should work)
-        pack_upper = "ABCDEF" + "0" * 58
+        pack_upper = "FEDCBA" + "0" * 58
         (data_dir / pack_upper).write_bytes(b"upper")
 
-        result = _collect_disc_packs(data_dir)
-        # Currently only accepts lowercase
-        assert pack_lower in result
-        assert pack_upper not in result
+        result = set(_collect_disc_pack_paths(data_dir))
+        assert result == {pack_lower, pack_upper.lower()}
 
     def test_missing_data_dir(self, tmp_path):
         """Missing data/ directory returns empty set."""
         data_dir = tmp_path / "nonexistent"
-        result = _collect_disc_packs(data_dir)
+        result = set(_collect_disc_pack_paths(data_dir))
         assert result == set()
 
     def test_empty_data_dir(self, tmp_path):
         """Empty data/ directory returns empty set."""
         data_dir = tmp_path / "data"
         data_dir.mkdir()
-        result = _collect_disc_packs(data_dir)
+        result = set(_collect_disc_pack_paths(data_dir))
         assert result == set()
 
 

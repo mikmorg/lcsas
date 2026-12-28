@@ -12,7 +12,7 @@ from lcsas.rustic.parser import (
     parse_snapshots_output,
 )
 from lcsas.staging.builder import StagingBuilder
-from lcsas.utils.labels import generate_volume_label, next_seq_num
+from lcsas.utils.labels import generate_volume_label
 
 # =========================================================================
 # rustic/parser.py — remaining branches
@@ -125,33 +125,6 @@ class TestStagingEdgeCases:
 
 
 class TestLabelsEdgeCases:
-    def test_next_seq_num_malformed_labels(self):
-        """Labels with non-integer suffix are skipped."""
-        labels = ["LCSAS_BD_2026_abc", "LCSAS_BD_2026_002"]
-        assert next_seq_num(labels, "LCSAS") == 3
-
-    def test_next_seq_num_too_few_parts(self):
-        """Labels with fewer than 4 parts are skipped."""
-        labels = ["SHORT_LABEL", "AB"]
-        assert next_seq_num(labels, "LCSAS") == 1
-
-    def test_next_seq_num_wrong_prefix(self):
-        """Labels with different prefix are ignored."""
-        labels = ["OTHER_BD_2026_005"]
-        assert next_seq_num(labels, "LCSAS") == 1
-
-    def test_next_seq_num_empty_list(self):
-        assert next_seq_num([], "LCSAS") == 1
-
-    def test_next_seq_num_mixed(self):
-        labels = [
-            "LCSAS_BD_2026_003",
-            "LCSAS_BD_2026_001",
-            "WRONG_BD_2026_999",
-            "LCSAS_MD_2026_bad",
-        ]
-        assert next_seq_num(labels, "LCSAS") == 4
-
     def test_generate_volume_label_large_seq(self):
         """Sequence > 999 produces wider number (no crash)."""
         label = generate_volume_label("LCSAS", "BD", 1001)

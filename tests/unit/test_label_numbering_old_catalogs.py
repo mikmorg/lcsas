@@ -23,7 +23,6 @@ from lcsas.db.label_mark import label_high_water, label_seq, next_label_seq
 from lcsas.db.repos import register_repo
 from lcsas.db.schema import create_all, ensure_schema
 from lcsas.db.volumes import create_volume
-from lcsas.utils.labels import next_seq_num
 from tests.unit.test_session_pipeline import (
     _make_config,
     _seed_packs,
@@ -102,9 +101,21 @@ def test_read_only_catalog_is_not_seeded(tmp_path):
         conn.close()
 
 
-def test_next_seq_num_matches_a_prefix_holding_underscores():
-    assert next_seq_num([OLD_LABEL], "MY_ARCH") == 8
-    assert next_seq_num(["MY_ARCHIVE_BD25_2025_0009"], "MY_ARCH") == 1
+def test_labels_with_no_number_are_passed_over(tmp_path):
+    """A label whose last field is no number, or with fewer than four
+    fields, takes no part; the numbered ones count whatever their prefix
+    or media type."""
+    conn = get_connection(_old_catalog(tmp_path / "catalog.db"))
+    try:
+        for i, label in enumerate((
+            "LCSAS_BD25_2026_abc", "SHORT_LABEL_0099", "AB",
+            "LCSAS_MD100_2026_0009", "OTHER_BD25_2026_0011",
+        )):
+            create_volume(conn, label, f"u{i}", "BD25", 25, "Home_Shelf",
+                          "VERIFIED")
+        assert next_label_seq(conn, "LCSAS") == 12
+    finally:
+        conn.close()
 
 
 def test_stage_on_an_old_catalog_issues_labels_above_its_discs(tmp_path):

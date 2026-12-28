@@ -91,7 +91,7 @@ one place that decides it
 - **Storage stage:** This checks the discs (or, in ISO mode, their ISO images); it does not touch the mirrors. A pass here only guarantees the disc is readable — it does not guarantee `rustic restore` will succeed (that's covered by the restore workflows).
 
 **Test coverage:**
-- Existing: `tests/unit/test_db_verify.py` exhaustively covers `_collect_disc_packs` (`tests/unit/test_db_verify.py:16-100`) and `validate_disc` (`tests/unit/test_db_verify.py:103-238`) — the catalog/disc cross-check used by `lcsas catalog validate`. Event insertion paths used by `cmd_verify` are covered by `tests/unit/test_db_volume_events.py::TestAddEvent` (`tests/unit/test_db_volume_events.py:19-68`).
+- Existing: `tests/unit/test_db_verify.py` exhaustively covers `_collect_disc_pack_paths` (`TestCollectDiscPacks`) and `validate_disc` (`TestValidateDisc`) — the catalog/disc cross-check used by `lcsas catalog validate`. Event insertion paths used by `cmd_verify` are covered by `tests/unit/test_db_volume_events.py::TestAddEvent` (`tests/unit/test_db_volume_events.py:19-68`).
 - Gaps:
   - No unit test exercises `cmd_verify` end-to-end (the CLI handler is uncovered) — the `BURNED → VERIFIED` promotion and the `STAGING → VERIFIED` split-machine path (`cmd_verify`, `src/lcsas/cli/commands/verify.py`) are tested only manually.
   - No test for the auto-resolution of `iso_path` from `session_volumes` (`cmd_verify`, `src/lcsas/cli/commands/verify.py`).
@@ -195,15 +195,14 @@ one place that decides it
 - **Storage stage:** The discs; this is exactly what you run on the computer you restore on before trusting a disc's contents.
 
 **Test coverage:**
-- Existing: `tests/unit/test_db_verify.py` covers every branch of `validate_disc` — `volume_info`-driven (`test_single_disc_all_packs_present`, `tests/unit/test_db_verify.py:126-151`), missing packs (`tests/unit/test_db_verify.py:153-171`), orphaned packs (`tests/unit/test_db_verify.py:173-195`), missing catalog (`tests/unit/test_db_verify.py:197-204`), missing data dir (`tests/unit/test_db_verify.py:206-210`), empty manifest (`tests/unit/test_db_verify.py:212-222`), and the `ok` property (`tests/unit/test_db_verify.py:224-238`). Both layout shapes (flat / two-level) are tested.
+- Existing: `tests/unit/test_db_verify.py` covers every branch of `validate_disc` — `volume_info`-driven (`test_single_disc_all_packs_present`), missing packs (`test_missing_packs_from_disc`), orphaned packs (`test_orphaned_packs_on_disc`), missing catalog (`test_missing_catalog_db_raises`), missing data dir (`test_missing_data_dir_raises`), empty manifest (`test_empty_disc_with_volume_info`), and the `ok` property (`test_catalog_validation_result_ok_property`). Both layout shapes (flat / two-level) are tested. A pack file named in uppercase hex counts under its lowercase pack ID.
 - Gaps:
-  - Mixed-case hex pack names are explicitly *not* matched (`tests/unit/test_db_verify.py:71-87` documents this). If a downstream tool writes uppercase pack files they will appear as missing — that is a real, currently-tested-as-known limitation.
   - `tests/integration/test_catalog_validate_rebuild.py` runs it on staged discs: a zero-length, truncated or wrong-magic catalog fails, and so does a catalog that lost one of the volume's packs (#963).
   - `cmd_catalog_validate` does **not** record a `volume_events` entry — a successful validate doesn't move a volume's status. If you want the cross-check to count toward the audit trail, currently you have to follow it with a separate `lcsas verify <label> --mark-verified --detail "catalog validate ok"`.
 
 **Source refs:**
 - `cmd_catalog_validate` (`src/lcsas/cli/commands/catalog.py`)
-- `src/lcsas/db/verify.py` (`validate_disc`, `_collect_disc_packs`)
+- `src/lcsas/db/verify.py` (`validate_disc`, `_collect_disc_pack_paths`)
 - `tests/unit/test_db_verify.py` (entire module)
 
 ---
@@ -462,14 +461,14 @@ For the owner, re-burning all the data is `lcsas consolidate --all --execute`, t
 1. The valid event vocabulary is fixed at module load in `VALID_EVENT_TYPES`: `VERIFY_PASS`, `VERIFY_FAIL`, `VERIFY_FAIL_REBURN`, `ECC_REPAIR`, `LOCATION_MOVE`, `CONDITION_CHECK`, `NOTE`, `BURN_RECEIPT_IMPORTED` (`src/lcsas/db/volume_events.py`). The schema enforces this with a `CHECK` constraint.
 2. Append events via `add_event(conn, volume_id, event_type, location=None, detail="", event_date=None, disc_id=None)` — invalid event types raise `ValueError`. `disc_id` (schema v12, #1183) is the disc the event is about (`volume_copies.id`, its disc number), when one is known: a burn's check names the disc it recorded, a disc check the disc it read, a receipt import the disc it recorded, a disc's fate note and move that disc. A burn whose new disc failed names none: no disc of it was recorded. With no `event_date` the event is dated now (`event_now`, #1216): never before the volume's newest event or disc check, so that a computer whose clock is behind cannot hide a failed check. It warns once when its clock is more than a minute behind. Readers order by `event_date`, then `event_id`.
 3. Read all events for one volume, newest-first: `get_events_for_volume(conn, volume_id, event_type=None)`.
-4. Read just the most-recent event (overall, or filtered by type) for a volume: `get_latest_event(conn, volume_id, event_type=None)`. This is the building block of "when was this volume last verified?"
+4. Read just the most-recent event (overall, or filtered by type) for a volume: the first of that list. This is the building block of "when was this volume last verified?"
 5. Single-event lookup by primary key: `get_event(conn, event_id)`.
 
 There is no query for one event type across all volumes; use sqlite3 (`SELECT * FROM volume_events WHERE event_type = 'VERIFY_FAIL' ORDER BY event_date DESC`).
 
 **Expected outcome:**
 - Calling `add_event` returns a fully-populated `VolumeEvent` (dataclass) with `event_id`, `event_date` (UTC ISO), and `detail` set.
-- Read functions return `list[VolumeEvent]` newest-first; `get_latest_event` returns `VolumeEvent | None`.
+- Read functions return `list[VolumeEvent]` newest-first, empty when there is none.
 
 **Variant axes that apply:**
 - **Media type:** Events are media-agnostic.

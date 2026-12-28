@@ -18,12 +18,13 @@ from lcsas.db.packs import bulk_mark_pruned, bulk_register, list_packs, mark_pru
 from lcsas.db.queries import get_missing_packs, get_pick_list
 from lcsas.db.repos import register_repo
 from lcsas.db.schema import create_all
-from lcsas.db.snapshots import list_snapshots, upsert_snapshot
+from lcsas.db.snapshots import list_snapshots
 from lcsas.db.volume_packs import bulk_link_packs
 from lcsas.db.volumes import create_volume
 from lcsas.exceptions import BinaryError
 from lcsas.packs.delta import DeltaAnalyzer
 from lcsas.rustic.types import SnapshotInfo
+from tests.unit.snapshot_rows import add_snapshot
 
 
 def _make_mirror(tmp_path: Path, repo_name: str, pack_hashes: list[str]) -> Path:
@@ -821,7 +822,7 @@ class TestNoSnapshots:
     def test_flag_leaves_existing_snapshot_rows_untouched(self, tmp_path):
         env = _Env(tmp_path, on_disk=[_sha(1)], with_password=True)
         conn = get_connection(env.db_path)
-        upsert_snapshot(conn, "old12345", "family", hostname="oldhost",
+        add_snapshot(conn, "old12345", "family", hostname="oldhost",
                         timestamp="2020-01-01T00:00:00Z", paths='["/old"]', tags="[]")
         conn.close()
         before = [(s.snapshot_id, s.hostname, s.timestamp, s.paths) for s in env.snapshots()]

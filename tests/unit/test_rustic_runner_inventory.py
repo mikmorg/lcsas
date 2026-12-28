@@ -22,8 +22,8 @@ _REAL = (Path(__file__).resolve().parents[1] / "integration"
 
 
 def _adapter_methods() -> set[str]:
-    """The rustic operations the adapter defines itself (its base class
-    adds helpers such as ``check_binary``)."""
+    """The rustic operations the adapter defines itself, not what its
+    base class adds."""
     return {
         name for name, value in vars(SubprocessRusticRunner).items()
         if not name.startswith("_") and inspect.isfunction(value)
