@@ -640,6 +640,10 @@ to do:
     over 4 GiB and no name with : ? * < > | or a double quote).
     Restore into a folder on another drive, formatted NTFS, ext4 or
     APFS.  Nothing is left at the item's path.
+  * "the path is too long (over 4095 bytes)": the folder you restored
+    into and the folders of this item make a path longer than this
+    program (and Linux) can use.  Restore again into a folder with a
+    short path, for example one named r at the top of a drive.
   * "the file could not be written" or "the folder could not be
     made", then a colon and a reason: the computer would not let the
     restore write this item into the folder you restored into.  After

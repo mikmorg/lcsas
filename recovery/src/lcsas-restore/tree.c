@@ -982,6 +982,9 @@ static char g_reason[96];
 /* #1187: the start of the reason a file the target would not take is
  * listed with (target_fail_reason). */
 #define FILE_NOT_WRITTEN "the file could not be written"
+/* #1219: the reason for an item whose path does not fit in node_path
+ * (tier 3 says the same, except on Windows, where it has room). */
+#define PATH_TOO_LONG "the path is too long (over 4095 bytes)"
 
 void
 lcsas_partial_name(const char *name, size_t len, char out[32])
@@ -1978,15 +1981,17 @@ tree_restore_recurse(const char *repo_path,
 
             {
                 /* T1C-04: a silently-truncated path restores a file to
-                 * the WRONG location — fail loud like every other
-                 * tier-1 error rather than corrupt the tree. */
+                 * the WRONG location.  #1219: the item is listed (a
+                 * folder once, as a folder), as in tier 3, and the walk
+                 * goes on: it used to stop the whole restore. */
                 int plen = snprintf(node_path, sizeof node_path, "%s/%s",
                                     target_dir, name_buf);
                 if (plen < 0 || (size_t)plen >= sizeof node_path) {
-                    fprintf(stderr,
-                            "ERROR: restored path too long (>4095 bytes): "
-                            "%.200s...\n", target_dir);
-                    goto out;
+                    nr_report_entry(rep, NR_FAILED, target_dir, name_buf,
+                                    strlen(name_buf), PATH_TOO_LONG,
+                                    strcmp(type_buf, "dir") == 0
+                                    ? NR_FOLDER : 0);
+                    continue;
                 }
             }
 

@@ -834,6 +834,10 @@ def _target_fail_reason(exc: OSError, what: str, *, writing: bool) -> str:
     return f"{what}: {os.strerror(exc.errno) if exc.errno else 'unknown error'}"
 
 
+#: #1219: the reason for an item whose path is longer than Linux and
+#: tier 1 can take (tier 1: PATH_TOO_LONG, tree.c).
+_PATH_TOO_LONG = "the path is too long (over 4095 bytes)"
+
 #: #1068: the reason a name that clashes with another one apart from
 #: upper/lower case, or (#1129, #1139) trailing dots and spaces, is not
 #: restored (tier 1: CASE_CLASH_REASON, tree.c).
@@ -2769,6 +2773,15 @@ class PurePythonRestorer:
             if safe_name is None:
                 continue
             node_path = target_dir / safe_name
+
+            # #1219: a path Linux cannot take is listed as what it is,
+            # not as a name the target file system cannot hold.  Windows
+            # takes a longer one here (_io_path).
+            if os.name != "nt" and len(os.fsencode(node_path)) > 4095:
+                self._not_restored(
+                    f"{node_path}/" if node_type == "dir" else node_path,
+                    _PATH_TOO_LONG)
+                continue
 
             # #1068: a name another item of this folder already has apart
             # from upper/lower case, on a file system that treats them as

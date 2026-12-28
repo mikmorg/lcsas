@@ -318,6 +318,7 @@ _NOT_ALL = r"finished with errors|could NOT be restored"
 _PACK_NOT_FOUND = "pack not found: "
 _PACK_DAMAGED = "pack damaged: "
 _PACK_UNREADABLE = "pack unreadable: "
+_PATH_TOO_LONG = "the path is too long (over 4095 bytes)"
 
 # #781: one name of each class rustic stores escaped (quote, backslash,
 # control characters, bytes that are not UTF-8), and a folder and a
@@ -448,6 +449,18 @@ def _builder_spread_file_tree() -> BuilderTree:
     }
 
 
+#: #1219: names of 255 bytes, 15 folders deep: the items of the last
+#: folder have a path of more than 4095 bytes, whatever the target.
+_DEEP = [f"{n:02}".ljust(255, "d") for n in range(15)]
+
+
+def _builder_path_too_long() -> BuilderTree:
+    deep: BuilderTree = {"e" * 255: {"x": b"below\n"}, "f" * 255: b"file\n"}
+    for name in reversed(_DEEP):
+        deep = {name: deep}
+    return {"a": b"alpha\n", **deep, "z": b"zed\n"}
+
+
 #: #1133: the reason for an item, or a folder's listing, that its
 #: (MAC-valid) tree blob does not hold in the shape of a tree; the tree
 #: blob's id follows.
@@ -576,6 +589,26 @@ CASES: list[Case] = [
         },
         expect=Outcome(exit=ReaderExit.OK, summary=_DONE),
         replaces="new (#1058)",
+    ),
+    Case(
+        # #1219: tier 1 stopped the whole restore there, exit 1.
+        name="paths over 4095 bytes",
+        repo="builder",
+        tree=_builder_path_too_long(),
+        expect=Outcome(
+            exit=ReaderExit.NOT_ALL_RESTORED,
+            restored={
+                b"a": File(b"alpha\n"), b"z": File(b"zed\n"),
+                **{os.fsencode("/".join(_DEEP[:n])): Dir()
+                   for n in range(1, 16)},
+            },
+            failures=(
+                ("/".join([*_DEEP, "e" * 255]) + "/", _PATH_TOO_LONG),
+                ("/".join([*_DEEP, "f" * 255]), _PATH_TOO_LONG),
+            ),
+            summary=_NOT_ALL,
+        ),
+        replaces="new (#1219)",
     ),
     Case(
         name="escaped names",

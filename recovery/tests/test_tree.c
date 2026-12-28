@@ -1194,8 +1194,9 @@ static void test_path_too_long(void)
 {
     /* 250-char dir names: after ~16 levels the joined path exceeds the
      * 4096-byte node_path buffer.  With a generous depth cap the
-     * path-length guard must fire first: a failure (rc != 0), not a
-     * folder listed as not restored (#1059: LCSAS_TREE_INCOMPLETE). */
+     * path-length guard must fire first.  #1219: the folder there is
+     * listed as what it is, and the walk ends as one that listed an
+     * item: it used to stop the whole restore. */
     char *target = mktarget();
     lcsas_master_key mk;
     lcsas_blob_index ix;
@@ -1209,9 +1210,12 @@ static void test_path_too_long(void)
 
     rc = lcsas_tree_restore("/repo", &mk, &ix, TREE_ID,
                             target, target, NULL, NULL);
-    if (rc == 0 || rc == LCSAS_TREE_INCOMPLETE) {
+    if (rc != LCSAS_TREE_INCOMPLETE || failure_rows(target) != 1
+            || !failures_has(target, "aaa/\tthe path is too long "
+                                     "(over 4095 bytes)\t")) {
         fprintf(stderr,
-                "FAIL path_too_long: expected the path guard, got %d\n", rc);
+                "FAIL path_too_long: rc %d, %d rows, or not the path "
+                "guard's\n", rc, failure_rows(target));
         fails++;
     }
     rmrf(target);
