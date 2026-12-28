@@ -11,9 +11,8 @@ LCSAS source tree is gone, and the only artifacts left in the world are:
 
 A META disc is a single optical disc (typically BD25 or MDISC100 — the
 smaller media types, because the recovery tools are small) that carries
-*everything else needed to drive a restore*: per-target static tool binaries
-(`rustic`, `xorriso`, `python3`, `dvdisaster` if present, plus our own
-tier-1 binaries), the LCSAS Python source tree, the Python reader
+*everything else needed to drive a restore*: per-target static binaries (our
+own tier-1 programs, `rustic`, `restic` and a Python), the LCSAS Python source tree, the Python reader
 `python_reader.py` (tier 3), the SLIP-0039 `combine_shares.py`,
 and the orchestrating scripts: `restore.sh` (the one restore driver),
 `restore.bat` (Windows) and `recovery/scripts/restore_auto.sh`
@@ -129,8 +128,7 @@ cannot build either kind.
 
 ## Workflow: `lcsas meta build` — produce the META disc tree
 
-**Purpose:** Assemble the self-contained META disc — bundled tools,
-LCSAS source, documentation, restore scripts, the recovery toolchain
+**Purpose:** Assemble the self-contained META disc — LCSAS source, documentation, restore scripts, the recovery toolchain
 artifacts (per-target tier-1/2/3 binaries), optional repository
 metadata, and the survivability docs — into an output directory ready
 for mastering into an ISO image.
@@ -139,8 +137,8 @@ for mastering into an ISO image.
 
 ```bash
 lcsas [--config lcsas.toml] [--catalog catalog.db] meta build --output DIR \
-      [--project-root DIR] [--allow-no-zstd] \
-      [--allow-no-dvdisaster-source] [--allow-incomplete]
+      [--project-root DIR] [--allow-no-dvdisaster-source] \
+      [--allow-incomplete]
 ```
 
 `--config` / `--catalog` are **global** flags and must come *before* the
@@ -152,11 +150,10 @@ else is refused, and nothing in it is removed: the root
 `MANIFEST.sha256` would list that file as part of the disc.
 
 **Prerequisites:**
-- `rustic` and `xorriso` available on PATH (`_REQUIRED_TOOLS`,
-  `src/lcsas/meta/builder.py`).
-- `python3` (its runtime is bundled too).
-- Optional: `dvdisaster` on PATH (auto-bundled if present, an
-  `_OPTIONAL_TOOLS` member).
+- `python3`, and `git` for a build from a checkout. No program installed on
+  the building computer goes on the disc: until rc18 the build copied its
+  `rustic`, `xorriso`, Python and `zstandard` into `tools/`, and no restore
+  path read them (#1224).
 - Optional `--project-root DIR`, the source checkout to build from. It
   must be the checkout the running `lcsas` comes from (the tier-3 reader,
   the share combiner and the build SHA come from that code), or the build
@@ -182,25 +179,22 @@ else is refused, and nothing in it is removed: the root
    exists (else a `MetaBuildError`, #689), creates the output directory, drops a
    `.incomplete` marker, and runs each stage in order
    (`MetaVolumeBuilder.build`, `src/lcsas/meta/builder.py`):
-   1. `_bundle_tools` — bundle `rustic`, `xorriso`, and `python3` into
-      `tools/bin/` + `tools/lib/` (plus `dvdisaster` if present and the
-      native `zstandard` package when available).
-   2. `_bundle_source` — copy `src/` from the project root into
+   1. `_bundle_source` — copy `src/` from the project root into
       `lcsas/src/` (skipping `__pycache__`, `*.pyc`, `.git`).
-   3. `_bundle_docs` — copy `docs/`, `README.md`, and `pyproject.toml`
+   2. `_bundle_docs` — copy `docs/`, `README.md`, and `pyproject.toml`
       into `source/` (#1008: the top level holds what an heir uses).
       Relative Markdown links into `recovery/` and `src/` are rewritten
       to where those trees are on the disc (`relink_disc_markdown`,
       #1045), so they still lead to the file.
-   4. `_bundle_dvdisaster_source` — bundle the pinned dvdisaster RS03
+   3. `_bundle_dvdisaster_source` — bundle the pinned dvdisaster RS03
       source tarball (the format spec is only re-implementable against
       the source it transcribes; gated by `--allow-no-dvdisaster-source`).
-   5. `_bundle_standalone_restorer` — generate the single-file Python
+   4. `_bundle_standalone_restorer` — generate the single-file Python
       reader `python_reader.py` at the meta root (tier 3).
-   6. `_bundle_keyshare_combiner` — copy the stdlib-only SLIP-0039
-      `combine_shares.py` (+ wordlist) for the heir's share-combining
-      pre-step when a password was split.
-   7. `_bundle_metadata` — remove the `metadata/` an earlier build left
+   5. `_bundle_keyshare_combiner` — copy the stdlib-only SLIP-0039
+      `combine_shares.py`, and the `keyshare/` package it imports beside
+      it (as on a data disc), for the heir's share-combining pre-step when a password was split.
+   6. `_bundle_metadata` — remove the `metadata/` an earlier build left
       in the output folder (#1075), then, if a catalog was provided, copy each
       repository's metadata (Rustic `config`, `keys`, `index`, and
       `snapshots`) into `metadata/<repo_id>/`. Only the snapshots whose
@@ -232,7 +226,7 @@ else is refused, and nothing in it is removed: the root
       repository, whether it is `retired` and how many of its packs sit
       on volumes that still exist — the two facts the key gate below
       decides on.
-   8. `_bundle_recovery_toolchain_artifacts` — copy `recovery/` onto the
+   7. `_bundle_recovery_toolchain_artifacts` — copy `recovery/` onto the
       META disc, add the per-target binaries (`lcsas-restore`,
       **`lcsas-ecc`**, `rustic-static`, and the bundled CPython)
       (`_bundle_upstream_binaries` + `_bundle_tier1_binaries`), then compute
@@ -261,12 +255,12 @@ else is refused, and nothing in it is removed: the root
       `DEV_ONLY_RECOVERY_FILES`) are skipped and their rows dropped from
       both on-disc manifests, and `_bundle_docs` skips
       `docs/development/recovery/`.
-   9. `_write_restore_script` — copy `recovery/scripts/restore.sh` to the
+   8. `_write_restore_script` — copy `recovery/scripts/restore.sh` to the
       disc root as `restore.sh`, the disc's one restore driver, stamped
       with the build SHA and date, and leave a two-line redirect stub in
       `recovery/scripts/` (its `recovery/MANIFEST.sha256` row is
       refreshed). The automation wrapper `recovery/scripts/restore_auto.sh`
-      came over with the rest of `recovery/` in step 8. #689 retired the
+      came over with the rest of `recovery/` in step 7. #689 retired the
       legacy bash driver (`restore_legacy.sh`), its Python helper
       (`tools/restore_single_drive.py`), the bash `restore-auto.sh` and
       the root copy `restore_c89.sh`; a rebuild into an old output folder
@@ -275,23 +269,23 @@ else is refused, and nothing in it is removed: the root
       `lcsas meta build` from a source checkout (or pass
       `--project-root <checkout>`), not from a wheel or the host-A Docker
       image.
-   10. `_write_volume_info` — write `volume_info.json` with `type: "meta"`,
-       bundled-tool list, tool versions, timestamps, and `repo_metadata`
+   9. `_write_volume_info` — write `volume_info.json` with `type: "meta"`,
+       timestamps, and `repo_metadata`
        (which catalogued repositories' keys this disc does — and does
        not — carry), plus its plain-text twin `VOLUME_INFO.txt` (this is
        the META disc, when it was built, the LCSAS version, and that it
        holds the tools but no catalog).
-   11. `_write_start_here` — write `START_HERE.txt`, plus `PASSWORD_INFO.txt`
+   10. `_write_start_here` — write `START_HERE.txt`, plus `PASSWORD_INFO.txt`
        and `CONFIG_SUMMARY.txt` (config builds), and `DISC_CARE.txt`;
        the last two via the `HolographicInjector`.  None of
        `START_HERE.txt`, `PASSWORD_INFO.txt` and `CONFIG_SUMMARY.txt`
        names a backup set or a split: the first two point at the highest-numbered data disc's
        `START_HERE.txt` / `PASSWORD_INFO.txt` (#1032), so a set added
        later does not make them out of date.
-   12. Last, write `MANIFEST.sha256` at the disc root (`root_manifest`,
+   11. Last, write `MANIFEST.sha256` at the disc root (`root_manifest`,
        #1074): a `sha256sum` row for every file outside `recovery/` (the
        root `restore.sh` and `restore.bat`, `python_reader.py`,
-       `combine_shares.py`, the pages at the top, `tools/`, `lcsas/`,
+       `combine_shares.py`, the pages at the top, `keyshare/`, `tools/`, `lcsas/`,
        `source/`, `metadata/`). With `recovery/MANIFEST.sha256` it lists
        every file on the disc, and `sha256sum -c MANIFEST.sha256` at the
        disc root checks them.
@@ -427,17 +421,13 @@ required-contents contract (`required_meta_paths`,
 
 | Path on disc | Origin | What it is |
 |---|---|---|
-| `tools/bin/rustic` | `_bundle_tools` | Rustic backup binary (host arch). |
-| `tools/bin/xorriso` | `_bundle_tools` | ISO authoring / extraction. |
-| `tools/bin/dvdisaster` (optional) | `_bundle_tools` | RS03 ECC tool (only if found on PATH). |
-| `tools/bin/python3` + `tools/lib/...` | `_bundle_tools` | Portable CPython interpreter + stdlib + shared libs. |
-| `tools/lib/python/zstandard/` (optional) | `_bundle_tools` | Native zstd decoder for rustic v2 repositories. |
 | `lcsas/src/lcsas/` | `_bundle_source` | LCSAS Python package source (no external deps). |
 | `source/docs/`, `source/README.md`, `source/pyproject.toml` | `_bundle_docs` | Project docs including the restic-format spec for last-resort decoding. |
 | `restore.sh` (root), `recovery/scripts/restore.sh` (redirect stub) | `_write_restore_script` | The one restore driver: the tier dispatcher heirs run (single-drive default). |
 | `restore.bat`, `recovery/scripts/restore.bat`, `recovery/scripts/restore_auto.sh` | `_bundle_recovery_toolchain_artifacts` (copied from the source tree) | Windows dispatcher; POSIX-sh wrapper that runs `restore.sh` once per backup set it finds in the disc root's `metadata/` and on the mounted discs, with no questions (automation only). |
 | `python_reader.py` | `_bundle_standalone_restorer` | The Python reader (tier 3), for when no binary works. |
-| `combine_shares.py` | `_bundle_keyshare_combiner` | stdlib-only SLIP-0039 share combiner (heir pre-step when a password was split). |
+| `combine_shares.py`, `keyshare/` | `_bundle_keyshare_combiner` | stdlib-only SLIP-0039 share combiner (heir pre-step when a password was split) and the package it imports, with the word list. Discs built before rc18 have the package in `tools/lib/python3.X/`. |
+| `tools/src/` | `_bundle_dvdisaster_source` | The pinned dvdisaster source archive, the reference for `docs/DVDISASTER_RS03_FORMAT.md`. |
 | `START_HERE.txt`, `PASSWORD_INFO.txt`, `CONFIG_SUMMARY.txt`, `DISC_CARE.txt` | `_write_start_here` (the last two via `HolographicInjector`) | Plain-language guidance for non-technical heirs; the backup sets and their passwords are on the data discs' pages (#1032). |
 | `recovery/bin/<target>/lcsas-restore` | `_bundle_tier1_binaries` | Tier-1 C89 reader, per APPROVED_TARGET (`.exe` on Windows). |
 | `recovery/bin/<target>/rustic-static` | `_bundle_upstream_binaries` | Tier-2 pinned upstream rustic, per target. |
@@ -448,7 +438,7 @@ required-contents contract (`required_meta_paths`,
 | `MANIFEST.sha256` (root) | `root_manifest`, the last step of `build()` (#1074) | SHA-256 of every file outside `recovery/` (read by every `lcsas meta verify`; `--strict` also reports files it does not list). |
 | `metadata/<repo_id>/{config,keys,index,snapshots}` (optional) | `_bundle_metadata` | Per-repository Rustic state that *doesn't* go stale (keys decrypt any future pack). `snapshots/` holds only the snapshots whose packs are all on burned discs (#1176, as on the data discs, #657). A repository whose mirror was unreachable at build time is absent here — and named in the build summary and in `volume_info.json` (#435), and fails the build outright if it is a live repository with packs on discs (#437). |
 | `VOLUME_INFO.txt` | `_write_volume_info` | Plain-text twin of `volume_info.json` for heirs: this is the META disc, when it was built, the LCSAS version, and that it holds the tools but no catalog. |
-| `volume_info.json` | `_write_volume_info` | `type: "meta"` + bundled-tool inventory + tool versions + `repo_metadata` (repositories whose keys are / are not on this disc, each with its `retired` flag and `packs_on_discs` count, plus `acknowledged` — whether the build was waved through with `--allow-missing-metadata`). |
+| `volume_info.json` | `_write_volume_info` | `type: "meta"` + `repo_metadata` (repositories whose keys are / are not on this disc, each with its `retired` flag and `packs_on_discs` count, plus `acknowledged` — whether the build was waved through with `--allow-missing-metadata`). |
 | **NOT present:** `catalog.db` | — | Deliberately absent — see [Catalog policy](#catalog-policy-why-no-catalogdb-on-the-meta-disc). |
 | **NOT present:** any kernel / initramfs / GRUB / isolinux / boot wizard | — | LCSAS discs are NOT bootable (the Alpine live stack was removed, BOOT-07). |
 

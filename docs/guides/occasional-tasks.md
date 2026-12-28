@@ -250,7 +250,7 @@ lcsas meta verify /media/$USER/LCSAS_META
 ```
 
 It reads every file in the disc's two lists of hashes, the `restore.sh`
-and `restore.bat` an heir starts with, `tools/` and `metadata/` included,
+and `restore.bat` an heir starts with, `keyshare/` and `metadata/` included,
 and ends with `Meta disc verify PASSED` when every file matches. Any other
 ending means the disc is damaged or incomplete: burn a new META disc. A
 META disc built by LCSAS v1.0.0-rc11 to rc13 has no list of hashes at its

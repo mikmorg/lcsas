@@ -1,9 +1,8 @@
-"""Unit tests for the meta disc builder and tool bundler."""
+"""Unit tests for the meta disc builder."""
 
 from __future__ import annotations
 
 import dataclasses
-import importlib as _importlib
 import json
 import logging
 import os
@@ -13,7 +12,6 @@ import sqlite3
 import subprocess
 import sys
 import time
-import types as _types
 from pathlib import Path
 
 import pytest
@@ -25,15 +23,8 @@ from lcsas.meta.builder import (
     RESTORE_AUTO_SCRIPT_PATH,
     MetaBuildError,
     MetaVolumeBuilder,
-    _get_tool_version,
     _is_dir_bounded,
     pinned_dvdisaster_source_name,
-)
-from lcsas.meta.bundler import (
-    ToolBundler,
-    get_python_paths,
-    get_shared_libs,
-    resolve_binary,
 )
 from tests.fixtures.upstream_cache import add_upstream
 from tests.unit.test_heir_doc_commands import _accepted_flags
@@ -44,174 +35,16 @@ K0 = "0" * 63 + "1"
 IDX0 = "0" * 63 + "2"
 
 
-# ── resolve_binary ───────────────────────────────────────────────
-
-
-class TestResolveBinary:
-    def test_finds_existing_binary(self):
-        """Should find well-known system binaries."""
-        p = resolve_binary("ls")
-        assert p is not None
-        assert p.is_file()
-
-    def test_returns_none_for_nonexistent(self):
-        assert resolve_binary("definitely_not_a_real_binary_xyz") is None
-
-    def test_resolves_symlinks(self):
-        p = resolve_binary("python3")
-        if p is not None:
-            # Should be the real path, not a symlink
-            assert p == p.resolve()
-
-
-# ── get_shared_libs ──────────────────────────────────────────────
-
-
-class TestGetSharedLibs:
-    def test_returns_list_for_known_binary(self):
-        ls_path = resolve_binary("ls")
-        if ls_path is None:
-            pytest.skip("ls not found")
-        libs = get_shared_libs(ls_path)
-        assert isinstance(libs, list)
-
-    def test_returns_empty_for_nonexistent(self):
-        libs = get_shared_libs(Path("/nonexistent/binary"))
-        assert libs == []
-
-    def test_skips_glibc_family(self):
-        """Should NOT include libc.so, ld-linux, etc."""
-        ls_path = resolve_binary("ls")
-        if ls_path is None:
-            pytest.skip("ls not found")
-        libs = get_shared_libs(ls_path)
-        lib_names = {lib.name for lib in libs}
-        for name in lib_names:
-            assert not name.startswith("libc.so"), f"libc should not be bundled: {name}"
-            assert not name.startswith("ld-linux"), "ld-linux should not be bundled"
-
-
-# ── get_python_paths ─────────────────────────────────────────────
-
-
-class TestGetPythonPaths:
-    def test_finds_python_and_stdlib(self):
-        exe, stdlib = get_python_paths()
-        assert exe.is_file()
-        assert stdlib.is_dir()
-        assert (stdlib / "os.py").is_file()
-
-    def test_stdlib_has_sqlite3(self):
-        _, stdlib = get_python_paths()
-        assert (stdlib / "sqlite3").is_dir()
-
-
-# ── ToolBundler ──────────────────────────────────────────────────
-
-
-class TestToolBundler:
-    def test_bundle_binary(self, tmp_path: Path):
-        """Create a simple binary and verify it's copied."""
-        # Create a minimal script as a "binary"
-        fake_bin = tmp_path / "fake_tool"
-        fake_bin.write_text("#!/bin/sh\necho hello\n")
-        os.chmod(str(fake_bin), 0o755)
-
-        out_dir = tmp_path / "bundle"
-        bundler = ToolBundler(out_dir)
-        dest = bundler.bundle_binary("fake_tool", fake_bin)
-
-        assert dest.is_file()
-        assert dest == out_dir / "bin" / "fake_tool"
-        assert os.access(str(dest), os.X_OK)
-        assert "fake_tool" in bundler.bundled
-
-    def test_bundle_binary_not_found(self, tmp_path: Path):
-        bundler = ToolBundler(tmp_path / "bundle")
-        with pytest.raises(FileNotFoundError):
-            bundler.bundle_binary("totally_nonexistent_binary_xyz")
-
-    @pytest.mark.skipif(
-        not resolve_binary("rustic"), reason="rustic not installed"
-    )
-    def test_bundle_rustic(self, tmp_path: Path):
-        """Bundle the real rustic binary."""
-        bundler = ToolBundler(tmp_path / "bundle")
-        dest = bundler.bundle_binary("rustic")
-        assert dest.is_file()
-
-        # The bundled binary should be executable
-        result = subprocess.run(
-            [str(dest), "--version"],
-            capture_output=True,
-            text=True,
-            env={"LD_LIBRARY_PATH": str(bundler.lib_dir), "HOME": str(tmp_path)},
-        )
-        assert result.returncode == 0
-        assert "rustic" in result.stdout.lower()
-
-    def test_bundle_python(self, tmp_path: Path):
-        """Bundle Python and verify the stdlib is present."""
-        bundler = ToolBundler(tmp_path / "bundle")
-        dest = bundler.bundle_python()
-
-        assert dest.is_file()
-        assert dest.name == "python3"
-        assert os.access(str(dest), os.X_OK)
-
-        # stdlib should be in lib/
-        import sys
-        version = f"python{sys.version_info.major}.{sys.version_info.minor}"
-        stdlib = bundler.lib_dir / version
-        assert stdlib.is_dir()
-        assert (stdlib / "os.py").is_file()
-        assert (stdlib / "json").is_dir()
-        assert (stdlib / "sqlite3").is_dir()
-        assert (stdlib / "pathlib.py").is_file()
-
-        # lib-dynload should have _sqlite3
-        dynload = stdlib / "lib-dynload"
-        assert dynload.is_dir()
-        sqlite_sos = list(dynload.glob("_sqlite3*"))
-        assert len(sqlite_sos) >= 1
-
-        # ── verify bundled Python actually runs ──────────────────
-        env = {
-            "LD_LIBRARY_PATH": str(bundler.lib_dir),
-            "PYTHONHOME": str(bundler.root),
-            "HOME": str(tmp_path),
-        }
-        result = subprocess.run(
-            [str(dest), "-c", "import sqlite3; print('ok')"],
-            capture_output=True,
-            text=True,
-            env=env,
-        )
-        assert result.returncode == 0, (
-            f"Bundled Python failed:\nstdout: {result.stdout}\nstderr: {result.stderr}"
-        )
-        assert result.stdout.strip() == "ok"
-
-        # ── verify test suites are stripped from stdlib ───────────
-        assert not (stdlib / "test").exists(), "stdlib test/ should be excluded"
-        assert not (stdlib / "tkinter").exists(), "tkinter should be excluded"
-
-
 # ── MetaVolumeBuilder ───────────────────────────────────────────
 
 
-@pytest.mark.skipif(
-    not resolve_binary("rustic"), reason="rustic not installed"
-)
-@pytest.mark.skipif(
-    not resolve_binary("xorriso"), reason="xorriso not installed"
-)
 class TestMetaVolumeBuilder:
     """Tests for the full meta disc build.
 
-    The build is expensive (~200 MB of bundled tools), so a single
-    class-scoped fixture is shared across all tests instead of
-    rebuilding per-test.
+    One class-scoped build is shared across all tests.  It runs with
+    nothing on PATH but git and with no zstandard module: the build used
+    to need rustic, xorriso and zstandard on the building computer, for
+    copies no restore path read (#1224).
     """
 
     @pytest.fixture(autouse=True, scope="class")
@@ -224,14 +57,22 @@ class TestMetaVolumeBuilder:
         # cold recovery cache. The dedicated bundling assertions live in
         # tests/recovery_hardening/test_meta_bundles_dvdisaster_source.py.
         builder = MetaVolumeBuilder(output, allow_no_dvdisaster_source=True)
-        builder.build()
+        path = base / "path"
+        path.mkdir()
+        git = shutil.which("git")
+        if git is not None:
+            (path / "git").symlink_to(git)
+        (base / "empty-cache").mkdir()
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setenv("PATH", str(path))
+            mp.setenv("LCSAS_RECOVERY_CACHE", str(base / "empty-cache"))
+            mp.setitem(sys.modules, "zstandard", None)
+            builder.build()
         # Store on the class so test methods can access them
         TestMetaVolumeBuilder._output = output
         TestMetaVolumeBuilder._builder = builder
         TestMetaVolumeBuilder._base = base
         yield
-        # Eager cleanup — avoid retaining ~200 MB in pytest tmp dir
-        import shutil
         shutil.rmtree(str(base), ignore_errors=True)
 
     @property
@@ -320,22 +161,13 @@ class TestMetaVolumeBuilder:
         retired = [r for r in _RETIRED_META_FILES if (self.output / r).exists()]
         assert not retired, f"retired files on the meta disc: {retired}"
         assert sorted(p.name for p in self.output.glob("*.sh")) == ["restore.sh"]
-        assert "rustic" in vi["contents"]["tools"]
-        assert "xorriso" in vi["contents"]["tools"]
-        assert "python3" in vi["contents"]["tools"]
 
-        # Tool versions should be recorded
-        assert "tool_versions" in vi["contents"]
-        tv = vi["contents"]["tool_versions"]
-        assert "python" in tv
-        assert "rustic" in tv
-        assert "xorriso" in tv
-
-        # Tools
-        assert (self.output / "tools" / "bin" / "rustic").is_file()
-        assert (self.output / "tools" / "bin" / "xorriso").is_file()
-        assert (self.output / "tools" / "bin" / "python3").is_file()
-        assert (self.output / "tools" / "lib").is_dir()
+        # #1224: no copies of the building computer's programs.
+        assert "tools" not in vi["contents"]
+        assert "tool_versions" not in vi["contents"]
+        assert "zstd_support" not in vi
+        assert not (self.output / "tools" / "bin").exists()
+        assert not (self.output / "tools" / "lib").exists()
 
         # LCSAS source
         assert (self.output / "lcsas" / "src" / "lcsas" / "__init__.py").is_file()
@@ -353,7 +185,7 @@ class TestMetaVolumeBuilder:
 
     def test_build_top_level_is_the_owners_listing(self):
         """#1008: the top level of a META disc built with no config and
-        no catalog is exactly these 12 entries."""
+        no catalog is exactly these entries."""
         from tests.unit.test_meta_top_level import META_TOP_LEVEL, top_level
 
         assert top_level(self.output) == META_TOP_LEVEL
@@ -366,36 +198,6 @@ class TestMetaVolumeBuilder:
         assert "AES-256-CTR" in content
         assert "scrypt" in content
         assert "Pack File Format" in content
-
-    def test_bundled_rustic_works(self):
-        """The bundled rustic binary should execute successfully."""
-        rustic = self.output / "tools" / "bin" / "rustic"
-        env = {
-            "LD_LIBRARY_PATH": str(self.output / "tools" / "lib"),
-            "HOME": str(self._base),
-        }
-        result = subprocess.run(
-            [str(rustic), "--version"],
-            capture_output=True,
-            text=True,
-            env=env,
-        )
-        assert result.returncode == 0
-
-    def test_bundled_xorriso_works(self):
-        """The bundled xorriso binary should execute successfully."""
-        xorriso = self.output / "tools" / "bin" / "xorriso"
-        env = {
-            "LD_LIBRARY_PATH": str(self.output / "tools" / "lib"),
-            "HOME": str(self._base),
-        }
-        result = subprocess.run(
-            [str(xorriso), "--version"],
-            capture_output=True,
-            text=True,
-            env=env,
-        )
-        assert result.returncode == 0
 
     def test_restore_script_is_valid_bash(self):
         """The generated restore.sh should pass bash syntax check."""
@@ -556,18 +358,15 @@ class TestMetaVolumeBuilder:
 
         Asserts the real ``build()`` output (not a direct helper call)
         carries (1) ``combine_shares.py`` at the meta disc root, and
-        (2) the ``keyshare`` package + its ``wordlist.txt`` under the
-        bundled stdlib — the two halves the heir pre-step needs.
+        (2) the ``keyshare`` package + its ``wordlist.txt`` beside it,
+        as on a data disc (#1224) — the two halves the heir pre-step needs.
         """
-        import sys as _sys
-
         combiner = self.output / "combine_shares.py"
         assert combiner.is_file(), "combine_shares.py not at meta disc root"
         assert os.access(str(combiner), os.X_OK)
 
-        version = f"python{_sys.version_info.major}.{_sys.version_info.minor}"
-        pkg = self.output / "tools" / "lib" / version / "keyshare"
-        assert pkg.is_dir(), "keyshare package not bundled under tools/lib/"
+        pkg = self.output / "keyshare"
+        assert pkg.is_dir(), "keyshare package not beside combine_shares.py"
         assert (pkg / "wordlist.txt").is_file(), "SLIP-0039 wordlist not bundled"
         assert (pkg / "slip39.py").is_file()
 
@@ -580,8 +379,8 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 def _partial_meta_tree(out: Path, cache: Path) -> None:
     """Build the parts of a meta tree the restore scripts depend on.
 
-    Skips the ~200 MB tool bundling (no rustic/xorriso needed) and points
-    the upstream-binary cache at an empty dir so nothing large is copied.
+    Points the upstream-binary cache at an empty dir so nothing large is
+    copied.
     """
     out.mkdir(parents=True, exist_ok=True)
     cache.mkdir(parents=True, exist_ok=True)
@@ -1813,71 +1612,6 @@ class TestMetaStartHereVariants:
                 "every backup set.") in bare
 
 
-# ── RST-04: loud failure when native zstandard is unbundleable ───
-
-
-class TestZstdBundleGuard:
-    """`_bundle_tools` must fail loud when native zstandard is absent.
-
-    The native ``zstandard`` C extension is the FAST tier-3 path; the
-    pure-Python decoder (lcsas.restore._zstd_pure) always ships, so the
-    failure is about not silently shipping a slow-only disc when the
-    owner could have had the fast path.
-    """
-
-    @staticmethod
-    def _patch_heavy(monkeypatch):
-        """No-op the binary/python bundling so the test stays light."""
-        monkeypatch.setattr(ToolBundler, "bundle_binary", lambda self, t: None)
-        monkeypatch.setattr(ToolBundler, "bundle_python", lambda self: None)
-
-    def test_build_fails_when_zstandard_unbundleable(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ):
-        from lcsas.meta.builder import MetaBuildError
-
-        self._patch_heavy(monkeypatch)
-        # Pretend NOTHING is installed on the build host.
-        monkeypatch.setattr(
-            ToolBundler, "_find_installed_package", staticmethod(lambda name: None)
-        )
-        builder = MetaVolumeBuilder(tmp_path / "meta")
-        with pytest.raises(MetaBuildError, match="zstandard"):
-            builder._bundle_tools()
-
-    def test_allow_no_zstd_suppresses_the_failure(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ):
-        self._patch_heavy(monkeypatch)
-        monkeypatch.setattr(
-            ToolBundler, "_find_installed_package", staticmethod(lambda name: None)
-        )
-        builder = MetaVolumeBuilder(tmp_path / "meta", allow_no_zstd=True)
-        # Should not raise; records that native zstd was not bundled.
-        builder._bundle_tools()
-        assert builder._native_zstd_bundled is False
-
-    def test_volume_info_records_zstd_capability(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ):
-        self._patch_heavy(monkeypatch)
-        monkeypatch.setattr(
-            ToolBundler, "_find_installed_package", staticmethod(lambda name: None)
-        )
-        builder = MetaVolumeBuilder(tmp_path / "meta", allow_no_zstd=True)
-        (tmp_path / "meta").mkdir()
-        builder._bundle_tools()
-        builder._write_volume_info()
-        info = json.loads(
-            (tmp_path / "meta" / "volume_info.json").read_text()
-        )
-        zstd = info["zstd_support"]
-        # Pure-Python tier-3 zstd always available; native absent here.
-        assert zstd["pure_python_zstd"] is True
-        assert zstd["native_zstd"] is False
-        assert zstd["native_zstd_arch"] is None
-
-
 # ── Builder private-helper branch coverage (cycle 17) ────────────────
 #
 # These exercise the small error/edge branches of MetaVolumeBuilder's
@@ -1913,14 +1647,6 @@ class TestPinnedDvdisasterSourceName:
         )
 
 
-class TestGetToolVersionFailure:
-    def test_unknown_when_binary_unrunnable(self, tmp_path: Path):
-        # subprocess.run on a nonexistent path raises FileNotFoundError
-        # (an OSError) for both --version and bare version attempts, so
-        # the helper returns "unknown" (builder.py:175-177).
-        assert _get_tool_version(tmp_path / "nope" / "ghost-bin") == "unknown"
-
-
 class TestBuilderProperties:
     def test_output_and_project_root_properties(self, tmp_path: Path):
         b = MetaVolumeBuilder(tmp_path / "out", project_root=tmp_path)
@@ -1929,15 +1655,17 @@ class TestBuilderProperties:
 
 
 class TestMissingRequiredContents:
-    def test_empty_output_reports_tools_dir_missing(self, tmp_path: Path):
-        # tools is a directory-contract entry: an empty output tree makes
-        # it (and every file entry) missing — hits the tools is_dir guard
-        # (builder.py:1785) plus the file elif.
+    def test_an_empty_output_misses_every_required_file(
+        self, tmp_path: Path,
+    ):
+        from lcsas.meta.required_contents import required_meta_paths
+
         out = tmp_path / "out"
         out.mkdir()
         b = MetaVolumeBuilder(out, project_root=tmp_path)
         missing = b.missing_required_contents()
-        assert "tools" in missing
+        assert missing == required_meta_paths()
+        assert "keyshare/wordlist.txt" in missing
 
 
 class TestBundleDvdisasterSource:
@@ -2149,9 +1877,7 @@ def _stub_required_contents(out: Path) -> None:
 
     for rel in required_meta_paths():
         path = out / rel
-        if rel == "tools":
-            path.mkdir(parents=True, exist_ok=True)
-        elif not path.exists():
+        if not path.exists():
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(b"contract-stub\n")
 
@@ -3021,68 +2747,6 @@ class TestBundleUpstreamBinariesStaging:
         assert sorted(
             p.relative_to(win_dst).as_posix() for p in win_dst.rglob("*")
         ) == ["Lib", "Lib/os.py", "python.exe"]
-
-
-# ── ToolBundler edge-branch coverage (cycle 19) ──────────────────────
-
-
-class TestBundlerEdgeBranches:
-    def test_get_shared_libs_bare_absolute_path_lib(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ):
-        # ldd output where a bundleable lib appears as a BARE absolute path
-        # (no "=>", like the loader line) -> the elif branch appends it
-        # (bundler.py:87-90).  The real loader is glibc-filtered, so this
-        # path only fires for a synthetic non-glibc bare-path entry.
-        from lcsas.meta import bundler as _bnd
-
-        fake_so = tmp_path / "libwidget.so.1"
-        fake_so.write_bytes(b"\x7fELF")
-
-        class _Result:
-            stdout = f"\t{fake_so} (0x00007f0000000000)\n"
-
-        monkeypatch.setattr(_bnd.subprocess, "run", lambda *a, **k: _Result())
-        libs = get_shared_libs(tmp_path / "anybin")
-        assert fake_so.resolve() in libs
-
-    def test_get_python_paths_sysconfig_fallback(
-        self, monkeypatch: pytest.MonkeyPatch
-    ):
-        # base_prefix with no lib/<ver>/os.py -> fall through to the
-        # sysconfig stdlib path (bundler.py:114-120).
-        from lcsas.meta import bundler as _bnd
-
-        monkeypatch.setattr(
-            _bnd.sys, "base_prefix", "/nonexistent-prefix-xyz"
-        )
-        _exe, stdlib = get_python_paths()
-        assert (stdlib / "os.py").is_file()
-
-    def test_find_installed_package_single_file_module(
-        self, monkeypatch: pytest.MonkeyPatch
-    ):
-        # A bundleable name that imports to a single-file MODULE (has
-        # __file__, no __path__) -> returns its parent (bundler.py:338-339).
-        name = sorted(ToolBundler._BUNDLEABLE_PACKAGES)[0]
-        fake = _types.ModuleType(name)
-        fake.__file__ = "/tmp/fake_pkg/mod.py"  # no __path__
-        monkeypatch.setattr(_importlib, "import_module", lambda _n: fake)
-        assert ToolBundler._find_installed_package(name) == Path("/tmp/fake_pkg")
-
-    def test_find_installed_package_no_path_no_file(
-        self, monkeypatch: pytest.MonkeyPatch
-    ):
-        # Module with neither __path__ nor __file__ -> None (bundler.py:341).
-        name = sorted(ToolBundler._BUNDLEABLE_PACKAGES)[0]
-        fake = _types.ModuleType(name)
-        fake.__dict__.pop("__file__", None)
-        monkeypatch.setattr(_importlib, "import_module", lambda _n: fake)
-        assert ToolBundler._find_installed_package(name) is None
-
-    def test_find_installed_package_rejects_unlisted(self):
-        with pytest.raises(ValueError, match="not in the allowed bundle list"):
-            ToolBundler._find_installed_package("requests")
 
 
 def test_meta_label_is_lcsas_meta_whatever_the_prefix(tmp_path):

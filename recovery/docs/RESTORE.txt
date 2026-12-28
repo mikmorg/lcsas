@@ -55,8 +55,11 @@ WHAT'S ON THE META DISC
                                     restore.sh uses it when it must.
   combine_shares.py                 Rebuilds a split password from its
                                     share cards.
-  tools/                            Programs copied from the computer
-                                    that made this disc.
+  keyshare/                         The part of the LCSAS source that
+                                    combine_shares.py uses.
+  tools/                            The source code of dvdisaster, for a
+                                    programmer; not needed for a
+                                    restore.
   lcsas/                            The LCSAS source code.
   source/                           The LCSAS source's project files and
                                     documentation (README.md,

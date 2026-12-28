@@ -224,7 +224,7 @@ xorriso -as mkisofs -V LCSAS_META \
 That is the entire step. The meta disc contains:
 
 - `restore.sh` (production) — the one restore driver (POSIX sh)
-- `tools/bin/{rustic,xorriso,python3}` — bundled binaries
+- `recovery/bin/<triple>/` — the restore programs
 - `recovery/docs/RESTORE.txt` — production docs (the heir walkthrough)
 - `START_HERE.txt` — production landing page
 - `lcsas/src/lcsas/` — full source

@@ -76,8 +76,8 @@ doing it by hand.
    words from the LCSAS/SLIP-0039 wordlist (1024 words, each uniquely
    identified by its first 4 letters). The list is the file
    `keyshare/wordlist.txt`: in the `keyshare/` folder beside `combine_shares.py`
-   on a data disc, and on the META disc under `tools/lib/` and in
-   `lcsas/src/lcsas/keyshare/`; it is compiled into `lcsas-shares` as
+   on a data disc and on the META disc (a META disc made before rc18 has it
+   in `lcsas/src/lcsas/keyshare/`); it is compiled into `lcsas-shares` as
    `wordlist.c`. You may type just the first 4
    letters of each word — the bundled combiners (`lcsas-shares`,
    `combine_shares.py`, and `lcsas password combine`) expand any unambiguous

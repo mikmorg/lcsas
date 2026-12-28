@@ -476,9 +476,7 @@ def test_the_last_line_says_what_was_not_compared(
                for rel in tier1_binary_paths(target)}
     for rel in required_meta_paths():
         path = meta / rel
-        if rel == "tools":
-            path.mkdir()
-        elif not path.exists():
+        if not path.exists():
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(headers.get(rel, b"stub\n"))
     MetaVolumeBuilder(meta)._regenerate_recovery_manifest(recovery_dst)

@@ -40,7 +40,6 @@ if TYPE_CHECKING:  # sqlite3 is imported lazily where it is actually used
     from lcsas.staging.repo_marker import RepoMarker
 
 from lcsas.config.settings import LCSASConfig
-from lcsas.meta.bundler import ToolBundler
 from lcsas.meta.required_contents import (
     APPROVED_TARGETS,
     musl_loader_name,
@@ -72,9 +71,6 @@ _logger = logging.getLogger(__name__)
 class MetaBuildError(Exception):
     """A meta disc could not be built completely / safely."""
 
-
-_REQUIRED_TOOLS = ("rustic", "xorriso")
-_OPTIONAL_TOOLS = ("dvdisaster",)
 
 # Directories / files to copy from the LCSAS source tree.
 _SOURCE_ITEMS = ("src",)
@@ -157,37 +153,6 @@ def _write_and_sync(path: Path, content: str) -> None:
         f.write(content)
         f.flush()
         os.fsync(f.fileno())
-
-
-def _get_tool_version(tool_path: Path) -> str:
-    """Run *tool_path* with common version flags and return the version string.
-
-    Tries ``--version``, then ``version`` (rustic uses bare ``version``).
-    Returns ``"unknown"`` if all attempts fail.
-    """
-    import subprocess
-
-    for args in ([str(tool_path), "--version"], [str(tool_path), "version"]):
-        try:
-            result = subprocess.run(
-                args,
-                capture_output=True,
-                text=True,
-                timeout=10,
-                env={
-                    **os.environ,
-                    "LD_LIBRARY_PATH": str(tool_path.parent.parent / "lib")
-                    + ":" + os.environ.get("LD_LIBRARY_PATH", ""),
-                },
-            )
-            if result.returncode == 0 and result.stdout.strip():
-                # Return first non-empty line
-                for line in result.stdout.strip().splitlines():
-                    if line.strip():
-                        return line.strip()
-        except (subprocess.TimeoutExpired, OSError):
-            continue
-    return "unknown"
 
 
 def render_meta_volume_info_txt(built_at: datetime) -> str:
@@ -537,7 +502,7 @@ _INCOMPLETE_MARKER = INCOMPLETE_MARKER
 #: an older build wrote there (#1113).  build() removes each one before
 #: it writes anything, so a rebuild into an old output folder keeps no
 #: file the new build would not write: not the old tools/lib/pythonX.Y
-#: and keyshare (ToolBundler skips what is there), nor PASSWORD_INFO.txt
+#: of a disc built before rc18 (#1224), nor PASSWORD_INFO.txt
 #: and CONFIG_SUMMARY.txt from a build that had a config, nor a
 #: recovery/ when this build bundles none.  The root MANIFEST.sha256
 #: (#1074) hashes every file outside recovery/, so a stale file would be
@@ -555,6 +520,7 @@ GENERATED_TOP_LEVEL = frozenset({
     "restore.sh",
     "restore.bat",
     "combine_shares.py",
+    "keyshare",
     "python_reader.py",
     "lcsas",
     "recovery",
@@ -742,14 +708,13 @@ class MetaVolumeBuilder:
         ├── VOLUME_INFO.txt   plain-text "what this disc is"
         ├── volume_info.json  self-describing metadata
         ├── combine_shares.py the share-card combiner (Python)
+        ├── keyshare/         the package it imports
         ├── python_reader.py  the tier-3 Python reader
         ├── lcsas/
         │   └── src/lcsas/    LCSAS Python package
         ├── recovery/         tier-1 binaries, scripts (restore_auto.sh
         │                     for automation), docs (RESTORE.txt)
-        ├── tools/
-        │   ├── bin/          rustic, xorriso, python3
-        │   └── lib/          shared libs + python stdlib
+        ├── tools/src/        the pinned dvdisaster source
         └── source/           README.md, pyproject.toml, docs/ (the
                               developer files, #1008)
 
@@ -774,7 +739,6 @@ class MetaVolumeBuilder:
         catalog_db_path: Path | None = None,
         recovery_dir: Path | None = None,
         bundle_recovery_toolchain: bool = True,
-        allow_no_zstd: bool = False,
         allow_no_dvdisaster_source: bool = False,
         allow_missing_metadata: bool = False,
     ) -> None:
@@ -791,7 +755,6 @@ class MetaVolumeBuilder:
         self._config = config
         self._catalog_db_path = catalog_db_path
         self._bundle_recovery_toolchain = bundle_recovery_toolchain
-        self._allow_no_zstd = allow_no_zstd
         self._allow_no_dvdisaster_source = allow_no_dvdisaster_source
         # The source tarball on this disc, for volume_info.json; None when
         # it was left off (--allow-no-dvdisaster-source).
@@ -801,12 +764,6 @@ class MetaVolumeBuilder:
         # reach the builder because _write_volume_info runs inside build()
         # — the disc itself must carry the fact that gaps were accepted.
         self._allow_missing_metadata = allow_missing_metadata
-        # Whether the native ``zstandard`` package was bundled for this
-        # build host's arch/CPython.  Recorded in volume_info.json so
-        # ``lcsas meta verify`` can report tier-3 native-zstd coverage.
-        # (Tier-3 zstd ALSO works via the bundled pure-Python decoder on
-        # every target, so a False here is a speed note, not a gap.)
-        self._native_zstd_bundled = False
         # Per-repo outcome of _bundle_metadata (#435).  Empty until it
         # runs; stays empty when there is no catalog to read (such a
         # build bundles no repository metadata by design).
@@ -841,7 +798,7 @@ class MetaVolumeBuilder:
             Path to the meta disc root directory.
         """
         # The disc's one restore driver comes from the recovery/ tree;
-        # check for it before the slow tool bundling (#689).
+        # check for it before anything is written (#689).
         self._require_restore_driver(self._recovery_dir / "scripts" / "restore.sh")
         self._require_running_source()
         self._require_joinable_tables()
@@ -854,7 +811,6 @@ class MetaVolumeBuilder:
         incomplete_marker = self._output / _INCOMPLETE_MARKER
         incomplete_marker.write_text("Meta disc build in progress\n")
 
-        self._bundle_tools()
         self._bundle_source()
         self._bundle_docs()
         self._bundle_dvdisaster_source()
@@ -945,8 +901,8 @@ class MetaVolumeBuilder:
 
         Each step below writes its own files, and several skip what is
         already there, so a rebuild into an old output folder kept files
-        the new build does not write (the old Python standard library
-        and keyshare package under tools/lib/, the config pages of a
+        the new build does not write (the Python standard library
+        older builds put under tools/lib/, the config pages of a
         build that had a config), and the root MANIFEST.sha256 then
         vouched for them.  Every name in ``GENERATED_TOP_LEVEL`` is
         removed first, as ``_bundle_metadata`` removes metadata/ (#1075),
@@ -980,17 +936,12 @@ class MetaVolumeBuilder:
         """Return required-contents paths absent from the built output.
 
         RST-05: walks the 2026-06 required-contents contract
-        (``required_meta_paths``) against ``self._output``.  A path that
-        names a directory (e.g. ``tools``) is satisfied by the directory
-        existing; everything else must be a file.  Empty list ⇒ complete.
+        (``required_meta_paths``) against ``self._output``.  Empty list ⇒
+        complete.
         """
         missing: list[str] = []
         for rel in required_meta_paths():
-            target = self._output / rel
-            if rel == "tools":
-                if not target.is_dir():
-                    missing.append(rel)
-            elif not target.is_file():
+            if not (self._output / rel).is_file():
                 missing.append(rel)
         # Per-repo metadata keys (issue #367): each repository copied under
         # metadata/<repo>/ must carry its keys/ subtree — without a
@@ -1018,69 +969,6 @@ class MetaVolumeBuilder:
             rel for rel in recommended_meta_paths()
             if not (self._output / rel).is_file()
         ]
-
-    # ── Tool bundling ────────────────────────────────────────────
-
-    def _bundle_tools(self) -> None:
-        """Bundle rustic, xorriso, and Python with shared libs.
-
-        Also bundles optional tools (dvdisaster) if available on PATH,
-        a copy of rustic as ``rustic-static`` when the host's rustic is
-        statically linked, and the ``zstandard`` Python package for
-        zstd-compressed repo support.
-        """
-        tools_dir = self._output / "tools"
-        bundler = ToolBundler(tools_dir)
-
-        for tool in _REQUIRED_TOOLS:
-            bundler.bundle_binary(tool)
-
-        for tool in _OPTIONAL_TOOLS:
-            if shutil.which(tool):
-                bundler.bundle_binary(tool)
-
-        bundler.bundle_python()
-
-        # Bundle the native ``zstandard`` package for fast tier-3 restore
-        # of zstd-compressed repos (rustic v2 default).  This copies the
-        # BUILD HOST's arch/CPython-specific C extension, so it only helps
-        # restore hosts that match.  Cross-target / future-CPython hosts
-        # fall back to the bundled pure-Python decoder
-        # (``lcsas.restore._zstd_pure``), which is slower but always works.
-        #
-        # RST-04: if the build host has no ``zstandard`` at all the native
-        # copy is silently absent; fail loud unless explicitly allowed, so
-        # an owner who WANTED the fast path isn't surprised by a
-        # pure-Python-only meta disc.
-        self._native_zstd_bundled = (
-            bundler.bundle_python_package("zstandard") is not None
-        )
-        if not self._native_zstd_bundled and not self._allow_no_zstd:
-            raise MetaBuildError(
-                "zstandard is not installed on the build host — the fast "
-                "tier-3 restore path for zstd-compressed (default) repositories "
-                "would not be bundled. The pure-Python decoder still works "
-                "(slower), but if you want the native fast path, install it "
-                "(pip install zstandard). Pass --allow-no-zstd to build "
-                "anyway."
-            )
-
-        # Bundle the stdlib-only SLIP-0039 keyshare package (+ wordlist.txt)
-        # so the standalone combine_shares.py pre-step can reconstruct a
-        # split repository password.  Lands as top-level ``keyshare`` under the
-        # bundled stdlib (importlib resolves it to .../lcsas/keyshare).
-        bundler.bundle_python_package("lcsas.keyshare")
-
-        # Glibc-independent fallback: if the bundled rustic is statically
-        # linked (no shared deps), copy it as tools/bin/rustic-static too.
-        bundled_rustic = bundler.bin_dir / "rustic"
-        if bundled_rustic.is_file():
-            from lcsas.meta.bundler import get_shared_libs
-
-            dst = bundler.bin_dir / "rustic-static"
-            if not get_shared_libs(bundled_rustic) and not dst.exists():
-                shutil.copy2(str(bundled_rustic), str(dst))
-                os.chmod(str(dst), 0o755)
 
     # ── Source bundling ──────────────────────────────────────────
 
@@ -1206,9 +1094,9 @@ class MetaVolumeBuilder:
             raise MetaBuildError(
                 f"pinned dvdisaster source {pin.filename} not found in the "
                 f"recovery cache ({cache_root / pin.relpath}). Run "
-                "`sh recovery/scripts/fetch_upstream.sh` to download it, or pass --allow-no-dvdisaster-source to "
-                "build a meta disc whose RS03 spec lacks its reference "
-                "source."
+                "`sh recovery/scripts/fetch_upstream.sh` to download it, or "
+                "pass --allow-no-dvdisaster-source to build a meta disc "
+                "whose RS03 spec lacks its reference source."
             )
 
         dst_dir = self._output / DVDISASTER_SOURCE_SUBDIR
@@ -1233,16 +1121,17 @@ class MetaVolumeBuilder:
         os.chmod(str(restorer_path), 0o755)
 
     def _bundle_keyshare_combiner(self) -> None:
-        """Place combine_shares.py at the meta disc root.
+        """Place combine_shares.py and ``keyshare/`` at the meta disc root.
 
         This standalone, stdlib-only pre-step reconstructs a SLIP-0039
         split repository password (any K of N shares) and prints it so an heir
         can feed it to the normal restore flow.  It imports ONLY the
-        bundled ``lcsas.keyshare`` package, so reconstruction survives
-        even if the rest of LCSAS is broken.
+        ``keyshare`` package, which it finds beside itself, as on a data
+        disc (#1001, #1224), so reconstruction survives even if the rest
+        of LCSAS is broken.
 
         Manifest pinning: ``combine_shares.py`` and the bundled
-        ``keyshare/wordlist.txt`` are NOT rows in
+        ``keyshare/`` are NOT rows in
         ``recovery/MANIFEST.sha256``.  That "files-we-author" manifest
         is rooted at, and ``find``-verified against, the ``recovery/``
         tree (the tier-1 C binary, vendored sqlite/zstd, recovery
@@ -1265,6 +1154,12 @@ class MetaVolumeBuilder:
         dst = self._output / "combine_shares.py"
         shutil.copy2(str(src), str(dst))
         os.chmod(str(dst), 0o755)
+        from lcsas.staging.metadata import keyshare_files
+
+        package = self._output / "keyshare"
+        package.mkdir(exist_ok=True)
+        for path in keyshare_files():
+            shutil.copy2(str(path), str(package / path.name))
 
     def _bundle_recovery_toolchain_artifacts(self) -> None:
         """Bundle the C89 + POSIX-sh recovery toolchain onto the meta disc.
@@ -2299,28 +2194,6 @@ class MetaVolumeBuilder:
 
     def _write_volume_info(self) -> None:
         """Write self-describing metadata for the meta disc."""
-        # Determine which optional tools were actually bundled
-        tools_bin = self._output / "tools" / "bin"
-        bundled_tools = list(_REQUIRED_TOOLS) + ["python3"]
-        for tool in _OPTIONAL_TOOLS:
-            if (tools_bin / tool).exists():
-                bundled_tools.append(tool)
-        if (tools_bin / "rustic-static").exists():
-            bundled_tools.append("rustic-static")
-
-        # Collect tool versions
-        tool_versions = {
-            "python": f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}",
-        }
-        for tool_name in ("rustic", "xorriso", "dvdisaster"):
-            tool_path = tools_bin / tool_name
-            if tool_path.exists():
-                tool_versions[tool_name] = _get_tool_version(tool_path)
-        if (tools_bin / "rustic-static").exists():
-            tool_versions["rustic-static"] = _get_tool_version(
-                tools_bin / "rustic-static"
-            )
-
         built_at = datetime.now(UTC)
         info = {
             "type": "meta",
@@ -2332,8 +2205,6 @@ class MetaVolumeBuilder:
                 f".{sys.version_info.micro}"
             ),
             "contents": {
-                "tools": bundled_tools,
-                "tool_versions": tool_versions,
                 "lcsas_source": True,
                 "restore_script": "restore.sh",
                 # Key name kept for readers of older discs.  Since #689
@@ -2341,21 +2212,6 @@ class MetaVolumeBuilder:
                 # recovery/scripts/restore_auto.sh.
                 "restore_auto_script": RESTORE_AUTO_SCRIPT_PATH,
                 "documentation": True,
-            },
-            # Tier-3 zstd capability (RST-04).  ``native_zstd`` records
-            # whether the build host's ``zstandard`` C extension was bundled
-            # (fast path, host-arch/CPython-specific).  ``pure_python_zstd``
-            # is always True: the stdlib-only decoder
-            # (lcsas.restore._zstd_pure) ships in the LCSAS source and works
-            # on every target / CPython minor.
-            "zstd_support": {
-                "native_zstd": self._native_zstd_bundled,
-                "native_zstd_arch": (
-                    f"linux-{os.uname().machine}-cp"
-                    f"{sys.version_info.major}{sys.version_info.minor}"
-                    if self._native_zstd_bundled else None
-                ),
-                "pure_python_zstd": True,
             },
             # The dvdisaster source archive in tools/src/, or null when it
             # was left off (--allow-no-dvdisaster-source): how `meta verify

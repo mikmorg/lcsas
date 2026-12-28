@@ -310,8 +310,8 @@ VOLUME LAYOUT (LCSAS data disc)
   issue #811).  The packs fill what is left.
 
   The recovery tools (recovery/, with bin/<arch>/lcsas-restore,
-  scripts/restore.sh and these docs), the bundled tools/ and the
-  LCSAS source are on the separate META disc (label LCSAS_META), not
+  scripts/restore.sh and these docs), the dvdisaster source
+  (tools/src/) and the LCSAS source are on the separate META disc (label LCSAS_META), not
   on data discs.  A META disc built from the catalog also carries
   metadata/<repo_id>/ for each backup set whose mirror it could read,
   and metadata/RETIRED_SETS.txt, but no data/, no catalog.db and no

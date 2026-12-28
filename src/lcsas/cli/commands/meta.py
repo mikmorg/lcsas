@@ -47,7 +47,6 @@ def cmd_meta_build(args: argparse.Namespace) -> int:
         project_root=args.project_root,
         config=config,
         catalog_db_path=db_path,
-        allow_no_zstd=getattr(args, "allow_no_zstd", False),
         allow_no_dvdisaster_source=getattr(
             args, "allow_no_dvdisaster_source", False
         ),
@@ -84,7 +83,6 @@ def cmd_meta_build(args: argparse.Namespace) -> int:
         builder.build()
     except FileNotFoundError as e:
         logger.error(f"{e}")
-        logger.error("Ensure rustic, xorriso, and python3 are installed.")
         return 1
     except MetaBuildError as e:
         logger.error(f"{e}")
@@ -336,7 +334,7 @@ def cmd_meta_build(args: argparse.Namespace) -> int:
 
     logger.info(f"Meta disc built successfully at {output}")
     logger.info("Contents:")
-    logger.info("  tools/          Portable rustic, xorriso, python3 + libraries")
+    logger.info("  recovery/       Recovery programs for every computer, and the manuals")
     logger.info("  lcsas/          LCSAS source code")
     logger.info("  restore.sh      Bootstrap restore script")
     logger.info("  MANIFEST.sha256 SHA-256 of every file outside recovery/")
@@ -537,13 +535,17 @@ def cmd_meta_verify(args: argparse.Namespace) -> int:
     # catch a *never-bundled* target — this contract check can.  Rooted
     # at the meta disc output dir (not recovery/), so it also covers the
     # root-level restore artifacts that live outside recovery/.
-    from lcsas.meta.required_contents import VINTAGE_NOTE, required_meta_paths
+    from lcsas.meta.required_contents import (
+        KEYSHARE_PATHS,
+        VINTAGE_NOTE,
+        has_older_keyshare,
+        required_meta_paths,
+    )
+    older_keyshare = has_older_keyshare(out)
     for rel in required_meta_paths():
-        path = out / rel
-        if rel == "tools":
-            if not path.is_dir():
-                absent.append(rel)
-        elif not path.is_file():
+        if older_keyshare and rel in KEYSHARE_PATHS:
+            continue  # a disc from before keyshare/ moved (#1224)
+        if not (out / rel).is_file():
             absent.append(rel)
 
     for rel in sorted(missing):

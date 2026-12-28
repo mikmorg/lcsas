@@ -5,7 +5,7 @@ Covers:
       password — both in-process (for line coverage) and as a subprocess
       whose ONLY importable LCSAS surface is the keyshare package (proving
       the survives-even-if-the-rest-is-broken contract);
-  (b) the meta bundler ships the keyshare package + wordlist + the
+  (b) the meta builder ships the keyshare package + wordlist + the
       combiner script;
   (c) PASSWORD_INFO / START_HERE show the split-password pre-step for a
       split archive and hide it for an archive whose password is not split.
@@ -17,7 +17,6 @@ branches.
 
 from __future__ import annotations
 
-import shutil
 import subprocess
 import sys
 import textwrap
@@ -235,44 +234,27 @@ class TestCombinerInProcess:
 class TestCombinerIsolation:
     """The combiner reconstructs with ONLY the keyshare package importable.
 
-    Replicates the EXACT meta disc layout the builder produces:
-    ``combine_shares.py`` at the meta disc root and the bundled
-    ``keyshare`` package under ``tools/lib/pythonX.Y/`` (where
-    ``bundle_python_package`` lands it).  The script is run as a
-    subprocess with NO PYTHONPATH and ``lcsas`` actively blocked, so it
-    MUST discover the bundled package via its own sys.path bootstrap —
+    Uses the files the META builder writes: ``combine_shares.py`` at the
+    disc root and the ``keyshare`` package beside it (#1224).  The script
+    is run as a subprocess with NO PYTHONPATH and ``lcsas`` actively
+    blocked, so it MUST find the package beside itself —
     proving the documented bare ``python3 combine_shares.py`` heir
     invocation works even when the rest of LCSAS is absent/broken.
     """
 
     @staticmethod
     def _stage_meta_layout(tmp_path: Path) -> Path:
-        """Mirror ``MetaVolumeBuilder`` output for the keyshare bits.
+        """What ``MetaVolumeBuilder`` writes for the share combiner."""
+        from lcsas.meta.builder import MetaVolumeBuilder
 
-        Combiner at the root; the ``keyshare`` package under
-        ``tools/lib/pythonX.Y/keyshare`` (NOT a sibling of the combiner).
-        """
         sandbox = tmp_path / "meta"
-        lib_dir = (
-            sandbox
-            / "tools"
-            / "lib"
-            / f"python{sys.version_info.major}.{sys.version_info.minor}"
-        )
-        lib_dir.mkdir(parents=True)
-        shutil.copytree(
-            Path(_ks_pkg.__path__[0]),
-            lib_dir / "keyshare",
-            ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
-        )
-        shutil.copy(_COMBINER_SRC, sandbox / "combine_shares.py")
+        sandbox.mkdir()
+        MetaVolumeBuilder(sandbox)._bundle_keyshare_combiner()
         return sandbox
 
     def test_wordlist_present_in_layout(self, tmp_path):
         sandbox = self._stage_meta_layout(tmp_path)
-        version = f"python{sys.version_info.major}.{sys.version_info.minor}"
-        wordlist = sandbox / "tools" / "lib" / version / "keyshare" / "wordlist.txt"
-        assert wordlist.is_file()
+        assert (sandbox / "keyshare" / "wordlist.txt").is_file()
 
     def test_reconstructs_with_lcsas_blocked(self, tmp_path):
         sandbox = self._stage_meta_layout(tmp_path)
@@ -316,15 +298,17 @@ class TestCombinerIsolation:
         assert result.returncode == 0, result.stderr.decode()
         assert result.stdout == _PASSWORD
 
-    def test_the_bundled_stdlib_does_not_shadow_this_pythons(self, tmp_path):
-        """#1130: tools/lib/pythonX.Y is the META builder's whole
-        standard library; a Python of another minor version must keep
-        its own modules (a 3.12 ``re`` stops 3.14 with "SRE module
-        mismatch").  Here that library's ``hashlib``, which keyshare
-        imports, is one that fails."""
+    def test_no_folder_under_tools_is_on_the_import_path(self, tmp_path):
+        """#1130, #1224: older discs had the META builder's whole
+        standard library in tools/lib/pythonX.Y, and a Python of another
+        minor version must keep its own modules (a 3.12 ``re`` stops 3.14
+        with "SRE module mismatch").  Here that library's ``hashlib``,
+        which keyshare imports, is one that fails."""
         sandbox = self._stage_meta_layout(tmp_path)
         version = f"python{sys.version_info.major}.{sys.version_info.minor}"
-        (sandbox / "tools" / "lib" / version / "hashlib.py").write_text(
+        lib = sandbox / "tools" / "lib" / version
+        lib.mkdir(parents=True)
+        (lib / "hashlib.py").write_text(
             'raise AssertionError("another Python\'s hashlib")\n')
         mns = _make_2of5()
         (sandbox / "a.txt").write_text(mns[0] + "\n")
@@ -430,7 +414,7 @@ class TestCombinerOldPython:
         assert "Traceback" not in err and "OK" not in err
 
 
-# ── (b) meta bundler ships package + wordlist + combiner ────────────
+# ── (b) meta builder ships package + wordlist + combiner ────────────
 
 
 class TestBundlerShipsKeyshare:
@@ -463,32 +447,20 @@ class TestBundlerShipsKeyshare:
         with pytest.raises(FileNotFoundError, match="combine_shares.py missing"):
             builder._bundle_keyshare_combiner()
 
-    def test_bundler_allows_keyshare_package(self):
-        """The keyshare package is on the bundle allowlist and resolves."""
-        from lcsas.meta.bundler import ToolBundler
+    def test_the_keyshare_package_is_beside_the_combiner(self, tmp_path):
+        """#1224: the whole package, as on a data disc, and exactly the
+        files the required-contents check asks for."""
+        from lcsas.meta.builder import MetaVolumeBuilder
+        from lcsas.meta.required_contents import KEYSHARE_PATHS
 
-        assert "lcsas.keyshare" in ToolBundler._BUNDLEABLE_PACKAGES
-        pkg_dir = ToolBundler._find_installed_package("lcsas.keyshare")
-        assert pkg_dir is not None
-        assert (pkg_dir / "wordlist.txt").is_file()
-
-    def test_bundle_python_package_ships_keyshare_with_wordlist(self, tmp_path):
-        """bundle_python_package lands keyshare (top-level) incl. wordlist.txt."""
-        from lcsas.meta.bundler import ToolBundler
-
-        bundler = ToolBundler(tmp_path / "meta")
-        lib_dir = tmp_path / "meta" / "tools" / "lib"
-        lib_dir.mkdir(parents=True)
-        bundler._lib_dir = lib_dir
-
-        dest = bundler.bundle_python_package("lcsas.keyshare")
-
-        assert dest is not None
-        # importlib resolves lcsas.keyshare -> .../lcsas/keyshare, so it
-        # lands as the top-level package directory ``keyshare``.
-        assert dest.name == "keyshare"
-        assert (dest / "wordlist.txt").is_file()
-        assert (dest / "slip39.py").is_file()
+        out = tmp_path / "meta"
+        out.mkdir()
+        MetaVolumeBuilder(out)._bundle_keyshare_combiner()
+        source = Path(_ks_pkg.__path__[0])
+        want = {p.name: p.read_bytes() for p in source.iterdir() if p.is_file()}
+        got = {p.name: p.read_bytes() for p in (out / "keyshare").iterdir()}
+        assert got == want
+        assert {f"keyshare/{name}" for name in got} == set(KEYSHARE_PATHS)
 
 
 # ── (c) PASSWORD_INFO / START_HERE gating ────────────────────────────────

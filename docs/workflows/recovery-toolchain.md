@@ -22,7 +22,7 @@ LCSAS is built on a strict **zero runtime dependencies** rule
 plus an optional `zstandard`, so a fresh machine can decrypt and
 extract a Rustic repository with nothing but a Python 3 interpreter
 (`src/lcsas/restore/restic_fallback.py`).  The META disc goes
-further — it bundles static binaries (rustic, xorriso, python3, and
+further — it bundles static binaries (rustic, restic, python3, and
 our own tier-1 binaries) so a bare machine with no network and no
 package manager can still drive the full restore pipeline.
 

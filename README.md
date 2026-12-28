@@ -14,7 +14,7 @@ Durable, offline-first cold archival for Linux — built so data stays restorabl
 - **A Catalog on Every Disc** — every disc carries a disc catalog: a SQLite copy of the catalog, current as of that disc's burn
 - **Local Mirror Strategy** — the mirror stays on local disk, so consolidation needs no offsite discs
 - **Bit-Rot Immunity** — DVDisaster RS03 error correction wraps every ISO image
-- **Self-Contained Restore** — the meta disc bundles portable tools + source so the discs plus the password are enough to restore, with no system dependencies
+- **Self-Contained Restore** — the meta disc bundles restore programs + source so the discs plus the password are enough to restore, with no system dependencies
 
 ## Quick Start
 
@@ -585,9 +585,10 @@ The **meta disc** solves this by bundling *everything* needed for a restore onto
 
 | Path | Contents |
 |------|----------|
-| `recovery/bin/<triple>/` | Per-platform tier-1 (`lcsas-restore`), share combiner (`lcsas-shares`), disc repair (`lcsas-ecc`) and tier-2 (`rustic-static`) binaries for six targets: Linux x86_64/aarch64/armv7 musl, macOS Intel + Apple Silicon, Windows x86_64-gnu.  See [`docs/history/CROSS_PLATFORM_META_RFC.md`](docs/history/CROSS_PLATFORM_META_RFC.md). |
+| `recovery/bin/<triple>/` | Per-platform tier-1 (`lcsas-restore`), share combiner (`lcsas-shares`), disc repair (`lcsas-ecc`) and tier-2 (`rustic-static`) binaries, and a Python for tier 3, for six targets: Linux x86_64/aarch64/armv7 musl, macOS Intel + Apple Silicon, Windows x86_64-gnu.  See [`docs/history/CROSS_PLATFORM_META_RFC.md`](docs/history/CROSS_PLATFORM_META_RFC.md). |
 | `metadata/<id>/` | Every backup set's keys, index and snapshots as of the meta disc's build, with its `LCSAS_BACKUP_SET.txt` (the set's name).  The newest data disc carries newer copies. |
-| `tools/` | Portable Linux x86_64 tools (rustic, Python 3) and shared libraries for the bundled CPython interpreter (tier-3 fallback) |
+| `combine_shares.py`, `keyshare/` | Rebuilds a split password from its share cards (Python 3.10+), and the code it uses |
+| `tools/src/` | dvdisaster's source code, the reference for the error correction format |
 | `lcsas/src/` | Complete LCSAS source code (zero pip dependencies) |
 | `recovery/docs/` | On-disc recovery manual (`RESTORE.txt`, `TIERS.txt`, `ENV_VARS.txt`, …) |
 | `restore.sh` | Interactive restore script — start here |

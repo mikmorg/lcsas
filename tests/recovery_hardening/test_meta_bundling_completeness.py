@@ -420,11 +420,7 @@ def test_built_meta_volume_satisfies_required_contents() -> None:
 
     absent: list[str] = []
     for rel in required_meta_paths():
-        path = built / rel
-        if rel == "tools":
-            if not path.is_dir():
-                absent.append(rel)
-        elif not path.is_file():
+        if not (built / rel).is_file():
             absent.append(rel)
 
     assert not absent, (
@@ -442,12 +438,14 @@ def test_built_meta_volume_satisfies_required_contents() -> None:
         CATALOG_TOP_LEVEL,
         CONFIG_TOP_LEVEL,
         META_TOP_LEVEL,
+        SOURCE_TOP_LEVEL,
         top_level,
     )
 
     have = top_level(built)
-    assert have >= META_TOP_LEVEL, sorted(META_TOP_LEVEL - have)
-    extra = have - META_TOP_LEVEL - CONFIG_TOP_LEVEL - CATALOG_TOP_LEVEL
+    want = META_TOP_LEVEL | SOURCE_TOP_LEVEL
+    assert have >= want, sorted(want - have)
+    extra = have - want - CONFIG_TOP_LEVEL - CATALOG_TOP_LEVEL
     assert not extra, f"unexpected entries at the META disc's top: {sorted(extra)}"
 
 

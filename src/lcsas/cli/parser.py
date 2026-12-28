@@ -120,6 +120,12 @@ _REMOVED_FLAGS: dict[tuple[str, ...], dict[str, str]] = {
         "--repo": "a burn session burns every volume it was staged "
                   "with; choose the repositories with lcsas stage --repo",
     },
+    # #1224: the META disc carries no zstandard package any more.
+    ("meta", "build"): {
+        "--allow-no-zstd": "the META disc no longer carries the zstandard "
+                           "package, so nothing about it can be missing; "
+                           "leave the option out",
+    },
     # #1223: bin_parity.py is the one builder of the shipped binaries.
     ("recovery", "build"): {
         "--arch": "it builds for this computer only; the META disc's "
@@ -1270,16 +1276,6 @@ def build_parser() -> argparse.ArgumentParser:
             "of the running LCSAS code). It must be that checkout, or the "
             "disc would mix two source trees: run PYTHONPATH=DIR/src "
             "python3 -m lcsas meta build --project-root DIR."
-        ),
-    )
-    meta_build.add_argument(
-        "--allow-no-zstd", action="store_true",
-        help=(
-            "Build even if the native 'zstandard' package is missing on "
-            "this host. The bundled pure-Python zstd decoder still enables "
-            "tier-3 restore of compressed repositories (slower); without this flag "
-            "the build fails loud so the missing fast path is not a "
-            "surprise."
         ),
     )
     meta_build.add_argument(

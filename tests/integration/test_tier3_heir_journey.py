@@ -73,21 +73,6 @@ def _heir_tier3(inst: ScratchInstall, name: str, out: Path) -> subprocess.Comple
         shutil.copy2(shutil.which("rustic") or "rustic",
                      p.with_name("rustic-static"))
         p.unlink()
-    # A zstandard built for another Python: the folder is there, the
-    # import fails, as on an heir's computer with another Python.  Next
-    # to it stays the standard library the META builder bundled, with
-    # an `re` that dies as another minor version's does in this Python
-    # ("SRE module mismatch"): restore.sh must not put that folder on
-    # PYTHONPATH (#1130).
-    (lib,) = (meta / "tools" / "lib").glob("python3.*")
-    assert (lib / "re").is_dir(), "the META disc bundles no standard library"
-    (lib / "re" / "__init__.py").write_text(
-        'raise AssertionError("SRE module mismatch")\n')
-    broken = lib / "zstandard"
-    shutil.rmtree(broken, ignore_errors=True)
-    broken.mkdir()
-    (broken / "__init__.py").write_text(
-        'raise ImportError("built for another Python")\n')
     (work / "home").mkdir()
     (work / "tmp").mkdir()
     env = {
@@ -128,10 +113,9 @@ def test_tier3_without_openssl_says_how_long_and_shows_progress(tmp_path: Path) 
     assert res.returncode == 0, err
     assert tree_digest(out / "alpha") == tree_digest(inst.data("alpha")), err
 
-    # The bundled zstandard: one story, not two.
-    assert "PYTHONPATH includes bundled zstandard" not in err, err
-    assert re.search(r"\[tier 3\] the bundled zstandard at \S+ does not load "
-                     r"in this Python", err), err
+    # #1224: the disc carries no zstandard package, so nothing is said
+    # about one.
+    assert "bundled zstandard" not in err, err
 
     # Tier 2 is skipped in the heir's words.
     assert not re.search(r"\[tier 2\] skipped:.*falling through", err), err
