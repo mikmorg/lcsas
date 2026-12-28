@@ -37,6 +37,11 @@ from lcsas.db.repos import get_repo, register_repo, set_repo_status
 from lcsas.db.schema import create_all
 from tests.unit.split_rows import write_split_row
 
+from .test_table_join import _ways
+
+#: What to do once [repos.photos] is the retired set, id-old.
+_ACTIVATE = "run 'lcsas repo activate id-old' to back it up again"
+
 
 def _state_s(tmp_path: Path, *, key: str = "") -> tuple[
         sqlite3.Connection, LCSASConfig, Path]:
@@ -94,27 +99,43 @@ def test_the_retired_advice_says_the_table_and_its_ways_out(
     join = TableJoin.of(conn, config, reads=reads)
     old = get_repo(conn, "id-old")
     assert retired_table_step(join, old) == (
-        "give it a table with that mirror_path and its password_file "
-        "([repos.photos] itself, if that table is this repository; if "
-        "[repos.photos] is another repository, a new table under a name no "
-        "other table uses, once [repos.photos] is joined to that other "
-        "one: if that other one is a repository the catalog does not have "
-        "yet, rename [repos.photos] to [repos.<new name>], a name no "
-        "catalog repository has, and register it with 'lcsas repo add <new "
-        f"name> {mirror}')")
+        "first settle [repos.photos], as 'lcsas config check' says, then "
+        "give this repository a table with that mirror_path and its "
+        "password_file")
     assert retired_mirror_line(join, old) == (
         f"The [repos.photos] table has its name, with the mirror {mirror}, "
         "but is not joined to it: a retired repository is joined to a "
         "table only by its mirror path, its catalog ID or its key files. "
-        f"If {mirror} is its mirror, to give a location a disc of it from "
-        "there, keep that table (with its password_file), run 'lcsas repo "
-        "activate id-old', run 'lcsas stage' and burn it, then run 'lcsas "
-        f"repo retire id-old' and remove the table. If {mirror} is a "
-        "repository the catalog does not have yet, rename the table to "
-        "[repos.<new name>], a name no catalog repository has, and "
-        f"register it with 'lcsas repo add <new name> {mirror}'. To keep "
-        "it retired, remove the [repos.photos] table; while "
-        "it is there, 'lcsas stage' refuses.")
+        + _ways(mirror, then=(
+            "to give a location a disc of it from there, keep that table "
+            "(with its password_file), run 'lcsas repo activate id-old', run "
+            "'lcsas stage' and burn it, then run 'lcsas repo retire id-old' "
+            "and remove the table"))
+        + " While that table is there, 'lcsas stage' refuses.")
+
+
+def test_the_advice_while_the_recorded_mirror_is_there_too(
+    tmp_path: Path,
+) -> None:
+    """#1217: the catalog records the set's mirror and it is there, but
+    the refused table names another folder: settle that table first, as
+    'config check' says, with none of its conditions nested here."""
+    conn, config, mirror = _state_s(tmp_path, key="ce" * 32)
+    own = tmp_path / "own"
+    (own / "data").mkdir(parents=True)
+    conn.execute("UPDATE repositories SET mirror_path = ?", (str(own),))
+    join = TableJoin.of(conn, config, reads=Reads.PATHS)
+    assert retired_mirror_line(join, get_repo(conn, "id-old")) == (
+        f"Its mirror is still at {own}. The [repos.photos] table has its "
+        f"name, with the mirror {mirror}, but is not joined to it: a "
+        "retired repository is joined to a table only by its mirror path, "
+        "its catalog ID or its key files. To give a location a disc of it "
+        f"from {own}, first settle [repos.photos], as 'lcsas config check' "
+        "says, then give this repository a table with that mirror_path and "
+        "its password_file, run 'lcsas repo activate id-old', run 'lcsas "
+        "stage' and burn it, then run 'lcsas repo retire id-old' and remove "
+        "the table. To keep it retired, remove the [repos.photos] table; "
+        "while it is there, 'lcsas stage' refuses.")
 
 
 def test_the_retired_advice_once_the_mirror_is_gone(tmp_path: Path) -> None:
@@ -141,16 +162,8 @@ def test_the_refusal_before_key_files_are_read(
         "repository 'photos' (id-old), but a retired repository is joined "
         "to a table only by its mirror path, its catalog ID or its key "
         "files, never by its name alone, and the catalog records no "
-        f"mirror path for it. If its mirror {mirror} holds the key files "
-        "of a catalog repository no other table is joined to, 'lcsas "
-        "scan' joins the table to it by them; run it first. If "
-        "[repos.photos] is that retired repository, run 'lcsas repo "
-        "activate id-old' to back it up again. If it is a repository the "
-        "catalog does not have yet, rename the table to [repos.<new "
-        "name>], a name no catalog repository has, and register it with "
-        f"'lcsas repo add <new name> {mirror}'. To keep it "
-        "retired, remove the [repos.photos] table. Nothing was done for "
-        "[repos.photos].")
+        f"mirror path for it. {_ways(mirror, then=_ACTIVATE, scan=True)} "
+        "Nothing was done for [repos.photos].")
 
 
 def test_the_refusal_once_key_files_are_read(tmp_path: Path) -> None:
@@ -165,12 +178,7 @@ def test_the_refusal_once_key_files_are_read(tmp_path: Path) -> None:
         "to a table only by its mirror path, its catalog ID or its key "
         "files, never by its name alone, and the catalog records no "
         f"mirror path for it. Its mirror {mirror} holds none of its key "
-        "files either. If [repos.photos] is that retired repository, run "
-        "'lcsas repo activate id-old' to back it up again. If it is a "
-        "repository the catalog does not have yet, rename the table to "
-        "[repos.<new name>], a name no catalog repository has, and "
-        f"register it with 'lcsas repo add <new name> {mirror}'. To keep "
-        "it retired, remove the [repos.photos] table. "
+        f"files either. {_ways(mirror, then=_ACTIVATE)} "
         "Nothing was done for [repos.photos].")
 
 

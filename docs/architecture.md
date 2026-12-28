@@ -254,8 +254,8 @@ key_escrow (
 > retired repository, and placed by no mirror path, catalog ID or key
 > file, is always refused (#1160 decision 13). It names nothing, so
 > `--repo` with its name is refused too, and the retired repository is
-> reached by its catalog ID. Its refusal offers every way out, each as a
-> condition, since a moved or re-keyed mirror of the retired repository
+> reached by its catalog ID. Its refusal offers every way out once, in one
+> numbered list (`retired_ways_out`), each as a condition, since a moved or re-keyed mirror of the retired repository
 > looks just like a new repository's: first `lcsas scan`, while the key
 > files are unread and a catalog repository records one (it joins the
 > table by them to whichever repository they are, of any status), `lcsas

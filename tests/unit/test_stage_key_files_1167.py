@@ -340,9 +340,7 @@ def test_a_table_named_after_a_retired_set_beside_a_refused_one(
     """#1167 review: once rule (b) refuses [repos.photos], the active set
     'photos' has no table, so the line of [repos.old] (named after a
     retired set) offers the scan first, as the key files of its mirror
-    were not read; the stage's hint says so too.  Scan's own line has
-    read them, so it does not."""
-    from lcsas.config.table_join import SCAN_FIRST
+    were not read.  Scan's own line has read them, so it does not."""
     from lcsas.db.repos import set_repo_status
 
     conn = _catalog(("A", "photos", "", KA), ("D", "docs", "", KD),
@@ -351,9 +349,9 @@ def test_a_table_named_after_a_retired_set_beside_a_refused_one(
     old = _keys_mirror(tmp_path, "old")
     cfg = _config(tmp_path, photos=_keys_mirror(tmp_path, "docs-copy", KD),
                   docs=_keys_mirror(tmp_path, "docs", KD), old=old)
-    scan_clause = (f"If its mirror {old} holds the key files of a catalog "
-                   "repository no other table is joined to, 'lcsas scan' "
-                   "joins the table to it by them; run it first.")
+    scan_clause = (f"(1) if its mirror {old} holds the key files of a "
+                   "catalog repository no other table is joined to, run "
+                   "'lcsas scan', which joins the table to it by them; (2) ")
     plain = TableJoin.of(conn, cfg, reads=Reads.PATHS)
     join = _checked(conn, cfg)
     scan = TableJoin.of(conn, cfg, reads=Reads.KEY_FILES)
@@ -363,11 +361,9 @@ def test_a_table_named_after_a_retired_set_beside_a_refused_one(
     assert join.refused["photos"] == scan.refused["photos"]
     assert scan_clause in join.refused["old"]
     assert scan_clause not in scan.refused["old"]
-    assert join.refused["old"].replace(f" {scan_clause}", "") == (
-        scan.refused["old"])
-    with pytest.raises(RefusedTablesError) as exc:
-        join.refuse_any("Nothing was staged.")
-    assert SCAN_FIRST in exc.value.recovery_hint
+    # The rest of the list is the same.
+    assert join.refused["old"].replace(scan_clause, "(1) ").replace(
+        "(3)", "(2)").replace("(4)", "(3)") == scan.refused["old"]
 
 
 def test_a_keys_folder_that_cannot_be_read_keeps_the_name(

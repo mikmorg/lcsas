@@ -208,12 +208,12 @@ def test_a_retired_name_gets_no_scan_when_every_keyed_row_has_a_table(
     join = TableJoin.of(conn, config, reads=Reads.PATHS)
     assert join.config_names() == {"id-d": "docs"}
     assert not join.named_scan("photos")
-    assert "run it first" not in join.refused["photos"]
+    assert "lcsas scan" not in join.refused["photos"]
     # Once docs has no table, the scan may join [repos.photos] to it.
     join = TableJoin.of(conn, _config(tmp_path, photos="/m/p"),
                         reads=Reads.PATHS)
     assert join.named_scan("photos")
-    assert "'lcsas scan' joins the table to it by them; run it first." in (
+    assert "run 'lcsas scan', which joins the table to it by them" in (
         join.refused["photos"])
 
 
