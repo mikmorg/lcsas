@@ -2,8 +2,8 @@
  * fuzz_zstd_decode.c -- LibFuzzer harness for lcsas_zstd_decode.
  *
  * Exercises both the probe path (out=NULL → return decompressed size) and
- * the decompress path.  Enforces the 256 MiB cap from repo.c:346:
- *   if (dsz <= 0 || dsz > (long)(256 * 1024 * 1024)) { ... }
+ * the decompress path.  Has a cap, as repo.c does
+ * (LCSAS_PLAIN_MAX: 256 MiB with 32-bit addresses, 1 GiB with 64),
  * so the fuzzer will OOM-abort rather than silently allocate unbounded memory.
  *
  * Compile:

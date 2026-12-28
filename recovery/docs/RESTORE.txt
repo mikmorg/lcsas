@@ -624,6 +624,18 @@ to do:
     means no copy it found could be read.
   * "blob not in index: <id>": the backup's index does not list this
     data.  Re-run from the newest META disc.
+  * "the folder has too many entries for this program
+    (LCSAS_MAX_JSON_MIB)": more than a million items in one folder.
+    Nothing in it was restored.  On a computer with 8 GB of memory or
+    more, run the same restore again, into the same folder, with a
+    higher limit:
+        LCSAS_MAX_JSON_MIB=4096 sh restore.sh
+    or, on Windows, in a Command Prompt window:
+        set LCSAS_MAX_JSON_MIB=4096
+        restore.bat
+  * "part of the backup is too big for this program": this item needs
+    more memory at once than the program takes.  Restore the set with
+    rustic or restic instead (RESTORE_STANDARD_TOOLS.txt).
   * "badly stored in the backup: <id>": the backup's record of this
     item, or of what is in this folder, is not in the form the restore
     programs read.  The disc is not at fault: the program that made

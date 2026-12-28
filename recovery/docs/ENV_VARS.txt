@@ -485,19 +485,25 @@ LCSAS_TOOLS_DIR
             Windows when C: is short of space.
 
 LCSAS_MAX_JSON_MIB
-  Default:  256  (opt-in override; default ceiling always active)
+  Default:  2048, or 256 for the ARMv7 (32-bit) program
+            (opt-in override; default ceiling always active)
   Since:    Phase 26 (T1C-01)
   Read by:  tier 1, so it works with restore.sh and restore.bat
   What:     Maximum token-buffer memory, in MiB, that tier-1 will
             allocate to parse any single JSON structure (index file,
             snapshot file, or tree blob).  Tier-1 parsing is otherwise
             size-adaptive — the buffer grows on demand — so ordinary
-            repositories never approach this ceiling.  A structure that
-            needs more fails LOUD (names the file, points at tier-2);
-            it is never silently skipped.  Lower it on a memory-starved
-            32-bit host (e.g. armv7); raise it only if a genuinely huge
-            structure legitimately needs more than 256 MiB of tokens.
-  Why:      Opt-IN override of an always-safe default.  The 256 MiB
+            repositories never approach this ceiling: 2048 is enough for
+            about 1.6 million entries in one folder, 256 on a 32-bit
+            host for about 400,000.  A folder that needs more is listed
+            in RESTORE_FAILURES.txt and the restore goes on (#1219; it
+            stopped there before); an index or snapshot file that needs
+            more fails LOUD (names the file, points at tier-2).  Nothing
+            is silently skipped.  Raise it to 4096 when a folder is listed
+            for it and the computer has that much memory (more is of no
+            use: a folder's list may have 1 GiB); lower it on a computer
+            with very little.
+  Why:      Opt-IN override of an always-safe default.  The
             ceiling bounds heap growth so a pathological or malicious
             JSON blob can't exhaust a small address space; overriding it
             is an escape hatch, not a routine knob.
@@ -895,7 +901,7 @@ LCSAS_PACK_CACHE_DIR        auto      opt-out     set ''  to disable cache
 LCSAS_NEWEST_DISC_PROMPT    1         opt-out     set 0 to skip that step
 LCSAS_ANOTHER_SET           1         opt-out     set 0 to never ask
 LCSAS_TOOLS_DIR             (home/local) opt-out  tools folder elsewhere
-LCSAS_MAX_JSON_MIB          256       opt-in      lower on tiny 32-bit hosts
+LCSAS_MAX_JSON_MIB          2048      opt-in      raise for a huge folder
 LCSAS_MAX_TREE_DEPTH        1000      opt-in      raise + 'ulimit -s unlimited'
 LCSAS_TIER_FALLBACK         0         opt-in      set 1 to walk cascade
 LCSAS_ALLOW_PYTHON_TIER     1         opt-out     set 0 to ban Python

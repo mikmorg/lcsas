@@ -911,7 +911,8 @@ lcsas_progress_finish(const lcsas_progress *p)
 
 /* Issue #909 -- the RESTORE_FAILURES.txt reason for a blob that
  * lcsas_repo_read_blob could not read (its return code `code`), naming
- * the pack; tier 3 writes the same text.  Returns 0 with the reason in
+ * the pack; tier 3 writes the same text (a blob too big for tier 1,
+ * #1219, it reads: it has no such limit).  Returns 0 with the reason in
  * `reason` (96 bytes), or -1 when the restore must stop instead: 'q'
  * (or the end of input) at the disc prompt (exit 75), checked first,
  * or a failure that is not about this item (out of memory). */
@@ -925,6 +926,10 @@ read_fail_reason(int code, const unsigned char pack_id[LCSAS_BLOB_ID_LEN],
     if (code == LCSAS_REPO_ERR_NOT_FOUND) what = "pack not found";
     else if (code == LCSAS_REPO_ERR_DAMAGED) what = "pack damaged";
     else if (code == LCSAS_REPO_ERR_UNREADABLE) what = "pack unreadable";
+    else if (code == LCSAS_REPO_ERR_TOO_BIG) {
+        strcpy(reason, "part of the backup is too big for this program");
+        return 0;
+    }
     else return -1;
     lcsas_hex_encode(pack_id, LCSAS_BLOB_ID_LEN, hex);
     hex[LCSAS_HEX_BLOB_ID_LEN] = '\0';
@@ -1902,12 +1907,13 @@ tree_restore_recurse(const char *repo_path,
      * folders / long blob lists. */
     ntoks = lcsas_json_parse_alloc((const char *)blob, blob_len, &toks, 1024);
     if (ntoks == -2) {
-        fprintf(stderr,
-                "ERROR: tree blob %.64s is too large for tier-1 (a directory "
-                "with very many entries,\n       or a file with very many "
-                "blobs); use tier-2 (rustic)\n", tree_id_hex);
+        /* #1219: over the token ceiling: listed and left empty, as a
+         * folder whose listing cannot be read; the walk goes on. */
+        nr_report_entry(rep, NR_FAILED, target_dir, NULL, 0,
+                        "the folder has too many entries for this program "
+                        "(LCSAS_MAX_JSON_MIB)", NR_FOLDER);
         free(blob);
-        return -1;
+        return 0;
     }
     if (ntoks < -1) {           /* out of memory */
         fprintf(stderr, "ERROR: tree blob %.64s: out of memory\n",

@@ -523,8 +523,8 @@ main(int argc, char **argv)
     if (verbose) fprintf(stderr, "[lcsas-restore] master key loaded\n");
 
     /* T1C-01: optional ceiling on adaptive JSON token-buffer memory.
-     * Defaults to 256 MiB (see lcsas_json_max_tok_bytes); LCSAS_MAX_JSON_MIB
-     * overrides it.  This is both a test seam (clamp it tiny to force the
+     * Defaults to 2 GiB, 256 MiB with 32-bit addresses (see
+     * lcsas_json_max_tok_bytes); LCSAS_MAX_JSON_MIB overrides it.  This is both a test seam (clamp it tiny to force the
      * "too large for tier-1" path) and an escape hatch on memory-starved
      * 32-bit hosts. */
     {

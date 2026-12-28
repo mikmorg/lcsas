@@ -253,7 +253,7 @@ static char *symlink_nul_blob(int call, size_t *len_out)
 
 /* A small but multi-token tree blob; combined with a tiny
  * lcsas_json_max_tok_bytes ceiling it drives lcsas_json_parse_alloc to
- * return -2 ("too large for tier-1"), #383. */
+ * return -2 (over the ceiling), #383. */
 static char *tiny_tree_blob(int call, size_t *len_out)
 {
     char *blob;
@@ -1322,11 +1322,18 @@ static void test_symlink_embedded_nul_skipped(void)
     rmrf(target);
 }
 
+/* #1219: the reason for a folder over the token ceiling. */
+#define TOO_MANY "the folder has too many entries for this program " \
+    "(LCSAS_MAX_JSON_MIB)"
+
+static void listed(const char *target, const char *name, const char *reason,
+                   const char *tag);
+
 static void test_tree_blob_too_large(void)
 {
     /* With the JSON token-buffer ceiling clamped tiny, a multi-token
      * tree blob overflows the token cap: lcsas_json_parse_alloc returns
-     * -2 and the walk fails loud (rc != 0) rather than truncating (#383).
+     * -2 and the folder is listed (#1219), never cut short (#383).
      * Same clamp technique as T1C-01 (test_repo.c). */
     char *target = mktarget();
     size_t saved = lcsas_json_max_tok_bytes;
@@ -1344,11 +1351,12 @@ static void test_tree_blob_too_large(void)
     rc = lcsas_tree_restore("/repo", &mk, &ix, TREE_ID,
                             target, target, NULL, NULL);
     lcsas_json_max_tok_bytes = saved;
-    if (rc == 0) {
+    if (rc != LCSAS_TREE_INCOMPLETE) {
         fprintf(stderr,
-                "FAIL tree_too_large: expected rc != 0 on -2, got 0\n");
+                "FAIL tree_too_large: rc %d, want INCOMPLETE\n", rc);
         fails++;
     }
+    listed(target, "/", TOO_MANY, "tree_too_large");
     rmrf(target);
 }
 
@@ -2310,6 +2318,53 @@ static void test_1219_content_length(void)
     rmrf(target);
 }
 
+static void test_1219_too_big_is_listed(void)
+{
+    /* A folder with too many entries, a file and a folder listing whose
+     * blob is too big: each is listed and what follows is restored.  The
+     * ceiling has room for the root folder (56 tokens), not for big. */
+    char *target = mktarget();
+    static char big[4096];
+    size_t saved = lcsas_json_max_tok_bytes;
+    int k, rc;
+    strcpy(big, "{\"nodes\":[" FILE_NODE("n", 2));
+    for (k = 0; k < 9; k++) strcat(big, "," FILE_NODE("n", 2));
+    strcat(big, "]}");
+    g_blobs[0] = "{\"nodes\":["
+                 "{\"name\":\"big\",\"type\":\"dir\",\"mode\":493,"
+                 "\"subtree\":\"" TREE_ID "\"},"
+                 FILE_NODE("a", 2) "," FILE_NODE("huge", 2) ","
+                 "{\"name\":\"d\",\"type\":\"dir\",\"mode\":493,"
+                 "\"subtree\":\"" TREE_ID "\"},"
+                 FILE_NODE("z", 2) "]}";
+    g_blobs[1] = big;
+    g_blobs[2] = "A\n";
+    g_blobs[3] = NULL;
+    g_blobs[4] = NULL;
+    g_blobs[5] = "Z\n";
+    g_blobs[6] = NULL;
+    memset(g_fail_codes, 0, sizeof g_fail_codes);
+    g_fail_codes[3] = LCSAS_REPO_ERR_TOO_BIG;
+    g_fail_codes[4] = LCSAS_REPO_ERR_TOO_BIG;
+    lcsas_json_max_tok_bytes = 70 * sizeof(lcsas_json_tok);
+    rc = run_scripted(target);
+    lcsas_json_max_tok_bytes = saved;
+    memset(g_fail_codes, 0, sizeof g_fail_codes);
+    if (rc != LCSAS_TREE_INCOMPLETE || failure_rows(target) != 3) {
+        fprintf(stderr, "FAIL 1219_too_big: rc %d, %d rows\n", rc,
+                failure_rows(target));
+        fails++;
+    }
+    listed(target, "big/", TOO_MANY, "1219_too_big");
+    listed(target, "huge", "part of the backup is too big for this program",
+           "1219_too_big");
+    listed(target, "d/", "part of the backup is too big for this program",
+           "1219_too_big");
+    file_is(target, "a", "A\n", "1219_too_big");
+    file_is(target, "z", "Z\n", "1219_too_big");
+    rmrf(target);
+}
+
 static void test_1219_inode_of_two_files(void)
 {
     /* Two file systems in one backup, no "device_id": a and b have one
@@ -2907,6 +2962,7 @@ int main(void)
     test_1219_content_length();
     test_1219_resume_by_content();
     test_1219_inode_of_two_files();
+    test_1219_too_big_is_listed();
     if (fails) {
         fprintf(stderr, "test_tree: %d FAIL\n", fails);
         return 1;

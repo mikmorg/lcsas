@@ -974,11 +974,11 @@ FLAGS AND ENVIRONMENT VARIABLES:
                           folder prompts too.
   LCSAS_MAX_JSON_MIB      Max token-buffer memory (MiB) the tier-1
                           binary allocates to parse any single JSON
-                          structure (index/snapshot/tree).  Default 256;
-                          parsing is otherwise size-adaptive.  Over the
-                          ceiling fails loud (names the file, points at
-                          tier-2), never silently skips.  Lower on tiny
-                          32-bit hosts.
+                          structure (index/snapshot/folder).  Default
+                          2048 (256 on ARMv7), about 1.6 million entries
+                          in one folder.  A folder over it is listed in
+                          RESTORE_FAILURES.txt: raise it to restore that
+                          folder.  An index over it stops the restore.
   LCSAS_MAX_TREE_DEPTH    Max directory-tree recursion depth the tier-1
                           binary will walk.  Default 1000 (~6 MB of the
                           default 8 MB stack).  A deeper tree fails loud
