@@ -89,9 +89,9 @@ ECC, and burn.
 ### One snapshot per backup
 
 Each backup run must make **one snapshot per repository**, holding every
-folder of that repository: one `rustic backup` command with all the paths,
-as in the README's monthly cycle (`rustic backup ... /srv/family1
-/srv/family2`). The heir's default restore takes one snapshot, the newest
+folder of that repository: one `rustic backup` command with all the paths
+(`rustic backup ... /srv/family1 /srv/family2`). With the Docker image,
+`docker/lcsas-backup` does this from the `sources` in the config (#1302). The heir's default restore takes one snapshot, the newest
 of the repository ("latest"; tiers 1, 2 and 3 alike), so a run that makes
 two snapshots — two `rustic backup` commands, or a rustic profile with two
 `[[backup.snapshots]]` entries — gives the heir only the folder backed up

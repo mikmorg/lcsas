@@ -1,0 +1,227 @@
+#!/usr/bin/env bash
+#
+# lcsas-backup — back up every repository, one snapshot each, then scan.
+#
+# An heir's restore takes the newest snapshot of a repository only.  A
+# backup typed as one command per folder makes one snapshot per folder,
+# and the newest one then holds the last folder alone.  This script takes
+# the folders from the config, so that the command cannot go wrong: for
+# each [repos.NAME] table it runs ONE 'rustic-c backup' with every folder
+# of its 'sources', and then one 'lcsas scan'.
+#
+#   lcsas-backup                  every repository in the config
+#   lcsas-backup documents        only the repositories you name
+#
+# Before the first backup it looks at every folder.  One that is missing,
+# empty or not readable stops the run and nothing is backed up: that is
+# most often a disk that is not mounted, and a backup made then would
+# record an empty folder as the newest state.  (To back up an empty
+# folder on purpose, run 'rustic-c backup' yourself.)
+#
+# rustic saves a snapshot without a file it cannot read, and exits as if
+# all went well; its only word is a line "[WARN] ignoring error ...".
+# This script repeats those lines at the end and exits 1.
+#
+# When a backup fails, the other repositories are still backed up and
+# scanned; the end names the one that failed.
+#
+# It makes no repository and registers none: 'rustic-c init' and
+# 'lcsas repo add' are done once, by hand.  It passes on the path of each
+# password file and never reads one.
+#
+# Environment overrides (the same as for docker/lcsas and docker/rustic-c):
+#   LCSAS_IMAGE   container image                      (default: lcsas:host-a)
+#   LCSAS_ROOT    rw mount: mirror + staging area      (default: /srv/lcsas)
+#   LCSAS_CONFIG  TOML config                          (default: $LCSAS_ROOT/lcsas.toml)
+#   LCSAS_SRC is not needed: each backup mounts the folders it reads.
+#
+# It runs the 'rustic-c' and the 'lcsas' on PATH: the wrappers beside this
+# script.
+#
+# Exit code: 0 when every file was backed up and the scan found nothing
+# wrong; 1 when a folder is not there, a backup failed or a file was left
+# out; 2 for an argument that names no repository; else the exit code of
+# 'lcsas scan' (75: run 'lcsas scan' again).
+
+set -euo pipefail
+
+IMAGE="${LCSAS_IMAGE:-lcsas:host-a}"
+ROOT="${LCSAS_ROOT:-/srv/lcsas}"
+CONFIG="${LCSAS_CONFIG:-$ROOT/lcsas.toml}"
+case "$CONFIG" in /*) ;; *) CONFIG="$ROOT/$CONFIG" ;; esac  # as docker/lcsas
+
+case "${1:-}" in
+    -h|--help)
+        sed -n '3,45p' "$0" | sed 's/^# \{0,1\}//'
+        exit 0
+        ;;
+    -*)
+        echo "lcsas-backup: unknown option $1. It takes names of" \
+             "repositories only; for other options of rustic, run" \
+             "'rustic-c backup' yourself." >&2
+        exit 2
+        ;;
+esac
+
+for program in docker rustic-c lcsas; do
+    command -v "$program" >/dev/null 2>&1 || {
+        echo "lcsas-backup: $program not found on PATH" >&2
+        exit 127
+    }
+done
+docker image inspect "$IMAGE" >/dev/null 2>&1 || {
+    echo "lcsas-backup: image '$IMAGE' not found (set LCSAS_IMAGE)" >&2
+    exit 1
+}
+[ -f "$CONFIG" ] || {
+    echo "lcsas-backup: no config at $CONFIG (set LCSAS_CONFIG)" >&2
+    exit 1
+}
+
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+
+# The config is read by the image's own LCSAS, so this computer needs no
+# Python, and a mistake in it is reported as 'lcsas' reports it.  Only the
+# config file is mounted.  For each repository: its name, its mirror, its
+# password file, the number of its folders and the folders, each ended by
+# a NUL.
+args=( --rm -u "$(id -u):$(id -g)" -v "$CONFIG:$CONFIG:ro" )
+primary_group="$(id -g)"
+for group in $(id -G); do
+    [ "$group" = "$primary_group" ] || args+=( --group-add "$group" )
+done
+docker run "${args[@]}" --entrypoint python3 "$IMAGE" -c '
+import sys
+from pathlib import Path
+from lcsas.config.settings import load_config
+try:
+    config = load_config(Path(sys.argv[1]))
+except (OSError, ValueError) as exc:
+    sys.exit(f"lcsas-backup: {sys.argv[1]}: {exc}")
+for name, repo in config.repositories.items():
+    folders = list(dict.fromkeys(repo.sources))
+    for word in (name, repo.mirror_path, repo.password_file or "",
+                 len(folders), *folders):
+        sys.stdout.write(f"{word}\0")
+' "$CONFIG" < /dev/null > "$work/config"
+mapfile -d '' -t words < "$work/config"
+
+names=() mirrors=() password_files=() firsts=() counts=()
+i=0
+while [ "$i" -lt "${#words[@]}" ]; do
+    names+=( "${words[$i]}" )
+    mirrors+=( "${words[$((i + 1))]}" )
+    password_files+=( "${words[$((i + 2))]}" )
+    counts+=( "${words[$((i + 3))]}" )
+    firsts+=( "$((i + 4))" )
+    i=$((i + 4 + ${words[$((i + 3))]}))
+done
+if [ "${#names[@]}" -eq 0 ]; then
+    echo "lcsas-backup: $CONFIG has no [repos.NAME] table: nothing to back up" >&2
+    exit 1
+fi
+
+# Which of them: all, or those named.
+chosen=()
+if [ "$#" -eq 0 ]; then
+    chosen=( "${!names[@]}" )
+fi
+for wanted in "$@"; do
+    found=""
+    for n in "${!names[@]}"; do
+        [ "${names[$n]}" != "$wanted" ] || found="$n"
+    done
+    [ -n "$found" ] || {
+        echo "lcsas-backup: no repository '$wanted' in $CONFIG. It has:" \
+             "${names[*]}" >&2
+        exit 2
+    }
+    case " ${chosen[*]} " in
+        *" $found "*) ;;                    # named twice: one snapshot all the same
+        *) chosen+=( "$found" ) ;;
+    esac
+done
+
+# Look at everything before the first backup.
+problems=0
+problem() { echo "lcsas-backup: $*" >&2; problems=1; }
+for n in "${chosen[@]}"; do
+    name="${names[$n]}"
+    [ -n "${password_files[$n]}" ] \
+        || problem "[repos.$name] has no password_file"
+    [ "${counts[$n]}" -gt 0 ] \
+        || problem "[repos.$name] has no sources: write the folders to back" \
+                   "up there, or name the repositories to back up:" \
+                   "lcsas-backup NAME ..."
+    for folder in "${words[@]:${firsts[$n]}:${counts[$n]}}"; do
+        case "$folder" in
+            *[[:space:]]*)
+                problem "[repos.$name] '$folder' has a space in its name," \
+                        "which rustic-c cannot mount: name the folder above" \
+                        "it instead" ;;
+            /*)
+                if [ ! -d "$folder" ]; then
+                    problem "[repos.$name] $folder is not there, or is not a" \
+                            "folder: is its disk mounted?"
+                elif [ ! -r "$folder" ] || [ ! -x "$folder" ]; then
+                    problem "[repos.$name] $folder cannot be read by" \
+                            "$(id -un)"
+                elif [ -z "$(ls -A -- "$folder")" ]; then
+                    problem "[repos.$name] $folder is empty: is its disk" \
+                            "mounted?"
+                fi ;;
+            *)
+                problem "[repos.$name] '$folder' is not a full path" ;;
+        esac
+    done
+done
+if [ "$problems" -ne 0 ]; then
+    echo "lcsas-backup: nothing was backed up." >&2
+    exit 1
+fi
+
+summary=()
+bad=0
+for n in "${chosen[@]}"; do
+    name="${names[$n]}"
+    folders=( "${words[@]:${firsts[$n]}:${counts[$n]}}" )
+    echo "=== rustic-c backup of $name: ${folders[*]} ==="
+    rc=0
+    LCSAS_SRC="${folders[*]}" rustic-c backup --repo "${mirrors[$n]}" \
+        --password-file "${password_files[$n]}" "${folders[@]}" \
+        < /dev/null 2>&1 | tee "$work/out" || rc="${PIPESTATUS[0]}"
+    left_out="$(grep -a "WARN.*ignoring error" "$work/out" || true)"
+    if [ "$rc" -ne 0 ]; then
+        summary+=( "  $name: FAILED (exit code $rc): see its messages above" )
+        bad=1
+    elif [ -n "$left_out" ]; then
+        summary+=( "  $name: backed up WITHOUT these files, which rustic could not read:" )
+        while IFS= read -r line; do
+            summary+=( "    $line" )
+        done <<< "$left_out"
+        bad=1
+    else
+        summary+=( "  $name: backed up" )
+    fi
+    echo
+done
+
+echo "=== lcsas scan ==="
+scan_rc=0
+lcsas scan < /dev/null || scan_rc=$?
+echo
+
+echo "lcsas-backup:"
+printf '%s\n' "${summary[@]}"
+if [ "$scan_rc" -eq 0 ]; then
+    echo "  lcsas scan: done"
+else
+    echo "  lcsas scan: exit code $scan_rc: see its messages above"
+fi
+if [ "$bad" -ne 0 ]; then
+    echo "The backup is not complete: put right what the lines above name," \
+         "then run lcsas-backup again."
+    exit 1
+fi
+exit "$scan_rc"

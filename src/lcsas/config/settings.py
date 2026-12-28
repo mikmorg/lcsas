@@ -121,7 +121,8 @@ class RepositoryConfig:
     key_shares: int | None = None
     # Folders backed up into this repository (#701).  Descriptive only:
     # LCSAS does not run backups; it shows these so one file describes
-    # the repository.  They are never written to a disc.
+    # the repository, and docker/lcsas-backup backs them up (#1302).
+    # They are never written to a disc.
     sources: tuple[str, ...] = ()
 
 

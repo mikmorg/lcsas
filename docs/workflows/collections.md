@@ -96,11 +96,12 @@ register an offsite location under a neutral name (`offsite`, not the
 name or address of the place).
 
 `sources` in a `[repos.<name>]` table is optional: the folders backed up
-into that repository, as a list of strings. **It is descriptive only.**
-LCSAS does not run backups; you run `rustic backup` yourself (see
-[backup-and-scan.md](backup-and-scan.md)). LCSAS shows the list in
-`lcsas repo list`, so one file describes each repository fully. It is
-never written to a disc.
+into that repository, as a list of strings. **To LCSAS it is a note.**
+No `lcsas` command runs backups; you run `rustic backup` yourself (see
+[backup-and-scan.md](backup-and-scan.md)). With the Docker image,
+`docker/lcsas-backup` reads the list and backs up every folder in it, in
+one snapshot. LCSAS shows the list in `lcsas repo list`, so one file
+describes each repository fully. It is never written to a disc.
 
 Every command loads the config, so every command refuses one in which a
 collection has no location or no repositories, names a repository with

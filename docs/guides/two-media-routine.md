@@ -27,7 +27,28 @@ type it.
 
 ### 1. Back up, on the server
 
-One command for each repository, with every folder of that repository in it:
+```bash
+lcsas-backup
+```
+
+It makes **one snapshot of each repository**, with every folder that
+`sources` lists for it in `lcsas.toml`, and then runs `lcsas scan`. One
+snapshot, because an heir's restore takes the newest one only: with one
+backup per folder, that would be the last folder alone. A folder that is
+missing or empty stops it before anything is backed up: most often its disk
+is not mounted. To back up some of the repositories only, name them:
+`lcsas-backup photos`.
+
+Each repository must end as `backed up`, and the command with exit code 0.
+**`backed up WITHOUT these files` is not a good backup.** Under it stand
+rustic's lines that start with `[WARN] ignoring error`, each with a file it
+could not read, most often with `Permission denied`: rustic saved the
+snapshot without that file. Make the file readable for the user who runs the
+backup, and back up again. (The wrappers run as you, with every group you
+are in.)
+
+By hand, or for another option of rustic, the same is one command for each
+repository, with every folder of that repository in it:
 
 ```bash
 export LCSAS_SRC="/srv/documents /srv/photos"
@@ -35,13 +56,8 @@ rustic-c backup --repo /srv/lcsas/mirror/documents --password-file /srv/lcsas/pa
 rustic-c backup --repo /srv/lcsas/mirror/photos --password-file /srv/lcsas/passwords/photos.txt /srv/photos
 ```
 
-Each must end by saying that a snapshot was saved, **and no line may start
-with `[WARN] ignoring error`**. Such a line names a file rustic could not
-read, most often with `Permission denied`: the snapshot is saved without
-that file, and the command still ends as if all went well. Make the file
-readable for the user who runs the backup, or leave it out of the backup
-on purpose, and back up again. (`rustic-c` runs as you, with every group
-you are in.)
+There you look for a `[WARN] ignoring error` line yourself: rustic still
+ends as if all went well.
 
 ### 2. Scan, on the server
 
@@ -50,8 +66,9 @@ lcsas scan
 lcsas status
 ```
 
-`scan` must exit without an error. Exit code 75 means that part of a mirror
-could not be read: mount it and scan again.
+`lcsas-backup` has scanned already; after a backup by hand, this is the
+scan. It must exit without an error. Exit code 75 means that part of a
+mirror could not be read: mount it and scan again.
 
 ### 3. Stage each collection, on the server
 

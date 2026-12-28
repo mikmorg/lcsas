@@ -908,7 +908,10 @@ Two wrappers ship alongside it — symlink them onto `PATH`:
 | `docker/lcsas` | LCSAS itself; auto-injects `--config` (the container sees neither the host's `LCSAS_CONFIG` nor its `~/.config/lcsas`) |
 | `docker/rustic-c` | the image's pinned rustic, so the mirror is written by the same build the recovery cascade reads |
 
-A third script, `docker/lcsas-stage-all`, runs `lcsas stage --collection NAME`
+A third script, `docker/lcsas-backup`, makes one snapshot of each repository
+from the `sources` in the config, then scans; it stops when a folder is
+missing and exits 1 when rustic left a file out. A fourth,
+`docker/lcsas-stage-all`, runs `lcsas stage --collection NAME`
 for each collection named in `LCSAS_STAGE_ORDER`, in that order: the one whose
 location takes everything last, so that the highest-numbered disc lists every
 backup ([why](docs/guides/two-media-routine.md#3-stage-each-collection-on-the-server)).
@@ -916,11 +919,10 @@ backup ([why](docs/guides/two-media-routine.md#3-stage-each-collection-on-the-se
 ```bash
 ln -s "$PWD/docker/lcsas"    ~/bin/lcsas
 ln -s "$PWD/docker/rustic-c" ~/bin/rustic-c
+ln -s "$PWD/docker/lcsas-backup" ~/bin/lcsas-backup
 
-lcsas scan
+lcsas-backup
 lcsas stage --media-type CD700
-rustic-c -r /srv/lcsas/mirror/personal \
-    --password-file /srv/lcsas/passwords/personal.txt backup /srv/data/personal
 ```
 
 Both mount `LCSAS_ROOT` (default `/srv/lcsas`) as a **single** bind mount, because
@@ -936,10 +938,10 @@ resolve somewhere predictable. Override with `LCSAS_IMAGE`, `LCSAS_ROOT`,
 there would be lost with the container). `rustic-c` also gives its container
 this host's name (`--hostname`; override with `LCSAS_HOSTNAME`), so each
 snapshot records the same computer rather than a new container ID per run.
-Back up every folder of a repository in one `rustic-c ... backup` command,
-as in the example: see [One snapshot per backup](docs/workflows/backup-and-scan.md#one-snapshot-per-backup).
+Typed by hand, back up every folder of a repository in one
+`rustic-c ... backup` command: see [One snapshot per backup](docs/workflows/backup-and-scan.md#one-snapshot-per-backup).
 
-`[paths].catalog` may point anywhere under `LCSAS_ROOT`; every command
+`[paths].catalog` may point anywhere under `LCSAS_ROOT` or `LCSAS_EXTRA`; every command
 honours it, and `LCSAS_CONFIG` is injected automatically.
 
 The image bakes in `src/`, so rebuild it after changing LCSAS source.

@@ -19,7 +19,7 @@
 #   3. A TEST_TINY stage: backup, init, repo add, scan, stage, and every file is yours.
 #   4. A CD700 stage: the smallest media with error correction.  The ISO
 #      image passes `lcsas verify --iso`; a damaged copy fails and is
-#      repaired to the same bytes.
+#      repaired to the same bytes.  Its backup is made by docker/lcsas-backup.
 #
 # It works in a new folder under ${TMPDIR:-/tmp}, needs about 3 GB there,
 # and removes it at the end.
@@ -123,6 +123,7 @@ password_hints = "Smoke test: no real archive"
 [repos.documents]
 mirror_path   = "$LCSAS_ROOT/mirror/documents"
 password_file = "$LCSAS_ROOT/passwords/documents.txt"
+sources       = ["$LCSAS_SRC"]
 TOML
 head -c 20000 /dev/urandom > "$LCSAS_SRC/first.bin"
 rustic init
@@ -140,7 +141,7 @@ say "4. A CD700 stage, with RS03"
 # LCSAS stages nothing new while a session waits to be burned.
 "$HERE/lcsas" session abort --yes "$(basename "$(dirname "$iso")")"
 head -c 3000000 /dev/urandom > "$LCSAS_SRC/second.bin"
-rustic backup "$LCSAS_SRC"
+PATH="$HERE:$PATH" "$HERE/lcsas-backup"
 "$HERE/lcsas" stage --media-type CD700
 iso="$(staged_iso CD700)"
 label="$(basename "$iso" .iso)"

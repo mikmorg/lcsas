@@ -74,6 +74,47 @@ def test_a_path_in_a_mount_reaches_the_container(
     assert " ".join(words).replace("@", str(tmp_path)) in ran
 
 
+@pytest.mark.parametrize("words,named", [
+    (["-o/tmp/x"], "/tmp/x"),                    # a short option, no space
+    (["-o@/elsewhere/x"], "@/elsewhere/x"),
+    (["-o../x"], "../x"),
+    (["-osub/../../../tmp/x"], "sub/../../../tmp/x"),
+    (["-o", "sub/../../../tmp/x"], "sub/../../../tmp/x"),
+    (["--output=sub/../../../tmp/x"], "sub/../../../tmp/x"),
+    (["--output", "sub/../.."], "sub/../.."),
+    (["--output", ".."], ".."),
+    (["--output=.."], ".."),
+])
+def test_every_spelling_of_a_path_outside_is_refused(
+    tmp_path: Path, words: list[str], named: str,
+) -> None:
+    """#1302: the check knew only a path that starts the argument, or
+    follows --option=, with "/" or "../"."""
+    result, ran = _run(tmp_path, "estate", "card", *words)
+    assert result.returncode == 2, words
+    assert ran == "", "the container was started"
+    assert named.replace("@", str(tmp_path)) in result.stderr
+
+
+@pytest.mark.parametrize("words", [
+    ["-o@/root/x"],
+    ["-o@/extra/x"],
+    ["-ocards/x"],
+    ["--output", "a/../b"],
+    ["--output=a/../b"],
+    ["-oa/../b"],
+    ["--output", "a/b/.."],
+    ["--detail", "a scratch... see note"],
+    ["-n"],
+])
+def test_other_spellings_in_a_mount_reach_the_container(
+    tmp_path: Path, words: list[str],
+) -> None:
+    result, ran = _run(tmp_path, "estate", "card", *words)
+    assert result.returncode == 0, result.stderr
+    assert " ".join(words).replace("@", str(tmp_path)) in ran
+
+
 def test_no_arguments_prints_the_header_comment(tmp_path: Path) -> None:
     result, ran = _run(tmp_path)
     assert result.returncode == 2 and ran == ""
