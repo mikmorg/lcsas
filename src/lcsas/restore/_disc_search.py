@@ -942,6 +942,12 @@ class DiscSearch:
                 while progress["next"] <= progress["done"]:
                     progress["next"] += step
 
+        if "said" not in self._drain_warned:
+            # #1303: what the copying is for, once (tier 1's words).
+            self._drain_warned.add("said")
+            self._log("the data on each disc is copied to a folder on this "
+                      "computer first, so that no disc has to go back in: "
+                      f"{cache}")
         self._log(f"copying disc {name} to the cache: {_mb_ceil(need)} MB.  "
                   "From a disc this can take several minutes.")
         for src, pid, _size in todo:

@@ -6895,6 +6895,13 @@ if [ -n "$OLDER_DISC" ]; then
     printf 'disc; a newer data disc, or the highest-numbered disc kept at another\n' >&2
     printf 'location, may hold a newer one.\n' >&2
 fi
+# #1303: the reader says that it copies the discs, and where to; that the
+# copies do not stay is this script's to say (a folder the person named in
+# LCSAS_PACK_CACHE_DIR does stay).
+if [ "$_cache_auto" = 1 ] && [ -n "$LCSAS_PACK_CACHE_DIR" ]; then
+    printf '[lcsas-restore] what is copied off the discs goes to %s\n' "$LCSAS_PACK_CACHE_DIR" >&2
+    printf '                and is deleted once the restore has finished.\n' >&2
+fi
 if [ -n "$OLD_ARM" ]; then
     # #803: built for ARMv7, they stop with an illegal instruction here.
     printf '[tier 1] skipped: lcsas-restore needs an ARMv7 or newer processor\n' >&2

@@ -129,6 +129,7 @@ lcsas_disc_locator_init(lcsas_disc_locator *l,
     /* #791: no longer read from LCSAS_DRAIN_CHUNK_PACKS, a test hook
      * that shipped in every binary; a test sets the field directly. */
     l->drain_chunk_packs   = 0;
+    l->cache_said          = 0;
     l->drain_walks         = 0;
     l->pack_mismatch_warned = 0;
     l->drain_skips         = NULL;
@@ -1697,6 +1698,14 @@ drain_disc(lcsas_disc_locator *l, const char *root)
     if (pg.step > DRAIN_STEP_MAX) pg.step = DRAIN_STEP_MAX;
     pg.next = pg.step;
 
+    if (!l->cache_said) {
+        /* The Python reader's words too. */
+        fprintf(stderr,
+                "[lcsas-restore] the data on each disc is copied to a folder "
+                "on this computer first, so that no disc has to go back in: "
+                "%s\n", l->cache_dir);
+        l->cache_said = 1;
+    }
     fprintf(stderr,
             "[lcsas-restore] copying disc %s to the cache: %llu MB.  "
             "From a disc this can take several minutes.\n",

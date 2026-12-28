@@ -156,6 +156,12 @@ def test_success_uses_the_tools_pack_cache_and_removes_the_folder(tmp_path: Path
     res = _run(recovery, tmp_path / "out", _env(tmp_path, LCSAS_TOOLS_DIR=str(tools)))
     assert res.returncode == 0, res.stderr
     assert _cache(res.stdout) == f"{tools}/pack-cache"
+    # #1303: the copies are said to go, before the restore starts.
+    gone = (f"[lcsas-restore] what is copied off the discs goes to {tools}/"
+            "pack-cache\n                and is deleted once the restore has "
+            "finished.\n")
+    assert res.stderr.count(gone) == 1, res.stderr
+    assert res.stderr.index(gone) < res.stderr.index("[tier 1] starting")
     assert not tools.exists(), "a successful restore must remove the tools folder"
     assert sorted(p.name for p in _tmpdir(tmp_path).iterdir()) == [], (
         "nothing may be left under $TMPDIR (no lcsas-pack-cache.<pid>)"

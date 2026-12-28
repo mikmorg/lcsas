@@ -538,6 +538,11 @@ def test_stop_and_carry_on_from_the_tools_folder(fx: _Fixture) -> None:
     assert "PAUSES the restore" not in out, "the copy said the long note again"
     assert out.count("a click pauses the restore") == 1, out
     assert out.index("a click pauses the restore") < out.index("[tier 1] running"), out
+    # #1303: the copies of the discs are said to go, before the restore.
+    gone = ("\\pack-cache\r\n                and is deleted once the restore "
+            "has finished.\r\n")
+    assert out.count("what is copied off the discs goes to ") == 1, out
+    assert 0 < out.find(gone) < out.index("[tier 1] running"), out
     assert len(boxes) == 2, out
     assert rc == 75, f"rc={rc}\n{out}"
     assert "The restore stopped before it finished (code 75)." in out, out

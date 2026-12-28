@@ -1620,7 +1620,9 @@ REDUCING SWAP FREQUENCY WITH THE PACK CACHE
 By default restore.sh keeps an opportunistic pack cache in its tools
 folder (LCSAS_PACK_CACHE_DIR=auto; see "THE TOOLS FOLDER").  The first
 time lcsas-restore sees a DATA disc, it copies that disc's packs of the
-backup set into the cache, and says how many MB it copies.  When the
+backup set into the cache, and says so: which folder on this computer,
+and how many MB.  restore.sh deletes that folder once the restore has
+finished (not a folder you named yourself).  When the
 disk has room to spare it copies the disc's packs of the other backup
 sets as well, so that "Restore another backup set?" needs no disc
 again; when it has not, it says so once.  The Python reader (tier 3)

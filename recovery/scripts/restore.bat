@@ -65,7 +65,7 @@ REM instead.  With this set, cmd does not look in the current folder.
 REM In this script's own scope only: every program started here gets it.
 set "NoDefaultCurrentDirectoryInExePath=1"
 REM The script's own state, never taken from the caller's environment.
-for %%V in (CACHE_SET_HERE ANOTHER_PASS STAYING_ON_DISC METADATA_SET_HERE PW_NOTE_SAID NEWEST_ROOT LIST_SNAPSHOTS OLDER_LABEL T1_HERE T1_BAD PW_ON_SCREEN) do set "%%V="
+for %%V in (CACHE_SET_HERE CACHE_SAID ANOTHER_PASS STAYING_ON_DISC METADATA_SET_HERE PW_NOTE_SAID NEWEST_ROOT LIST_SNAPSHOTS OLDER_LABEL T1_HERE T1_BAD PW_ON_SCREEN) do set "%%V="
 REM The ids of the backup sets restored in this run, and how many (#966).
 set "RESTORED_LIST= "
 set "RESTORED_N=0"
@@ -2315,6 +2315,17 @@ echo You chose an older disc.  The backup restored next is the newest on THIS
 echo disc; a newer data disc, or the highest-numbered disc kept at another
 echo location, may hold a newer one.
 :older_said
+
+REM #1303: lcsas-restore says that it copies the discs, and where to;
+REM that the copies do not stay is said here, once (a folder named in
+REM LCSAS_PACK_CACHE_DIR does stay: see :all_done).
+if not defined CACHE_SET_HERE goto :cache_said
+if not defined T1_HERE goto :cache_said
+if defined CACHE_SAID goto :cache_said
+set "CACHE_SAID=1"
+echo [lcsas-restore] what is copied off the discs goes to !LCSAS_PACK_CACHE_DIR!
+echo                 and is deleted once the restore has finished.
+:cache_said
 
 REM ----- Tier 1: prebuilt lcsas-restore.exe -------------------------
 REM T1_RC: tier 1's exit code once it has failed (another backup set in

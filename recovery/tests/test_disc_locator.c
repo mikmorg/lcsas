@@ -3509,6 +3509,8 @@ main(void)
             fails++;
         } else {
             static const struct { const char *needle; int want; } c[] = {
+                { "] the data on each disc is copied to a folder on this "
+                  "computer first, so that no disc has to go back in: /", 1 },
                 { "copying disc LCSAS_TEST_2026_0001 to the cache: 26 MB.", 1 },
                 { "copying disc LCSAS_TEST_2026_0001 to the cache: 16 of 26 MB", 1 },
                 { "copied 26 of 26 MB from disc LCSAS_TEST_2026_0001 to the "

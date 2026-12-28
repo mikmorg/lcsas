@@ -1545,7 +1545,11 @@ CASES: list[Case] = [
                       catalog_from=_T1),
         expect=Outcome(exit=ReaderExit.READER_QUIT, restored=ANY,
                        discs=(_T2,),
-                       says=(rf"copying disc {_T1} to the cache",),
+                       # #1303: what the cache is, in both readers' words.
+                       says=(r"\] the data on each disc is copied to a "
+                             r"folder on this computer first, so that no "
+                             r"disc has to go back in: /\S+/cache\n"
+                             rf"\S+ copying disc {_T1} to the cache",),
                        never_says=(_FOREIGN, r"belongs to another archive")),
         replaces="new (#993)",
     ),

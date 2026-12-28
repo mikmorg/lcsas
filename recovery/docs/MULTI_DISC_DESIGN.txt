@@ -668,8 +668,10 @@ WORKFLOW EXAMPLE (one-drive case)
 
   With the pack cache on (the default), the first time tier 1 sees a
   data disc it copies the packs of the backup set (with room to spare,
-  all of them, #1219) into the cache and says so:
+  all of them, #1219) into the cache and says so (the first line once,
+  before the first disc):
 
+  [lcsas-restore] the data on each disc is copied to a folder on this computer first, so that no disc has to go back in: /home/alice/lcsas-tools/pack-cache
   [lcsas-restore] copying disc LCSAS_BD25_2027_0003 to the cache: 512 MB.  From a disc this can take several minutes.
   [lcsas-restore] copied 512 of 512 MB from disc LCSAS_BD25_2027_0003 to the cache.
 
