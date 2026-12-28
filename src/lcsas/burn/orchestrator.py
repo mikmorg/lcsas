@@ -2127,7 +2127,7 @@ class BurnOrchestrator:
             for repo_id, key_id in key_updates.items():
                 key_before.append(get_repo(self._conn, repo_id))
                 set_encryption_key_id(self._conn, repo_id, key_id,
-                                      commit=False)
+                                      password_changed=True, commit=False)
             self._conn.commit()
 
         # 4. Create the burn session.  FUP-02: commit the burn_sessions row

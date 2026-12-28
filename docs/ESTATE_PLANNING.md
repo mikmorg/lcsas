@@ -241,7 +241,10 @@ changed since it was registered: write a new password card, and keep the old
 one as step 3 below says. `lcsas status` gives the same warning, and `stage`
 gives it (or refuses) with nothing to stage too, until the new key file is
 recorded: by the next stage that stages a volume, or by the new split. After
-that the tool is quiet, although the old password is still needed until
+that, `lcsas status` names each location that keeps no disc staged since then
+(#1302). Remove the old key file before the new split, in the order below:
+while both key files are in the mirror, the split is not taken for a password
+change. When `status` is quiet again, the old password is still needed until
 step 3 is done.
 
 A password change also does nothing against someone who holds an **older**

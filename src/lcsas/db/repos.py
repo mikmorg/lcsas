@@ -9,6 +9,7 @@ from pathlib import Path
 
 from lcsas.db.models import Repository
 from lcsas.exceptions import InputError
+from lcsas.utils.timestamps import utc_now
 
 # Valid values for ``repositories.status`` (schema v10).
 #
@@ -62,8 +63,6 @@ def register_repo(
     encryption_key_id: str = "",
 ) -> Repository:
     """Insert a repository. Returns the created Repository object."""
-    from lcsas.utils.timestamps import utc_now
-
     conn.execute(
         """INSERT INTO repositories (repo_id, name, mirror_path,
                                      encryption_key_id, created_at)
@@ -175,7 +174,8 @@ def set_repo_status(
 
 
 def set_encryption_key_id(
-    conn: sqlite3.Connection, repo_id: str, key_id: str, *, commit: bool = True,
+    conn: sqlite3.Connection, repo_id: str, key_id: str, *,
+    password_changed: bool, commit: bool = True,
 ) -> None:
     """Record *key_id* as the repository's key file (#956).
 
@@ -185,17 +185,20 @@ def set_encryption_key_id(
     recorded split changed.  ``stage`` compares it with the mirror's
     ``keys/``.
 
-    When it replaces another key file, ``key_changed_at`` becomes now: the
-    password was changed, and only a volume made from now on opens with the
-    new one (#1302).  A first key file is no change, nor is one in place of
-    a stray file ``repo add`` once took for the key (#1220).
+    *password_changed*: whether the recorded key file is gone from the
+    mirror, which the caller has checked.  Then ``key_changed_at`` becomes
+    now: only a volume made from now on opens with the new password
+    (#1302).  With both key files in the mirror it is no change: the
+    record only names the other one.  A first key file is no change
+    either, nor is one in place of a stray file ``repo add`` once took for
+    the key (#1220).
     """
     old = get_repo(conn, repo_id).encryption_key_id
     conn.execute(
         "UPDATE repositories SET encryption_key_id = ? WHERE repo_id = ?",
         (key_id, repo_id),
     )
-    if old != key_id and len(old) == 64:
+    if password_changed and old != key_id and len(old) == 64:
         conn.execute(
             "UPDATE repositories SET key_changed_at = ? WHERE repo_id = ?",
             (utc_now(), repo_id),

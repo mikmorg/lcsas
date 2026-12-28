@@ -27,10 +27,17 @@ from lcsas.db.repos import (
 from tests.unit.password_state_archive import (
     KEY_NOW,
     KEY_OLD,
+    SPLIT_2_OF_3,
     Archive,
     Repo,
     archive,
     said,
+)
+from tests.unit.test_cli_key import (
+    PASSWORD,
+    _make_key_file,
+    _share_card_files,
+    _write_pw_file,
 )
 from tests.unit.unverified_stage import STAGE
 
@@ -147,8 +154,10 @@ def test_a_retired_repository_is_not_named(
     a = archive(tmp_path, [Repo("photos", recorded_key=KEY_NOW)])
     _burned(a, "Home")
     conn = get_connection(a.db)
-    set_encryption_key_id(conn, a.repo_id("photos"), "f" * 64)
-    set_encryption_key_id(conn, a.repo_id("photos"), KEY_NOW)
+    set_encryption_key_id(conn, a.repo_id("photos"), "f" * 64,
+                          password_changed=True)
+    set_encryption_key_id(conn, a.repo_id("photos"), KEY_NOW,
+                          password_changed=True)
     conn.close()
     assert len(_status(a, caplog, capsys)[1]) == 1
     conn = get_connection(a.db)
@@ -157,19 +166,58 @@ def test_a_retired_repository_is_not_named(
     assert _status(a, caplog, capsys) == ([], [])
 
 
-@pytest.mark.parametrize(("old", "new", "changed"), [
-    ("", KEY_NOW, False),           # the first key file
-    (KEY_NOW, KEY_NOW, False),      # the same one again
-    (".DS_Store", KEY_NOW, False),  # a stray file, never a key (#1220)
-    (KEY_OLD, KEY_NOW, True),
+@pytest.mark.parametrize("record_existing", [False, True])
+@pytest.mark.parametrize("old_key_there", [False, True])
+def test_a_split_dates_a_change_only_when_the_old_key_file_is_gone(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+    capsys: pytest.CaptureFixture[str],
+    old_key_there: bool, record_existing: bool,
+) -> None:
+    """'repo add' records the first key file by name, and a split the one
+    its password opens.  With both in the mirror every burned disc carries
+    both, so no password changed; with the old one gone, it did."""
+    pw = _write_pw_file(tmp_path / "photos.pw")
+    a = archive(tmp_path / "x", [Repo(
+        "photos", table=f'password_file = "{pw}"\n{SPLIT_2_OF_3}',
+        recorded_key=KEY_OLD)])
+    keys = a.mirror("photos") / "keys"
+    _make_key_file(keys, PASSWORD, KEY_NOW)
+    if old_key_there:
+        _make_key_file(keys, b"another password", KEY_OLD)
+    _burned(a, "Home")
+    cards = tmp_path / "cards"
+    assert a.run("password", "split", "--repo", "photos",
+                 "--output", str(cards)) == 0
+    if record_existing:  # the same split, with the older key file recorded
+        a.sql("UPDATE repositories SET encryption_key_id = ?, "
+              "key_changed_at = NULL", (KEY_OLD,))
+        first, second, _third = _share_card_files(cards, "photos")
+        assert a.run("password", "split", "--repo", "photos",
+                     "--record-existing", "--share-file", str(first),
+                     "--share-file", str(second)) == 0
+    assert a.sql("SELECT encryption_key_id FROM repositories") == [(KEY_NOW,)]
+    assert (_changed_at(a) is None) is old_key_there
+    lines, doc = _status(a, caplog, capsys)
+    at = [] if old_key_there else ["Home"]
+    assert [e["location"] for e in doc] == at
+    assert len(lines) == len(at)
+
+
+@pytest.mark.parametrize(("old", "new", "gone", "changed"), [
+    ("", KEY_NOW, True, False),           # the first key file
+    (KEY_NOW, KEY_NOW, True, False),      # the same one again
+    (".DS_Store", KEY_NOW, True, False),  # a stray file, no key (#1220)
+    (KEY_OLD, KEY_NOW, False, False),     # both are in the mirror
+    (KEY_OLD, KEY_NOW, True, True),
 ])
 def test_what_counts_as_a_change(
-    memory_db: sqlite3.Connection, old: str, new: str, changed: bool,
+    memory_db: sqlite3.Connection, old: str, new: str, gone: bool,
+    changed: bool,
 ) -> None:
     register_repo(memory_db, "r", "photos", "/m", old)
     before = get_repo(memory_db, "r")
     assert before.key_changed_at is None
-    set_encryption_key_id(memory_db, "r", new)
+    set_encryption_key_id(memory_db, "r", new, password_changed=gone)
     after = get_repo(memory_db, "r")
     assert after.encryption_key_id == new
     assert (after.key_changed_at is not None) is changed
