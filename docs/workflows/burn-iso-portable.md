@@ -817,7 +817,8 @@ behaviour.
 - `tests/unit/test_cli_catalog.py::TestFailedBurnNextStep` (#671)
   — fail, status, re-burn, pass: with the ISO kept, the import message
   and `lcsas status` name `lcsas burn --session` (#728), the for-location
-  query takes the packs, and the passing re-burn clears "needs re-burn";
+  query leaves the packs out while the ISO is kept and takes them once it
+  is gone (#1216), and the passing re-burn clears "needs re-burn";
   a pass at another location does not clear a failure.
 - `tests/unit/test_cli_catalog.py::TestMalformedReceiptFile` also
   pins the shapes that used to abort the whole batch (#522): a file that
