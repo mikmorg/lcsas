@@ -18,6 +18,7 @@ from lcsas.cli.common import (
     _resolve_device,
     _typed_globals,
     _validate_config_or_exit,
+    unknown_location_message,
 )
 from lcsas.log import get_logger
 
@@ -91,7 +92,11 @@ def cmd_burn_session(args: argparse.Namespace) -> int:
             resolve_location(conn, location)
         except UnknownLocationError as exc:
             if not getattr(args, "create_location", False):
-                logger.error(str(exc))
+                logger.error(
+                    "--location: %s Add it first with 'lcsas location add "
+                    "%s', or pass --create-location to create it during the "
+                    "burn. Nothing was burned.",
+                    unknown_location_message(exc), location)
                 return 1
             try:
                 check_new_location_name(location)

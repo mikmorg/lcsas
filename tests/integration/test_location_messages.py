@@ -62,7 +62,7 @@ def test_init_registers_the_default_location(
     inst = _staged(tmp_path / "x")
     (session,) = inst.sessions()
     rc, out = _run(inst, caplog, "burn", "--session", session, "--dry-run")
-    assert "Unknown location" not in out
+    assert "is not registered" not in out
     assert rc == 0, out
     assert [r[0] for r in inst.query("SELECT name FROM locations")] == [
         "Home_Shelf"]

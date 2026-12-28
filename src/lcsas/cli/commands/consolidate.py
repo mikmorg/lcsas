@@ -11,7 +11,7 @@ from lcsas.cli.common import (
     _log_no_config,
     _open_catalog,
     _size_text,
-    _unknown_location_msg,
+    unknown_location_message,
 )
 from lcsas.config.restage import with_collections
 from lcsas.log import get_logger
@@ -210,7 +210,9 @@ def cmd_consolidate(args: argparse.Namespace) -> int:
             try:
                 resolve_location(conn, location)
             except UnknownLocationError as exc:
-                logger.error(_unknown_location_msg(exc))
+                logger.error(
+                    "--location: %s Add it with 'lcsas location add %s' "
+                    "first.", unknown_location_message(exc), exc.name)
                 return 1
 
         # #1180, Q6 (rc14): a catalog older than discs burned from it,

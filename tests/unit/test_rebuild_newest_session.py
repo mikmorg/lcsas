@@ -260,7 +260,7 @@ def test_verify_disc_unknown_location_records_nothing(discs, tmp_path, caplog):
         rc = main(["--catalog", str(out), "verify", label, "--disc",
                    "--device", "/dev/null", "--location", "Hoem"])
     assert rc == 1
-    assert "Unknown location 'Hoem'" in caplog.text
+    assert "--location: location 'Hoem' is not registered" in caplog.text
     read_id.assert_not_called()
 
     conn = get_connection(out)

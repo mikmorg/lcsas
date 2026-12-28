@@ -276,6 +276,11 @@ assembling required packs into a local cache and running
   `lcsas-ecc`, else `None` → SHA-256-only)
   (`run_restore()`; `select_ecc_runner()` in
   [`src/lcsas/ecc/dvdisaster.py`](../../src/lcsas/ecc/dvdisaster.py)).
+  An ISO whose SHA-256 is the recorded one needs no ECC run; one that
+  differs, or has no hash on record, is verified and repaired. An image
+  with no ECC data, or a tool that times out, does not stop the restore
+  when there is no recorded hash: each pack is checked after the copy
+  (#1216).
   ISO-level verify/repair only fires when the ISO file itself is
   reachable — a sibling `<label>.iso` next to the extracted tree in
   `--volume-dir`, or `--iso-dir` for interactive runs; packs read

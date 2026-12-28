@@ -11,6 +11,7 @@ from lcsas.cli.main import main
 from lcsas.db.connection import get_connection
 from lcsas.db.schema import create_all
 from lcsas.db.volumes import create_volume
+from lcsas.exceptions import EccImageError, ToolError
 
 
 class TestCmdVerify:
@@ -224,9 +225,98 @@ class TestCmdVerify:
         assert result == 1
 
 
+class _Ecc:
+    """An ECC tool that answers *said* (an exception is raised)."""
+
+    def __init__(self, said: bool | Exception) -> None:
+        self.said = said
+        self.asked = 0
+
+    def verify_iso(self, iso_path: Path) -> bool:
+        self.asked += 1
+        if isinstance(self.said, Exception):
+            raise self.said
+        return self.said
+
+
+_NO_ECC = EccImageError("V.iso has no error-correction data.")
+_HUNG = ToolError("dvdisaster timed out after 3600s.")
+
+
+@pytest.mark.parametrize("batch", [False, True], ids=["one", "all"])
+@pytest.mark.parametrize(("recorded", "ecc", "rc", "check"), [
+    # The recorded hash is the verdict, whatever the ECC tool would say:
+    # dvdisaster passed an altered image that has no ECC data.
+    ("good", _Ecc(False), 0, "passed ({}SHA-256)"),
+    ("good", None, 0, "passed ({}SHA-256)"),
+    ("wrong", _Ecc(True), 1, "FAILED ({}SHA-256)"),
+    ("wrong", None, 1, "FAILED ({}SHA-256)"),
+    # None on record: the ECC tool says.
+    ("none", _Ecc(True), 0, "passed ({}ECC)"),
+    ("none", _Ecc(False), 1, "FAILED ({}ECC)"),
+    ("none", _Ecc(_NO_ECC), 1, "FAILED ({}ECC)"),
+    # Nothing can tell: no result is recorded, and it is no pass.
+    ("none", _Ecc(_HUNG), 1, None),
+    ("none", None, 1, None),
+])
+def test_an_iso_check_is_the_same_for_one_volume_and_for_all(
+    tmp_path, caplog, batch, recorded, ecc, rc, check,
+):
+    """#1216: both forms of ``verify --iso`` ran ``dvdisaster -t`` first
+    and read the recorded SHA-256 only with no tool, each its own way."""
+    from lcsas.db.sessions import add_session_volume, create_session
+    from lcsas.db.volume_events import get_events_for_volume
+    from lcsas.utils.hashing import sha256_file
+
+    iso, older = tmp_path / "V.iso", tmp_path / "old" / "V.iso"
+    iso.write_bytes(b"iso" * 1000)
+    older.parent.mkdir()
+    older.write_bytes(b"another image")
+    sha = {"good": sha256_file(iso), "wrong": "9" * 64, "none": ""}[recorded]
+    db = tmp_path / "test.db"
+    conn = get_connection(db)
+    try:
+        create_all(conn)
+        vol = create_volume(conn, "V", "u-v", "BD25", 25_000_000_000,
+                            "Home", "BURNED")
+        # Two sessions hold it: the newest one's ISO is checked, by the
+        # day it was staged, not by the order of the rows.
+        for sid, path, made in (("new", iso, "2026-06-01T00:00:00+00:00"),
+                                ("old", older, "2026-01-01T00:00:00+00:00")):
+            create_session(conn, media_type="BD25", staging_dir="/tmp",
+                           session_id=sid)
+            conn.execute("UPDATE burn_sessions SET created_at = ? "
+                         "WHERE session_id = ?", (made, sid))
+            add_session_volume(conn, sid, vol.volume_id, iso_path=str(path),
+                               iso_sha256=sha)
+        conn.commit()
+    finally:
+        conn.close()
+    asked = ecc.asked if ecc is not None else 0
+    argv = ["--all", "--iso"] if batch else ["V", "--iso"]
+    with (caplog.at_level("INFO", logger="lcsas"),
+          patch("lcsas.ecc.dvdisaster.select_ecc_runner", return_value=ecc)):
+        assert main(["--catalog", str(db), "verify", *argv]) == rc
+    conn = get_connection(db)
+    try:
+        events = [e.detail for e in get_events_for_volume(
+            conn, vol.volume_id)]
+    finally:
+        conn.close()
+    assert events == ([] if check is None else [
+        f"ISO image check {check.format('batch, ' if batch else '')}: "
+        f"V.iso; no disc was read"])
+    if ecc is not None:
+        assert ecc.asked - asked == (1 if recorded == "none" else 0)
+    if recorded == "wrong":
+        assert "The ISO image is damaged, or is not the one" in caplog.text
+        assert "Staging the packs again makes a new image." in caplog.text
+    if check is None:
+        assert "No recorded ISO SHA-256 for V" in caplog.text
+
+
 class TestVerifyAllShaFallback:
-    """Phase 21.5.a — `verify --all` falls back to SHA-256 when dvdisaster
-    isn't on PATH (same pattern as cmd_verify's ISO mode in Phase 21.3)."""
+    """`verify --all --iso` with no ECC tool on the computer."""
 
     def _seed(self, db_path, *, iso_path, iso_sha256, label):
         """Helper: build a one-volume catalog where _verify_all will
@@ -284,8 +374,6 @@ class TestVerifyAllShaFallback:
         assert result == 0
         out = capsys.readouterr().out
         assert "VOL_BATCH: PASS" in out
-        # And the "falling back" line must appear at least once.
-        assert "falling back" in out.lower() or "SHA-256" in out
 
     def test_verify_all_skips_volumes_with_no_recorded_sha(
         self, tmp_path, capsys,
@@ -314,12 +402,11 @@ class TestVerifyAllShaFallback:
         assert result == 1
         out = capsys.readouterr().out
         assert "skipped" in out.lower()
-        assert "no recorded SHA-256" in out or "VOL_NOHASH" in out
+        assert "VOL_NOHASH: No recorded ISO SHA-256" in out
 
 
 class TestCmdVerifyShaFallback:
-    """Phase 21.3 — cmd_verify falls back to SHA-256 when dvdisaster
-    isn't installed on the host."""
+    """`verify LABEL --iso` with dvdisaster not installed."""
 
     def _seed_volume_with_iso(self, db_path, *, iso_path, iso_sha256):
         """Helper: create a volume + session_volumes row pointing at
@@ -352,9 +439,8 @@ class TestCmdVerifyShaFallback:
         finally:
             conn.close()
 
-    def test_dvdisaster_missing_falls_back_to_sha(self, tmp_path, capsys):
-        """When dvdisaster raises FileNotFoundError, cmd_verify resorts
-        to ``verify_iso_sha256`` against the catalog-recorded hash."""
+    def test_dvdisaster_missing_uses_the_recorded_sha(self, tmp_path, capsys):
+        """The recorded hash needs no dvdisaster."""
         from lcsas.utils.hashing import sha256_file
 
         db = tmp_path / "test.db"
@@ -373,8 +459,7 @@ class TestCmdVerifyShaFallback:
         # SHA matched the catalog → verify passes overall.
         assert result == 0
         out = capsys.readouterr().out
-        # The "falling back" log line must appear.
-        assert "falling back" in out.lower() or "SHA-256" in out
+        assert "SHA-256 verify: PASS" in out
         # #906: an ISO check verifies no disc, so BURNED stays BURNED,
         # and the owner is told how to verify it.
         from lcsas.db.volumes import get_volume_by_label
@@ -393,7 +478,7 @@ class TestCmdVerifyShaFallback:
         )
 
     def test_dvdisaster_missing_with_bad_sha_fails(self, tmp_path, capsys):
-        """SHA fallback that catches actual corruption → verify fails
+        """A hash that does not match: verify fails
         with rc=1, not silently passes."""
         db = tmp_path / "test.db"
         iso = tmp_path / "vol.iso"
@@ -436,10 +521,7 @@ class TestCmdVerifyShaFallback:
 
         assert result == 1
         out = capsys.readouterr().out
-        assert (
-            "No recorded ISO SHA-256" in out
-            or "cannot verify without dvdisaster" in out.lower()
-        )
+        assert "No recorded ISO SHA-256 for VOL_SHA" in out
         # #1005: nothing could be checked, and no disc was read either.
         assert out.rstrip().splitlines()[-1] == (
             "No disc was read. To read a disc back: lcsas verify VOL_SHA "

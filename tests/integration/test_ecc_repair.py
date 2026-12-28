@@ -408,6 +408,20 @@ def test_lcsas_ecc_repairs_dvdisaster_augmented_image(tmp_path: Path) -> None:
         )
 
 
+def test_dvdisaster_on_an_image_with_no_ecc_data(tmp_path: Path) -> None:
+    """#1216: ``dvdisaster -t`` exits 0 for such an image; the runner
+    must not call that a pass."""
+    from lcsas.exceptions import EccImageError
+
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "file.bin").write_bytes(random.Random(RNG_SEED).randbytes(100_000))
+    iso = tmp_path / "vol.iso"
+    _make_iso(src, iso)
+    with pytest.raises(EccImageError):
+        SubprocessDVDisasterRunner().verify_iso(iso)
+
+
 def test_dvdisaster_repairs_lcsas_ecc_augmented_image(tmp_path: Path) -> None:
     """Reverse cross-conformance (FMT-01 phase 2): the REAL dvdisaster
     recognises, verifies, and repairs an image that the in-house

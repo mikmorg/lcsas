@@ -191,7 +191,7 @@ def test_unknown_location_is_refused_before_the_prompt(archive, caplog):
     rc, prompt = _consolidate(cfg, "--location", "Valut")
     assert rc == 1
     prompt.assert_not_called()
-    assert "Unknown location 'Valut'" in caplog.text
+    assert "--location: location 'Valut' is not registered" in caplog.text
 
 
 def test_session_abort_returns_the_sources_to_verified(archive, caplog,

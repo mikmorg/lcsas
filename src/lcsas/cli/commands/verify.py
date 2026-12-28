@@ -6,17 +6,20 @@ import argparse
 import sqlite3
 from collections import Counter
 from pathlib import Path
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
 
 from lcsas.cli.common import (
     _load_config_opt,
     _open_catalog,
     _resolve_db_path,
     _resolve_device,
-    _unknown_location_msg,
+    unknown_location_message,
 )
 from lcsas.exceptions import EccImageError, ToolError
 from lcsas.log import get_logger
+
+if TYPE_CHECKING:
+    from lcsas.ecc.dvdisaster import DVDisasterRunner
 
 logger = get_logger()
 
@@ -234,7 +237,10 @@ def _mark_verified(
         try:
             resolve_location(conn, location)
         except UnknownLocationError as exc:
-            logger.error(_unknown_location_msg(exc) + "  Nothing was recorded.")
+            logger.error(
+                f"--location: {unknown_location_message(exc)} Add it with "
+                f"'lcsas location add {exc.name}' first.  Nothing was "
+                f"recorded.")
             return 1
     batch_at = location
     if media_batch and active and location is None:
@@ -322,7 +328,10 @@ def _mark_failed_disc(
         try:
             resolve_location(conn, location)
         except UnknownLocationError as exc:
-            logger.error(_unknown_location_msg(exc) + "  Nothing was recorded.")
+            logger.error(
+                f"--location: {unknown_location_message(exc)} Add it with "
+                f"'lcsas location add {exc.name}' first.  Nothing was "
+                f"recorded.")
             return None
         held = sorted({c.location
                        for c in get_copies_for_volume(conn, vol.volume_id)})
@@ -362,13 +371,9 @@ def _location_filter_refusal(
     try:
         resolve_location(conn, location)
     except UnknownLocationError as exc:
-        hint = (f" (did you mean: {', '.join(exc.suggestions)}?)"
-                if exc.suggestions else "")
         known = [loc.name for loc in list_locations(conn)]
-        listed = (f" Registered locations: {', '.join(known)}." if known
-                  else " No location is registered yet.")
-        return (f"--location: location '{location}' is not registered"
-                f"{hint}.{listed} Nothing was verified.")
+        return (f"--location: {unknown_location_message(exc, known)} "
+                f"Nothing was verified.")
     return None
 
 
@@ -408,6 +413,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
     - All volumes: --all to verify every BURNED/VERIFIED volume
     """
     from lcsas.db.lifecycle import VolumeLifecycle
+    from lcsas.db.sessions import get_staged_iso_path
     from lcsas.db.volume_events import add_event, iso_check_detail
     from lcsas.db.volumes import get_volume_by_label
 
@@ -499,13 +505,9 @@ def cmd_verify(args: argparse.Namespace) -> int:
         # With a bare --iso, the ISO path recorded when it was staged.
         iso_path: Path | None = args.iso
         if iso_path is ISO_FROM_SESSION:
-            row = conn.execute(
-                "SELECT iso_path FROM session_volumes WHERE volume_id = ? "
-                "ORDER BY rowid DESC LIMIT 1",
-                (vol.volume_id,),
-            ).fetchone()
-            if row and row["iso_path"]:
-                iso_path = Path(row["iso_path"])
+            staged = get_staged_iso_path(conn, vol.volume_id)
+            if staged is not None:
+                iso_path = Path(staged)
             else:
                 logger.error(
                     f"No ISO image is recorded for {vol.label}.  Give its "
@@ -556,7 +558,9 @@ def cmd_verify(args: argparse.Namespace) -> int:
                 try:
                     resolve_location(conn, stamp_location)
                 except UnknownLocationError as exc:
-                    logger.error(_unknown_location_msg(exc))
+                    logger.error(
+                        f"--location: {unknown_location_message(exc)} Add it "
+                        f"with 'lcsas location add {exc.name}' first.")
                     return 1
                 record_location = True
             if stamp_location is None:
@@ -706,51 +710,19 @@ def cmd_verify(args: argparse.Namespace) -> int:
                 logger.error(_no_disc_read(read_disc))
                 return 1
 
-            # FMT-01: try an RS03 ECC verify first (can detect
-            # AND repair).  Prefer the real dvdisaster when installed; else
-            # fall back to the bundled in-house lcsas-ecc (decode-only) so a
-            # host without dvdisaster still spends the burned parity.  If
-            # NEITHER ECC tool is present, fall back to a portable SHA-256
-            # compare against the hash recorded at burn time (detect-only).
-            # See docs/history/CROSS_PLATFORM_META_RFC.md §6 Q2 for the rationale.
-            from lcsas.db.volume_copies import get_iso_sha256_for_label
             from lcsas.ecc.dvdisaster import select_ecc_runner
-            from lcsas.restore.executor import verify_iso_sha256
 
             logger.info(f"Verifying ISO: {iso_path}")
-            ecc_runner = select_ecc_runner()
-            try:
-                if ecc_runner is None:
-                    raise FileNotFoundError(
-                        "no dvdisaster or lcsas-ecc on PATH"
-                    )
-                ok = ecc_runner.verify_iso(iso_path)
-                iso_how = "ECC"
-                logger.info(f"  ECC verify: {'PASS' if ok else 'FAIL'}")
-            except EccImageError as e:
-                # The image is at fault, not the tool.
-                ok = False
-                iso_how = "ECC"
-                logger.info(f"  ECC verify: FAIL ({e})")
-            except (FileNotFoundError, RuntimeError) as e:
-                # No usable ECC tool — fall back to SHA-256.
-                logger.info(
-                    "  ECC tool unavailable (%s); falling back to "
-                    "portable SHA-256 verify", e.__class__.__name__,
-                )
-                expected = get_iso_sha256_for_label(conn, args.volume_label)
-                if not expected:
-                    logger.error(
-                        "  No recorded ISO SHA-256 for %s — cannot verify "
-                        "without dvdisaster.  (Volumes staged by an early "
-                        "version have no hash recorded.)",
-                        args.volume_label,
-                    )
-                    logger.error(_no_disc_read(read_disc))
-                    return 1
-                ok = verify_iso_sha256(iso_path, expected)
-                iso_how = "SHA-256"
-                logger.info(f"  SHA-256 verify: {'PASS' if ok else 'FAIL'}")
+            verdict, iso_how, why = _check_iso_image(
+                conn, vol.label, iso_path, select_ecc_runner())
+            if verdict is None:
+                logger.error(f"  {why}")
+                logger.error(_no_disc_read(read_disc))
+                return 1
+            ok = verdict
+            logger.info(f"  {iso_how} verify: {'PASS' if ok else 'FAIL'}")
+            if why:
+                logger.info(f"  {why}")
             if not ok:
                 passed = False
 
@@ -801,8 +773,49 @@ def cmd_verify(args: argparse.Namespace) -> int:
         return 0 if passed else 1
 
 
+def _check_iso_image(
+    conn: sqlite3.Connection, label: str, iso_path: Path,
+    ecc_runner: DVDisasterRunner | None,
+) -> tuple[bool | None, str, str]:
+    """Check the ISO image of volume *label*, for one volume and for
+    ``--all`` alike (#1216): (verdict, how it was checked, what to say).
+
+    The verdict is the SHA-256 recorded when it was staged: it covers
+    every byte, and the image may have no error-correction data at all.
+    Only with none on record (staged by an early version) does the ECC
+    tool say whether the image is good.  The verdict is None when neither
+    can tell; the text then says why."""
+    from lcsas.db.volume_copies import get_iso_sha256_for_label
+    from lcsas.restore.executor import verify_iso_sha256
+
+    expected = get_iso_sha256_for_label(conn, label)
+    if expected:
+        if verify_iso_sha256(iso_path, expected):
+            return True, "SHA-256", ""
+        return False, "SHA-256", (
+            "The ISO image is damaged, or is not the one that was staged: "
+            "its SHA-256 is not the recorded one. Do not burn it. Staging "
+            "the packs again makes a new image."
+        )
+    no_hash = f"No recorded ISO SHA-256 for {label}"
+    if ecc_runner is None:
+        return None, "", (f"{no_hash} (staged by an early version), and no "
+                          f"dvdisaster or lcsas-ecc to check it with.")
+    try:
+        if ecc_runner.verify_iso(iso_path):
+            return True, "ECC", ""
+        return False, "ECC", ("The ISO image is damaged. Do not burn it. "
+                              "Staging the packs again makes a new image.")
+    except EccImageError as e:
+        # The image is at fault, not the tool.
+        return False, "ECC", str(e)
+    except (FileNotFoundError, ToolError) as e:
+        return None, "", f"{no_hash}, and the ECC tool failed: {e}"
+
+
 def _verify_all(conn: sqlite3.Connection, args: argparse.Namespace, config: Any) -> int:
     """Verify all BURNED/VERIFIED volumes in one run, optionally at a location."""
+    from lcsas.db.sessions import get_staged_iso_path
     from lcsas.db.volume_copies import get_copies_for_volume
     from lcsas.db.volume_events import add_event, iso_check_detail
     from lcsas.db.volumes import list_volumes
@@ -831,31 +844,14 @@ def _verify_all(conn: sqlite3.Connection, args: argparse.Namespace, config: Any)
     if args.location:
         read_discs += f" --location {args.location}"
 
-    # FMT-01: probe the ECC tool ONCE up front, not
-    # per-volume.  Prefer real dvdisaster, else the in-house lcsas-ecc
-    # (decode-only) so a host without dvdisaster still spends the burned
-    # parity; if neither is present, fall back to SHA-256 verification
-    # against the catalog-recorded hash.
-    from lcsas.db.volume_copies import get_iso_sha256_for_label
+    # Only an ISO with no recorded hash needs an ECC tool: picked once.
     from lcsas.ecc.dvdisaster import select_ecc_runner
-    from lcsas.restore.executor import verify_iso_sha256
 
     ecc_runner = select_ecc_runner()
-    if ecc_runner is None:
-        logger.info(
-            "  no ECC tool (dvdisaster / lcsas-ecc) available; falling "
-            "back to portable SHA-256 verify for all volumes."
-        )
 
     for vol in candidates:
-        # Try to find the ISO path
-        row = conn.execute(
-            "SELECT iso_path FROM session_volumes WHERE volume_id = ? "
-            "ORDER BY rowid DESC LIMIT 1",
-            (vol.volume_id,),
-        ).fetchone()
-
-        if not row or not row["iso_path"]:
+        staged = get_staged_iso_path(conn, vol.volume_id)
+        if staged is None:
             # FMA-05: 'stage --clean' removes the ISO images, so for a
             # burned volume this is the NORMAL state: point at the disc
             # check (plain --all) instead of leaving a bare skip.
@@ -865,7 +861,7 @@ def _verify_all(conn: sqlite3.Connection, args: argparse.Namespace, config: Any)
             )
             continue
 
-        iso_path = Path(row["iso_path"])
+        iso_path = Path(staged)
         if not iso_path.exists():
             logger.info(
                 f"  {vol.label}: its ISO image was removed ({iso_path}) — use "
@@ -873,31 +869,14 @@ def _verify_all(conn: sqlite3.Connection, args: argparse.Namespace, config: Any)
             )
             continue
 
-        checked: bool | None = None
-        if ecc_runner is not None:
-            try:
-                checked = ecc_runner.verify_iso(iso_path)
-            except EccImageError as e:
-                checked = False
-                logger.info(f"  {vol.label}: {e}")
-            except ToolError as e:
-                logger.info(f"  {vol.label}: {e}; falling back to portable "
-                            "SHA-256 verify")
-        if checked is not None:
-            ok = checked
-            verify_kind = "ECC"
-        else:
-            # SHA-256 fallback path.  No recorded hash → skip (don't
-            # silently pass: integrity is unknown).
-            expected = get_iso_sha256_for_label(conn, vol.label)
-            if not expected:
-                logger.info(
-                    f"  {vol.label}: no recorded SHA-256 and no usable "
-                    f"ECC tool — skipped"
-                )
-                continue
-            ok = verify_iso_sha256(iso_path, expected)
-            verify_kind = "SHA-256"
+        ok, verify_kind, why = _check_iso_image(conn, vol.label, iso_path,
+                                                ecc_runner)
+        if ok is None:
+            # Never a silent pass: its integrity is unknown.
+            logger.info(f"  {vol.label}: {why} Skipped.")
+            continue
+        if why:
+            logger.info(f"  {vol.label}: {why}")
         # #1183: an ISO image check, never a disc's verify result; #1202:
         # the ISO's file name only.
         add_event(conn, vol.volume_id, "CONDITION_CHECK",
