@@ -152,6 +152,12 @@ def test_a_cache_that_cannot_be_made_is_off(tmp_path: Path) -> None:
     assert logged[0].startswith("Cannot create the pack cache")
 
 
+def test_sizes_are_in_megabytes_of_1000000_bytes(tmp_path: Path) -> None:
+    """#1227: as tier 1 says them, rounded up."""
+    assert [ds._mb_ceil(n) for n in (0, 1, 1_000_000, 1_000_001, 24 << 20)
+            ] == [0, 1, 1, 2, 26]
+
+
 # ── Catalog discovery (from test_restic_fallback.py) ─────────────
 
 
@@ -207,6 +213,34 @@ class TestSwapPromptCatalogStates:
             "| Type 'q', then list the snapshots (--list-snapshots)     |",
             "| and restore an older one with --snapshot <id>.           |",
         ]
+
+    def test_a_disc_whose_copy_cannot_be_read_is_said(
+        self, tmp_path: Path,
+    ) -> None:
+        """#1227: the pack asked for is on the disc in the drive, but its
+        copy cannot be read: the box says to clean that disc.  Not for
+        another pack's copy, nor one in the repository's own folder."""
+        pack, disc = "ab" * 32, tmp_path / "disc"
+        repo_data = tmp_path / "repo" / "data"
+        lines = [
+            "| A disc in the drive has it, but it could not be read.    |",
+            "| Take it out, clean it, put it back and press ENTER, or   |",
+            "| insert another disc that has it.                         |",
+        ]
+        for root, asked, said in ((disc, pack, True),
+                                  (disc, "cd" * 32, False),
+                                  (repo_data, pack, False)):
+            out: list[str] = []
+            search = DiscSearch([repo_data, disc], repo_data=repo_data,
+                                log=out.append, prompt_out=out.append)
+            path = str(root / pack[:2] / pack)
+            search._copy_roots[path] = root
+            search._unreadable.add(path)
+            search._print_swap_prompt(asked)
+            box = "".join(out).split("\n")
+            i = box.index(
+                "| A disc is required for the next file.                    |")
+            assert (box[i + 1:i + 4] == lines) is said, box
 
     def test_hit_does_not_mention_older_snapshots(self, tmp_path: Path) -> None:
         search, out = _search(tmp_path)

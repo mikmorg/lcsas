@@ -38,7 +38,12 @@ extern const char *const lcsas_slip39_wordlist[1024];
  * callers of lcsas_slip39_recover supply LCSAS_SLIP39_MAX_SECRET bytes
  * only when they know the secret is vector-sized.  Per-share value
  * storage inside the combiner is heap-allocated to the actual length, so
- * a full-size password reconstructs correctly regardless of this define.
+ * these functions rebuild a full-size password regardless of this define.
+ *
+ * The lcsas-shares program takes less: it reads a share of at most 4095
+ * characters (MAX_LINE in main.c), numbers and line breaks not counted,
+ * which is a password of about 650 bytes.  `lcsas password split` refuses
+ * a password whose share cards would be longer (#1220).
  *
  * LCSAS_KEYSHARE_MAX_PW is the password output cap (codec length prefix
  * is 2 bytes => 65535 max).

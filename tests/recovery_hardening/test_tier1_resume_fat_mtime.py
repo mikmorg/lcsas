@@ -24,9 +24,11 @@ from tests.recovery_hardening.test_tier1_fault_handling import (
 )
 
 
-def _restore(bin_path: Path, repo: Path, pw: Path, target: Path) -> str:
+def _restore(bin_path: Path, repo: Path, pw: Path, target: Path,
+             *extra: str) -> str:
     res = _run(bin_path, "--repo", str(repo), "--password-file", str(pw),
-               "--restore-folder", str(target), "--interactive", "off", timeout=60)
+               "--restore-folder", str(target), "--interactive", "off",
+               *extra, timeout=60)
     assert res.returncode in (0, 1), res.stderr
     assert (target / "hello.txt").is_file(), res.stderr
     return res.stderr
@@ -49,9 +51,18 @@ def test_resume_tolerates_fat_mtime_rounding(
     st = hello.stat()
     os.utime(hello, (st.st_atime, st.st_mtime + offset))
 
-    stderr = _restore(bin_path, repo, pw, target)
+    stderr = _restore(bin_path, repo, pw, target, "--verbose")
     line = f"skipping already-restored: {hello}"
     assert (line in stderr) is skipped, stderr
+    # #1227: without --verbose how many were kept, in the Python reader's
+    # words, and no line for each.
+    kept = stderr.count("skipping already-restored: ")
+    said = (f"[lcsas-restore] {kept} file(s) were already restored by an "
+            "earlier run and were kept.\n")
+    assert kept and said in stderr, stderr
+    quiet = _restore(bin_path, repo, pw, target)
+    assert "skipping already-restored" not in quiet, quiet
+    assert "were already restored by an earlier run and were kept." in quiet
     # Restored again or not, the file ends with the snapshot's mtime
     # (or the one within the tolerance that was kept).
     assert abs(hello.stat().st_mtime - st.st_mtime) < 2

@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -271,6 +272,39 @@ def _run_restore_sh(recovery: Path, target: Path, cache: Path) -> subprocess.Com
                  LCSAS_TOOLS_DIR=str(recovery.parent / "tools")),
         timeout=30, start_new_session=True,
     )
+
+
+def test_sizes_are_said_in_the_megabytes_of_the_disc_box(
+        tmp_path: Path) -> None:
+    """#1227: 1 MB is 1000000 bytes wherever a size is said: in tier 1's
+    "Total:" line, which restore.sh counts from, in restore.sh, and in
+    restore.bat (they said MB and GB of three kinds).  1000000000 bytes
+    is "1.0 GB" in both scripts."""
+    sh = RESTORE_SH.read_text(encoding="utf-8")
+    functions = "".join(
+        re.search(rf"^{name}\(\) \{{.*?^\}}\n", sh, re.M | re.S)[0]
+        for name in ("human_kb", "pending_kb"))
+    stub = tmp_path / "lcsas-restore"
+    stub.write_text("#!/bin/sh\necho \"Total: 2 packs, $MB MB.\"\n")
+    stub.chmod(0o755)
+
+    def said(mb: str) -> str:
+        return subprocess.run(
+            ["sh", "-c", functions + 'human_kb "$(pending_kb)"'],
+            env={**os.environ, "_RESTORE_BIN_PROBE": str(stub), "MB": mb,
+                 "REPO": "r", "catalog_local": "c"},
+            capture_output=True, text=True, timeout=30, check=True).stdout
+
+    assert [said(mb) for mb in ("0.2", "50.0", "900.0", "1000.0", "25000.0")
+            ] == ["1 MB", "50 MB", "900 MB", "1.0 GB", "25.0 GB"]
+
+    # restore.bat, whose arithmetic wine runs (test_restore_bat_free_space_
+    # wine.py): what tier 1 says is what it uses, and 1000 MB is 1.0 GB.
+    bat = (RESTORE_SH.with_name("restore.bat")).read_text(encoding="utf-8")
+    assert 'set /a "SP_REQ=SP_MIB + 1"\n' in bat
+    human = bat.split("\n:sp_human\n")[1].split("goto :eof\n")[0]
+    assert 'set /a "SP_G=%~1 / 1000, SP_D=(%~1 %% 1000) / 100"' in human
+    assert "1048576" not in bat
 
 
 def test_same_disk_needs_target_plus_cache(tmp_path: Path) -> None:

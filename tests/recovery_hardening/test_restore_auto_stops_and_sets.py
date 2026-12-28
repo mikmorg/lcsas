@@ -42,7 +42,7 @@ HOST_TARGET = "x86_64-unknown-linux-musl"
 
 # What each tier says when the disk fills up.  test_full_disk_phrases_
 # are_still_what_the_tiers_print pins them to the sources.
-TIER1_FULL = "ERROR: target directory out of space (path=/x/y, errno=28)"
+TIER1_FULL = "ERROR: target directory out of space: /x/y (No space left on device)"
 TIER3_FULL = (
     "[lcsas-restore] the filesystem that holds /x is full (No space left on "
     "device) while writing y.  Free some space there"

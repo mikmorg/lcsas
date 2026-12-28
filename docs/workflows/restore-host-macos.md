@@ -216,7 +216,7 @@ target-dispatch block); see `recovery/docs/ENV_VARS.txt` (LCSAS_PLATFORM).
   restore on another Mac.
 - **Single-drive multi-disc swap:** tier 1 (`lcsas-restore`) has its
   own swap prompt: it names the missing disc, waits for ENTER and
-  re-scans `/Volumes`, `/media`, `/mnt` and `/run/media` (since #455 it
+  re-scans `/Volumes` (and the Linux mount folders; since #455 it
   also picks up a disc that mounts by itself; `--auto-mount off`
   restores the Enter-only prompt).  This is exercised on macOS:
   `.github/workflows/macos-e2e.yml` (`macos-15` and `macos-15-intel`)

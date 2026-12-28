@@ -280,7 +280,8 @@ them interleaved with normal output.
       [lcsas-restore] progress: N of M files, X of Y MB
       N counts the files restored so far, of M in the backup.
       The first progress line is emitted at 0 before any
-      disc is read.  Do NOT treat silence for up to 60 seconds
+      disc is read, the next after 5 seconds, then one every
+      30 seconds.  Do NOT treat silence for up to 60 seconds
       as a hang — slow optical drives can take that long between
       progress lines.
 
@@ -295,7 +296,9 @@ them interleaved with normal output.
       need to pass any path to the binary.
       For an N-data-disc archive expect at least N swap prompts minimum
       even with the pack cache (the cache eliminates repeat visits, not
-      first contacts).
+      first contacts).  Before the first disc is copied it names the
+      folder on this computer that the copies go to; restore.sh
+      deletes that folder once the restore has finished.
 
   Completion:
       [lcsas-restore] restore complete

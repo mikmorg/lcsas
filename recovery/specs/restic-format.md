@@ -56,11 +56,15 @@ The user provides a password (or password file).  Key derivation uses
 **scrypt** (RFC 7914) to derive a 64-byte key from the password:
 
 ```
-derived_key = scrypt(password, salt, N=2^15, r=8, p=1, dkLen=64)
+derived_key = scrypt(password, salt, N, r, p, dkLen=64)
 ```
 
+`N`, `r` and `p` are read from the key file: rustic 0.11 writes `N=2^17`,
+`r=8`, `p=1`; restic about `N=2^15`.
+
 - First 32 bytes → AES-256 encryption key
-- Last 32 bytes → HMAC-SHA-256 authentication key
+- Next 16 bytes → Poly1305-AES `k` (the AES-128 key that encrypts the nonce)
+- Last 16 bytes → Poly1305-AES `r`
 
 These derived keys decrypt the **master key** stored in the key file.
 The master key is then used for all subsequent encryption/decryption.
@@ -75,7 +79,7 @@ Each file in `keys/` is a JSON document:
   "username": "user",
   "hostname": "host",
   "kdf": "scrypt",
-  "N": 32768,
+  "N": 131072,
   "r": 8,
   "p": 1,
   "salt": "<base64-encoded 64 bytes>",

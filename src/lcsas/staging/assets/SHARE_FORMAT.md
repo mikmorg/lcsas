@@ -151,7 +151,8 @@ official test vectors (`vectors.json`); the LCSAS source repository keeps a copy
   from *losing* a card; it does **not** strengthen the password itself.
   Reconstruct K cards and you get the same password a disc thief is guessing
   against — every burned disc carries the password-locked key files forever and
-  faces unlimited offline scrypt guessing (`N=2^15, r=8, p=1`). **Generate** the
+  faces unlimited offline scrypt guessing (rustic's key files: `N=2^17, r=8,
+  p=1`, under a second for each guess). **Generate** the
   password — a diceware passphrase of **7+ words** (≈ 90 bits) or an equivalent
   random string. `lcsas password split` prints a non-blocking warning when the
   password is under 16 chars or below ~60 estimated bits. Full threat model and

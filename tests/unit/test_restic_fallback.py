@@ -25,6 +25,7 @@ import json
 import os
 import re
 import stat
+import time
 from pathlib import Path
 
 import pytest
@@ -567,7 +568,6 @@ class TestScryptParameterLimits:
         ],
     )
     def test_out_of_range_is_refused_fast(self, tmp_path, n, r, p):
-        import time
 
         from lcsas.restore.restic_fallback import _load_master_key, try_keys
         mk = MasterKey(encrypt=MASTER_ENCRYPT, mac_k=MASTER_MAC_K, mac_r=MASTER_MAC_R)
@@ -2020,6 +2020,24 @@ class TestSnapshotLookupErrorPaths:
         assert found.snapshot_id == older.snapshot_id
         assert found.tags == ["older"]
 
+    def test_no_readable_snapshot_is_not_an_empty_set(self, tmp_path):
+        """#1227: every snapshot file is damaged: tier 1's words, not "No
+        snapshots found in repository"."""
+        from lcsas.restore.restic_fallback import SnapshotChoiceError
+
+        from .tier3_repo_builder import build_repo, damage
+
+        repo = build_repo(tmp_path, {"f": b"x"})
+        (snap,) = (repo / "snapshots").iterdir()
+        damage(snap, -1)
+        restorer = PurePythonRestorer(repo, password=PASSWORD)
+        for snapshot_id in (None, "abcd"):
+            with pytest.raises(SnapshotChoiceError) as err:
+                restorer.restore(tmp_path / "out", snapshot_id=snapshot_id)
+            assert str(err.value) == (
+                "ERROR: no snapshot file could be read (1 of them; see the "
+                "warnings above).  Use another copy of the disc.")
+
     def test_find_snapshot_ambiguous_prefix_raises(self, tmp_path):
         """A prefix that two snapshot ids share names none of them, in
         tier 1's words (#1219)."""
@@ -2537,7 +2555,7 @@ class TestProgressPrePassReadError:
 # ── _emit_progress Tests ─────────────────────────────────────────
 
 class TestEmitProgress:
-    """Cover _emit_progress paths (lines 795, 811, 818)."""
+    """Cover _emit_progress paths."""
 
     def test_emit_progress_disabled_early_return(self, tmp_path):
         """Line 795: _emit_progress returns immediately when progress disabled."""
@@ -2547,8 +2565,7 @@ class TestEmitProgress:
         # Should return immediately (line 795) without doing anything
         restorer._progress_done_files = 99
         restorer._emit_progress(force=True)
-        # Progress counters unchanged proves we returned early
-        assert restorer._progress_last_emit_files == 0
+        assert not restorer._progress_emitted
 
     def test_emit_progress_force_no_files_skipped(self, tmp_path, capsys):
         """Line 810-811: force=True with 0 files done emits nothing."""
@@ -2557,56 +2574,35 @@ class TestEmitProgress:
         restorer._progress_enabled = True
         restorer._progress_done_files = 0
         restorer._progress_done_bytes = 0
-        restorer._progress_last_emit_files = 0
-        restorer._progress_last_emit_bytes = 0
         # Should not crash or emit
         restorer._emit_progress(force=True)
         assert "Progress:" not in capsys.readouterr().err
 
     def test_emit_progress_with_total(self, tmp_path, capsys):
         """Line 811: progress line shows N/M format when total > 0."""
-        import lcsas.restore.restic_fallback as fb
         repo = _build_test_repo(tmp_path)
         restorer = PurePythonRestorer(repo, password=PASSWORD)
         restorer._progress_enabled = True
         restorer._progress_done_files = 3
         restorer._progress_done_bytes = 1024
-        restorer._progress_last_emit_files = 0
-        restorer._progress_last_emit_bytes = 0
         restorer._progress_total_files = 10
-        # Patch threshold to 0 so it fires
-        old_fi = fb._PROGRESS_FILES_INTERVAL
-        old_bi = fb._PROGRESS_BYTES_INTERVAL
-        fb._PROGRESS_FILES_INTERVAL = 0
-        fb._PROGRESS_BYTES_INTERVAL = 0
-        try:
-            restorer._emit_progress()
-        finally:
-            fb._PROGRESS_FILES_INTERVAL = old_fi
-            fb._PROGRESS_BYTES_INTERVAL = old_bi
+        # The first line is due 5 seconds after the start.
+        restorer._progress_last_emit_time = time.monotonic() - 6
+        restorer._emit_progress()
         captured = capsys.readouterr()
         assert "3/10" in captured.err
 
     def test_emit_progress_without_total(self, tmp_path, capsys):
         """Line 818: progress line shows N-only format when total == 0."""
-        import lcsas.restore.restic_fallback as fb
         repo = _build_test_repo(tmp_path)
         restorer = PurePythonRestorer(repo, password=PASSWORD)
         restorer._progress_enabled = True
         restorer._progress_done_files = 5
         restorer._progress_done_bytes = 2048
-        restorer._progress_last_emit_files = 0
-        restorer._progress_last_emit_bytes = 0
         restorer._progress_total_files = 0
-        old_fi = fb._PROGRESS_FILES_INTERVAL
-        old_bi = fb._PROGRESS_BYTES_INTERVAL
-        fb._PROGRESS_FILES_INTERVAL = 0
-        fb._PROGRESS_BYTES_INTERVAL = 0
-        try:
-            restorer._emit_progress()
-        finally:
-            fb._PROGRESS_FILES_INTERVAL = old_fi
-            fb._PROGRESS_BYTES_INTERVAL = old_bi
+        # The first line is due 5 seconds after the start.
+        restorer._progress_last_emit_time = time.monotonic() - 6
+        restorer._emit_progress()
         captured = capsys.readouterr()
         assert "5 files restored" in captured.err
         assert "5/0" not in captured.err

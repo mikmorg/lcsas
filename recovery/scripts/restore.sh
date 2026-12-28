@@ -261,10 +261,12 @@ ram_fstype() {
 }
 
 human_kb() {
-    # KB count -> "N.N GB" / "N MB" (GB collapses to 0.0 below 1 GB).
+    # Count of 1024 bytes -> "N.N GB" / "N MB" (rounded up), in the
+    # 1000000-byte MB of a disc's box, restore.bat and tier 1 (#1227).
     awk -v kb="$1" 'BEGIN {
-        if (kb >= 1048576) printf "%.1f GB", kb / 1048576;
-        else printf "%d MB", (kb + 1023) / 1024;
+        mb = kb * 1024 / 1000000;
+        if (mb > 999) printf "%.1f GB", mb / 1000;
+        else printf "%d MB", mb + 0.999999;
     }'
 }
 
@@ -5070,7 +5072,7 @@ used_kb_in() {
 # counts (of set ID, or of the whole archive): "none" when it counts no
 # pack, nothing when it prints no total (it could not read the catalog).
 # The total line: "Total: 4 packs, 0.2 MB. They are on 2 discs; ..." (MB
-# of 1048576 bytes).  Its output is captured: it must not reach the
+# of 1000000 bytes).  Its output is captured: it must not reach the
 # reader's terminal.  Tier 1 wants --repo and --password-file even here,
 # where it reads neither (#535); the password is not asked for yet, so
 # /dev/null.
@@ -5081,7 +5083,7 @@ pending_kb() {
         | awk '/^Total:/ {
               if ($2 + 0 <= 0) { print "none"; exit }
               for (i = 3; i < NF; i++)
-                  if ($(i+1) ~ /^MB/) { printf "%.0f\n", $i * 1024; exit }
+                  if ($(i+1) ~ /^MB/) { printf "%.0f\n", $i * 1000000 / 1024; exit }
           }' || true
 }
 
@@ -6307,9 +6309,18 @@ restore_succeeded() {
 
 # say_restored: the end of a restore that worked says where the files
 # are and how many (#966).  (The backup's date is the reader's to print.)
+#
+# #1303: it counts what the restore program's own lines count, every item
+# that is not a folder (a link is one), and not the list of items the
+# program itself wrote.  The dot: the folder named may be a link to one.
 say_restored() {
-    _sr_n="$(find "$TARGET_ABS" -type f ! -name .lcsas-restore-marker 2>/dev/null \
+    _sr_n="$(find "$TARGET_ABS/." ! -type d ! -name .lcsas-restore-marker 2>/dev/null \
              | wc -l | tr -d ' ')"
+    _sr_line=""
+    if [ -f "$TARGET_ABS/RESTORE_FAILURES.txt" ]; then
+        IFS= read -r _sr_line < "$TARGET_ABS/RESTORE_FAILURES.txt" 2>/dev/null || true
+    fi
+    case "$_sr_line" in "LCSAS "*) _sr_n=$((_sr_n - 1)) ;; esac
     _sr_f=files
     [ "$_sr_n" != 1 ] || _sr_f="file"
     printf '\n============================================================\n' >&2
@@ -6892,6 +6903,13 @@ if [ -n "$OLDER_DISC" ]; then
     printf '\nYou chose an older disc.  The backup restored next is the newest on THIS\n' >&2
     printf 'disc; a newer data disc, or the highest-numbered disc kept at another\n' >&2
     printf 'location, may hold a newer one.\n' >&2
+fi
+# #1303: the reader says that it copies the discs, and where to; that the
+# copies do not stay is this script's to say (a folder the person named in
+# LCSAS_PACK_CACHE_DIR does stay).
+if [ "$_cache_auto" = 1 ] && [ -n "$LCSAS_PACK_CACHE_DIR" ]; then
+    printf '[lcsas-restore] what is copied off the discs goes to %s\n' "$LCSAS_PACK_CACHE_DIR" >&2
+    printf '                and is deleted once the restore has finished.\n' >&2
 fi
 if [ -n "$OLD_ARM" ]; then
     # #803: built for ARMv7, they stop with an illegal instruction here.

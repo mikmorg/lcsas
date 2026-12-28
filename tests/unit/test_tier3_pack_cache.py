@@ -132,9 +132,15 @@ def _restore(
 
 def test_with_the_cache_each_disc_is_asked_for_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     cache = tmp_path / "cache"
     _arc, prompts, _target = _restore(tmp_path, monkeypatch, cache)
+    # #1303: what the copying is for is said once, before the first copy.
+    err = capsys.readouterr().err
+    why = "the data on each disc is copied to a folder on this computer first"
+    assert err.count(why) == 1 and err.count("copying disc ") > 1, err
+    assert err.index(why) < err.index("copying disc "), err
     assert len(prompts) <= N_DISCS + 1, prompts
     # The cache holds the packs, in tier 1's layout, and no part files.
     cached = [p for p in (cache / "data").rglob("*") if p.is_file()]

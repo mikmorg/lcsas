@@ -1,49 +1,19 @@
 /*
- * path.h -- path traversal safety.
+ * path.h -- the names of restored items.
  *
- * Reproduces the Python checks at
- * tests/unit/test_restic_fallback_path_traversal.py:
- *   - Reject absolute paths.
- *   - Reject any segment equal to "..".
- *   - Reject NUL bytes in path components.
- *   - lcsas_path_safe_symlink: report a symlink target that, joined
- *     against the restore target, escapes the restore root.  The tree
- *     walk no longer calls it (#782): every link is restored as
- *     stored, as rustic does, and tree.c instead never writes through
- *     a link (#784).  Kept, with its unit and fuzz tests.
+ * The tree walk (tree.c) decodes each stored name (lcsas_unescape_name)
+ * and restores the item only when lcsas_name_refusal, and in the Windows
+ * and macOS builds the extra check for that system, accepts it: a name is
+ * then one plain entry of its folder and cannot lead anywhere else.
+ *
+ * A link's target is not checked: every link is restored as stored, as
+ * rustic does (#782), and nothing is ever written through one (#784,
+ * tree.c).
  */
 #ifndef LCSAS_PATH_H
 #define LCSAS_PATH_H
 
 #include <stddef.h>
-
-/*
- * Validate that `name` is a safe relative path: not empty, not
- * absolute, no empty segment and no ".." segment.  Returns 0 if safe;
- * non-zero on rejection.  The Windows build applies the Windows rule
- * (lcsas_path_safe_name_windows).  The tree walk checks each decoded
- * name with lcsas_name_refusal and lcsas_name_windows_refusal, which
- * are stricter; this one is kept, with its unit and fuzz tests.
- */
-int lcsas_path_safe_name(const char *name);
-
-/*
- * Issue #619 -- the Windows rule, compiled on every platform so it can
- * be tested anywhere: '\' separates segments as '/' does, so "..\x"
- * and "a\..\b" are refused, as are a leading '\' and any ':' (a
- * drive prefix such as "C:", or "name:stream", an NTFS alternate data
- * stream).
- */
-int lcsas_path_safe_name_windows(const char *name);
-
-/*
- * Validate that `target`, when resolved relative to `from_dir` under
- * `root`, stays inside `root` after lexical normalization.  All three
- * are NUL-terminated.  Returns 0 if safe.
- */
-int lcsas_path_safe_symlink(const char *root,
-                            const char *from_dir,
-                            const char *target);
 
 /*
  * Issue #781 -- undo the escaping of a tree node's "name".

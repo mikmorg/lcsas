@@ -226,11 +226,13 @@ LCSAS_MOUNT_DIRS
             it: it passes its drive letters to tier 1 as
             --mount-parent, and tier 1 reads the variable only when
             no --mount-parent is given.
+            <user> is the person running it (tier 1 run by itself
+            takes $USER, and leaves those two folders out when it is
+            not set).
   Why:      Opt-in — the compiled-in default covers Linux, macOS, and
             BSD conventions.  Override only when discs are mounted
-            under a non-standard path (e.g., systemd-managed
-            /run/media/$USER/ not in the default list) or in test
-            environments that need a controlled directory.
+            under a non-standard path or in test environments that
+            need a controlled directory.
 
 BEHAVIOR KNOBS
 ──────────────
@@ -628,6 +630,7 @@ LCSAS_PROGRESS
             variable: lcsas-restore always prints its
             "[lcsas-restore] progress: N of M files, X of Y MB"
             lines (the totals are the snapshot's own: #1008).
+            Both print a line after 5 seconds, then every 30.
   Why:      Opt-OUT.  On a slow disc (~1 MB/s) a silent restore is
             indistinguishable from a frozen process.  Forgetting this
             knob means you cannot tell if the restore is

@@ -131,6 +131,9 @@ typedef struct lcsas_disc_locator {
      * shipped in every binary; only a test sets it. */
     int drain_chunk_packs;
 
+    /* #1303: 1 once the reader has been told what the copying is for. */
+    int cache_said;
+
     /* Walks of a disc's data/ tree by the drain, for diagnostics and
      * tests (#786: it must not grow with the number of blobs). */
     unsigned long drain_walks;

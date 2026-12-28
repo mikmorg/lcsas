@@ -226,3 +226,31 @@ def test_committed_binary_stdin_split_share_hints_one_line(tmp_path: Path) -> No
     assert b"3 line(s) of input were not read as shares" in proc.stderr
     assert b"on ONE line" in proc.stderr
     assert proc.stdout == b""
+
+
+def test_committed_binary_reads_the_longest_cards_split_makes(
+        tmp_path: Path) -> None:
+    """#1220: `password split` refuses a password whose shares are longer
+    than lcsas-shares reads, so the longest one it takes must be rebuilt:
+    from the cards, and from the same cards on standard input.  The words
+    are random, so the longest size that fits is looked for."""
+    for size in range(720, 600, -4):
+        password = b"x" * size
+        pw_file = tmp_path / "pw"
+        pw_file.write_bytes(password)
+        out = tmp_path / f"shares-{size}"
+        assert cli_main([
+            "password", "split", "--repo", "alpha",
+            "--threshold", "2", "--shares", "3",
+            "--password-file", str(pw_file), "--output", str(out),
+        ]) == 1  # no config, so not recorded; refused: no folder either
+        if out.exists():
+            break
+    cards = sorted(out.glob("alpha-share-*-card.txt"))
+    assert len(cards) == 3, f"no size was accepted; last {size}"
+    longest = max(len(" ".join(_share_words(c))) for c in cards)
+    assert 3900 < longest <= 4095, longest
+    for proc in (_run([str(cards[0]), str(cards[2])]),
+                 _run([], stdin=cards[1].read_bytes() + cards[2].read_bytes())):
+        assert proc.returncode == 0, proc.stderr.decode("utf-8", "replace")
+        assert proc.stdout == password

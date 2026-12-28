@@ -633,7 +633,8 @@ static void test_escaped_names(void)
         "{\"name\":\"latin\\\\xe9\",\"type\":\"file\",\"mode\":420,\"content\":[]}",
         "{\"name\":\"esc\\u001bx\",\"type\":\"file\",\"mode\":420,\"content\":[]}",
         /* refused: decodes to "..", to "/", holds NUL, bad escape,
-         * ".", empty, a name that is not a JSON string */
+         * ".", empty, a name that is not a JSON string, half of a
+         * surrogate pair */
         "{\"name\":\"\\\\x2e\\\\x2e\",\"type\":\"dir\",\"mode\":493,\"subtree\":\"" TREE_ID "\"}",
         "{\"name\":\"a\\\\x2fb\",\"type\":\"file\",\"mode\":420,\"content\":[]}",
         "{\"name\":\"n\\\\x00ul\",\"type\":\"file\",\"mode\":420,\"content\":[]}",
@@ -641,6 +642,7 @@ static void test_escaped_names(void)
         "{\"name\":\".\",\"type\":\"dir\",\"mode\":493}",
         "{\"name\":\"\",\"type\":\"file\",\"mode\":420,\"content\":[]}",
         "{\"name\":7,\"type\":\"file\",\"mode\":420,\"content\":[]}",
+        "{\"name\":\"half\\ud83d\",\"type\":\"file\",\"mode\":420,\"content\":[]}",
         /* a directory after the refused ones still restores */
         "{\"name\":\"d\\\\tir\",\"type\":\"dir\",\"mode\":493,\"subtree\":\"" TREE_ID "\"}"
     };
@@ -680,15 +682,24 @@ static void test_escaped_names(void)
         fails++;
     }
     /* Nothing else: no escaped spelling, no refused node; only the
-     * list of the 7 refused ones (#783). */
+     * list of the 8 refused ones (#783). */
     if (count_entries(target) != 7) {
         fprintf(stderr, "FAIL escaped_names: %d entries, want 7\n",
                 count_entries(target));
         fails++;
     }
-    if (failure_rows(target) != 7 || !failures_has(target, "name refused")) {
-        fprintf(stderr, "FAIL escaped_names: %d rows in %s, want 7\n",
+    if (failure_rows(target) != 8 || !failures_has(target, "name refused")) {
+        fprintf(stderr, "FAIL escaped_names: %d rows in %s, want 8\n",
                 failure_rows(target), FAILURES);
+        fails++;
+    }
+    /* The reasons are tier 3's (#1226). */
+    if (!failures_has(target, "half\\ud83d\t"
+                              "name refused: the name cannot be decoded\t")
+            || !failures_has(target, "name refused: the name is too long or "
+                                     "badly stored\t")) {
+        fprintf(stderr, "FAIL escaped_names: a reason is wrong:\n%s\n",
+                g_list);
         fails++;
     }
     if (path_exists(target, "a") || path_exists(target, "n")) {
@@ -718,6 +729,10 @@ static void test_long_name_refused(void)
     /* Only the list of items not restored (#783). */
     if (count_entries(target) != 1 || !path_exists(target, FAILURES)) {
         fprintf(stderr, "FAIL long_name: something was written\n");
+        fails++;
+    }
+    if (!failures_has(target, "the name is too long or badly stored")) {
+        fprintf(stderr, "FAIL long_name: the reason is wrong:\n%s\n", g_list);
         fails++;
     }
     rmrf(target);
@@ -1888,6 +1903,55 @@ static void test_1008_progress_lines(void)
     lcsas_progress_start(NULL);
 }
 
+/* The progress lines `p` prints when it is asked `times` times whether
+ * one is due: counted off a file put in the place of stderr. */
+static int
+timed_lines(lcsas_progress *p, int times)
+{
+    FILE *log = tmpfile();
+    char line[256];
+    int n = 0;
+    int saved = dup(2);
+    fflush(stderr);
+    if (log == NULL || saved < 0) return -1;
+    dup2(fileno(log), 2);
+    while (times-- > 0) lcsas_progress_tick(p, 1000);
+    fflush(stderr);
+    dup2(saved, 2);
+    close(saved);
+    rewind(log);
+    while (fgets(line, sizeof line, log) != NULL) {
+        if (strstr(line, "[lcsas-restore] progress: ") != NULL) n++;
+    }
+    fclose(log);
+    return n;
+}
+
+static void test_1303_progress_by_time(void)
+{
+    /* Not by the number of blobs: a line after 5 seconds, then one
+     * every 30.  The time of the last line is moved back, not waited
+     * for. */
+    lcsas_progress p;
+    int n[5];
+    lcsas_progress_init(&p);
+    n[0] = timed_lines(&p, 500);        /* no time has passed */
+    p.last_line = time(NULL) - 6;
+    n[1] = timed_lines(&p, 500);        /* the first: after 5 s */
+    p.last_line = time(NULL) - 15;
+    n[2] = timed_lines(&p, 500);        /* the next: not after 15 s */
+    p.last_line = time(NULL) - 31;
+    n[3] = timed_lines(&p, 500);        /* but after 30 s */
+    p.last_line = time(NULL) + 7200;    /* the clock was set back 2 h */
+    n[4] = timed_lines(&p, 500);
+    if (n[0] != 0 || n[1] != 1 || n[2] != 0 || n[3] != 1 || n[4] != 0
+            || p.last_line > time(NULL)) {
+        fprintf(stderr, "FAIL 1303 progress by time: %d %d %d %d %d\n",
+                n[0], n[1], n[2], n[3], n[4]);
+        fails++;
+    }
+}
+
 static void test_909_quit_stops(void)
 {
     /* 'q' at the disc prompt (the locator's reader_quit): the walk
@@ -3045,6 +3109,7 @@ int main(void)
     test_909_root_listing_fails();
     test_1008_counts();
     test_1008_progress_lines();
+    test_1303_progress_by_time();
     test_1134_skip_unreadable();
     test_909_quit_stops();
     test_909_hardlink_not_to_failed_file();

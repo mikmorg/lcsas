@@ -80,7 +80,7 @@ Each file in `keys/` is a JSON document:
   "username": "user",
   "hostname": "host",
   "kdf": "scrypt",
-  "N": 32768,
+  "N": 131072,
   "r": 8,
   "p": 1,
   "salt": "<base64-encoded 64 bytes>",

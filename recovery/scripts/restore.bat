@@ -65,7 +65,7 @@ REM instead.  With this set, cmd does not look in the current folder.
 REM In this script's own scope only: every program started here gets it.
 set "NoDefaultCurrentDirectoryInExePath=1"
 REM The script's own state, never taken from the caller's environment.
-for %%V in (CACHE_SET_HERE ANOTHER_PASS STAYING_ON_DISC METADATA_SET_HERE PW_NOTE_SAID NEWEST_ROOT LIST_SNAPSHOTS OLDER_LABEL T1_HERE T1_BAD PW_ON_SCREEN) do set "%%V="
+for %%V in (CACHE_SET_HERE CACHE_SAID ANOTHER_PASS STAYING_ON_DISC METADATA_SET_HERE PW_NOTE_SAID NEWEST_ROOT LIST_SNAPSHOTS OLDER_LABEL T1_HERE T1_BAD PW_ON_SCREEN) do set "%%V="
 REM The ids of the backup sets restored in this run, and how many (#966).
 set "RESTORED_LIST= "
 set "RESTORED_N=0"
@@ -2316,6 +2316,17 @@ echo disc; a newer data disc, or the highest-numbered disc kept at another
 echo location, may hold a newer one.
 :older_said
 
+REM #1303: lcsas-restore says that it copies the discs, and where to;
+REM that the copies do not stay is said here, once (a folder named in
+REM LCSAS_PACK_CACHE_DIR does stay: see :all_done).
+if not defined CACHE_SET_HERE goto :cache_said
+if not defined T1_HERE goto :cache_said
+if defined CACHE_SAID goto :cache_said
+set "CACHE_SAID=1"
+echo [lcsas-restore] what is copied off the discs goes to !LCSAS_PACK_CACHE_DIR!
+echo                 and is deleted once the restore has finished.
+:cache_said
+
 REM ----- Tier 1: prebuilt lcsas-restore.exe -------------------------
 REM T1_RC: tier 1's exit code once it has failed (another backup set in
 REM the same run starts without one).
@@ -2536,10 +2547,14 @@ REM row says "pack not found": see :restore_discs_missing.
 :restore_done
 set "PARTIAL="
 del /f /q "%PWFILE%" >nul 2>nul
-REM Where the files are and how many (#966); the marker is not one.
+REM Where the files are and how many (#966); the marker is not one, nor
+REM is the list of items the restore program itself wrote (#1303).
 set "RC_N=0"
 for /f "delims=" %%F in ('dir /s /b /a-d "%TARGET%" 2^>nul ^<nul') do set /a RC_N+=1
 if exist "%MARKER%" set /a RC_N-=1
+set "RC_LINE="
+if exist "%TARGET%\RESTORE_FAILURES.txt" set /p "RC_LINE=" <"%TARGET%\RESTORE_FAILURES.txt"
+if "!RC_LINE:~0,6!"=="LCSAS " set /a RC_N-=1
 set "RC_F=files"
 if "%RC_N%"=="1" set "RC_F=file"
 echo.
@@ -3038,8 +3053,8 @@ REM 9 digits or more (100 TB) would not fit set /a below.  Padded
 REM first: wine gives the whole value for !V:~8! of a shorter one.
 set "SP_P=000000000!SP_MIB!"
 if not "!SP_P:~-9,1!"=="0" goto :sp_huge
-REM MB of 1048576 bytes to MB of 1000000, rounded up.
-set /a "SP_REQ=SP_MIB + SP_MIB / 20 + 1"
+REM Rounded up (the digits after the point went above).
+set /a "SP_REQ=SP_MIB + 1"
 REM What each still needs.
 set "SP_USED=0"
 if defined TARGET_RESUMED call :sp_used "%TARGET%" SP_USED
@@ -3074,13 +3089,12 @@ goto :eof
 REM Too big to count (#927): up to rc10 the check was skipped without a
 REM word, where restore.sh asks.  Say so, and ask as for a short drive
 REM (SPACE_SHORT); SP_HUGE changes what is said around the question.
-REM The size in TB, from the MB with their last 6 digits dropped (MB of
-REM 1048576 bytes: 5 per cent more), when that fits set /a.
+REM The size in TB, from the MB with their last 6 digits dropped, when
+REM that is not too long a number.
 set "SP_TB_TXT=100 TB or more"
 set "SP_T=!SP_MIB:~0,-6!"
 set "SP_P=000000000!SP_T!"
 if not "!SP_P:~-10,1!"=="0" goto :sp_huge_say
-set /a "SP_T=SP_T + SP_T / 20"
 set "SP_TB_TXT=about !SP_T! TB"
 :sp_huge_say
 REM !SP_DIR!, not %TARGET%: a folder name may hold an ampersand.
@@ -3104,7 +3118,7 @@ REM lcsas-restore.exe --list-pending-packs counts; unset when it counts
 REM no pack or prints no total.  SP_N = the number of packs; unset when
 REM it prints no total (#951: it could not read the catalog).  "Total: 4
 REM packs, 0.2 MB. They are on 2 discs; some hold the same packs." -- MB
-REM of 1048576 bytes, each pack counted once.  --repo and
+REM of 1000000 bytes, each pack counted once.  --repo and
 REM --password-file must be given, but are not read.
 set "SP_MIB="
 set "SP_N="

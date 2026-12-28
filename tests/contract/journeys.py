@@ -554,7 +554,7 @@ class Altered:
 
     - "damaged pack": a byte in the middle of the largest pack (a data
       pack) flipped, as a scratch the ECC could not repair leaves it;
-    - "huge packs": every pack in each disc's catalog said to be 10 TB, so
+    - "huge packs": every pack in each disc's catalog said to be 5 TB, so
       no disk has room for what the catalog says the set needs.  Under
       100 TB, so restore.bat's set /a can count it and compares;
     - "petabyte packs": every pack said to be 1 PB, more than set /a can
@@ -692,7 +692,7 @@ def alter_archive(base: Archive, how: str, workdir: Path) -> Archive:
         data[len(data) // 2] ^= 0xFF
         pack.write_bytes(bytes(data))
     elif how in ("huge packs", "petabyte packs"):
-        size = 10**13 if how == "huge packs" else 10**15
+        size = 5 * 10**12 if how == "huge packs" else 10**15
         for d in discs.values():
             with contextlib.closing(sqlite3.connect(d / "catalog.db")) as conn:
                 conn.execute("UPDATE packs SET size_bytes = ?", (size,))
