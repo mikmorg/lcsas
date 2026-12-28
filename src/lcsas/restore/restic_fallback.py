@@ -305,7 +305,7 @@ except ImportError:
 
     def _decompress_zstd(data: bytes, max_output_size: int = 0) -> bytes:  # noqa: F811
         global _warned_pure_zstd
-        if not _warned_pure_zstd:
+        if not _warned_pure_zstd and not _QUIET:
             _warned_pure_zstd = True
             _log(
                 "zstd: using the slow built-in zstd decoder (about "

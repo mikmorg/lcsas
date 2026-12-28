@@ -353,6 +353,11 @@ def _can_link(src: Path, folder: Path) -> bool:
             os.rmdir(tmp)
 
 
+#: #1302: a stage says how much of each disc the metadata takes when it is
+#: more than this share of the disc's space.
+_METADATA_SHARE_SAID = 0.02
+
+
 def _size_text(n: int) -> str:
     """A byte count for the owner: GB, MB, KB or bytes (#965)."""
     for unit, size in (("GB", 10**9), ("MB", 10**6), ("KB", 10**3)):
@@ -906,6 +911,7 @@ class BurnOrchestrator:
         # staged for it (newer than every backup listed), with that
         # location.  Every disc of the session says so.
         self._snapshot_times: dict[str, dict[str, str]] = {}
+        self._said_zstd_is_slow = False  # #1225
         self._left_off: dict[str, tuple[NewerLeftOff, str]] = {}
         # #1177: set by stage(): each mirror's index file names, taken
         # just before the snapshot check.  Only these index files are
@@ -2082,6 +2088,16 @@ class BurnOrchestrator:
             configured_bytes=self._config.metadata_reserve_bytes,
             measure=self._measure(mt),
         )
+        # #1302: it grows with every stage; said once it takes real space.
+        share = measured.total / mt.usable_bytes
+        if share > _METADATA_SHARE_SAID:
+            logger.info(
+                "%sEach disc carries %s of archive metadata, %.1f%% of its "
+                "space (catalog %s, repositories %s).",
+                "[DRY RUN] " if dry_run else "", _size_text(measured.total),
+                share * 100, _size_text(measured.catalog),
+                _size_text(measured.repositories),
+            )
         logger.debug(
             "%sDisc metadata: about %s bytes measured (%s); reserving "
             "%s bytes on each %s disc (metadata_reserve_mb: %s bytes).",
@@ -2288,8 +2304,6 @@ class BurnOrchestrator:
         # reads, so their names are taken first (the snapshot names
         # before them, for a repository the walk does not filter).
         checked_index, recorded_snaps = self._metadata_names()
-        # #1225: a large repository's walk is long and silent.
-        _logger.info("Checking which snapshots are fully on discs ...")
         snapshot_needs, left_out, unchecked, source_gaps = (
             self._snapshot_coverage(session_packs))
         left_out_at = self._left_out_at(snapshot_needs, left_out)
@@ -3312,6 +3326,19 @@ class BurnOrchestrator:
                 recovery_hint=MIRROR_INDEX_CHANGED_HINT,
             )
 
+    def _say_when_zstd_is_slow(self) -> None:
+        """#1225: once for each stage, that the snapshots are read with the
+        slow decoder.  The reader's own line is not shown in a stage."""
+        from lcsas.restore import restic_fallback
+
+        if restic_fallback._HAS_ZSTD or self._said_zstd_is_slow:
+            return
+        self._said_zstd_is_slow = True
+        _logger.warning(
+            "This Python has no 'zstandard' package, so the snapshots are "
+            "read with the slow built-in decoder. With many snapshots that "
+            "takes long. 'pip install zstandard' makes it fast.")
+
     def _snapshot_coverage(
         self, session_packs: set[str],
     ) -> tuple[dict[str, dict[str, frozenset[str]]],
@@ -3340,6 +3367,7 @@ class BurnOrchestrator:
         from lcsas.db.repos import REPO_STATUS_RETIRED, get_repo
         from lcsas.restore.restic_fallback import IntegrityError
 
+        self._say_when_zstd_is_slow()
         needs: dict[str, dict[str, frozenset[str]]] = {}
         left_out: dict[str, list[LeftOutSnapshot]] = {}
         unchecked: dict[str, str] = {}
@@ -3378,6 +3406,12 @@ class BurnOrchestrator:
             held = (on_discs if location is None
                     else get_archived_pack_ids(self._conn, repo_id,
                                                location))
+            # #1225: a large repository's walk is long.
+            _logger.info(
+                "Checking which snapshots of repository '%s' are fully on "
+                "discs: %d to read ...", repo.name,
+                sum(1 for f in (mirror / "snapshots").rglob("*")
+                    if f.is_file()))
             try:
                 cov = snapshot_coverage(mirror, password_file, held)
             except (IntegrityError, OSError, ValueError, KeyError) as exc:

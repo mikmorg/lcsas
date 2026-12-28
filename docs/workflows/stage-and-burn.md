@@ -90,7 +90,9 @@ The end-to-end flow inside a single session:
    ISO: the catalog's used pages plus the rows this stage adds, each file
    rounded up to whole sectors with its directory records, and xorriso's
    fixed overhead.  The reserve kept free on each volume is
-   `max(metadata_reserve_mb, measured + 10 %)`; `lcsas stage` prints it.
+   `max(metadata_reserve_mb, measured + 10 %)`; `lcsas --verbose stage`
+   prints it.  When the metadata takes more than 2% of a disc's space,
+   every stage says how much (#1302).
    When one disc cannot hold the reserve and the smallest pack, the
    stage stops with `DiscMetadataTooLargeError` before anything is
    staged, naming the size and the media type.  The planner
@@ -605,7 +607,8 @@ mirror held when the stage began is copied, and `lcsas stage` says so.
 The check is fast
 when the Python `zstandard` module is installed (the
 `docker/Dockerfile.host-a` image has it); without it LCSAS uses its own
-slower decoder.
+slower decoder, and `stage` warns of that. Before it reads the snapshots
+of a repository, `stage` names it and how many there are.
 
 ## `lcsas burn --session <id>` — burn a previously staged session
 
