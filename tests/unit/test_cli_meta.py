@@ -669,8 +669,11 @@ class TestCmdMetaBuildKeyGate:
         monkeypatch.setenv("LCSAS_RECOVERY_CACHE", str(tmp_path / "empty-cache"))
         out = tmp_path / "meta"
         caplog.clear()
+        # No config is found and no --catalog is given: a --catalog that is
+        # not there stops the build (#1221).
+        monkeypatch.setattr("lcsas.cli.commands.meta._load_config_opt",
+                            lambda _args: None)
         rc = main([
-            "--catalog", str(tmp_path / "absent.db"),
             "meta", "build", "--output", str(out), "--allow-incomplete",
             "--allow-no-dvdisaster-source",
         ])
