@@ -940,6 +940,36 @@ def test_fixture_snapshot_not_found_fails(tmp_path: Path) -> None:
     assert "snapshot not found" in err, err
 
 
+def test_the_start_of_several_snapshot_ids_says_how_many(tmp_path: Path) -> None:
+    """#1219: --snapshot with the start of more than one id is refused
+    and says how many ids start with it; restore.sh reads that part."""
+    from tests.unit.tier3_repo_builder import PASSWORD, build_repo
+
+    # 17 ids: two of them start with the same one of 16 letters.
+    repo = build_repo(tmp_path, {"proof.txt": b"proof\n"}, snapshots=[
+        {"time": f"2026-01-{d:02}T10:30:00.000000000Z", "paths": ["/home/test"],
+         "hostname": "testhost"} for d in range(1, 18)])
+    ids = sorted(p.name for p in (repo / "snapshots").iterdir())
+    start = next(a[0] for a, b in zip(ids, ids[1:], strict=False) if a[0] == b[0])
+    n = sum(i.startswith(start) for i in ids)
+    assert n > 1
+    pwfile = tmp_path / "ambiguous.pw"
+    pwfile.write_bytes(PASSWORD)
+    target = tmp_path / "restored"
+    res = _run(
+        _find_bin(),
+        "--repo", str(repo),
+        "--password-file", str(pwfile),
+        "--restore-folder", str(target),
+        "--snapshot", start,
+        timeout=30,
+    )
+    assert res.returncode != 0
+    assert (f"snapshot not found: {start} ({n} snapshots start with it)"
+            in res.stderr), res.stderr
+    assert not (target / "proof.txt").exists()
+
+
 def test_fixture_snapshot_find_by_prefix(tmp_path: Path) -> None:
     """--snapshot with an 8-char prefix of the fixture's snapshot ID
     must match (exercises lcsas_snapshot_find's prefix branch)."""
