@@ -667,6 +667,10 @@ mirror has moved or the catalog was rebuilt from discs, activate it by
 its catalog ID (`lcsas repo activate <ID>`, the ID from `lcsas repo
 list`): the name is refused then.
 
+So stop the backups into it too. A backup made after `repo retire` goes on
+no disc; `lcsas status` and `lcsas scan` then warn that packs of the retired
+repository are on no disc, with these same steps.
+
 ```bash
 lcsas repo retire photos
 lcsas repo list

@@ -49,6 +49,7 @@ if TYPE_CHECKING:
     from lcsas.config.table_join import TableJoin
     from lcsas.db.models import Pack, Volume
     from lcsas.db.password_state import PasswordChange, SplitDate
+    from lcsas.db.queries import RetiredUnburned
     from lcsas.db.volume_copies import LostDisc
 
 logger = get_logger()
@@ -517,6 +518,7 @@ def _status_json(
     lost_discs: Collection[LostDisc] = (),
     packs_to_stage: int = 0,
     estate_card_out_of_date: str | None = None,
+    retired_unburned: Collection[RetiredUnburned] = (),
 ) -> dict[str, Any]:
     """The ``lcsas status --json`` document (#701).
 
@@ -686,6 +688,11 @@ def _status_json(
         ],
         # #1227: what the text's closing lines say.
         "packs_to_stage": packs_to_stage,
+        # #1217: no stage takes these until 'repo activate'.
+        "retired_packs_on_no_disc": [
+            {"repository": u.name, "packs": u.packs, "bytes": u.size_bytes}
+            for u in retired_unburned
+        ],
         "estate_card_out_of_date": estate_card_out_of_date,
     }
 
@@ -1312,12 +1319,22 @@ def _cmd_status(args: argparse.Namespace) -> int:
         outside = _outside_collections(config, status_join)
         # #1318: what a location that keeps discs lacks of a retired
         # set, said apart from what a stage gives back.
-        from lcsas.db.queries import retired_packs_missing
+        from lcsas.db.queries import (
+            retired_packs_missing,
+            retired_packs_on_no_disc,
+        )
         from lcsas.db.repos import locations_keeping_discs
 
         keeping = set(locations_keeping_discs(conn))
         retired_gaps = [g for g in retired_packs_missing(conn)
                         if g.location in keeping]
+        # #1217: packs of a retired repository on no disc at all: no
+        # stage takes them, and no other line counts them.
+        retired_unburned = retired_packs_on_no_disc(conn)
+        retired_texts = [
+            u.sentence(u.name if status_join is None
+                       else status_join.ref(u.repo_id))
+            for u in retired_unburned]
         # #1009: how many meta discs are in service, and where.
         from lcsas.db.meta_discs import (
             has_meta_discs_table,
@@ -1369,6 +1386,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
                 lost_discs=lost.discs,
                 packs_to_stage=to_stage,
                 estate_card_out_of_date=card_line,
+                retired_unburned=retired_unburned,
             )
 
     if getattr(args, "json", False):
@@ -1647,6 +1665,8 @@ def _cmd_status(args: argparse.Namespace) -> int:
             "%s A stage never burns a retired repository again, so no "
             "new volume gives them back; the estate card says the same.",
             gap.sentence())
+    for text in retired_texts:  # #1217
+        logger.warning("WARNING: %s", text)
     # #1318: a repository no collection lists reaches no disc.
     from lcsas.config.settings import no_collection_warning
 
@@ -1670,7 +1690,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
     elif not (waiting or incomplete or ghost_labels or burned_unrecorded
               or burn_unknown or killed or needs_reburn
               or running or summary["staged"] or unregistered
-              or unchecked):
+              or unchecked or retired_unburned):
         logger.info(
             "Nothing waits to be staged or burned. After the next backup, "
             "run '%s': it registers the new pack files in the "

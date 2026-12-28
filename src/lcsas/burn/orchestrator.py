@@ -555,6 +555,9 @@ class StageResult:
     # whose discs alone counted (a stage with a location, for a set it
     # stages): their packs may be on discs elsewhere.
     snapshots_left_out_at: dict[str, str] = field(default_factory=dict)
+    # #1217: the names of snapshots_left_out that are retired: no later
+    # stage takes their packs.
+    snapshots_left_out_retired: frozenset[str] = frozenset()
     # #657: repositories whose snapshots could not be checked (no
     # password_file, or the walk failed); every snapshot was copied.
     # Only with --allow-unverified-repo-format, or a retired repository:
@@ -2151,6 +2154,7 @@ class BurnOrchestrator:
             iso_paths=iso_paths,
             snapshots_left_out=left_out,
             snapshots_left_out_at=left_out_at,
+            snapshots_left_out_retired=self._retired_names(left_out),
             snapshots_unchecked=unchecked,
             snapshot_source_gaps=source_gaps,
             underfilled=underfilled,
@@ -2473,6 +2477,14 @@ class BurnOrchestrator:
             if location is not None and name in left_out:
                 found[name] = location
         return found
+
+    def _retired_names(self, names: Iterable[str]) -> frozenset[str]:
+        """The catalog names in *names* that are retired repositories'."""
+        from lcsas.db.repos import REPO_STATUS_RETIRED, list_repos
+
+        retired = {r.name for r in list_repos(self._conn)
+                   if r.status == REPO_STATUS_RETIRED}
+        return frozenset(n for n in names if n in retired)
 
     def _location_of(self, repo_id: str) -> str | None:
         """#1292: the location whose discs alone count as holding the

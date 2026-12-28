@@ -1172,6 +1172,60 @@ def retired_packs_missing(conn: sqlite3.Connection) -> list[RetiredMissing]:
     return found
 
 
+class RetiredUnburned(NamedTuple):
+    """The packs of one retired repository that are on no disc in
+    service and wait on no staged volume
+    (:func:`retired_packs_on_no_disc`)."""
+
+    name: str
+    repo_id: str
+    packs: int
+    size_bytes: int
+
+    def sentence(self, ref: str) -> str:
+        """What ``status`` and ``scan`` say of them.  *ref* is the name
+        ``repo activate`` finds the repository by.  The mirror is not
+        looked at (#427), so whether it is still there is left open."""
+        return (
+            f"{self.packs} pack(s) of the retired repository '{self.name}' "
+            f"are on no disc in service, and no stage takes them: a stage "
+            f"never burns a retired repository. If its mirror is still "
+            f"there, you can burn them: put its [repos.<name>] table back "
+            f"in lcsas.toml if you took it out, run 'lcsas repo activate "
+            f"{ref}', stage and burn, then run 'lcsas repo retire {ref}' "
+            f"again."
+        )
+
+
+def retired_packs_on_no_disc(
+    conn: sqlite3.Connection,
+) -> list[RetiredUnburned]:
+    """The retired repositories with packs no stage will ever take
+    (#1217), by name: in the mirror when last scanned (not pruned), and
+    on no volume in service nor on one staged to be burned.
+
+    A backup made after ``repo retire`` leaves such packs, and so does
+    the loss of every disc that held one.
+    :func:`~lcsas.burn.next_step.stageable_pack_count` leaves them out,
+    and :func:`retired_packs_missing` counts only packs that are on some
+    disc.  Read from the catalog alone.
+    """
+    held = ", ".join(f"'{s}'" for s in (*DURABLE_VOLUME_STATUSES,
+                                         "STAGING", "BURNING"))
+    return [
+        RetiredUnburned(str(r[0]), str(r[1]), int(r[2]), int(r[3]))
+        for r in conn.execute(
+            f"""SELECT r.name, r.repo_id, COUNT(*), SUM(p.size_bytes)
+               FROM packs p JOIN repositories r ON r.repo_id = p.repo_id
+               WHERE r.status = 'retired' AND p.is_pruned = 0
+                 AND NOT EXISTS (
+                     SELECT 1 FROM volume_packs vp
+                     JOIN volumes v ON v.volume_id = vp.volume_id
+                     WHERE vp.pack_id = p.pack_id AND v.status IN ({held}))
+               GROUP BY r.repo_id ORDER BY r.name, r.repo_id""")
+    ]
+
+
 # ---------------------------------------------------------------------------
 # Snapshot JSON helpers  (requires SQLite 3.9+ for json_each)
 # ---------------------------------------------------------------------------

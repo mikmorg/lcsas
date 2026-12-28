@@ -554,10 +554,11 @@ def _report_snapshot_coverage(result: Any) -> None:
     because its packs wait on another session's volumes, is refused
     before this point (#946); what is left here are packs this stage did
     not take (``--min-fill``, ``--max-volumes``, ``--repo``), which a
-    later ``lcsas stage``
-    stages.
+    later ``lcsas stage`` stages, and packs of a retired repository,
+    which none does (#1217).
     """
     left_out_at = getattr(result, "snapshots_left_out_at", {})
+    retired = getattr(result, "snapshots_left_out_retired", frozenset())
     for repo_name, snaps in sorted(result.snapshots_left_out.items()):
         at = left_out_at.get(repo_name)
         if at is not None:
@@ -574,6 +575,14 @@ def _report_snapshot_coverage(result: Any) -> None:
                 "  %s  %s  (%d pack(s) not on a disc)",
                 snap.snapshot_id[:8], snap.time, snap.missing_packs,
             )
+        if repo_name in retired:
+            logger.warning(
+                "  '%s' is retired: no stage takes its packs, so no later "
+                "disc carries these snapshots either. To burn them, run "
+                "'lcsas repo activate %s', stage and burn, then run 'lcsas "
+                "repo retire %s' again.", repo_name, repo_name, repo_name,
+            )
+            continue
         logger.warning(
             "  Their packs are not staged yet (held back by --min-fill or "
             "--max-volumes, or not selected by --repo); a later 'lcsas "

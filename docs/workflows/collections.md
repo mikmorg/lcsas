@@ -508,6 +508,7 @@ output of plain `lcsas status` is unchanged.
   "unregistered_tables": [],
   "unchecked_tables": [],
   "packs_to_stage": 6,
+  "retired_packs_on_no_disc": [],
   "estate_card_out_of_date": null
 }
 ```
@@ -636,6 +637,11 @@ output of plain `lcsas status` is unchanged.
 - `packs_to_stage` is how many packs are on no disc and on no staged
   volume, less those of a retired repository, which no stage takes
   (#1227). The text output's last lines name the stage for them.
+- `retired_packs_on_no_disc` lists each retired repository with packs on
+  no disc in service and on no staged volume, as `{"repository": NAME,
+  "packs": N, "bytes": N}` (#1217): a backup was made after `lcsas repo
+  retire`, or every disc with those packs is gone. No stage takes them;
+  the text output's warning says how to burn them.
 - `estate_card_out_of_date` is null, or the sentence the text output
   prints when the printed estate card no longer matches the archive, or
   when none was printed since the first burn (#1044). Print the card
