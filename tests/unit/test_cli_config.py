@@ -104,9 +104,8 @@ family = "/x"
         assert main(["--config", str(cfg), "config", "check"]) == 0
         assert "No repositories configured yet" in capsys.readouterr().out
 
-    def test_bad_ecc_redundancy(self, tmp_path, capsys):
+    def test_ignored_ecc_redundancy_stops_nothing(self, tmp_path, capsys):
         cfg = _write_config(tmp_path, "ecc_redundancy_pct = 200")
         result = main(["--config", str(cfg), "config", "check"])
-        assert result == 1
-        out = capsys.readouterr().out
-        assert "out of range" in out
+        assert result == 0
+        assert "ecc_redundancy_pct" in capsys.readouterr().out

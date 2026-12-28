@@ -179,9 +179,8 @@ so no command below names it:
 
 ```toml
 [paths]
-mirror_base = "/mnt/mirror"
-staging     = "/mnt/staging"
-catalog     = "/var/lib/lcsas/catalog.db"
+staging = "/mnt/staging"
+catalog = "/var/lib/lcsas/catalog.db"
 
 [defaults]
 media_type         = "MDISC100"

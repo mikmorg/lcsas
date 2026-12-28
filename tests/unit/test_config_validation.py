@@ -81,17 +81,12 @@ class TestDbPath:
 
 
 class TestEccRedundancy:
-    def test_ecc_above_100(self, tmp_path):
-        cfg = _base_config(tmp_path)
-        cfg = LCSASConfig(**{**cfg.__dict__, "default_ecc_redundancy_pct": 101})
-        errors = validate_config(cfg)
-        assert any("out of range" in e for e in errors)
-
-    def test_ecc_negative(self, tmp_path):
-        cfg = _base_config(tmp_path)
-        cfg = LCSASConfig(**{**cfg.__dict__, "default_ecc_redundancy_pct": -1})
-        errors = validate_config(cfg)
-        assert any("out of range" in e for e in errors)
+    @pytest.mark.parametrize("pct", [101, -1])
+    def test_a_value_of_the_ignored_key_is_never_wrong(self, tmp_path, pct):
+        """#1222: load_config says the key is ignored, so no value of it
+        can stop a command."""
+        cfg = _with(_base_config(tmp_path), default_ecc_redundancy_pct=pct)
+        assert validate_config(cfg) == []
 
     def test_ecc_zero_ok(self, tmp_path):
         cfg = _base_config(tmp_path)
@@ -263,21 +258,21 @@ class TestStagingMirrorOverlap:
         cfg = _base_config(tmp_path)
         cfg = _with(cfg, staging_path=cfg.mirror_base_path)
         errors = validate_config(cfg)
-        assert _errors_mentioning(errors, "cannot be identical")
+        assert _errors_mentioning(errors, "are the same folder")
 
     def test_staging_inside_mirror_rejected(self, tmp_path):
         cfg = _base_config(tmp_path)
         nested = cfg.mirror_base_path / "staging"
         nested.mkdir()
         errors = validate_config(_with(cfg, staging_path=nested))
-        assert _errors_mentioning(errors, "cannot overlap")
+        assert _errors_mentioning(errors, "[paths] mirror_base overlap:")
 
     def test_mirror_inside_staging_rejected(self, tmp_path):
         cfg = _base_config(tmp_path)
         nested = cfg.staging_path / "mirror"
         nested.mkdir()
         errors = validate_config(_with(cfg, mirror_base_path=nested))
-        assert _errors_mentioning(errors, "cannot overlap")
+        assert _errors_mentioning(errors, "[paths] mirror_base overlap:")
 
     def test_symlinked_alias_of_mirror_detected_as_identical(self, tmp_path):
         """The check compares resolved paths, so a symlink can't dodge it."""
@@ -285,7 +280,7 @@ class TestStagingMirrorOverlap:
         alias = tmp_path / "staging_alias"
         alias.symlink_to(cfg.mirror_base_path, target_is_directory=True)
         errors = validate_config(_with(cfg, staging_path=alias))
-        assert _errors_mentioning(errors, "cannot be identical")
+        assert _errors_mentioning(errors, "are the same folder")
 
     def test_sibling_dirs_sharing_a_name_prefix_are_fine(self, tmp_path):
         """``/x/mirror`` vs ``/x/mirror2`` is a string-prefix match, not nesting."""
@@ -297,8 +292,8 @@ class TestStagingMirrorOverlap:
 
     def test_distinct_dirs_produce_no_overlap_error(self, tmp_path):
         errors = validate_config(_base_config(tmp_path))
-        assert not _errors_mentioning(errors, "cannot overlap")
-        assert not _errors_mentioning(errors, "cannot be identical")
+        assert not _errors_mentioning(errors, "overlap")
+        assert not _errors_mentioning(errors, "are the same folder")
 
 
 class TestStagingRepoOverlap:
@@ -318,7 +313,7 @@ class TestStagingRepoOverlap:
                     repositories={"family": self._repo(base / "family")})
         errors = validate_config(cfg)
         assert not _errors_mentioning(errors, "overlap")
-        assert not _errors_mentioning(errors, "identical")
+        assert not _errors_mentioning(errors, "same folder")
 
     def test_staging_inside_a_repo_is_rejected(self, tmp_path):
         cfg = _base_config(tmp_path)
@@ -327,29 +322,31 @@ class TestStagingRepoOverlap:
         staging.mkdir()
         errors = validate_config(_with(cfg, staging_path=staging,
                                        repositories={"family": repo}))
-        assert _errors_mentioning(errors, "repository 'family' mirror_path cannot overlap")
+        assert _errors_mentioning(errors, "[paths] staging and [repos.family] mirror_path overlap:")
 
     def test_a_repo_inside_staging_is_rejected(self, tmp_path):
         cfg = _base_config(tmp_path)
         repo = self._repo(cfg.staging_path / "family")
         errors = validate_config(_with(cfg, repositories={"family": repo}))
-        assert _errors_mentioning(errors, "repository 'family' mirror_path cannot overlap")
+        assert _errors_mentioning(errors, "[paths] staging and [repos.family] mirror_path overlap:")
 
     def test_staging_identical_to_a_repo_is_rejected(self, tmp_path):
         cfg = _base_config(tmp_path)
         repo = self._repo(tmp_path / "elsewhere")
         errors = validate_config(_with(cfg, staging_path=repo.mirror_path,
                                        repositories={"family": repo}))
-        assert _errors_mentioning(errors, "repository 'family' mirror_path cannot be identical")
+        assert _errors_mentioning(errors, "[paths] staging and [repos.family] mirror_path are the same folder:")
 
-    def test_mirror_base_inside_staging_is_still_rejected(self, tmp_path):
+    def test_mirror_base_is_not_checked_beside_a_table(self, tmp_path):
+        """#1222: nothing reads mirror_base once there is a table, so
+        neither its place nor its absence is an error."""
         cfg = _base_config(tmp_path)
         nested = cfg.staging_path / "mirror"
         nested.mkdir()
         repo = self._repo(tmp_path / "elsewhere")
-        errors = validate_config(_with(cfg, mirror_base_path=nested,
-                                       repositories={"family": repo}))
-        assert _errors_mentioning(errors, "staging_path and mirror_base_path cannot overlap")
+        for base in (nested, cfg.staging_path, tmp_path / "gone"):
+            assert validate_config(_with(cfg, mirror_base_path=base,
+                                         repositories={"family": repo})) == []
 
 
 class TestLabelPrefix:

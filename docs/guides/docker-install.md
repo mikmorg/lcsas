@@ -148,9 +148,8 @@ explains each key.
 
 ```toml
 [paths]
-mirror_base = "/srv/lcsas/mirror"
-staging     = "/srv/lcsas/staging"
-catalog     = "/srv/lcsas/catalog.db"
+staging = "/srv/lcsas/staging"
+catalog = "/srv/lcsas/catalog.db"
 
 [defaults]
 media_type          = "BD25"

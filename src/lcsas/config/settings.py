@@ -25,7 +25,9 @@ class LCSASConfig:
     """
 
     # Core paths
-    mirror_base_path: Path          # Root of the local mirrors
+    # [paths] mirror_base: the one mirror of a config with no [repos.*]
+    # table; not read once there is one (#1222).
+    mirror_base_path: Path
     staging_path: Path              # The staging area
     db_path: Path                   # The master catalog (catalog.db by default)
 
@@ -405,7 +407,6 @@ def load_config(config_path: Path) -> LCSASConfig:  # noqa: C901
     Example TOML structure::
 
         [paths]
-        mirror_base = "/mnt/mirror"
         staging = "/mnt/staging"
         catalog = "/srv/lcsas/catalog.db"
 
@@ -554,7 +555,7 @@ def load_config(config_path: Path) -> LCSASConfig:  # noqa: C901
     # Survivability fields
     survive = raw.get("survivability", {})
 
-    if "mirror_base" not in paths:
+    if "mirror_base" not in paths and not repos:
         _logger.warning(
             "Config: 'paths.mirror_base' not set in '%s'; "
             "defaulting to /mnt/mirror — set this explicitly to avoid surprises.",
@@ -953,8 +954,11 @@ def validate_config(config: LCSASConfig) -> list[str]:
     """
     errors: list[str] = []
 
-    # mirror_base_path
-    if not config.mirror_base_path.exists():
+    # mirror_base_path: only without [repos.*] tables (#1222); each
+    # table's own mirror_path is checked below.
+    if config.repositories:
+        pass
+    elif not config.mirror_base_path.exists():
         errors.append(
             f"[paths] mirror_base does not exist: {config.mirror_base_path}"
         )
@@ -991,13 +995,6 @@ def validate_config(config: LCSASConfig) -> list[str]:
     elif not _is_writable(db_parent):
         errors.append(
             f"[paths] catalog: its folder is not writable: {db_parent}"
-        )
-
-    # ecc_redundancy_pct
-    if not 0 <= config.default_ecc_redundancy_pct <= 100:
-        errors.append(
-            f"default_ecc_redundancy_pct out of range (0-100): "
-            f"{config.default_ecc_redundancy_pct}"
         )
 
     # metadata_reserve_bytes (must be non-negative; zero is allowed but risky)
@@ -1107,47 +1104,30 @@ def validate_config(config: LCSASConfig) -> list[str]:
 
     # Check for critical path overlaps that could cause data loss during cleanup.
     # The staging area must not hold, or sit inside, a repository mirror:
-    # cleaning the staging area would destroy it.  #645: a staging area
-    # inside mirror_base is fine when it overlaps no repository's
-    # mirror_path (<base>/<repo> + <base>/staging keeps staging on the
-    # mirrors' filesystem, so packs are hardlinked, not copied).  With no
-    # repositories configured, mirror_base itself is the fallback mirror
+    # cleaning the staging area would destroy it.  #645: <base>/<repo> +
+    # <base>/staging is fine (it keeps staging on the mirrors' filesystem,
+    # so packs are hardlinked, not copied).  With no repositories
+    # configured, mirror_base itself is the fallback mirror
     # (BurnOrchestrator._get_mirror_paths), so it is checked as one.
-    def _overlap(a: Path, b: Path) -> str | None:
-        if a == b:
-            return "identical"
-        if a in b.parents or b in a.parents:
-            return "overlap"
-        return None
-
+    mirrors = ({f"[repos.{name}] mirror_path": repo.mirror_path
+                for name, repo in config.repositories.items()}
+               or {"[paths] mirror_base": config.mirror_base_path})
     try:
         staging_real = config.staging_path.resolve()
-        mirror_real = config.mirror_base_path.resolve()
-        if staging_real == mirror_real:
-            errors.append(
-                f"staging_path and mirror_base_path cannot be identical: {staging_real}"
-            )
-        elif staging_real in mirror_real.parents or (
-            mirror_real in staging_real.parents and not config.repositories
-        ):
-            errors.append(
-                f"staging_path and mirror_base_path cannot overlap: "
-                f"{staging_real} vs {mirror_real} "
-                f"(cleaning the staging area would affect mirrors)"
-            )
-        for name, repo in config.repositories.items():
-            repo_real = repo.mirror_path.resolve()
-            kind = _overlap(staging_real, repo_real)
-            if kind == "identical":
+        for key, path in mirrors.items():
+            mirror_real = path.resolve()
+            if staging_real == mirror_real:
                 errors.append(
-                    f"staging_path and repository '{name}' mirror_path cannot be "
-                    f"identical: {staging_real}"
+                    f"[paths] staging and {key} are the same folder: "
+                    f"{staging_real} (cleaning the staging area would affect "
+                    f"the mirror)"
                 )
-            elif kind == "overlap":
+            elif (staging_real in mirror_real.parents
+                    or mirror_real in staging_real.parents):
                 errors.append(
-                    f"staging_path and repository '{name}' mirror_path cannot "
-                    f"overlap: {staging_real} vs {repo_real} "
-                    f"(cleaning the staging area would affect the mirror)"
+                    f"[paths] staging and {key} overlap: {staging_real} vs "
+                    f"{mirror_real} (cleaning the staging area would affect "
+                    f"the mirror)"
                 )
     except (OSError, RuntimeError):
         # Path resolution failed (e.g., due to symlink issues)
