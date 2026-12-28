@@ -138,6 +138,26 @@ def test_an_uncommitted_change_fails_the_gate(
     assert "uncommitted changes" in capsys.readouterr().out
 
 
+def test_build_txt_sends_the_reader_to_the_recipe(
+    parity: ModuleType,
+) -> None:
+    """BUILD.txt on every META disc described an older build: no vendored
+    source, one program, flags that gave other bytes (#1224,
+    g-meta-supply-chain-4).  It names the recipe instead of copying it."""
+    text = (REPO_ROOT / "recovery" / "docs" / "BUILD.txt").read_text(
+        encoding="utf-8")
+    programs = {t.exe.removesuffix(".exe") for t in parity.TARGETS}
+    for name in ("TOOLCHAIN", "scripts/bin_parity.py", *programs):
+        assert name in text, name
+    assert not re.search(r"\bPhase\b", text)
+    for word in ("sqlite", "zstd"):
+        readme = (REPO_ROOT / "recovery" / "vendored" / word
+                  / "README.txt").read_text(encoding="utf-8")
+        version = re.search(rf"{word} (\d+\.\d+\.\d+)", text)
+        assert version is not None, word
+        assert version[1] in readme, (word, version[1])
+
+
 @pytest.mark.parametrize("inside_a_checkout", [False, True])
 def test_a_copy_off_a_disc_is_compared_with_no_git(
     parity: ModuleType, capsys: pytest.CaptureFixture[str],

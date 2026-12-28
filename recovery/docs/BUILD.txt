@@ -1,126 +1,67 @@
-LCSAS RECOVERY TOOLCHAIN -- BUILD INSTRUCTIONS
-================================================
+BUILDING THE RECOVERY PROGRAMS FROM SOURCE
+==========================================
 
-OVERVIEW
+You need this only if none of the programs in recovery/bin/ runs on
+your computer, or if you want to check that they were built from the
+source beside them.  To restore files, read RESTORE.txt.
 
-This directory tree contains the C89 + POSIX-sh recovery toolchain for
-LCSAS.  It is designed to be rebuildable from source on any UNIX-like
-system with a C compiler, for a 50-year survivability window.
+Three programs are built from this folder's source:
 
-The output binary lcsas-restore reads a restic-format repository (keys,
-index, snapshots, data) and writes plaintext files to a target
-directory.
+  lcsas-restore   reads the discs and writes your files
+  lcsas-shares    puts a password back together from share cards
+  lcsas-ecc       checks a disc and repairs damaged sectors
 
-REQUIREMENTS
+A disc cannot be written to, so copy the whole recovery/ folder to your
+hard drive first, make the copy writable (chmod -R u+w recovery), and
+run the commands below inside it.
 
-Minimum to rebuild from source:
-  - Any ISO C89 compiler with `unsigned long long` (universally
-    supported since 1999): cc, gcc, clang, tcc, pcc, etc.
-  - POSIX make (BSD make, GNU make, pdpmake -- all work).
-  - POSIX libc with <unistd.h>, <fcntl.h>, <dirent.h>, <sys/stat.h>.
+FOR THIS COMPUTER
 
-No build-time dependencies beyond a C compiler.  No autotools.  No
-package manager.
+You need a C compiler, make and a normal C library.  Nothing else: no
+download, no package manager.
 
-QUICK BUILD
+  make            # builds all three programs in build/
+  make test       # runs the unit tests against published test vectors
+  make clean      # removes build/
 
-  make                       # builds build/lcsas-restore on host arch
-  make test                  # runs FIPS/RFC unit test vectors
-  make clean                 # removes build/
+For another compiler or computer, name the compiler and an empty build
+folder:
 
-CROSS-COMPILATION
+  make CC=clang
+  make CC=aarch64-linux-musl-gcc BUILD=build/aarch64 LDFLAGS=-static
 
-Override CC to target another architecture:
+THE PROGRAMS THAT SHIP, BYTE FOR BYTE
 
-  make CC=aarch64-linux-musl-gcc bin/aarch64/lcsas-restore
-  make CC=x86_64-linux-musl-gcc  bin/x86_64/lcsas-restore
+The programs in recovery/bin/ were built with one compiler, the version
+of ziglang named in the file TOOLCHAIN.  To build them again and compare
+each with the one that shipped, you need Python 3 and make:
 
-The recommended cross-compiler is `zig cc` (single binary, vendored
-musl libc, deterministic output):
+  python3 -m pip install "$(cat TOOLCHAIN)"
+  python3 scripts/bin_parity.py
 
-  zig cc -target aarch64-linux-musl ...
-  zig cc -target x86_64-linux-musl ...
+The table TARGETS in scripts/bin_parity.py is the list of programs,
+platforms and compiler flags; there is no other.  The Linux programs
+come out the same byte for byte.  The macOS and Windows ones are built
+again but not compared, because that compiler's output for them changes
+from run to run (BIN_PARITY_EXEMPT lists them).
 
-The META disc ships six approved targets: Linux x86_64 / aarch64 /
-armv7 (musl), Windows x86_64-gnu, and macOS x86_64 / arm64.  Other
-architectures, such as riscv64, are not shipped or tested.
+THE SOURCE
 
-STATIC LINKAGE
+  src/lcsas-restore/    lcsas-restore
+  src/lcsas-keyshare/   lcsas-shares
+  src/lcsas-ecc/        lcsas-ecc
+  vendored/sqlite/      sqlite 3.46.0, to read the disc catalog
+  vendored/zstd/        zstd 1.5.6, the decompressor only
 
-For a fully self-contained binary that runs on a bare kernel + libc:
-
-  make CC=musl-gcc LDFLAGS=-static
-
-The binary will be ~200-400 KB depending on architecture.
-
-STANDARD-CONFORMANCE NOTES
-
-The source is written to ISO C89, with one well-known extension:
-`unsigned long long` (a C99 feature universally supported by every C
-compiler shipped since 2000).  This is used in poly1305.c and scrypt.c
-for 64-bit accumulators.  A strict-C89-only build would require manual
-64-bit arithmetic via paired `unsigned long`s and is left as a future
-exercise.
-
-The compiler is invoked with:
+Our own source is ISO C89 with one extension, "unsigned long long",
+which poly1305.c and scrypt.c use for 64-bit sums.  It is built with
 
   -std=c89 -pedantic -Wall -Wextra -Wshadow -Wno-long-long
 
-This emits warnings if any C99 feature beyond `long long` slips in.
+sqlite and zstd are other people's source, kept as they published it
+and built with -std=gnu99.  VENDORED.sha256 lists the hash of every
+file in vendored/.  The JSON reader (json_q.c) is our own: it is small,
+handles only what a repository holds, and brings no other licence.
 
-REPRODUCIBLE BUILDS
-
-For byte-identical output across builds:
-
-  SOURCE_DATE_EPOCH=1735689600 \
-      make CFLAGS='-std=c89 -pedantic -O2 -ffile-prefix-map=$(PWD)=. \
-                    -Wno-builtin-macro-redefined -D__DATE__="redacted" \
-                    -D__TIME__="redacted" -frandom-seed=0'
-
-The Makefile uses `ar -D` for deterministic archives.
-
-TESTING
-
-  make test
-
-runs nine unit-test suites against canonical test vectors:
-
-  test_sha256    FIPS 180-2 Appendix B
-  test_aes       FIPS 197 Appendices C.1 / C.3 + NIST SP 800-38A F.5.5
-  test_poly1305  RFC 8439 §2.5.2 + self-consistency
-  test_pbkdf2    HMAC-SHA-256 vectors (RFC 6070 family)
-  test_scrypt    RFC 7914 §11 vectors 1 and 2
-  test_b64       RFC 4648 base64 decode
-  test_hex       hex encode + constant-time compare
-  test_path      path traversal safety
-  test_json      JSON tokenizer + accessors
-
-All must pass.  The Phase 2 end-to-end integration test is
-`make test-e2e` (tests/test_e2e.py): it builds a synthetic restic
-repository in Python (v1 and v2 layouts) and checks lcsas-restore
-extracts it byte-for-byte.  Tests against rustic-generated
-repositories need the rustic binary on PATH and live in the source
-repository's tests/integration/ (see test_pure_python_restore.py for
-the fixture pattern).
-
-VENDORED DEPENDENCIES
-
-Phase 1 MVP has ZERO vendored third-party C source.  Everything in
-src/lcsas-restore/ is hand-written from primary specs (FIPS 180-4,
-FIPS 197, RFC 7914, RFC 8439, RFC 4648).
-
-Phase 2 will add:
-
-  vendored/sqlite/   sqlite-amalgamation 3.46.0 (SQLite catalog support)
-  vendored/zstd/     zstd 1.5.6 decompress-only amalgamation
-                     (restic v2 repositories with compression)
-
-These third-party sources build under their own native flags (typically
--std=gnu99) as separate translation units; only LCSAS-authored code is
-strict C89.
-
-FORMAT DOCUMENTATION
-
-See FORMAT.txt for the restic on-disc format and the disc catalog
-layout.  See CRYPTO.txt for the cryptographic primitives with
-test vectors in formula form.
+FORMAT.txt describes the repository and disc formats these programs
+read; CRYPTO.txt describes the cryptography, with test vectors.
