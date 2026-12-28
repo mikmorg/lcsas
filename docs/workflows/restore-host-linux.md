@@ -459,7 +459,7 @@ error names the password file it was given (its path is no secret,
   file and rely on the existence check.
 
   **Gaps:**
-  - The wrapper-level masking is covered:
+  - That the error names the password file is covered:
     `tests/unit/test_rustic_wrapper.py::TestPasswordPathInErrors::test_the_error_names_the_password_file`
     asserts that the raised exception names the password file. No
     CLI-level test asserts it end to end through `restore exec`.
@@ -478,7 +478,7 @@ error names the password file it was given (its path is no secret,
   [`src/lcsas/config/settings.py`](../../src/lcsas/config/settings.py)
 - Rustic argv: `SubprocessRusticRunner._run()` in
   [`src/lcsas/rustic/wrapper.py`](../../src/lcsas/rustic/wrapper.py)
-- Log masking: the `CalledProcessError` handler in
+- Error handling: the `CalledProcessError` handler in
   `SubprocessRusticRunner._run()`
 
 ## Workflow: partial restore (single file / subtree)
