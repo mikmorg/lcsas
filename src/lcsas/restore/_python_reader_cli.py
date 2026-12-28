@@ -29,6 +29,7 @@ from lcsas.restore.restic_fallback import (
     PurePythonRestorer,
     RestoreAbortedError,
     SnapshotChoiceError,
+    SnapshotNotFoundError,
     allow_openssl_command,
 )
 
@@ -287,6 +288,11 @@ def _run(args: argparse.Namespace) -> int:
         # #1064: "latest" not taken while a snapshot file could not
         # be read (tier 1's words, exit 1).
         print(exc, file=sys.stderr)
+        return 1
+    except SnapshotNotFoundError as exc:
+        # #1219: tier 1's line.  The repository is all right: nothing
+        # about --repo.
+        print(f"ERROR: {exc}", file=sys.stderr)
         return 1
     except Exception as exc:
         # #1064: say what stopped it, and whether anything was

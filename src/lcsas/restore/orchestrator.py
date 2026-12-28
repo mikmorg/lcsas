@@ -1071,6 +1071,7 @@ def _restore_with_python_reader(
         PurePythonRestorer,
         RestoreAbortedError,
         SnapshotChoiceError,
+        SnapshotNotFoundError,
         allow_openssl_command,
     )
 
@@ -1131,9 +1132,11 @@ def _restore_with_python_reader(
         # read; the message says what to run.
         logger.error("%s", exc)
         return 1
+    except SnapshotNotFoundError as exc:
+        logger.error("Python reader restore failed: %s", exc)
+        return 1
     except Exception as exc:
-        # Setup-level failure (a snapshot that is not there, a damaged
-        # repository): fail fast.  Not a password verdict.  #1064: an
+        # Setup-level failure (a damaged repository): fail fast.  Not a password verdict.  #1064: an
         # error once files were being written stopped the restore part
         # way: say so, with the kind of error.
         if restorer is not None and restorer.walk_started:

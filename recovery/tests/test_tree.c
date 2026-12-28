@@ -88,15 +88,18 @@ static int g_call;
  * blob for it (0: -1, the walk stops). */
 static int g_fail_codes[8];
 
+/* The index entry of every blob in it (#1219: a resume reads the blob's
+ * length there; 0: not known). */
+static lcsas_blob_loc g_loc;
+
 /* An id starting ee ee is not in the index (#909). */
 const lcsas_blob_loc *
 lcsas_blob_index_find(const lcsas_blob_index *ix,
                       const unsigned char id[LCSAS_BLOB_ID_LEN])
 {
-    static lcsas_blob_loc dummy;
     (void)ix;
     if (id[0] == 0xee && id[1] == 0xee) return NULL;
-    return &dummy;
+    return &g_loc;
 }
 
 int
@@ -250,7 +253,7 @@ static char *symlink_nul_blob(int call, size_t *len_out)
 
 /* A small but multi-token tree blob; combined with a tiny
  * lcsas_json_max_tok_bytes ceiling it drives lcsas_json_parse_alloc to
- * return -2 ("too large for tier-1"), #383. */
+ * return -2 (over the ceiling), #383. */
 static char *tiny_tree_blob(int call, size_t *len_out)
 {
     char *blob;
@@ -263,14 +266,20 @@ static char *tiny_tree_blob(int call, size_t *len_out)
 
 /* Scripted blobs: call N returns a copy of g_blobs[N] (NULL ends). */
 static const char *g_blobs[8];
+/* #1219: the zero bytes that follow g_blobs[N] in call N's blob. */
+static size_t g_zeros[8];
 
 static char *scripted_blob(int call, size_t *len_out)
 {
     char *blob;
+    size_t len;
     if (call < 0 || call >= 8 || !g_blobs[call]) return NULL;
-    blob = strdup(g_blobs[call]);
+    len = strlen(g_blobs[call]);
+    blob = (char *)malloc(len + g_zeros[call] + 1);
     if (!blob) return NULL;
-    *len_out = strlen(blob);
+    memcpy(blob, g_blobs[call], len);
+    memset(blob + len, 0, g_zeros[call] + 1);
+    *len_out = len + g_zeros[call];
     return blob;
 }
 
@@ -1185,8 +1194,9 @@ static void test_path_too_long(void)
 {
     /* 250-char dir names: after ~16 levels the joined path exceeds the
      * 4096-byte node_path buffer.  With a generous depth cap the
-     * path-length guard must fire first: a failure (rc != 0), not a
-     * folder listed as not restored (#1059: LCSAS_TREE_INCOMPLETE). */
+     * path-length guard must fire first.  #1219: the folder there is
+     * listed as what it is, and the walk ends as one that listed an
+     * item: it used to stop the whole restore. */
     char *target = mktarget();
     lcsas_master_key mk;
     lcsas_blob_index ix;
@@ -1200,9 +1210,12 @@ static void test_path_too_long(void)
 
     rc = lcsas_tree_restore("/repo", &mk, &ix, TREE_ID,
                             target, target, NULL, NULL);
-    if (rc == 0 || rc == LCSAS_TREE_INCOMPLETE) {
+    if (rc != LCSAS_TREE_INCOMPLETE || failure_rows(target) != 1
+            || !failures_has(target, "aaa/\tthe path is too long "
+                                     "(over 4095 bytes)\t")) {
         fprintf(stderr,
-                "FAIL path_too_long: expected the path guard, got %d\n", rc);
+                "FAIL path_too_long: rc %d, %d rows, or not the path "
+                "guard's\n", rc, failure_rows(target));
         fails++;
     }
     rmrf(target);
@@ -1309,11 +1322,18 @@ static void test_symlink_embedded_nul_skipped(void)
     rmrf(target);
 }
 
+/* #1219: the reason for a folder over the token ceiling. */
+#define TOO_MANY "the folder has too many entries for this program " \
+    "(LCSAS_MAX_JSON_MIB)"
+
+static void listed(const char *target, const char *name, const char *reason,
+                   const char *tag);
+
 static void test_tree_blob_too_large(void)
 {
     /* With the JSON token-buffer ceiling clamped tiny, a multi-token
      * tree blob overflows the token cap: lcsas_json_parse_alloc returns
-     * -2 and the walk fails loud (rc != 0) rather than truncating (#383).
+     * -2 and the folder is listed (#1219), never cut short (#383).
      * Same clamp technique as T1C-01 (test_repo.c). */
     char *target = mktarget();
     size_t saved = lcsas_json_max_tok_bytes;
@@ -1331,11 +1351,12 @@ static void test_tree_blob_too_large(void)
     rc = lcsas_tree_restore("/repo", &mk, &ix, TREE_ID,
                             target, target, NULL, NULL);
     lcsas_json_max_tok_bytes = saved;
-    if (rc == 0) {
+    if (rc != LCSAS_TREE_INCOMPLETE) {
         fprintf(stderr,
-                "FAIL tree_too_large: expected rc != 0 on -2, got 0\n");
+                "FAIL tree_too_large: rc %d, want INCOMPLETE\n", rc);
         fails++;
     }
+    listed(target, "/", TOO_MANY, "tree_too_large");
     rmrf(target);
 }
 
@@ -2227,13 +2248,14 @@ static void test_1059_write_too_big(void)
 
 static void test_1060_truncate_too_big(void)
 {
-    /* The file's size is set by ftruncate after its data (a tail of
+    /* The file's end is set by ftruncate after its data (a tail of
      * zeros is a hole).  A size the target cannot hold used to leave a
      * short file and a clean walk; now the file is listed. */
     char *target = mktarget();
     g_blobs[0] = "{\"nodes\":[" SIZED_NODE("sparse", "20000") ","
                  FILE_NODE("z", 2) "]}";
     g_blobs[1] = "A\n";
+    g_zeros[1] = 19998;
     g_blobs[2] = "Z\n";
     g_blobs[3] = NULL;
     fsize_limit(8192);
@@ -2242,6 +2264,7 @@ static void test_1060_truncate_too_big(void)
         fails++;
     }
     fsize_unlimit();
+    g_zeros[1] = 0;
     listed(target, "sparse", TOO_BIG, "1060");
     file_is(target, "z", "Z\n", "1060");
     if (path_exists(target, "sparse")) {
@@ -2249,6 +2272,181 @@ static void test_1060_truncate_too_big(void)
         fails++;
     }
     no_partial(target, "sparse", "1060");
+    rmrf(target);
+}
+
+/* ── #1219: a file whose "size" is not the length of its content ─── */
+
+static long size_of(const char *dir, const char *name)
+{
+    char p[1024];
+    struct stat st;
+    sprintf(p, "%s/%s", dir, name);
+    return lstat(p, &st) == 0 ? (long)st.st_size : -1L;
+}
+
+static void test_1219_content_length(void)
+{
+    /* The file changed while it was backed up: all of its content is
+     * restored and nothing added to it, a tail of zeros too, with a
+     * "size" that is too small, too large, or not there. */
+    char *target = mktarget();
+    g_blobs[0] = "{\"nodes\":[" FILE_NODE("grew", 3) ","
+                 FILE_NODE("shrank", 30000) "," FILE_NODE("tail", 2) ","
+                 "{\"name\":\"none\",\"type\":\"file\",\"mode\":420,"
+                 "\"content\":[\"" TREE_ID "\"]}]}";
+    g_blobs[1] = "all of it\n";
+    g_blobs[2] = "less\n";
+    g_blobs[3] = "Z\n";
+    g_blobs[4] = "N\n";
+    g_blobs[5] = NULL;
+    g_zeros[3] = g_zeros[4] = 10000;
+    if (run_scripted(target) != 0) {
+        fprintf(stderr, "FAIL 1219_length: rc != 0\n");
+        fails++;
+    }
+    g_zeros[3] = g_zeros[4] = 0;
+    file_is(target, "grew", "all of it\n", "1219_length");
+    file_is(target, "shrank", "less\n", "1219_length");
+    if (size_of(target, "shrank") != 5 || size_of(target, "tail") != 10002
+            || size_of(target, "none") != 10002) {
+        fprintf(stderr, "FAIL 1219_length: sizes %ld %ld %ld\n",
+                size_of(target, "shrank"), size_of(target, "tail"),
+                size_of(target, "none"));
+        fails++;
+    }
+    rmrf(target);
+}
+
+static void test_1219_too_big_is_listed(void)
+{
+    /* A folder with too many entries, a file and a folder listing whose
+     * blob is too big: each is listed and what follows is restored.  The
+     * ceiling has room for the root folder (56 tokens), not for big. */
+    char *target = mktarget();
+    static char big[4096];
+    size_t saved = lcsas_json_max_tok_bytes;
+    int k, rc;
+    strcpy(big, "{\"nodes\":[" FILE_NODE("n", 2));
+    for (k = 0; k < 9; k++) strcat(big, "," FILE_NODE("n", 2));
+    strcat(big, "]}");
+    g_blobs[0] = "{\"nodes\":["
+                 "{\"name\":\"big\",\"type\":\"dir\",\"mode\":493,"
+                 "\"subtree\":\"" TREE_ID "\"},"
+                 FILE_NODE("a", 2) "," FILE_NODE("huge", 2) ","
+                 "{\"name\":\"d\",\"type\":\"dir\",\"mode\":493,"
+                 "\"subtree\":\"" TREE_ID "\"},"
+                 FILE_NODE("z", 2) "]}";
+    g_blobs[1] = big;
+    g_blobs[2] = "A\n";
+    g_blobs[3] = NULL;
+    g_blobs[4] = NULL;
+    g_blobs[5] = "Z\n";
+    g_blobs[6] = NULL;
+    memset(g_fail_codes, 0, sizeof g_fail_codes);
+    g_fail_codes[3] = LCSAS_REPO_ERR_TOO_BIG;
+    g_fail_codes[4] = LCSAS_REPO_ERR_TOO_BIG;
+    lcsas_json_max_tok_bytes = 70 * sizeof(lcsas_json_tok);
+    rc = run_scripted(target);
+    lcsas_json_max_tok_bytes = saved;
+    memset(g_fail_codes, 0, sizeof g_fail_codes);
+    if (rc != LCSAS_TREE_INCOMPLETE || failure_rows(target) != 3) {
+        fprintf(stderr, "FAIL 1219_too_big: rc %d, %d rows\n", rc,
+                failure_rows(target));
+        fails++;
+    }
+    listed(target, "big/", TOO_MANY, "1219_too_big");
+    listed(target, "huge", "part of the backup is too big for this program",
+           "1219_too_big");
+    listed(target, "d/", "part of the backup is too big for this program",
+           "1219_too_big");
+    file_is(target, "a", "A\n", "1219_too_big");
+    file_is(target, "z", "Z\n", "1219_too_big");
+    rmrf(target);
+}
+
+static void test_1219_inode_of_two_files(void)
+{
+    /* Two file systems in one backup, no "device_id": a and b have one
+     * inode number and different data, and are two files.  c, another
+     * name of a, is a link to a: its data is not read (call 4 is d's). */
+    char *target = mktarget();
+    char p[512];
+    struct stat a, b, c;
+#define LINKED(name, id) \
+    "{\"name\":\"" name "\",\"type\":\"file\",\"mode\":420,\"size\":2," \
+    "\"inode\":42,\"links\":2,\"content\":[\"" id "\"]}"
+#define OTHER_ID \
+    "1111111111111111111111111111111111111111111111111111111111111111"
+    g_blobs[0] = "{\"nodes\":[" LINKED("a", TREE_ID) ","
+                 LINKED("b", OTHER_ID) "," LINKED("c", TREE_ID) ","
+                 FILE_NODE("d", 2) "]}";
+    g_blobs[1] = "A\n";
+    g_blobs[2] = "B\n";
+    g_blobs[3] = "D\n";
+    g_blobs[4] = NULL;
+    if (run_scripted(target) != 0) {
+        fprintf(stderr, "FAIL 1219_inode: rc != 0\n");
+        fails++;
+    }
+    file_is(target, "a", "A\n", "1219_inode");
+    file_is(target, "b", "B\n", "1219_inode");
+    file_is(target, "c", "A\n", "1219_inode");
+    file_is(target, "d", "D\n", "1219_inode");
+    memset(&a, 0, sizeof a);
+    memset(&b, 0, sizeof b);
+    memset(&c, 0, sizeof c);
+    sprintf(p, "%s/a", target);
+    (void)stat(p, &a);
+    sprintf(p, "%s/b", target);
+    (void)stat(p, &b);
+    sprintf(p, "%s/c", target);
+    (void)stat(p, &c);
+    if (a.st_ino == b.st_ino || a.st_ino != c.st_ino) {
+        fprintf(stderr, "FAIL 1219_inode: a and b are one file, or a and c "
+                "two\n");
+        fails++;
+    }
+    rmrf(target);
+}
+
+static void test_1219_resume_by_content(void)
+{
+    /* A finished file is known by the length of its content: with a
+     * "size" of 9 the 3 bytes of f are kept (stored as they are, then
+     * compressed), and 9 bytes are not f. */
+    static const long long lengths[2][2] = { { 35, -1 }, { 99, 3 } };
+    char *target = mktarget();
+    char p[512];
+    struct utimbuf ub;
+    int k;
+    sprintf(p, "%s/f", target);
+    ub.actime = ub.modtime = (time_t)1577836800L;
+    g_blobs[0] = "{\"nodes\":[{\"name\":\"f\",\"type\":\"file\","
+                 "\"mode\":420,\"size\":9,"
+                 "\"mtime\":\"2020-01-01T00:00:00Z\","
+                 "\"content\":[\"" TREE_ID "\"]}]}";
+    g_blobs[1] = "xyz";
+    g_blobs[2] = NULL;
+    for (k = 0; k < 2; k++) {
+        g_loc.length = lengths[k][0];
+        g_loc.uncompressed_length = lengths[k][1];
+        write_file(p, "abc", 0644);
+        (void)utime(p, &ub);
+        if (run_scripted(target) != 0 || g_call != 1) {
+            fprintf(stderr, "FAIL 1219_resume: %d: f read again\n", k);
+            fails++;
+        }
+        file_is(target, "f", "abc", "1219_resume");
+        write_file(p, "123456789", 0644);
+        (void)utime(p, &ub);
+        if (run_scripted(target) != 0) {
+            fprintf(stderr, "FAIL 1219_resume: %d: rc != 0\n", k);
+            fails++;
+        }
+        file_is(target, "f", "xyz", "1219_resume");
+    }
+    memset(&g_loc, 0, sizeof g_loc);
     rmrf(target);
 }
 
@@ -2702,6 +2900,113 @@ static void test_1187_target_errors(void)
     rmrf(target);
 }
 
+#if defined(__SANITIZE_ADDRESS__)
+#define NO_AS_LIMIT 1       /* its own maps would fail too */
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define NO_AS_LIMIT 1
+#endif
+#endif
+
+#ifndef NO_AS_LIMIT
+static struct rlimit g_as;
+static int g_as_set;
+
+static void as_unlimit(void)
+{
+    if (g_as_set) setrlimit(RLIMIT_AS, &g_as);
+}
+
+/* From here on the program may take 16 MiB more memory, not more. */
+static void as_limit(void)
+{
+    struct rlimit rl;
+    unsigned long pages = 0;
+    void *volatile p;
+    FILE *f = fopen("/proc/self/statm", "r");
+    if (!f) return;
+    if (fscanf(f, "%lu", &pages) != 1) pages = 0;
+    fclose(f);
+    if (pages == 0 || getrlimit(RLIMIT_AS, &g_as) != 0) return;
+    rl = g_as;
+    rl.rlim_cur = (rlim_t)pages * (rlim_t)sysconf(_SC_PAGESIZE)
+        + ((rlim_t)16 << 20);
+    if (setrlimit(RLIMIT_AS, &rl) != 0) return;
+    g_as_set = 1;
+    /* Where the limit is taken but does nothing: no test. */
+    p = malloc((size_t)32 << 20);
+    if (p) {
+        free(p);
+        as_unlimit();
+        g_as_set = 0;
+    }
+}
+
+/* A root folder with "big" and z; big's list is 600,000 tokens, whose
+ * buffer (20 MiB or more) goes over the limit set with it. */
+#define MANY 600000L
+static char *no_memory_blob(int call, size_t *len_out)
+{
+    char *blob;
+    long k;
+    if (call == 1) {
+        blob = (char *)malloc(16 + 2 * (size_t)MANY);
+        if (!blob) return NULL;
+        strcpy(blob, "{\"nodes\":[");
+        *len_out = strlen(blob);
+        for (k = 0; k < MANY; k++) {
+            blob[(*len_out)++] = '0';
+            blob[(*len_out)++] = k + 1 < MANY ? ',' : ']';
+        }
+        blob[(*len_out)++] = '}';
+        as_limit();
+        return blob;
+    }
+    as_unlimit();
+    blob = strdup(call == 0
+        ? "{\"nodes\":[{\"name\":\"big\",\"type\":\"dir\",\"mode\":493,"
+          "\"subtree\":\"" TREE_ID "\"}," FILE_NODE("z", 2) "]}"
+        : "Z\n");
+    if (!blob) return NULL;
+    *len_out = strlen(blob);
+    return blob;
+}
+#endif
+
+static void test_1219_no_memory_is_listed(void)
+{
+    /* No memory for a folder's tokens (lcsas_json_parse_alloc: -3) ended
+     * the whole restore: the folder is listed, z after it restored. */
+#ifndef NO_AS_LIMIT
+    char *target = mktarget();
+    lcsas_master_key mk;
+    lcsas_blob_index ix;
+    int rc;
+    memset(&mk, 0, sizeof mk);
+    memset(&ix, 0, sizeof ix);
+    g_blob_fn = no_memory_blob;
+    g_call = 0;
+    g_as_set = 0;
+    lcsas_tree_max_depth = 1000;
+    rc = lcsas_tree_restore("/repo", &mk, &ix, TREE_ID,
+                            target, target, NULL, NULL);
+    as_unlimit();
+    if (!g_as_set) {
+        fprintf(stderr, "SKIP 1219_no_memory: no memory limit here\n");
+    } else {
+        if (rc != LCSAS_TREE_INCOMPLETE) {
+            fprintf(stderr, "FAIL 1219_no_memory: rc %d\n", rc);
+            fails++;
+        }
+        listed(target, "big/",
+               "not enough memory to read what is in this folder",
+               "1219_no_memory");
+        file_is(target, "z", "Z\n", "1219_no_memory");
+    }
+    rmrf(target);
+#endif
+}
+
 int main(void)
 {
     test_path_too_long();
@@ -2761,6 +3066,11 @@ int main(void)
     test_1079_filetime();
     test_1079_read_file_too_big();
     test_1187_target_errors();
+    test_1219_content_length();
+    test_1219_resume_by_content();
+    test_1219_inode_of_two_files();
+    test_1219_too_big_is_listed();
+    test_1219_no_memory_is_listed();
     if (fails) {
         fprintf(stderr, "test_tree: %d FAIL\n", fails);
         return 1;

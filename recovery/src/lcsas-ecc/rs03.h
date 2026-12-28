@@ -121,6 +121,20 @@ void rs03_io_mem(rs03_io *io, rs03_mem *m, unsigned char *buf, size_t len);
  */
 rs03_off rs03_sector_offset(unsigned long sector);
 
+/*
+ * #1219: how far verify and repair have got; on a full disc they run for
+ * hours.  `fn` is called at the start of each piece of the work and at
+ * its end, with done growing to total: once through for each stage of a
+ * run (RS03_STAGE_DAMAGE after RS03_STAGE_CHECK).  NULL, the start
+ * state: nothing is called.  For the whole program; not for threads.
+ */
+enum { RS03_STAGE_CHECK = 1,    /* verify: every sector is read */
+       RS03_STAGE_DAMAGE = 2,   /* verify: the places a CRC sector lost */
+       RS03_STAGE_REPAIR = 3 }; /* the repair's first pass */
+typedef void (*rs03_progress)(int stage, unsigned long done,
+                              unsigned long total);
+void rs03_set_progress(rs03_progress fn);
+
 /* Bit i of a sector bitmap. */
 int  rs03_bit(const unsigned char *bm, unsigned long i);
 void rs03_set_bit(unsigned char *bm, unsigned long i, int v);

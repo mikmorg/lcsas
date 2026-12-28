@@ -974,11 +974,11 @@ FLAGS AND ENVIRONMENT VARIABLES:
                           folder prompts too.
   LCSAS_MAX_JSON_MIB      Max token-buffer memory (MiB) the tier-1
                           binary allocates to parse any single JSON
-                          structure (index/snapshot/tree).  Default 256;
-                          parsing is otherwise size-adaptive.  Over the
-                          ceiling fails loud (names the file, points at
-                          tier-2), never silently skips.  Lower on tiny
-                          32-bit hosts.
+                          structure (index/snapshot/folder).  Default
+                          2048 (256 on ARMv7), about 1.6 million entries
+                          in one folder.  A folder over it is listed in
+                          RESTORE_FAILURES.txt: raise it to restore that
+                          folder.  An index over it stops the restore.
   LCSAS_MAX_TREE_DEPTH    Max directory-tree recursion depth the tier-1
                           binary will walk.  Default 1000 (~6 MB of the
                           default 8 MB stack).  A deeper tree fails loud
@@ -1236,6 +1236,9 @@ if [ -n "$CHECK_DISC_IMG" ]; then
     fi
 
     printf '[check-disc] repairing in place with %s ...\n' "$cd_ecc_bin" >&2
+    # #1219: silence for hours looked like a hang.
+    printf '[check-disc] For a full disc this can take hours.  You may stop it: the image\n' >&2
+    printf '[check-disc] is then as it was, and %s.part can be deleted.\n' "$CHECK_DISC_IMG" >&2
     cd_fix_rc=0
     "$cd_ecc_bin" fix "$CHECK_DISC_IMG" || cd_fix_rc=$?
     case "$cd_fix_rc" in
@@ -1782,8 +1785,9 @@ export LCSAS_MOUNT_DIRS="$LCSAS_MOUNT_DIRS_EFFECTIVE"
 
 # Opportunistic pack cache.  ON by default — without it the tier-1
 # binary asks the heir to swap discs once per blob in the worst
-# case (the v3 blind run took 16 swaps for 3 discs).  With it, the
-# rest of each disc's data/ subtree is drained into a local cache
+# case (the v3 blind run took 16 swaps for 3 discs).  With it, each
+# disc's packs of the backup set (and of the other sets, when there is
+# room to spare, #1219) are drained into a local cache
 # on first contact; subsequent packs from the same disc resolve
 # locally and the disc-swap count drops to O(N_discs).  Tier 3 (the
 # Python reader) reads the same exported variable and copies the
@@ -6458,12 +6462,17 @@ tier_ended() {
     [ "$_te_rc" -ne 0 ] || restore_succeeded "$1"
     case "$2" in
         lcsas|python)
-            # --snapshot named no snapshot of the set (#966): an argument
-            # error, so no resume.sh (it would carry the same id).
+            # --snapshot named no snapshot of the set (#966), or more
+            # than one (#1219): an argument error, so no resume.sh (it
+            # would carry the same id).
             if [ "$SNAP" != latest ] && tier_said "snapshot not found"; then
                 write_session_log "$1" "failed-$_te_rc"
                 if [ -n "$TOOLS" ]; then rm -f "$TOOLS/resume.sh"; fi
-                printf 'No snapshot of %s starts with %s.  List them with\n' "$SET_NAME" "$SNAP" >&2
+                if tier_said "snapshots start with it)"; then
+                    printf 'More than one snapshot of %s starts with %s.  List them with\n' "$SET_NAME" "$SNAP" >&2
+                else
+                    printf 'No snapshot of %s starts with %s.  List them with\n' "$SET_NAME" "$SNAP" >&2
+                fi
                 printf '    sh restore.sh --list-snapshots\n' >&2
                 printf 'and give one with --snapshot ID (or leave --snapshot out: the latest).\n' >&2
                 exit 1
@@ -6486,6 +6495,23 @@ tier_ended() {
                 write_session_log "$1" disk-full
                 printf '[tier %s] the disk is full.  Free some space (or restore to a\n' "$1" >&2
                 printf '         bigger disk), then carry on as below.\n' >&2
+                _te_dev=""
+                if [ -n "${LCSAS_PACK_CACHE_DIR:-}" ] \
+                        && [ -d "$LCSAS_PACK_CACHE_DIR/data" ]; then
+                    # #1219: often the biggest thing on that disk.  Only
+                    # when it is on the disk that filled up, the restore
+                    # folder's: elsewhere, deleting it makes no room.
+                    _te_dev="$(fs_dev_for "$RESTORE_FOLDER")"
+                    if [ "$_te_dev" != "$(fs_dev_for "$LCSAS_PACK_CACHE_DIR")" ]; then
+                        _te_dev=""
+                    fi
+                fi
+                if [ -n "$_te_dev" ]; then
+                    printf '         The pack cache, the copies of the discs read so far, is in\n' >&2
+                    printf '           %s\n' "$LCSAS_PACK_CACHE_DIR" >&2
+                    printf '         What is in it can be deleted to make room; the restore then\n' >&2
+                    printf '         asks for those discs again.\n' >&2
+                fi
                 exit 74
             fi
             # The tier finished, but some items were not restored: tier

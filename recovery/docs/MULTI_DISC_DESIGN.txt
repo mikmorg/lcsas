@@ -45,7 +45,9 @@ WHAT HAS SHIPPED (as of Phase 21)
     on with no META disc.  See THE TOOLS FOLDER AND CARRYING ON.
   * Drain on first sight (rc6): with the pack cache on, tier 1
     copies a data disc into the cache the first time it sees it, so
-    each disc goes in about once.  q at the prompt exits 75.
+    each disc goes in about once.  Since rc18 (#1219) the packs of
+    other backup sets are copied only when the drive then still has
+    room for twice the set being restored.  q at the prompt exits 75.
   * See RESTORE.txt (MULTI-DISC RESTORE section) for the current
     heir-facing procedure including exact prompt text and physical
     swap steps.
@@ -665,7 +667,8 @@ WORKFLOW EXAMPLE (one-drive case)
   [lcsas-restore] found the disc; continuing.
 
   With the pack cache on (the default), the first time tier 1 sees a
-  data disc it copies all of it into the cache and says so:
+  data disc it copies the packs of the backup set (with room to spare,
+  all of them, #1219) into the cache and says so:
 
   [lcsas-restore] copying disc LCSAS_BD25_2027_0003 to the cache: 512 MB.  From a disc this can take several minutes.
   [lcsas-restore] copied 512 of 512 MB from disc LCSAS_BD25_2027_0003 to the cache.

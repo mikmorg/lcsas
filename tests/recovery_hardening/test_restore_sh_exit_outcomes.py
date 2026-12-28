@@ -101,7 +101,7 @@ def _python(stub_dir: Path, body: str) -> Path:
 
 
 def _run(recovery: Path, tmp_path: Path, stdin: str = "pw\n",
-         **extra: str) -> subprocess.CompletedProcess[str]:
+         args: tuple[str, ...] = (), **extra: str) -> subprocess.CompletedProcess[str]:
     stub_dir = tmp_path / "stubbin"
     stub_dir.mkdir(exist_ok=True)
     reader = tmp_path / "python_reader.py"
@@ -124,7 +124,7 @@ def _run(recovery: Path, tmp_path: Path, stdin: str = "pw\n",
     env = {k: v for k, v in env.items() if v != "<unset>"}
     return subprocess.run(
         ["sh", str(RESTORE_SH), "--restore-folder", str(tmp_path / "restored"),
-         str(recovery)],
+         *args, str(recovery)],
         input=stdin, capture_output=True, text=True, env=env, timeout=60,
     )
 
@@ -336,13 +336,45 @@ def test_disk_full_exit_74(tmp_path: Path, tier: str) -> None:
     else:
         _python(tmp_path / "stubbin", "exit 74\n")
 
-    res = _run(recovery, tmp_path, LCSAS_TIER_FALLBACK="1")
+    cache = tmp_path / "the cache"
+    (cache / "data").mkdir(parents=True)
+
+    res = _run(recovery, tmp_path, LCSAS_TIER_FALLBACK="1",
+               LCSAS_PACK_CACHE_DIR=str(cache))
 
     assert res.returncode == 74, res.stderr
+    # #1219: what may be deleted to make room.
+    assert "The pack cache, the copies of the discs read so far, is in\n" \
+        f"           {cache}\n" in res.stderr, res.stderr
     assert f"[tier {tier}] the disk is full." in res.stderr, res.stderr
     assert "resume.sh" in res.stderr, res.stderr
     assert "falling through" not in res.stderr, res.stderr
     assert _log(tmp_path)[-1].endswith("result=disk-full")
+
+
+@pytest.mark.parametrize("df", [
+    # Two disks: the line's last field is where each is mounted.
+    'case "$*" in *"the cache"*) m=/cache-disk ;; *) m=/target-disk ;; esac\n'
+    'printf "Filesystem 1024-blocks Used Available Capacity Mounted on\\n"\n'
+    'printf "/dev/x 100000000 1 99999999 1%% %s\\n" "$m"\n',
+    "exit 1\n",
+], ids=["on-another-disk", "not-known"])
+def test_disk_full_names_no_pack_cache_on_another_disk(
+        tmp_path: Path, df: str) -> None:
+    """#1219: deleting a pack cache that is on another disk makes no room
+    on the full one, and every disc in it has to go in again."""
+    recovery = _fixture(tmp_path)
+    _tier1(recovery, "exit 74\n")
+    _stub(tmp_path / "stubbin" / "df", df)
+    cache = tmp_path / "the cache"
+    (cache / "data").mkdir(parents=True)
+
+    res = _run(recovery, tmp_path, LCSAS_PACK_CACHE_DIR=str(cache))
+
+    assert res.returncode == 74, res.stderr
+    assert "[tier 1] the disk is full." in res.stderr, res.stderr
+    assert "The pack cache, the copies" not in res.stderr, res.stderr
+    assert "resume.sh" in res.stderr, res.stderr
 
 
 def test_finished_with_errors_does_not_fall_through(tmp_path: Path) -> None:
@@ -430,6 +462,32 @@ def test_tier3_wrong_password_exits_77(tmp_path: Path) -> None:
     assert res.returncode == 77, res.stderr
     assert "[tier 3] wrong password" in res.stderr, res.stderr
     assert "[tier 3] FAILED" not in res.stderr, res.stderr
+
+
+@pytest.mark.parametrize(("said", "words"), [
+    ("snapshot not found: abcdef12",
+     "No snapshot of alpha starts with abcdef12.  List them with"),
+    ("snapshot not found: abcdef12 (2 snapshots start with it)",
+     "More than one snapshot of alpha starts with abcdef12.  List them with"),
+])
+@pytest.mark.parametrize("tier", ["1", "3"])
+def test_a_snapshot_id_that_names_none_leaves_no_resume(
+        tmp_path: Path, tier: str, said: str, words: str) -> None:
+    """#966, #1219: an argument error is said as one, whichever reader
+    found it, and leaves no resume.sh, which would carry the same id."""
+    recovery = _fixture(tmp_path)
+    body = f"echo 'ERROR: {said}' >&2\nexit 1\n"
+    if tier == "1":
+        _tier1(recovery, body)
+    else:
+        _python(tmp_path / "stubbin", body)
+
+    res = _run(recovery, tmp_path, args=("--snapshot", "abcdef12"))
+
+    assert res.returncode == 1, res.stderr
+    assert words in res.stderr, res.stderr
+    assert "resume.sh" not in res.stderr, res.stderr
+    assert not (_tools(tmp_path) / "resume.sh").exists()
 
 
 @pytest.mark.parametrize("tier", ["2", "2b", "3"])
@@ -640,11 +698,15 @@ def test_tier_words_restore_sh_reads_are_still_printed() -> None:
     lines are no longer pinned here.)"""
     locator_c = (TIER1_C / "disc_locator.c").read_text()
     tree_c = (TIER1_C / "tree.c").read_text()
+    main_c = (TIER1_C / "main.c").read_text()
     fallback = FALLBACK.read_text()
     # #1008: the closing count of files (lcsas_disc_locator_report_skips).
     assert '"[lcsas-restore] finished with errors: ' in locator_c
     for src in (tree_c, fallback):
         assert "item(s) were NOT restored." in src
+        assert " snapshots start with it)" in (
+            main_c if src is tree_c else src)
+        assert "snapshot not found: " in (main_c if src is tree_c else src)
         assert '"LCSAS restore: items that were NOT restored."' in src
         assert '"path\\treason\\tblob_id"' in src
         # (tier 1 splits the C literal across lines)

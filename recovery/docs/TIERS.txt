@@ -507,7 +507,10 @@ content with zeros up to its size, with exit 0.
   * Re-running carries on (rc10, #729): a file already in the target
     with the size and modification time it has in the snapshot (within
     2 seconds, as FAT keeps times in 2-second steps) is kept and its
-    data is not read again, as tier 1 and rustic do.  A file a stopped
+    data is not read again, as tier 1 and rustic do.  Tiers 1 and 3
+    take the size from the file's content (#1219): a file that changed
+    while it was backed up has another number in the "size" field of
+    its snapshot, and is restored as its content is.  A file a stopped
     run left only as its partial file, or one with another size or
     time, is restored again.  ``--no-resume`` restores every file.
     Tier 1 on Windows set no file or folder times before rc15, so its
@@ -588,7 +591,9 @@ system cannot hold this name" (EINVAL or EILSEQ: : ? * < > | or a
 double quote on FAT32 and exFAT) and "the file is too big for the
 target file system" (EFBIG, or EINVAL while the data is written: a
 file over 4 GiB on FAT32).  A folder is listed once and nothing in it
-is tried.  Before rc15 tier 1 stopped the walk with exit 1 and tier 3
+is tried.  So is an item whose path is over 4095 bytes ("the path is
+too long (over 4095 bytes)", #1219; tier 1 stopped the walk there; tier
+3 on Windows takes a longer path).  Before rc15 tier 1 stopped the walk with exit 1 and tier 3
 gave an "OSError" reason; and tier 1 did not check the ftruncate that sets the size of a
 file ending in a run of zeros, so on FAT32 such a file came back short
 with exit 0.  A full disk (ENOSPC, EDQUOT) still stops either tier

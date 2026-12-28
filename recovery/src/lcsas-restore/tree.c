@@ -84,7 +84,7 @@ int lcsas_tree_max_depth = 1000;
  * factor (e.g. /usr/lib/firmware ~10x).
  *
  * The map is per-restore (not global): a flat array of
- * (device, inode, restored-path) triples, populated as the recursion walks
+ * (device, inode + content, restored-path) triples, populated as the recursion walks
  * the tree.  Growth pattern mirrors blob_index_push in repo.c
  * (cap = 64, double).
  *
@@ -95,6 +95,15 @@ int lcsas_tree_max_depth = 1000;
 typedef struct {
     long long device;    /* "device_id" (0 when absent) */
     long long inode;
+    /* #1219: the SHA-256 of the content's blob ids.  Without a
+     * device_id (restic, rustic on Windows) two file systems backed up
+     * together have equal inodes on different files, and the second was
+     * restored as a link to the first, with the first's data. */
+    unsigned char content[LCSAS_SHA256_DIGEST_SIZE];
+} hardlink_key;
+
+typedef struct {
+    hardlink_key key;
     char *path;          /* malloc'd; freed by hardlink_map_free */
 } hardlink_entry;
 
@@ -383,19 +392,21 @@ hardlink_map_free(hardlink_map *m)
  * small enough that an O(n) walk per node is cheaper than the alloc/
  * compare overhead of anything fancier. */
 static const char *
-hardlink_map_find(const hardlink_map *m, long long device, long long inode)
+hardlink_map_find(const hardlink_map *m, const hardlink_key *key)
 {
     size_t i;
     if (!m) return NULL;
     for (i = 0; i < m->count; i++) {
-        if (m->entries[i].inode == inode && m->entries[i].device == device)
+        const hardlink_key *k = &m->entries[i].key;
+        if (k->inode == key->inode && k->device == key->device
+                && memcmp(k->content, key->content, sizeof k->content) == 0)
             return m->entries[i].path;
     }
     return NULL;
 }
 
 static int
-hardlink_map_insert(hardlink_map *m, long long device, long long inode,
+hardlink_map_insert(hardlink_map *m, const hardlink_key *key,
                     const char *path)
 {
     char *dup;
@@ -413,8 +424,7 @@ hardlink_map_insert(hardlink_map *m, long long device, long long inode,
     dup = (char *)malloc(plen + 1);
     if (!dup) return -1;
     memcpy(dup, path, plen + 1);
-    m->entries[m->count].device = device;
-    m->entries[m->count].inode = inode;
+    m->entries[m->count].key = *key;
     m->entries[m->count].path = dup;
     m->count++;
     return 0;
@@ -438,30 +448,42 @@ decode_node_inode(const char *src, const lcsas_json_tok *toks,
 }
 
 /* Issue #653 — the hardlink key of a file node.  Returns 0 and fills
- * (*dev_out, *ino_out) only when the node is a hardlink candidate:
+ * *key only when the node is a hardlink candidate:
  * "links" > 1 and a nonzero "inode".  "device_id" is optional (0 when
  * absent).  Any field that is present but cannot be decoded makes the
  * node a non-candidate, so a doubtful node gets its own content copy
  * rather than a link to another file's content. */
 static int
 decode_node_hardlink_key(const char *src, const lcsas_json_tok *toks,
-                         long node_idx, long long *dev_out,
-                         long long *ino_out)
+                         long ntoks, long node_idx, hardlink_key *key)
 {
     long links_i = lcsas_json_obj_get(src, toks, node_idx, "links");
     long dev_i;
     long long links = 0;
-    long long dev = 0;
+    long content_i;
+    long t;
+    static lcsas_sha256_ctx ids;   /* not on the walk's stack (g_reason) */
+    key->device = 0;
     if (links_i < 0 || toks[links_i].type != LCSAS_JSON_NUMBER) return -1;
     if (lcsas_json_decode_int(src, &toks[links_i], &links) != 0) return -1;
     if (links <= 1) return -1;
-    if (decode_node_inode(src, toks, node_idx, ino_out) != 0) return -1;
+    if (decode_node_inode(src, toks, node_idx, &key->inode) != 0) return -1;
     dev_i = lcsas_json_obj_get(src, toks, node_idx, "device_id");
     if (dev_i >= 0) {
         if (toks[dev_i].type != LCSAS_JSON_NUMBER) return -1;
-        if (lcsas_json_decode_int(src, &toks[dev_i], &dev) != 0) return -1;
+        if (lcsas_json_decode_int(src, &toks[dev_i], &key->device) != 0)
+            return -1;
     }
-    *dev_out = dev;
+    /* #1219: its content's ids, one a line, as tier 3 hashes them. */
+    lcsas_sha256_init(&ids);
+    content_i = lcsas_json_obj_get(src, toks, node_idx, "content");
+    for (t = content_i + 1; content_i >= 0 && t < ntoks; t++) {
+        if (toks[t].start >= toks[content_i].end) break;
+        if (toks[t].parent != content_i) continue;
+        lcsas_sha256_update(&ids, src + toks[t].start, (size_t)toks[t].size);
+        lcsas_sha256_update(&ids, "\n", 1);
+    }
+    lcsas_sha256_final(&ids, key->content);
     return 0;
 }
 
@@ -889,7 +911,8 @@ lcsas_progress_finish(const lcsas_progress *p)
 
 /* Issue #909 -- the RESTORE_FAILURES.txt reason for a blob that
  * lcsas_repo_read_blob could not read (its return code `code`), naming
- * the pack; tier 3 writes the same text.  Returns 0 with the reason in
+ * the pack; tier 3 writes the same text (a blob too big for tier 1,
+ * #1219, it reads: it has no such limit).  Returns 0 with the reason in
  * `reason` (96 bytes), or -1 when the restore must stop instead: 'q'
  * (or the end of input) at the disc prompt (exit 75), checked first,
  * or a failure that is not about this item (out of memory). */
@@ -903,6 +926,10 @@ read_fail_reason(int code, const unsigned char pack_id[LCSAS_BLOB_ID_LEN],
     if (code == LCSAS_REPO_ERR_NOT_FOUND) what = "pack not found";
     else if (code == LCSAS_REPO_ERR_DAMAGED) what = "pack damaged";
     else if (code == LCSAS_REPO_ERR_UNREADABLE) what = "pack unreadable";
+    else if (code == LCSAS_REPO_ERR_TOO_BIG) {
+        strcpy(reason, "part of the backup is too big for this program");
+        return 0;
+    }
     else return -1;
     lcsas_hex_encode(pack_id, LCSAS_BLOB_ID_LEN, hex);
     hex[LCSAS_HEX_BLOB_ID_LEN] = '\0';
@@ -960,6 +987,9 @@ static char g_reason[96];
 /* #1187: the start of the reason a file the target would not take is
  * listed with (target_fail_reason). */
 #define FILE_NOT_WRITTEN "the file could not be written"
+/* #1219: the reason for an item whose path does not fit in node_path
+ * (tier 3 says the same, except on Windows, where it has room). */
+#define PATH_TOO_LONG "the path is too long (over 4095 bytes)"
 
 void
 lcsas_partial_name(const char *name, size_t len, char out[32])
@@ -1010,6 +1040,42 @@ partial_path(const char *target_path)
                        g_partial + dl);
 }
 
+/* #1219: how many bytes the content of a file node has: the lengths of
+ * its blobs, from the index.  -1 when the node has no content array, or
+ * a blob of it is not in the index (or its entry is no use).  A file
+ * that grew or shrank while it was backed up has another number in its
+ * "size": what is restored is its content, as in tier 3. */
+static long long
+content_length(const char *src, const lcsas_json_tok *toks, long ntoks,
+               long node_idx, const lcsas_blob_index *ix)
+{
+    long content_idx = lcsas_json_obj_get(src, toks, node_idx, "content");
+    long long sum = 0;
+    long t;
+    if (content_idx < 0 || toks[content_idx].type != LCSAS_JSON_ARRAY)
+        return -1;
+    for (t = content_idx + 1; t < ntoks; t++) {
+        unsigned char id[32];
+        const lcsas_blob_loc *loc;
+        if (toks[t].start >= toks[content_idx].end) break;
+        if (toks[t].parent != content_idx) continue;
+        if (toks[t].type != LCSAS_JSON_STRING || toks[t].size != 64
+                || lcsas_hex_decode(src + toks[t].start, 32, id) != 0)
+            return -1;
+        loc = lcsas_blob_index_find(ix, id);
+        if (!loc) return -1;
+        if (loc->uncompressed_length > 0) {
+            sum += loc->uncompressed_length;
+        } else {
+            /* Stored as it is: 32 bytes of the entry's length are the
+             * IV and the MAC. */
+            if (loc->length < 32) return -1;
+            sum += loc->length - 32;
+        }
+    }
+    return sum;
+}
+
 /* Restore one file node to `target_path`.  The content is written to
  * the partial file (".lcsas-<hash>.partial" beside it, #1058), which
  * gets the node's owner, mode,
@@ -1048,7 +1114,7 @@ restore_file_node(const char *repo_path,
     /* #909: a hardlink key is recorded only once its file is complete,
      * so a later name never links to a file that failed. */
     int hl_record = 0;
-    long long hl_dev = 0, hl_ino = 0;
+    static hardlink_key hl_key;   /* not on the walk's stack (g_reason) */
 
     partial_path(target_path);
     /* #1058: a partial file an earlier release left under the old name
@@ -1063,10 +1129,10 @@ restore_file_node(const char *repo_path,
     }
 
     /* Issue #92 — idempotent resume: skip files that are already fully
-     * restored.  We compare the on-disk file size against the "size"
-     * field recorded in the snapshot tree node.  If they match we
-     * assume the file is intact and return early, exactly as rustic
-     * (tier 2) does by default.
+     * restored.  We compare the on-disk file size against the length of
+     * the node's content (#1219: content_length; its "size" when that
+     * is not known).  If they match we assume the file is intact and
+     * return early, as rustic (tier 2) does by default.
      *
      * lcsas_create_file() opens with O_TRUNC, so the check MUST come
      * before that call or we would clobber the file unconditionally.
@@ -1083,6 +1149,10 @@ restore_file_node(const char *repo_path,
                     && expected_size >= 0) {
                 struct stat st;
                 int same = 0;
+                /* The size a finished file has. */
+                long long full = content_length(src, toks, ntoks,
+                                                node_idx, ix);
+                if (full < 0) full = expected_size;
                 /* #784: lstat -- a symlink at the path is never taken
                  * for this file (the walk has removed one already). */
 #ifndef _WIN32
@@ -1091,7 +1161,7 @@ restore_file_node(const char *repo_path,
                 if (stat(target_path, &st) == 0
 #endif
                         && S_ISREG(st.st_mode)
-                        && (long long)st.st_size == expected_size) {
+                        && (long long)st.st_size == full) {
                     same = 1;
                     /* Issue #661 — size alone does not prove the file
                      * is this snapshot's file: a run of a DIFFERENT
@@ -1134,12 +1204,11 @@ restore_file_node(const char *repo_path,
                     }
 #ifndef _WIN32
                     if (hlmap) {
-                        long long dev = 0, ino = 0;
-                        if (decode_node_hardlink_key(src, toks, node_idx,
-                                                     &dev, &ino) == 0
-                                && hardlink_map_find(hlmap, dev, ino)
+                        if (decode_node_hardlink_key(src, toks, ntoks,
+                                                     node_idx, &hl_key) == 0
+                                && hardlink_map_find(hlmap, &hl_key)
                                        == NULL) {
-                            (void)hardlink_map_insert(hlmap, dev, ino,
+                            (void)hardlink_map_insert(hlmap, &hl_key,
                                                       target_path);
                         }
                     }
@@ -1152,17 +1221,16 @@ restore_file_node(const char *repo_path,
 
 #ifndef _WIN32
     /* Issue #192 — hardlink reconstruction.  If this node's
-     * (device_id, inode) key (links > 1 only, #653) matches one we've
-     * already restored in this snapshot, link()
+     * key (links > 1 only, #653: device_id, inode and, #1219, content)
+     * matches one we've already restored in this snapshot, link()
      * to the previously-restored path instead of writing a fresh
      * content copy.  Falls through to the normal restore path if
      * the inode is missing, zero, unmapped, or the link() call
      * fails (best-effort: a failed link still gets a content copy). */
     if (hlmap) {
-        long long device = 0, inode = 0;
-        if (decode_node_hardlink_key(src, toks, node_idx,
-                                     &device, &inode) == 0) {
-            const char *prior = hardlink_map_find(hlmap, device, inode);
+        if (decode_node_hardlink_key(src, toks, ntoks, node_idx,
+                                     &hl_key) == 0) {
+            const char *prior = hardlink_map_find(hlmap, &hl_key);
             if (prior) {
                 /* Unlink any pre-existing target; link() refuses to
                  * overwrite, and we may be re-running over a stale
@@ -1194,14 +1262,12 @@ restore_file_node(const char *repo_path,
                  * complete (below), so subsequent nodes with the same
                  * inode become link()s. */
                 hl_record = 1;
-                hl_dev = device;
-                hl_ino = inode;
             }
         }
     }
 #else
     (void)hlmap;
-    (void)hl_record; (void)hl_dev; (void)hl_ino;
+    (void)hl_record; (void)hl_key;
 #endif
 
     /* Pull the "mode" field from the tree node (restic stores it as
@@ -1357,49 +1423,41 @@ restore_file_node(const char *repo_path,
 #ifndef _WIN32
     /* Issue #193 — if the last operation in the content loop was an
      * lseek past zero bytes at end-of-file, the file's logical size
-     * doesn't reflect the trailing hole.  ftruncate it to the
-     * snapshot's declared size to guarantee size parity with the
-     * original (and with tier-2's restored output).
+     * doesn't reflect the trailing hole: ftruncate makes the file end
+     * where its content ends.
      *
-     * Issue #245 — guard with rc==0.  Previously this fired even
-     * when the blob loop bailed out with rc=-1 (transient pack
-     * read failure, mid-disc-swap, etc.), padding the partial
-     * file with a sparse hole up to expected_size.  That artifact
-     * then survived because the #92 idempotent-resume check sees a
-     * file at the right size and skips it next pass.  Symptom:
-     * one random file silently restored as 130 KiB of zeros on
-     * every blind-restore run.  On failure we'd rather leave the
-     * file at its actual written length so resume re-attempts it. */
+     * #1219: not at the node's "size", as before: the two differ for a
+     * file that changed while it was backed up, and its last bytes were
+     * then cut off, or zeros added, without a word.
+     *
+     * Issue #245 — guard with rc==0: a file whose blob loop stopped is
+     * removed below, never padded to look finished. */
     if (rc == 0) {
-        long size_idx = lcsas_json_obj_get(src, toks, node_idx, "size");
-        if (size_idx >= 0 && toks[size_idx].type == LCSAS_JSON_NUMBER) {
-            long long expected_size = 0;
-            if (lcsas_json_decode_int(src, &toks[size_idx], &expected_size) == 0
-                    && expected_size >= 0) {
-                /* #1060: a size the target cannot hold (EFBIG past
-                 * 4 GiB on FAT32) used to restore a short file with
-                 * exit 0.  Check the call and the size it left: a full
-                 * disk stops the walk, anything else lists the file. */
-                struct stat fst;
-                errno = 0;
-                if (ftruncate(fd, (off_t)expected_size) != 0
-                        || fstat(fd, &fst) != 0
-                        || (long long)fst.st_size != expected_size) {
-                    int saved_errno = errno;
-                    if (saved_errno == ENOSPC || saved_errno == EDQUOT) {
-                        fprintf(stderr,
-                                "ERROR: target directory out of space "
-                                "(path=%s, errno=%d)\n",
-                                target_path, saved_errno);
-                        errno = saved_errno;
-                        rc = LCSAS_TREE_DISK_FULL;
-                    } else {
-                        why = lcsas_target_error_reason(saved_errno, 1);
-                        strcpy(reason, why ? why
-                               : "the file could not be written in full");
-                        rc = TREE_ITEM_LISTED;
-                    }
-                }
+        /* #1060: a size the target cannot hold (EFBIG past 4 GiB on
+         * FAT32) used to restore a short file with exit 0.  Check the
+         * calls and the size they left: a full disk stops the walk,
+         * anything else lists the file. */
+        struct stat fst;
+        off_t end;
+        errno = 0;
+        end = lseek(fd, 0, SEEK_CUR);
+        if (end == (off_t)-1
+                || ftruncate(fd, end) != 0
+                || fstat(fd, &fst) != 0
+                || fst.st_size != end) {
+            int saved_errno = errno;
+            if (saved_errno == ENOSPC || saved_errno == EDQUOT) {
+                fprintf(stderr,
+                        "ERROR: target directory out of space "
+                        "(path=%s, errno=%d)\n",
+                        target_path, saved_errno);
+                errno = saved_errno;
+                rc = LCSAS_TREE_DISK_FULL;
+            } else {
+                why = lcsas_target_error_reason(saved_errno, 1);
+                strcpy(reason, why ? why
+                       : "the file could not be written in full");
+                rc = TREE_ITEM_LISTED;
             }
         }
     }
@@ -1457,7 +1515,7 @@ restore_file_node(const char *repo_path,
         }
 #ifndef _WIN32
         if (hl_record) {
-            (void)hardlink_map_insert(hlmap, hl_dev, hl_ino, target_path);
+            (void)hardlink_map_insert(hlmap, &hl_key, target_path);
         }
 #endif
         return 0;
@@ -1848,20 +1906,21 @@ tree_restore_recurse(const char *repo_path,
      * (~40 KB) for typical directories while still scaling to wide
      * folders / long blob lists. */
     ntoks = lcsas_json_parse_alloc((const char *)blob, blob_len, &toks, 1024);
-    if (ntoks == -2) {
-        fprintf(stderr,
-                "ERROR: tree blob %.64s is too large for tier-1 (a directory "
-                "with very many entries,\n       or a file with very many "
-                "blobs); use tier-2 (rustic)\n", tree_id_hex);
+    if (ntoks < -1) {
+        /* #1219: over the token ceiling (-2), or no memory for the
+         * tokens (-3), which is given back here.  Listed and left
+         * empty, as a folder whose listing cannot be read; the walk
+         * goes on. */
         free(blob);
-        return -1;
+        nr_report_entry(rep, NR_FAILED, target_dir, NULL, 0,
+                        ntoks == -2
+                        ? "the folder has too many entries for this program "
+                          "(LCSAS_MAX_JSON_MIB)"
+                        : "not enough memory to read what is in this folder",
+                        NR_FOLDER);
+        return 0;
     }
-    if (ntoks < -1) {           /* out of memory */
-        fprintf(stderr, "ERROR: tree blob %.64s: out of memory\n",
-                tree_id_hex);
-        free(blob);
-        return -1;
-    }
+
     /* Issue #1133 -- not JSON, not an object, or "nodes" that is not a
      * list of objects: the folder is listed and left empty, and the
      * walk goes on, as for a tree blob that cannot be read (#909).
@@ -1928,15 +1987,17 @@ tree_restore_recurse(const char *repo_path,
 
             {
                 /* T1C-04: a silently-truncated path restores a file to
-                 * the WRONG location — fail loud like every other
-                 * tier-1 error rather than corrupt the tree. */
+                 * the WRONG location.  #1219: the item is listed (a
+                 * folder once, as a folder), as in tier 3, and the walk
+                 * goes on: it used to stop the whole restore. */
                 int plen = snprintf(node_path, sizeof node_path, "%s/%s",
                                     target_dir, name_buf);
                 if (plen < 0 || (size_t)plen >= sizeof node_path) {
-                    fprintf(stderr,
-                            "ERROR: restored path too long (>4095 bytes): "
-                            "%.200s...\n", target_dir);
-                    goto out;
+                    nr_report_entry(rep, NR_FAILED, target_dir, name_buf,
+                                    strlen(name_buf), PATH_TOO_LONG,
+                                    strcmp(type_buf, "dir") == 0
+                                    ? NR_FOLDER : 0);
+                    continue;
                 }
             }
 

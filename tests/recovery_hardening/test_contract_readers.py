@@ -57,7 +57,9 @@ def _repo_key(case: Case) -> str:
                  sorted(case.before.items()) if case.before else None,
                  case.pack_per_blob, case.faults.missing,
                  case.faults.truncated, case.faults.corrupted,
-                 case.faults.unreadable))
+                 case.faults.unreadable, case.faults.damaged_index,
+                 case.faults.damaged_old_snapshot,
+                 sorted(case.file_fields.items())))
 
 
 def _built(case: Case, base: Path) -> Built:

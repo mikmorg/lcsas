@@ -99,17 +99,21 @@ typedef struct lcsas_disc_locator {
 
     /* #993: this repository's index (borrowed; NULL until
      * lcsas_disc_locator_set_index) and its pack ids, each once (owned),
-     * listed the first time a catalog that does not know `repo_id` is
-     * judged by them. */
+     * listed the first time they are needed: when a catalog that does
+     * not know `repo_id` is judged by them, or (#1219) a disc is copied
+     * into the pack cache.  `index_bytes` is what those packs weigh. */
     const lcsas_blob_index *index;
     unsigned char (*index_packs)[LCSAS_BLOB_ID_LEN];
     size_t n_index_packs;
+    unsigned long long index_bytes;
 
     /* Optional opt-in opportunistic pack cache.  When set (e.g. via
      * the LCSAS_PACK_CACHE_DIR env var, plumbed from main.c), every
      * successful pack hit on a mounted disc triggers a "drain":
-     * the rest of that disc's data/ subtree is copied into the cache
-     * so future packs from the same disc don't require another swap.
+     * that disc's other packs of the backup set are copied into the
+     * cache so future packs from the same disc don't require another
+     * swap; so are its packs of other backup sets, when after them the
+     * drive still has room for twice the set (#1219).
      * A data disc newly found by a rescan (one with a volume_info.json)
      * is drained at once, before any of its packs is needed ("drain on
      * first sight"), so the reader never has to put it back.
@@ -315,8 +319,9 @@ void lcsas_disc_locator_consider_catalog(lcsas_disc_locator *l,
  * Enable the opt-in opportunistic pack cache.  Set `cache_dir` to a
  * writable directory; the locator will mkdir-p it and, on every
  * successful pack hit found on a non-cache path, copy the rest of
- * that disc's data/ subtree into the cache so subsequent packs from
- * the same disc resolve from local storage.  A disc whose catalog does
+ * that disc's packs into the cache so subsequent packs from
+ * the same disc resolve from local storage (other backup sets' packs
+ * only with room to spare, #1219).  A disc whose catalog does
  * not know the backup set (another archive's, #950) is not copied.
  * Without this, restoring
  * a tree whose blob references interleave packs from N discs causes
@@ -329,8 +334,8 @@ void lcsas_disc_locator_set_cache_dir(lcsas_disc_locator *l,
                                       const char *cache_dir);
 
 /*
- * The pack-cache space rule (#634): a disc whose uncopied packs total
- * `need_bytes` is copied into the cache only when the cache's drive
+ * The pack-cache space rule (#634): a disc whose uncopied packs (of the
+ * backup set, #1219) total `need_bytes` is copied into the cache only when the cache's drive
  * keeps, after the copy, at least 5 % of `total_bytes` free, capped
  * at LCSAS_DRAIN_MARGIN_MAX.  Returns non-zero when it fits.
  */

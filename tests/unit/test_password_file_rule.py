@@ -23,6 +23,7 @@ from lcsas.cli.commands.key import _read_password_file
 from lcsas.config.settings import password_file_lines_warning
 from lcsas.restore.restic_fallback import (
     password_from_file_bytes,
+    password_without_mark,
     read_password_file,
 )
 
@@ -56,6 +57,44 @@ def test_rule_keeps_spaces_and_a_second_cr() -> None:
     assert password_from_file_bytes(b"pw\r\r\n") == b"pw\r"
     assert password_from_file_bytes(b"") == b""
     assert password_from_file_bytes(b"\nsecond") == b""
+
+
+def test_password_without_mark() -> None:
+    """#1219: only a file with a byte-order mark has a second reading;
+    an odd last byte and half a surrogate pair stop nothing."""
+    assert password_without_mark(PW) is None
+    assert password_without_mark(b"") is None
+    assert password_without_mark(b"\xef\xbb\xbf" + PW + b"\r\nx") == PW
+    text = "J\u00fcr \u6f22 \U0001f511"
+    for mark, codec in ((b"\xff\xfe", "utf-16-le"), (b"\xfe\xff", "utf-16-be")):
+        wide = mark + (text + "\r\nsecond").encode(codec)
+        assert password_without_mark(wide) == text.encode()
+        assert password_without_mark(wide + b"x") == text.encode()
+        assert password_without_mark(mark) == b""
+        half = mark + "\ud83d".encode(codec, "surrogatepass")
+        assert password_without_mark(half) == b"\xed\xa0\xbd"
+
+
+def test_a_marked_file_is_tried_as_it_is_first(tmp_path: Path) -> None:
+    """#1219: rustic takes the mark as part of the password, so the
+    file's own bytes come first; the owner's checks (scan, burn) open the
+    repository as the restore does."""
+    from lcsas.restore.restic_fallback import (
+        MasterKey,
+        NoKeyUnlockedError,
+        try_keys_with_file,
+    )
+    from tests.unit.test_restic_fallback import _make_key_file
+
+    mk = MasterKey(encrypt=b"e" * 32, mac_k=b"k" * 16, mac_r=b"\0" * 16)
+    marked = b"\xef\xbb\xbf" + PW + b"\n"
+    for name, password in (("plain", PW), ("mark", b"\xef\xbb\xbf" + PW)):
+        (tmp_path / name).mkdir()
+        _make_key_file(mk, password, tmp_path / name)
+        assert try_keys_with_file(tmp_path / name / "keys", marked) == mk
+    with pytest.raises(NoKeyUnlockedError) as exc:
+        try_keys_with_file(tmp_path / "plain" / "keys", b"\xef\xbb\xbfno")
+    assert exc.value.rejected
 
 
 @pytest.mark.parametrize(("content", "opens"), RUSTIC_0_11_2)

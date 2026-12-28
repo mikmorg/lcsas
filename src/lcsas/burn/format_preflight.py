@@ -40,8 +40,7 @@ from lcsas.restore.restic_fallback import (
     MasterKey,
     Repository,
     quiet_log,
-    read_password_file,
-    try_keys,
+    try_keys_with_file,
 )
 
 _logger = logging.getLogger(__name__)
@@ -109,13 +108,13 @@ def _check_repo_recoverable(mirror_path: Path, password_file: Path) -> None:
             f"discs burned from {mirror_path} will be restorable."
         )
 
-    password = read_password_file(password_file)
+    password_data = password_file.read_bytes()
 
     # Step 0 — the password must unlock the master key.  Without it we cannot
     # decrypt config/index/blobs at all, so we cannot prove anything.
     key: MasterKey | None
     try:
-        key = try_keys(mirror_path / "keys", password)
+        key = try_keys_with_file(mirror_path / "keys", password_data)
     except IntegrityError:
         key = None
     if key is None:

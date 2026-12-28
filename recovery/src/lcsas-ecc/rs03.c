@@ -1187,6 +1187,20 @@ static int unreadable(const unsigned char *map, unsigned long s)
     return map != NULL && rs03_bit(map, s);
 }
 
+static rs03_progress progress_fn = NULL;
+
+void rs03_set_progress(rs03_progress fn)
+{
+    progress_fn = fn;
+}
+
+static void report(int stage, unsigned long done, unsigned long total)
+{
+    if (progress_fn) {
+        progress_fn(stage, done, total);
+    }
+}
+
 long rs03_verify_map(rs03_io *io, const rs03_layout *L,
                      const unsigned char *map, unsigned char *bad)
 {
@@ -1221,6 +1235,7 @@ long rs03_verify_map(rs03_io *io, const rs03_layout *L,
         goto done;
     }
     for (p0 = 0; p0 < spl; p0 += k) {
+        report(RS03_STAGE_CHECK, p0, spl);
         k = spl - p0 < c.kmax ? spl - p0 : c.kmax;
         if (chunk_load(&c, p0, k, 0, GF_FIELDMAX) != 0) {
             goto done;
@@ -1267,6 +1282,7 @@ long rs03_verify_map(rs03_io *io, const rs03_layout *L,
         memcpy(prev, chunk_sec(&c, ndl, k - 1), RS03_SECTOR_SIZE);
         prev_missing = L->first_crc_pos + p0 + k - 1 >= io->nsec;
     }
+    report(RS03_STAGE_CHECK, spl, spl);
 
     /* A parity sector past the end of a short image is an erasure too:
      * fix must rebuild it, or the repaired image would carry zeros. */
@@ -1326,6 +1342,7 @@ long rs03_verify_map(rs03_io *io, const rs03_layout *L,
      * against the CRCs (rs03_repair). */
     for (p0 = 0; p0 < spl; p0 += k) {
         int any = 0;
+        report(RS03_STAGE_DAMAGE, p0, spl);
         k = spl - p0 < c.kmax ? spl - p0 : c.kmax;
         for (i = 0; i < k; i++) {
             if (rs03_bit(suspect, (p0 + i + spl - 1) % spl)) {
@@ -1391,6 +1408,8 @@ long rs03_verify_map(rs03_io *io, const rs03_layout *L,
             }
         }
     }
+
+    report(RS03_STAGE_DAMAGE, spl, spl);
 
     result = (long) count_bits(bad, L->total_sectors);
 
@@ -1855,7 +1874,7 @@ static long fix_core(rs03_io *io, const rs03_layout *L,
     rs03_repair_report r;
     unsigned long spl = L->sectors_per_layer, p0, k, i, q;
     size_t bm = RS03_BITMAP_BYTES(L->sectors_per_layer);
-    int ndl = L->ndata - 1, layer, progress, again;
+    int ndl = L->ndata - 1, layer, progress, again, first_pass = 1;
     unsigned char *changed = NULL, *cand = NULL, *pending = NULL;
     unsigned char *waits = NULL, *refuted = NULL;
     unsigned char prev[RS03_SECTOR_SIZE];
@@ -1924,6 +1943,9 @@ static long fix_core(rs03_io *io, const rs03_layout *L,
         progress = 0;
         for (p0 = 0; p0 < spl; p0 += k) {
             int any = 0;
+            if (first_pass) {
+                report(RS03_STAGE_REPAIR, p0, spl);
+            }
             k = spl - p0 < c.kmax ? spl - p0 : c.kmax;
             for (i = 0; i < k && !any; i++) {
                 any = rs03_bit(pending, p0 + i);
@@ -2014,6 +2036,10 @@ static long fix_core(rs03_io *io, const rs03_layout *L,
                     i += run;
                 }
             }
+        }
+        if (first_pass) {
+            report(RS03_STAGE_REPAIR, spl, spl);
+            first_pass = 0;
         }
         /* A pass that repaired anything may let a waiting position be
          * checked: try those again. */

@@ -41,6 +41,7 @@ from lcsas.restore.restic_fallback import (
     PurePythonRestorer,
     Repository,
     RestoreAbortedError,
+    SnapshotNotFoundError,
     _ascii_lower,
     _clamp_r,
     _clear_read_only,
@@ -1705,13 +1706,24 @@ class TestTryKeysErrorPaths:
             try_keys(keys_dir, b"any-password")
 
     def test_keys_dir_with_only_subdir_raises(self, tmp_path):
-        """Line 286: non-file entries are skipped, then IntegrityError raised."""
+        """A folder is no key file: none was there to try, and nothing
+        is said about the password."""
         from lcsas.restore.restic_fallback import try_keys
         keys_dir = tmp_path / "keys"
         keys_dir.mkdir()
         # Create a subdirectory — not a file — so the loop skips it
         (keys_dir / "subdir").mkdir()
-        with pytest.raises(IntegrityError, match="wrong password"):
+        with pytest.raises(IntegrityError, match="No key files found"):
+            try_keys(keys_dir, b"any-password")
+
+    def test_only_a_file_managers_files_raises(self, tmp_path):
+        """#1219: .DS_Store and ._<id> are no key files either."""
+        from lcsas.restore.restic_fallback import try_keys
+        keys_dir = tmp_path / "keys"
+        keys_dir.mkdir()
+        (keys_dir / ".DS_Store").write_bytes(b"\0\0\0\1Bud1")
+        (keys_dir / ("._" + "ab" * 32)).write_bytes(b"\0\5\x16\7")
+        with pytest.raises(IntegrityError, match="No key files found"):
             try_keys(keys_dir, b"any-password")
 
 
@@ -2009,7 +2021,8 @@ class TestSnapshotLookupErrorPaths:
         assert found.tags == ["older"]
 
     def test_find_snapshot_ambiguous_prefix_raises(self, tmp_path):
-        """A prefix that two snapshot ids share raises ValueError."""
+        """A prefix that two snapshot ids share names none of them, in
+        tier 1's words (#1219)."""
         from .tier3_repo_builder import build_repo
 
         repo = build_repo(tmp_path, {"f": b"x"}, snapshots=[
@@ -2024,8 +2037,13 @@ class TestSnapshotLookupErrorPaths:
         second.rename(snap_dir / ("aabbcc" + "0" * 57 + "1"))
         restorer = PurePythonRestorer(repo, password=PASSWORD)
         assert len(restorer.list_snapshots()) == 2
-        with pytest.raises(ValueError, match="Ambiguous snapshot prefix"):
+        with pytest.raises(SnapshotNotFoundError) as err:
             restorer.restore(tmp_path / "out", snapshot_id="aabbcc")
+        assert str(err.value) == (
+            "snapshot not found: aabbcc (2 snapshots start with it)")
+        with pytest.raises(SnapshotNotFoundError) as err:
+            restorer.restore(tmp_path / "out", snapshot_id="ff")
+        assert str(err.value) == "snapshot not found: ff"
 
 
 # ── Pack search / _read_blob Error Paths ─────────────────────────

@@ -179,7 +179,7 @@ layout) or several.
 - Free space on the drive that holds `%LOCALAPPDATA%` (usually C:) for
   the tools folder: about 25 MB for the programs and the backup sets'
   metadata, plus the pack cache, which grows to about the size of the
-  data discs read. `restore.bat` checks the space before the password
+  backup set (and, with room to spare, of the data discs read, #1219). `restore.bat` checks the space before the password
   (#660): the folder and the pack cache each need about the chosen
   set's size (from the catalog, through `--list-pending-packs
   --repo-id`, #798; the whole archive's when the catalog does not know
@@ -552,7 +552,9 @@ layout) or several.
       #1231): `:tier1_stopped` prints `The
       restore stopped before it finished (code N).`, where the files
       are, and how to carry on, then exits with that code (tier 1's 2
-      as 1). The tools folder stays.
+      as 1). The tools folder stays. For 74 it also names the pack
+      cache as something to delete, when that is on the restore
+      folder's drive (#1219).
     - any other exit for a set with its own `data\`: tier 2.
 15. **Another set** (section "The restore has finished"). After
     `Restore complete.  Files restored to: <folder>`, an archive with
@@ -814,7 +816,9 @@ Windows workflow inherits. Source refs in parentheses.
   they are (`recovery/docs/FORMAT.txt`). `docs/development/recovery/WINDOWS_RECOVERY_PLAN.txt` in the source repository describes
   the manifest as a plan only. The menu shows only a set's `name_cmd`
   (plain letters), because cmd reads marker files in the console's code
-  page. The password file tier 1 reads must be UTF-8: `:write_pw` writes
+  page. The password file must be UTF-8: tiers 1 and 3 also open a file
+  with a byte-order mark, UTF-8 or UTF-16 (#1219), when its own bytes are
+  refused, but rustic does not. `:write_pw` writes
   it from a `cmd` started after `chcp 65001` (#1062), and a file of the
   reader's own is copied byte for byte, so the guide says to save it as
   UTF-8, and to send the output of `lcsas-shares.exe` to a file rather

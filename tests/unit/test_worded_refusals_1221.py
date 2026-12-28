@@ -73,7 +73,7 @@ def test_every_refusal_class_is_worded() -> None:
     internal = {"IntegrityError", "KeyFileCorruptError", "NameDecodeError",
                 "NoKeyUnlockedError", "PackCorruptionError",
                 "ReadBackError", "RestoreAbortedError", "SnapshotChoiceError",
-                "ZstdError"}
+                "SnapshotNotFoundError", "ZstdError"}
     left = set()
     for mod in pkgutil.walk_packages(lcsas.__path__, "lcsas."):
         if mod.name.endswith("__main__"):

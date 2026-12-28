@@ -30,8 +30,10 @@ You will need:
     exit code 74); anything else, or no terminal, stops it (exit
     code 1).  A restore that carries on counts what it already wrote.
     Override with LCSAS_SKIP_SPACE_CHECK=1 if you know better.
-    The pack cache can grow to the size of the discs it copies (see
-    "THE TOOLS FOLDER"), up to the size of the whole archive, so plan
+    That is enough for one backup set.  With more room, the cache
+    also keeps the discs' packs of the other backup sets (see "THE
+    TOOLS FOLDER"), so a second set needs no disc again.  To restore
+    several sets that way, plan
     on free space of about the archive's size plus the files you
     restore.  START_HERE.txt on the META disc may give an estimate
     of the archive's size.
@@ -91,6 +93,11 @@ DECISION FLOW
      YES -> primary path:
 
          sh /mnt/restore.sh
+
+       A restore can take hours, and it stops while the computer
+       sleeps.  Plug a laptop into the wall, keep its lid open, and
+       for the day turn off sleep when plugged in (in the system's
+       power or energy settings).
 
        This asks a few questions (see "WHAT restore.sh ASKS"),
        among them the folder to restore into (ENTER takes
@@ -529,9 +536,10 @@ RESTORE A SPECIFIC SNAPSHOT
 
 The snapshot may be 'latest', an exact ID, or the first few
 characters of one.  When no snapshot of the backup set starts with
-it, the script says so and stops (exit code 1); run it again with an
-ID from --list-snapshots.  An ID is made of the digits 0-9 and the
-letters a-f: anything else is refused at once (exit code 2).  The restore folder and the snapshot are named with
+it, or more than one does, the script says so and stops (exit code 1);
+run it again with an ID from --list-snapshots.  An ID is made of the
+digits 0-9 and the letters a-f: anything else is refused at once (exit
+code 2).  The restore folder and the snapshot are named with
 --restore-folder and --snapshot; a bare folder or snapshot after
 restore.sh is refused (exit code 2).
 restore.sh handles the disc cascade, password prompt, and pack-cache
@@ -624,6 +632,26 @@ to do:
     means no copy it found could be read.
   * "blob not in index: <id>": the backup's index does not list this
     data.  Re-run from the newest META disc.
+  * "the folder has too many entries for this program
+    (LCSAS_MAX_JSON_MIB)": more than a million items in one folder
+    (about 400,000 with the 32-bit ARM program).
+    Nothing in it was restored.  On a computer with 8 GB of memory or
+    more, run the same restore again, into the same folder, with a
+    higher limit:
+        LCSAS_MAX_JSON_MIB=4096 sh restore.sh
+    or, on Windows, in a Command Prompt window:
+        set LCSAS_MAX_JSON_MIB=4096
+        restore.bat
+    On a 32-bit ARM computer (ARMv7) a higher limit hardly helps: use a
+    64-bit computer instead.
+  * "not enough memory to read what is in this folder": the folder has
+    very many items, and this computer had too little free memory for
+    its list.  Nothing in it was restored.  Close the other programs,
+    or use a computer with more memory (a 64-bit one), and run the same
+    restore again into the same folder.
+  * "part of the backup is too big for this program": this item needs
+    more memory at once than the program takes.  Restore the set with
+    rustic or restic instead (RESTORE_STANDARD_TOOLS.txt).
   * "badly stored in the backup: <id>": the backup's record of this
     item, or of what is in this folder, is not in the form the restore
     programs read.  The disc is not at fault: the program that made
@@ -640,6 +668,10 @@ to do:
     over 4 GiB and no name with : ? * < > | or a double quote).
     Restore into a folder on another drive, formatted NTFS, ext4 or
     APFS.  Nothing is left at the item's path.
+  * "the path is too long (over 4095 bytes)": the folder you restored
+    into and the folders of this item make a path longer than this
+    program (and Linux) can use.  Restore again into a folder with a
+    short path, for example one named r at the top of a drive.
   * "the file could not be written" or "the folder could not be
     made", then a colon and a reason: the computer would not let the
     restore write this item into the folder you restored into.  After
@@ -869,9 +901,11 @@ and it holds:
                                never the password)
 
 The copy and each disc copy print a line first, because they can take
-minutes on a slow drive.  The pack cache can grow to the size of the
-discs it copies, so the home folder needs that much free space; the
-check before the password prompt includes it.
+minutes on a slow drive.  The pack cache grows to about the size of
+the backup set you restore; the check before the password prompt
+includes it.  The discs' packs of other backup sets are copied too, but
+only while the disk keeps room for twice the set you restore: the
+other half is for the restored files.
 
 The folder is removed when a restore succeeds and you answer N to
 "Restore another backup set?": restore.sh removes what it put there,
@@ -967,6 +1001,11 @@ If the disc returns I/O errors:
      offers to repair it:
 
          sh /mnt/restore.sh --check-disc /media/$USER/USBDISK/disc.iso
+
+     For a full disc the check and the repair can take hours; every
+     ten seconds a line says how far they are, in percent.  You may
+     stop it: the image is then as it was, and you can delete the
+     unfinished copy beside it (disc.iso.part).
 
      It takes the image file, not the drive: given /dev/sr0 it says
      so.  (Or call the tool directly:
@@ -1580,18 +1619,20 @@ REDUCING SWAP FREQUENCY WITH THE PACK CACHE
 
 By default restore.sh keeps an opportunistic pack cache in its tools
 folder (LCSAS_PACK_CACHE_DIR=auto; see "THE TOOLS FOLDER").  The first
-time lcsas-restore sees a DATA disc, it copies the entire data/
-subtree of that disc into the cache, and says how many MB it copies.
-The Python reader (tier 3) does the same, but copies only the packs of
-the backup set it is restoring.
+time lcsas-restore sees a DATA disc, it copies that disc's packs of the
+backup set into the cache, and says how many MB it copies.  When the
+disk has room to spare it copies the disc's packs of the other backup
+sets as well, so that "Restore another backup set?" needs no disc
+again; when it has not, it says so once.  The Python reader (tier 3)
+copies only the packs of the backup set it is restoring.
 Later packs from the same disc are served from the local cache, not
 the disc, so each DATA disc typically needs to be inserted only ONCE
 regardless of how many packs it contributes to the restore.
 
   * To use a specific directory:   export LCSAS_PACK_CACHE_DIR=/path
   * To disable (disk-constrained):  export LCSAS_PACK_CACHE_DIR=
-  * Disk cost: roughly equal to the total size of all DATA discs that
-    are touched during the restore (worst case: the full archive).
+  * Disk cost: about the size of the backup set; with room to spare,
+    up to the size of all the DATA discs read.
 
 IF YOU HAVE ONLY ONE OPTICAL DRIVE
 

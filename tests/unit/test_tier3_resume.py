@@ -195,6 +195,24 @@ def test_a_node_without_a_usable_size_or_mtime_is_never_skipped(
     )
 
 
+def test_a_finished_file_has_the_length_of_its_content(tmp_path: Path) -> None:
+    """#1219: a node's size is wrong for a file that changed while it was
+    backed up: read again on every run.  With a blob not in the index
+    the size is all there is."""
+    path = tmp_path / "f"
+    path.write_bytes(b"alpha\n")
+    os.utime(path, (_MTIME, _MTIME))
+    node = {"size": 99, "mtime": "2026-01-15T10:00:00Z",
+            "content": ["a", "b"]}
+    plain = fb.BlobLocation("p", 0, 32 + 2, "data")
+    packed = fb.BlobLocation("p", 34, 900, "data", 4)
+    assert fb._already_restored(node, path, {"a": plain, "b": packed})
+    assert not fb._already_restored(node, path, {"a": plain})
+    assert not fb._already_restored({**node, "size": 6}, path,
+                                    {"a": plain, "b": plain})
+    assert fb._already_restored({**node, "size": 6}, path, {"a": plain})
+
+
 def test_times_are_set_where_utime_cannot_leave_a_link_alone(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -254,6 +272,50 @@ def test_a_rerun_fills_a_read_only_folder(tmp_path: Path) -> None:
     finally:
         if (target / "ro").exists():
             (target / "ro").chmod(0o755)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX modes")
+@pytest.mark.parametrize("left_by_an_earlier_run", [False, True])
+def test_a_folder_is_private_while_it_is_filled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    left_by_an_earlier_run: bool,
+) -> None:
+    """#1219: a 0700 folder was 0755 (by the umask) until its last file
+    was restored: other users of the computer could read what was in it.
+    As in tier 1, it has its own mode, plus the owner's 0700, from the
+    start."""
+    modes = {"private": 0o700, "shared": 0o750, "ro": 0o555}
+    repo = build_repo(
+        tmp_path, {name: {"f": name.encode()} for name in modes},
+        dir_modes=modes)
+    target = tmp_path / "out"
+    if left_by_an_earlier_run:
+        for name in modes:
+            (target / name).mkdir(parents=True)
+            (target / name).chmod(0o755)
+    seen: dict[str, int] = {}
+    real = fb.PurePythonRestorer._restore_file
+
+    def spy(self: fb.PurePythonRestorer, node: dict[str, Any],
+            path: Path) -> None:
+        seen[path.parent.name] = path.parent.stat().st_mode & 0o777
+        real(self, node, path)
+
+    monkeypatch.setattr(fb.PurePythonRestorer, "_restore_file", spy)
+    before = os.umask(0o022)
+    try:
+        restorer = fb.PurePythonRestorer(repo, password=PASSWORD,
+                                         interactive=False)
+        restorer.restore(target)
+    finally:
+        os.umask(before)
+    try:
+        assert restorer.failures == 0
+        assert seen == {"private": 0o700, "shared": 0o750, "ro": 0o755}
+        assert {name: (target / name).stat().st_mode & 0o777
+                for name in modes} == modes
+    finally:
+        (target / "ro").chmod(0o755)
 
 
 # ---------------------------------------------------------------------------
@@ -332,6 +394,28 @@ def _touching_h1_h2(calls: list[tuple[str, str]]) -> list[tuple[str, str]]:
 def _partials(folder: Path) -> list[str]:
     return sorted(p.name for p in folder.iterdir()
                   if p.name.endswith(".partial"))
+
+
+def test_one_inode_number_of_two_files_is_no_hardlink(
+    tmp_path: Path,
+) -> None:
+    """#1219: without a device_id, files of two file systems can have one
+    inode number.  The content tells them apart; two names of one file
+    are still a link."""
+    fields: dict[str, object] = {"inode": 7, "links": 2}
+    repo = build_repo(tmp_path, {"a": b"alpha\n", "b": b"bravo\n",
+                                 "c": b"alpha\n"},
+                      file_fields=dict.fromkeys("abc", fields))
+    target = tmp_path / "out"
+    for _run_nr in (1, 2):   # fresh, then a resume
+        restorer = fb.PurePythonRestorer(repo, password=PASSWORD,
+                                         interactive=False)
+        restorer.restore(target)
+        assert restorer.failures == 0
+        assert (target / "a").read_bytes() == b"alpha\n"
+        assert (target / "b").read_bytes() == b"bravo\n"
+        assert os.path.samefile(target / "a", target / "c")
+        assert not os.path.samefile(target / "a", target / "b")
 
 
 def test_a_hardlink_copy_is_kept_when_links_fail(tmp_path: Path) -> None:

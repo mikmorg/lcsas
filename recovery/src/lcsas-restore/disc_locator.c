@@ -124,6 +124,7 @@ lcsas_disc_locator_init(lcsas_disc_locator *l,
     l->index               = NULL;
     l->index_packs         = NULL;
     l->n_index_packs       = 0;
+    l->index_bytes         = 0;
     l->cache_dir           = NULL;
     /* #791: no longer read from LCSAS_DRAIN_CHUNK_PACKS, a test hook
      * that shipped in every binary; a test sets the field directly. */
@@ -483,28 +484,26 @@ pack_id_cmp(const void *a, const void *b)
 }
 
 /*
- * #993: the catalog `cat` (from `path`) does not know the backup set
- * by the --repo folder's name.  Judge it by this repository's own packs
- * (a pack id is unique across a catalog): when the ones it records all
- * belong to one set, that set is the backup set from now on, and 1 is
- * returned.  None recorded, or more than one set: 0, another archive's
- * catalog.  The index's pack ids are listed, each once, the first time.
+ * The index's pack ids, each once and in order, and what they weigh
+ * (index_packs, index_bytes): listed the first time they are asked for.
+ * Returns how many there are; 0 with no index (unit tests), an empty
+ * one, or no memory for the list.
  */
-static int
-adopt_set(lcsas_disc_locator *l, lcsas_catalog *cat, const char *path)
+static size_t
+list_index_packs(lcsas_disc_locator *l)
 {
     const lcsas_blob_index *ix = l->index;
-    lcsas_catalog_pack p;
-    char hex[LCSAS_HEX_BLOB_ID_LEN + 1];
-    char set[sizeof p.repo_id];
     size_t i, n;
 
     if (!l->index_packs && ix && ix->count
             && (l->index_packs = malloc(ix->count * sizeof *l->index_packs))
                != NULL) {
-        for (i = 0; i < ix->count; i++)
+        for (i = 0; i < ix->count; i++) {
             memcpy(l->index_packs[i], ix->entries[i].pack_id,
                    LCSAS_BLOB_ID_LEN);
+            if (ix->entries[i].length > 0)
+                l->index_bytes += (unsigned long long)ix->entries[i].length;
+        }
         qsort(l->index_packs, ix->count, sizeof *l->index_packs, pack_id_cmp);
         for (i = n = 0; i < ix->count; i++)
             if (n == 0 || pack_id_cmp(l->index_packs[n - 1],
@@ -513,9 +512,28 @@ adopt_set(lcsas_disc_locator *l, lcsas_catalog *cat, const char *path)
                         LCSAS_BLOB_ID_LEN);
         l->n_index_packs = n;
     }
+    return l->n_index_packs;
+}
+
+/*
+ * #993: the catalog `cat` (from `path`) does not know the backup set
+ * by the --repo folder's name.  Judge it by this repository's own packs
+ * (a pack id is unique across a catalog): when the ones it records all
+ * belong to one set, that set is the backup set from now on, and 1 is
+ * returned.  None recorded, or more than one set: 0, another archive's
+ * catalog.
+ */
+static int
+adopt_set(lcsas_disc_locator *l, lcsas_catalog *cat, const char *path)
+{
+    lcsas_catalog_pack p;
+    char hex[LCSAS_HEX_BLOB_ID_LEN + 1];
+    char set[sizeof p.repo_id];
+    size_t i, n = list_index_packs(l);
+
     set[0] = '\0';
     hex[LCSAS_HEX_BLOB_ID_LEN] = '\0';
-    for (i = 0; i < l->n_index_packs; i++) {
+    for (i = 0; i < n; i++) {
         lcsas_hex_encode(l->index_packs[i], LCSAS_BLOB_ID_LEN, hex);
         if (lcsas_catalog_find_pack(cat, hex, &p) != 0 || !p.repo_id[0])
             continue;
@@ -1366,7 +1384,8 @@ cache_bytes_used(const char *cache_dir)
  */
 struct drain_progress {
     const char        *name;   /* the disc's label, or its path */
-    unsigned long long total;  /* bytes the cache still lacks */
+    unsigned long long total;  /* bytes to copy: the cache lacks them */
+    unsigned long long other;  /* the same, of other sets' packs (#1219) */
     unsigned long long done;   /* bytes copied so far */
     unsigned long long next;   /* print a line when done reaches this */
     unsigned long long step;
@@ -1405,10 +1424,30 @@ is_pack_name(const char *name)
     return name[64] == '\0';
 }
 
+/* #1219: is the pack file `name` one the backup set being restored
+ * needs?  With no index (unit tests) every pack is. */
+static int
+is_set_pack(lcsas_disc_locator *l, const char *name)
+{
+    unsigned char id[LCSAS_BLOB_ID_LEN];
+    size_t n = list_index_packs(l);
+    if (n == 0) return 1;
+    return is_pack_name(name)
+        && lcsas_hex_decode(name, LCSAS_BLOB_ID_LEN, id) == 0
+        && bsearch(id, l->index_packs, n, sizeof *l->index_packs,
+                   pack_id_cmp) != NULL;
+}
+
+/* What drain_walk does with the packs it finds. */
+#define DRAIN_COUNT  0   /* add up their sizes */
+#define DRAIN_ALL    1   /* copy them */
+#define DRAIN_SET    2   /* copy the packs of the backup set only */
+
 /*
  * Walk every pack file under `data_dir` (<root>/data/<XX>/<hex>) that
- * the cache does not have yet.  With `copy` 0, only add up their sizes
- * into pg->total; with `copy` 1, copy them into the cache, mirroring
+ * the cache does not have yet.  DRAIN_COUNT: only add up their sizes,
+ * into pg->total (the backup set's) and pg->other (other sets');
+ * DRAIN_ALL and DRAIN_SET: copy them into the cache, mirroring
  * the two-level layout.  Returns the number of packs copied.
  *
  * FD LIFETIME: all file handles opened in this function are closed
@@ -1449,7 +1488,7 @@ drain_walk(lcsas_disc_locator *l, const char *data_dir,
                     (unsigned long)sizeof cache_prefix);
             continue;
         }
-        if (copy && lcsas_mkdir_p(cache_prefix) != 0) continue;
+        if (copy != DRAIN_COUNT && lcsas_mkdir_p(cache_prefix) != 0) continue;
 
         d_pref = opendir(prefix_dir);
         if (!d_pref) continue;
@@ -1472,10 +1511,15 @@ drain_walk(lcsas_disc_locator *l, const char *data_dir,
             /* Skip if already cached. */
             if (stat(dst, &st) == 0) continue;
             if (stat(src, &st) != 0 || !S_ISREG(st.st_mode)) continue;
-            if (!copy) {
-                pg->total += (unsigned long long)st.st_size;
+            if (copy == DRAIN_COUNT) {
+                if (is_set_pack(l, e_pref->d_name))
+                    pg->total += (unsigned long long)st.st_size;
+                else
+                    pg->other += (unsigned long long)st.st_size;
                 continue;
             }
+            if (copy == DRAIN_SET && !is_set_pack(l, e_pref->d_name))
+                continue;
             rc = copy_file(src, dst,
                            is_pack_name(e_pref->d_name)
                                ? e_pref->d_name : NULL);
@@ -1504,9 +1548,10 @@ drain_walk(lcsas_disc_locator *l, const char *data_dir,
 }
 
 /*
- * Drain (a copy of) every pack file under `<root>/data/` into the
+ * Drain (a copy of) the pack files under `<root>/data/` into the
  * locator's cache_dir, mirroring the two-level layout
- * `data/<XX>/<hex>`.  Skips files that already exist in the cache
+ * `data/<XX>/<hex>`: the ones the backup set needs, and the disc's
+ * other packs too when there is room to spare (#1219).  Skips files that already exist in the cache
  * (so re-drains are cheap), and prints nothing when the cache already
  * has them all.
  *
@@ -1528,6 +1573,7 @@ drain_disc(lcsas_disc_locator *l, const char *root)
     struct lcsas_disc_memo id;
     int copied;
     int rc;
+    int mode;
 
     if (!l->cache_dir || !root) return;
     /* If `root` IS the cache (or under it), nothing to drain. */
@@ -1585,8 +1631,8 @@ drain_disc(lcsas_disc_locator *l, const char *root)
     /* First add up what is left to copy, so the progress lines can
      * say how much there is. */
     memset(&pg, 0, sizeof pg);
-    (void)drain_walk(l, data_dir, &pg, 0);
-    if (pg.total == 0) return;
+    (void)drain_walk(l, data_dir, &pg, DRAIN_COUNT);
+    if (pg.total == 0 && pg.other == 0) return;
     disc_name(root, name, sizeof name);
 
     /* Copy the disc only when the cache's drive has room for it plus
@@ -1594,11 +1640,37 @@ drain_disc(lcsas_disc_locator *l, const char *root)
      * never fill the drive and abort the restore mid-flight.  The
      * test is in bytes, not a percentage: a large drive that is 92 %
      * full still has room for many discs (#634).  Unknown sizes:
-     * assume there is room.  One-line warning. */
+     * assume there is room.  One-line warning.
+     *
+     * #1219: the scripts' space check counts the backup set twice, for
+     * the cache and for the restored files.  The disc's other packs (of
+     * other backup sets, for "Restore another backup set?") are copied
+     * only when as much stays free after them; they filled the drive
+     * and ended the restore.  The disc is not given up for the run when
+     * they are left out: the set's own packs are all copied. */
     {
         unsigned long long free_b, total_b;
-        if (fs_space(l->cache_dir, &free_b, &total_b) == 0
-                && !lcsas_drain_fits(free_b, total_b, pg.total)) {
+        int known = fs_space(l->cache_dir, &free_b, &total_b) == 0;
+        mode = DRAIN_ALL;
+        if (pg.other > 0 && known
+                && !lcsas_drain_fits(free_b, total_b,
+                                     pg.total + pg.other
+                                     + 2 * l->index_bytes)) {
+            static int told = 0;
+            mode = DRAIN_SET;
+            if (!told) {
+                fprintf(stderr,
+                        "[lcsas-restore] the cache at %s has no room to "
+                        "spare for the other backup sets on the discs, so "
+                        "their data is not copied.  Restoring one of them "
+                        "later asks for its discs again.\n",
+                        l->cache_dir);
+                told = 1;
+            }
+            if (pg.total == 0) return;
+        }
+        if (mode == DRAIN_ALL) pg.total += pg.other;
+        if (known && !lcsas_drain_fits(free_b, total_b, pg.total)) {
             static int warned = 0;
             if (!warned) {
                 fprintf(stderr,
@@ -1626,7 +1698,7 @@ drain_disc(lcsas_disc_locator *l, const char *root)
             "[lcsas-restore] copying disc %s to the cache: %llu MB.  "
             "From a disc this can take several minutes.\n",
             name, DRAIN_MB_CEIL(pg.total));
-    copied = drain_walk(l, data_dir, &pg, 1);
+    copied = drain_walk(l, data_dir, &pg, mode);
     fprintf(stderr,
             "[lcsas-restore] copied %llu of %llu MB from disc %s to "
             "the cache.\n",
@@ -2000,7 +2072,8 @@ next_answer_char(lcsas_disc_locator *l, int fd)
  * Read one line of the heir's answer (see next_answer_char for
  * `fd`).  Returns 0 if the heir pressed Enter, ANSWER_SKIP if they
  * typed 's'/'S' (#949), -1 if they typed 'q'/'Q' to abort, or -1 on
- * EOF.
+ * EOF.  #1219: the answer is the line's first character that is not
+ * blank (tier 3: _disc_search.py).
  */
 static int
 read_response(lcsas_disc_locator *l, int fd)
@@ -2009,7 +2082,9 @@ read_response(lcsas_disc_locator *l, int fd)
     int answer = 0;
     l->mid_prompt_line = 0;   /* the answer's newline ends the line */
     if (l->prompt_in == NULL) return -1;
-    c = next_answer_char(l, fd);
+    do {
+        c = next_answer_char(l, fd);
+    } while (c == ' ' || c == '\t');
     if (c == EOF) return -1;
     if (c == 'q' || c == 'Q') answer = -1;
     if (c == 's' || c == 'S') answer = ANSWER_SKIP;
