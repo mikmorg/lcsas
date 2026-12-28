@@ -814,7 +814,9 @@ Windows workflow inherits. Source refs in parentheses.
   they are (`recovery/docs/FORMAT.txt`). `docs/development/recovery/WINDOWS_RECOVERY_PLAN.txt` in the source repository describes
   the manifest as a plan only. The menu shows only a set's `name_cmd`
   (plain letters), because cmd reads marker files in the console's code
-  page. The password file tier 1 reads must be UTF-8: `:write_pw` writes
+  page. The password file must be UTF-8: tiers 1 and 3 also open a file
+  with a byte-order mark, UTF-8 or UTF-16 (#1219), when its own bytes are
+  refused, but rustic does not. `:write_pw` writes
   it from a `cmd` started after `chcp 65001` (#1062), and a file of the
   reader's own is copied byte for byte, so the guide says to save it as
   UTF-8, and to send the output of `lcsas-shares.exe` to a file rather

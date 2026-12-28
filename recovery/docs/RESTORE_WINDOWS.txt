@@ -573,10 +573,11 @@ The script reads the password from the file LCSAS_PASSWORD_FILE names, byte
 for byte, and does not ask for it.  A password with an accented
 letter, or any other letter outside A to Z, must be saved in UTF-8
 there: in Notepad, choose File, Save As, and at Encoding pick UTF-8.
-Notepad on Windows 10 before version 1903 has only a UTF-8 that puts a
-mark before the password, which makes it wrong: use the PowerShell
-lines above there.  Any file that holds only the
-password will do, for example one on a USB stick:
+(Notepad on Windows 10 before version 1903 offers ANSI first, which is
+wrong for such a letter.  Its UTF-8 puts a mark before the password and
+"Unicode" saves the file in another form; both work, but only UTF-8
+with no mark works in rustic too, tier 2.)  Any file that holds only
+the password will do, for example one on a USB stick:
 
     set LCSAS_PASSWORD_FILE=E:\password.txt
     D:\restore.bat
@@ -664,7 +665,7 @@ rebuild the password into a file and give restore.bat that file:
            C:\Users\me\card2.txt.
 
   STEP 2.  Open a Command Prompt (not PowerShell, which would save
-           the file in another form) at the META disc root (e.g. D:)
+           the file in a form that rustic, tier 2, cannot read) at the META disc root (e.g. D:)
            and run the bundled combiner:
 
                recovery\bin\x86_64-pc-windows-gnu\lcsas-shares.exe ^
@@ -1511,8 +1512,8 @@ STEP 3.  Put the password in a file.  The script reads the password
          interactively.  Open Notepad, type the password and nothing
          else, and save it as e.g. C:\Users\me\pw.txt.  With a letter
          outside A to Z in it, pick UTF-8 at Encoding in Notepad's
-         Save As box (see "THE PASSWORD" above for Windows 10 before
-         version 1903).  The password
+         Save As box (Windows 10 before version 1903 offers ANSI
+         first).  The password
          is readable on screen and on disk while the file exists --
          on a shared machine, save it to removable media instead and
          delete it as soon as the restore finishes.

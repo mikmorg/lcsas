@@ -85,9 +85,10 @@ LCSAS_PASSWORD_FILE
   Default:  unset (prompts on stdin)
   Since:    Phase 1
   Read by:  restore.sh (also as --password-file FILE) and restore.bat
-  What:     Path to a file that holds the password.  Tier 1 drops the
-            line breaks at the end of the file; everything before them
-            is the password, exactly.  Preferred over LCSAS_PASSWORD
+  What:     Path to a file that holds the password: its first line,
+            exactly.  A file that Windows saved with a mark at the start
+            (UTF-8 or UTF-16) works in tiers 1 and 3 too (#1219).
+            Preferred over LCSAS_PASSWORD
             in scripts because the secret stays in a file rather than
             a shell variable.  restore.sh hands the file itself to the
             restore, and never writes to it.  A wrong password is

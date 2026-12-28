@@ -238,6 +238,82 @@ parse_arg(const char *flag, int argc, char **argv, int *i,
     return 0;
 }
 
+/* Issue #641 -- the password is the file's first line, read as rustic
+ * reads it: every byte before the first LF, less one CR at its end.
+ * Spaces are kept.  Tier 3 and `lcsas password` use the same rule, so a
+ * file of two lines gives every reader one password.  Returns its
+ * length and ends it with a NUL. */
+static size_t
+first_line(unsigned char *buf, size_t len)
+{
+    size_t k = 0;
+    while (k < len && buf[k] != '\n') k++;
+    if (k > 0 && buf[k - 1] == '\r') k--;
+    buf[k] = '\0';
+    return k;
+}
+
+/* #1219: the password in the file `buf` that Notepad or PowerShell saved
+ * with a byte-order mark: the first line of its text in UTF-8, without
+ * the mark (tier 3: password_without_mark).  *out is NULL when the file
+ * starts with no mark; free it.  Returns -1 when out of memory. */
+static int
+password_without_mark(const unsigned char *buf, size_t len,
+                      unsigned char **out, size_t *out_len)
+{
+    unsigned char *o;
+    size_t i, n = 0;
+    int big;
+
+    *out = NULL;
+    *out_len = 0;
+    if (len >= 3 && buf[0] == 0xEF && buf[1] == 0xBB && buf[2] == 0xBF) {
+        o = (unsigned char *)malloc(len);
+        if (!o) return -1;
+        n = len - 3;
+        memcpy(o, buf + 3, n);
+        *out = o;
+        *out_len = first_line(o, n);
+        return 0;
+    }
+    if (len < 2 || !((buf[0] == 0xFF && buf[1] == 0xFE)
+                     || (buf[0] == 0xFE && buf[1] == 0xFF))) return 0;
+    big = (buf[0] == 0xFE);
+    o = (unsigned char *)malloc(len * 2);   /* 2 bytes give at most 3 */
+    if (!o) return -1;
+    for (i = 2; i + 1 < len; i += 2) {
+        unsigned long c = ((unsigned long)buf[big ? i : i + 1] << 8)
+                          | buf[big ? i + 1 : i];
+        if (c >= 0xD800UL && c < 0xDC00UL && i + 3 < len) {
+            unsigned long lo = ((unsigned long)buf[big ? i + 2 : i + 3] << 8)
+                               | buf[big ? i + 3 : i + 2];
+            if (lo >= 0xDC00UL && lo < 0xE000UL) {
+                c = 0x10000UL + ((c - 0xD800UL) << 10) + (lo - 0xDC00UL);
+                i += 2;
+            }
+        }
+        if (c < 0x80UL) {
+            o[n++] = (unsigned char)c;
+            continue;
+        }
+        if (c < 0x800UL) {
+            o[n++] = (unsigned char)(0xC0UL | (c >> 6));
+        } else {
+            if (c < 0x10000UL) {
+                o[n++] = (unsigned char)(0xE0UL | (c >> 12));
+            } else {
+                o[n++] = (unsigned char)(0xF0UL | (c >> 18));
+                o[n++] = (unsigned char)(0x80UL | ((c >> 12) & 0x3FUL));
+            }
+            o[n++] = (unsigned char)(0x80UL | ((c >> 6) & 0x3FUL));
+        }
+        o[n++] = (unsigned char)(0x80UL | (c & 0x3FUL));
+    }
+    *out = o;
+    *out_len = first_line(o, n);
+    return 0;
+}
+
 int
 main(int argc, char **argv)
 {
@@ -262,6 +338,8 @@ main(int argc, char **argv)
 
     unsigned char *pw = NULL;
     size_t pw_len = 0;
+    unsigned char *pw2 = NULL;     /* #1219: password_without_mark */
+    size_t pw2_len = 0;
     lcsas_master_key mk;
     lcsas_blob_index ix;
     lcsas_snapshot_list snaps;
@@ -484,25 +562,20 @@ main(int argc, char **argv)
     lcsas_blob_index_init(&ix);
     lcsas_snapshot_list_init(&snaps);
 
-    if (lcsas_read_file(pwfile, &pw, &pw_len) != 0) {
+    if (lcsas_read_file(pwfile, &pw, &pw_len) != 0
+            || password_without_mark(pw, pw_len, &pw2, &pw2_len) != 0) {
         fprintf(stderr, "cannot read password file: %s\n", pwfile);
         goto out;
     }
-    /* Issue #641 -- the password is the file's first line, read as
-     * rustic reads it: every byte before the first LF, less one CR at
-     * its end.  Spaces are kept.  Tier 3 and `lcsas password` use the same
-     * rule, so a file of two lines gives every reader one password. */
-    {
-        size_t k = 0;
-        while (k < pw_len && pw[k] != '\n') k++;
-        if (k > 0 && pw[k - 1] == '\r') k--;
-        pw_len = k;
-        pw[pw_len] = '\0';
-    }
+    pw_len = first_line(pw, pw_len);
 
     snprintf(keys_dir, sizeof keys_dir, "%s/keys", repo_path);
     {
         int krc = lcsas_repo_load_keys_dir(keys_dir, pw, pw_len, &mk);
+        /* #1219: the file's own bytes first, as rustic takes them: the
+         * mark is part of a password that was set from such a file. */
+        if (krc == LCSAS_REPO_ERR_WRONG_PASSWORD && pw2 != NULL)
+            krc = lcsas_repo_load_keys_dir(keys_dir, pw2, pw2_len, &mk);
         if (krc == LCSAS_REPO_ERR_WRONG_PASSWORD) {
             /* A well-formed key file positively rejected the password
              * (MAC mismatch).  Terminal -- see restore.sh / .bat (#384). */
@@ -813,5 +886,6 @@ out:
     lcsas_disc_locator_free(&locator);
     free(mount_parents_buf);
     free(pw);
+    free(pw2);
     return rc;
 }

@@ -474,6 +474,22 @@ def read_password_file(path: Path) -> bytes:
     return password_from_file_bytes(path.read_bytes())
 
 
+def password_without_mark(data: bytes) -> bytes | None:
+    """#1219: the password in a password file that Notepad or PowerShell
+    saved with a byte-order mark: the first line of its text in UTF-8,
+    without the mark.  ``None``: *data* starts with no mark."""
+    if data.startswith(b"\xef\xbb\xbf"):
+        return password_from_file_bytes(data[3:])
+    if data.startswith(b"\xff\xfe"):
+        codec = "utf-16-le"
+    elif data.startswith(b"\xfe\xff"):
+        codec = "utf-16-be"
+    else:
+        return None
+    text = data[2:len(data) // 2 * 2].decode(codec, "surrogatepass")
+    return password_from_file_bytes(text.encode("utf-8", "surrogatepass"))
+
+
 def _extended_path(path: str) -> str:
     """#1077: the Windows extended-length form of *path* (``\\\\?\\``
     and the full path, ``\\\\?\\UNC\\server\\share\\...`` for a share),
@@ -1498,6 +1514,24 @@ def try_keys(keys_dir: Path, password: bytes) -> MasterKey:
     raise NoKeyUnlockedError(msg, rejected, corrupt)
 
 
+def try_keys_with_file(keys_dir: Path, data: bytes) -> MasterKey:
+    """:func:`try_keys` with the password in a password file's bytes.
+
+    #1219: the file's own first line comes first, as rustic takes it (a
+    password set from a file with a byte-order mark holds the mark).
+    When a key file rejects it, the password without the mark is tried.
+
+    Raises: as :func:`try_keys`.
+    """
+    try:
+        return try_keys(keys_dir, password_from_file_bytes(data))
+    except NoKeyUnlockedError as exc:
+        password = password_without_mark(data)
+        if password is None or not exc.rejected:
+            raise
+    return try_keys(keys_dir, password)
+
+
 # ── Repository Reader ───────────────────────────────────────────
 
 @dataclass(slots=True)
@@ -2142,10 +2176,13 @@ class PurePythonRestorer:
         # are not errors (special files, links the target cannot hold).
         self._rows: list[tuple[str, str, str]] = []
         self._skipped: dict[str, int] = {_NR_SPECIAL: 0, _NR_LINK: 0}
+        self._password = b""
+        #: The password file's bytes, when that is where it is.
+        self._password_data: bytes | None = None
         if password is not None:
             self._password = password
         elif password_file is not None:
-            self._password = read_password_file(password_file)
+            self._password_data = password_file.read_bytes()
         else:
             raise ValueError("Provide either password_file or password")
 
@@ -2563,7 +2600,11 @@ class PurePythonRestorer:
     def _load_key(self) -> None:
         """Decrypt the master key from the repository's key files."""
         keys_dir = self.repo_path / "keys"
-        self._master_key = try_keys(keys_dir, self._password)
+        if self._password_data is not None:
+            self._master_key = try_keys_with_file(
+                keys_dir, self._password_data)
+        else:
+            self._master_key = try_keys(keys_dir, self._password)
         _log("Master key decrypted successfully.")
 
     def _load_snapshots(self) -> None:

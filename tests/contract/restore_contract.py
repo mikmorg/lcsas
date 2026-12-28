@@ -68,6 +68,9 @@ READERS = ("tier1", "tier3")
 FAILURES_NAME = "RESTORE_FAILURES.txt"
 PASSWORD = b"test-password"
 
+#: #1219: a password with letters of 2, 3 and 4 bytes in UTF-8.
+_WIDE = "J\u00fcrgen \u6f22 \U0001f511"
+
 
 # ── What is backed up and what is restored ──────────────────────────
 
@@ -169,6 +172,9 @@ class Faults:
 
     #: The password file's bytes.
     password_file: bytes = PASSWORD + b"\n"
+    #: #1219: the repository's password, when it is not the usual one
+    #: (its key files are written again, in the run's own copy).
+    repo_password: bytes | None = None
     #: #1164: the password file is there but mode 000 (cannot be read
     #: by a user who is not root) for the judged run.
     password_unreadable: bool = False
@@ -862,6 +868,53 @@ CASES: list[Case] = [
         faults=Faults(password_file=PASSWORD + b"\r\n"),
         expect=Outcome(exit=ReaderExit.OK, summary=_DONE),
         replaces="new (#641; tier 1 alone: test_tier1_password_file_rule.py)",
+    ),
+    # #1219: a password file that Notepad or PowerShell saved with a
+    # byte-order mark, or in UTF-16, was a wrong password.
+    Case(
+        name="password file with a UTF-8 mark",
+        tree={b"f": File(b"f\n")},
+        faults=Faults(
+            password_file=b"\xef\xbb\xbf" + _WIDE.encode() + b"\r\nx\r\n",
+            repo_password=_WIDE.encode()),
+        expect=Outcome(exit=ReaderExit.OK, summary=_DONE),
+        replaces="new (#1219)",
+    ),
+    Case(
+        name="password file in UTF-16LE",
+        tree={b"f": File(b"f\n")},
+        faults=Faults(
+            password_file=b"\xff\xfe" + (_WIDE + "\r\nx").encode("utf-16-le"),
+            repo_password=_WIDE.encode()),
+        expect=Outcome(exit=ReaderExit.OK, summary=_DONE),
+        replaces="new (#1219)",
+    ),
+    Case(
+        name="password file in UTF-16BE",
+        tree={b"f": File(b"f\n")},
+        faults=Faults(
+            password_file=b"\xfe\xff" + (_WIDE + "\r\nx").encode("utf-16-be"),
+            repo_password=_WIDE.encode()),
+        expect=Outcome(exit=ReaderExit.OK, summary=_DONE),
+        replaces="new (#1219)",
+    ),
+    Case(
+        # rustic takes the file's bytes as they are, the mark too.
+        name="the mark is part of the password",
+        tree={b"f": File(b"f\n")},
+        faults=Faults(password_file=b"\xef\xbb\xbf" + PASSWORD + b"\n",
+                      repo_password=b"\xef\xbb\xbf" + PASSWORD),
+        expect=Outcome(exit=ReaderExit.OK, summary=_DONE),
+        replaces="new (#1219)",
+    ),
+    Case(
+        name="wrong password in a file with a mark",
+        tree={b"f": File(b"f\n")},
+        faults=Faults(
+            password_file=b"\xff\xfe" + "not it".encode("utf-16-le")),
+        expect=Outcome(exit=ReaderExit.WRONG_PASSWORD, restored={},
+                       summary=r"wrong password"),
+        replaces="new (#1219)",
     ),
     Case(
         # #1219: tier 3 took each of these for a damaged file and
@@ -1852,6 +1905,17 @@ def _run(cmd: list[str], stdin: bytes,
                           env={**_env(), **(env or {})}, timeout=300)
 
 
+def _set_password(repo: Path, old: bytes, new: bytes) -> None:
+    """Give *repo* one key file, with the password *new* (#1219)."""
+    from lcsas.restore.restic_fallback import try_keys_with_file
+    from tests.unit.test_restic_fallback import _make_key_file
+
+    key = try_keys_with_file(repo / "keys", old)
+    for f in (repo / "keys").iterdir():
+        f.unlink()
+    _make_key_file(key, new, repo)
+
+
 def run_reader(reader: str, case: Case, built: Built, work: Path) -> Outcome:
     """Run *reader* on a copy of *built* in *work*; return what it did."""
     if case.needs == "root" and os.geteuid() != 0:
@@ -1887,6 +1951,9 @@ def run_reader(reader: str, case: Case, built: Built, work: Path) -> Outcome:
             pwfile.write_bytes(BUILDER_PW + b"\n")
     else:
         good_pw.write_bytes(PASSWORD + b"\n")
+    if case.faults.repo_password is not None:
+        _set_password(repo, good_pw.read_bytes(), case.faults.repo_password)
+        good_pw.write_bytes(case.faults.repo_password + b"\n")
     if case.faults.password_unreadable:
         os.chmod(pwfile, 0)
     empty = work / "no-discs"
