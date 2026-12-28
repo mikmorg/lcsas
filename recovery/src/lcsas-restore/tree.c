@@ -84,7 +84,7 @@ int lcsas_tree_max_depth = 1000;
  * factor (e.g. /usr/lib/firmware ~10x).
  *
  * The map is per-restore (not global): a flat array of
- * (device, inode, restored-path) triples, populated as the recursion walks
+ * (device, inode + content, restored-path) triples, populated as the recursion walks
  * the tree.  Growth pattern mirrors blob_index_push in repo.c
  * (cap = 64, double).
  *
@@ -95,6 +95,15 @@ int lcsas_tree_max_depth = 1000;
 typedef struct {
     long long device;    /* "device_id" (0 when absent) */
     long long inode;
+    /* #1219: the SHA-256 of the content's blob ids.  Without a
+     * device_id (restic, rustic on Windows) two file systems backed up
+     * together have equal inodes on different files, and the second was
+     * restored as a link to the first, with the first's data. */
+    unsigned char content[LCSAS_SHA256_DIGEST_SIZE];
+} hardlink_key;
+
+typedef struct {
+    hardlink_key key;
     char *path;          /* malloc'd; freed by hardlink_map_free */
 } hardlink_entry;
 
@@ -383,19 +392,21 @@ hardlink_map_free(hardlink_map *m)
  * small enough that an O(n) walk per node is cheaper than the alloc/
  * compare overhead of anything fancier. */
 static const char *
-hardlink_map_find(const hardlink_map *m, long long device, long long inode)
+hardlink_map_find(const hardlink_map *m, const hardlink_key *key)
 {
     size_t i;
     if (!m) return NULL;
     for (i = 0; i < m->count; i++) {
-        if (m->entries[i].inode == inode && m->entries[i].device == device)
+        const hardlink_key *k = &m->entries[i].key;
+        if (k->inode == key->inode && k->device == key->device
+                && memcmp(k->content, key->content, sizeof k->content) == 0)
             return m->entries[i].path;
     }
     return NULL;
 }
 
 static int
-hardlink_map_insert(hardlink_map *m, long long device, long long inode,
+hardlink_map_insert(hardlink_map *m, const hardlink_key *key,
                     const char *path)
 {
     char *dup;
@@ -413,8 +424,7 @@ hardlink_map_insert(hardlink_map *m, long long device, long long inode,
     dup = (char *)malloc(plen + 1);
     if (!dup) return -1;
     memcpy(dup, path, plen + 1);
-    m->entries[m->count].device = device;
-    m->entries[m->count].inode = inode;
+    m->entries[m->count].key = *key;
     m->entries[m->count].path = dup;
     m->count++;
     return 0;
@@ -438,30 +448,42 @@ decode_node_inode(const char *src, const lcsas_json_tok *toks,
 }
 
 /* Issue #653 — the hardlink key of a file node.  Returns 0 and fills
- * (*dev_out, *ino_out) only when the node is a hardlink candidate:
+ * *key only when the node is a hardlink candidate:
  * "links" > 1 and a nonzero "inode".  "device_id" is optional (0 when
  * absent).  Any field that is present but cannot be decoded makes the
  * node a non-candidate, so a doubtful node gets its own content copy
  * rather than a link to another file's content. */
 static int
 decode_node_hardlink_key(const char *src, const lcsas_json_tok *toks,
-                         long node_idx, long long *dev_out,
-                         long long *ino_out)
+                         long ntoks, long node_idx, hardlink_key *key)
 {
     long links_i = lcsas_json_obj_get(src, toks, node_idx, "links");
     long dev_i;
     long long links = 0;
-    long long dev = 0;
+    long content_i;
+    long t;
+    static lcsas_sha256_ctx ids;   /* not on the walk's stack (g_reason) */
+    key->device = 0;
     if (links_i < 0 || toks[links_i].type != LCSAS_JSON_NUMBER) return -1;
     if (lcsas_json_decode_int(src, &toks[links_i], &links) != 0) return -1;
     if (links <= 1) return -1;
-    if (decode_node_inode(src, toks, node_idx, ino_out) != 0) return -1;
+    if (decode_node_inode(src, toks, node_idx, &key->inode) != 0) return -1;
     dev_i = lcsas_json_obj_get(src, toks, node_idx, "device_id");
     if (dev_i >= 0) {
         if (toks[dev_i].type != LCSAS_JSON_NUMBER) return -1;
-        if (lcsas_json_decode_int(src, &toks[dev_i], &dev) != 0) return -1;
+        if (lcsas_json_decode_int(src, &toks[dev_i], &key->device) != 0)
+            return -1;
     }
-    *dev_out = dev;
+    /* #1219: its content's ids, one a line, as tier 3 hashes them. */
+    lcsas_sha256_init(&ids);
+    content_i = lcsas_json_obj_get(src, toks, node_idx, "content");
+    for (t = content_i + 1; content_i >= 0 && t < ntoks; t++) {
+        if (toks[t].start >= toks[content_i].end) break;
+        if (toks[t].parent != content_i) continue;
+        lcsas_sha256_update(&ids, src + toks[t].start, (size_t)toks[t].size);
+        lcsas_sha256_update(&ids, "\n", 1);
+    }
+    lcsas_sha256_final(&ids, key->content);
     return 0;
 }
 
@@ -1084,7 +1106,7 @@ restore_file_node(const char *repo_path,
     /* #909: a hardlink key is recorded only once its file is complete,
      * so a later name never links to a file that failed. */
     int hl_record = 0;
-    long long hl_dev = 0, hl_ino = 0;
+    static hardlink_key hl_key;   /* not on the walk's stack (g_reason) */
 
     partial_path(target_path);
     /* #1058: a partial file an earlier release left under the old name
@@ -1174,12 +1196,11 @@ restore_file_node(const char *repo_path,
                     }
 #ifndef _WIN32
                     if (hlmap) {
-                        long long dev = 0, ino = 0;
-                        if (decode_node_hardlink_key(src, toks, node_idx,
-                                                     &dev, &ino) == 0
-                                && hardlink_map_find(hlmap, dev, ino)
+                        if (decode_node_hardlink_key(src, toks, ntoks,
+                                                     node_idx, &hl_key) == 0
+                                && hardlink_map_find(hlmap, &hl_key)
                                        == NULL) {
-                            (void)hardlink_map_insert(hlmap, dev, ino,
+                            (void)hardlink_map_insert(hlmap, &hl_key,
                                                       target_path);
                         }
                     }
@@ -1192,17 +1213,16 @@ restore_file_node(const char *repo_path,
 
 #ifndef _WIN32
     /* Issue #192 — hardlink reconstruction.  If this node's
-     * (device_id, inode) key (links > 1 only, #653) matches one we've
-     * already restored in this snapshot, link()
+     * key (links > 1 only, #653: device_id, inode and, #1219, content)
+     * matches one we've already restored in this snapshot, link()
      * to the previously-restored path instead of writing a fresh
      * content copy.  Falls through to the normal restore path if
      * the inode is missing, zero, unmapped, or the link() call
      * fails (best-effort: a failed link still gets a content copy). */
     if (hlmap) {
-        long long device = 0, inode = 0;
-        if (decode_node_hardlink_key(src, toks, node_idx,
-                                     &device, &inode) == 0) {
-            const char *prior = hardlink_map_find(hlmap, device, inode);
+        if (decode_node_hardlink_key(src, toks, ntoks, node_idx,
+                                     &hl_key) == 0) {
+            const char *prior = hardlink_map_find(hlmap, &hl_key);
             if (prior) {
                 /* Unlink any pre-existing target; link() refuses to
                  * overwrite, and we may be re-running over a stale
@@ -1234,14 +1254,12 @@ restore_file_node(const char *repo_path,
                  * complete (below), so subsequent nodes with the same
                  * inode become link()s. */
                 hl_record = 1;
-                hl_dev = device;
-                hl_ino = inode;
             }
         }
     }
 #else
     (void)hlmap;
-    (void)hl_record; (void)hl_dev; (void)hl_ino;
+    (void)hl_record; (void)hl_key;
 #endif
 
     /* Pull the "mode" field from the tree node (restic stores it as
@@ -1489,7 +1507,7 @@ restore_file_node(const char *repo_path,
         }
 #ifndef _WIN32
         if (hl_record) {
-            (void)hardlink_map_insert(hlmap, hl_dev, hl_ino, target_path);
+            (void)hardlink_map_insert(hlmap, &hl_key, target_path);
         }
 #endif
         return 0;

@@ -692,6 +692,20 @@ CASES: list[Case] = [
         replaces="new (#1219)",
     ),
     Case(
+        # #1219: "b" was a hardlink to "a", with the data of "a", exit 0.
+        name="one inode number, two files, no device_id",
+        repo="builder",
+        tree={"a": b"alpha\n", "b": b"bravo\n", "c": b"alpha\n"},
+        file_fields={n: {"inode": 7, "links": 2} for n in ("a", "b", "c")},
+        expect=Outcome(
+            exit=ReaderExit.OK,
+            restored={b"a": File(b"alpha\n"), b"b": File(b"bravo\n"),
+                      b"c": File(b"alpha\n")},
+            summary=_DONE,
+        ),
+        replaces="new (#1219)",
+    ),
+    Case(
         name="metadata fields of the wrong type",
         repo="builder",
         tree=_builder_bad_metadata(),

@@ -2306,6 +2306,51 @@ static void test_1219_content_length(void)
     rmrf(target);
 }
 
+static void test_1219_inode_of_two_files(void)
+{
+    /* Two file systems in one backup, no "device_id": a and b have one
+     * inode number and different data, and are two files.  c, another
+     * name of a, is a link to a: its data is not read (call 4 is d's). */
+    char *target = mktarget();
+    char p[512];
+    struct stat a, b, c;
+#define LINKED(name, id) \
+    "{\"name\":\"" name "\",\"type\":\"file\",\"mode\":420,\"size\":2," \
+    "\"inode\":42,\"links\":2,\"content\":[\"" id "\"]}"
+#define OTHER_ID \
+    "1111111111111111111111111111111111111111111111111111111111111111"
+    g_blobs[0] = "{\"nodes\":[" LINKED("a", TREE_ID) ","
+                 LINKED("b", OTHER_ID) "," LINKED("c", TREE_ID) ","
+                 FILE_NODE("d", 2) "]}";
+    g_blobs[1] = "A\n";
+    g_blobs[2] = "B\n";
+    g_blobs[3] = "D\n";
+    g_blobs[4] = NULL;
+    if (run_scripted(target) != 0) {
+        fprintf(stderr, "FAIL 1219_inode: rc != 0\n");
+        fails++;
+    }
+    file_is(target, "a", "A\n", "1219_inode");
+    file_is(target, "b", "B\n", "1219_inode");
+    file_is(target, "c", "A\n", "1219_inode");
+    file_is(target, "d", "D\n", "1219_inode");
+    memset(&a, 0, sizeof a);
+    memset(&b, 0, sizeof b);
+    memset(&c, 0, sizeof c);
+    sprintf(p, "%s/a", target);
+    (void)stat(p, &a);
+    sprintf(p, "%s/b", target);
+    (void)stat(p, &b);
+    sprintf(p, "%s/c", target);
+    (void)stat(p, &c);
+    if (a.st_ino == b.st_ino || a.st_ino != c.st_ino) {
+        fprintf(stderr, "FAIL 1219_inode: a and b are one file, or a and c "
+                "two\n");
+        fails++;
+    }
+    rmrf(target);
+}
+
 static void test_1219_resume_by_content(void)
 {
     /* A finished file is known by the length of its content: with a
@@ -2857,6 +2902,7 @@ int main(void)
     test_1187_target_errors();
     test_1219_content_length();
     test_1219_resume_by_content();
+    test_1219_inode_of_two_files();
     if (fails) {
         fprintf(stderr, "test_tree: %d FAIL\n", fails);
         return 1;

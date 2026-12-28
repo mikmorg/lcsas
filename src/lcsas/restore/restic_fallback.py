@@ -188,6 +188,28 @@ def _file_content(node: dict[str, Any]) -> list[str] | None:
     return content
 
 
+def _hardlink_key(node: dict[str, Any]) -> tuple[int, int, bytes] | None:
+    """What the names of one hardlinked file have in common, or ``None``
+    for a file with one name: device, inode, and the SHA-256 of the
+    content's blob ids.  Tier 1: decode_node_hardlink_key.
+
+    #1127: a field that is no whole number counts as absent (no
+    hardlink).  #1077: the device is ``device_id`` (0 when absent);
+    ``device`` is a device file's number.  #1219: without a
+    ``device_id`` (restic, rustic on Windows) two file systems backed up
+    together have equal inodes on different files: the content tells
+    them apart."""
+    inode = node.get("inode", 0)
+    links = node.get("links", 1)
+    device_id = node.get("device_id", 0)
+    if not (_plain_int(inode) and _plain_int(links)
+            and _plain_int(device_id)) or not inode or links <= 1:
+        return None
+    ids = "".join(f"{i}\n" for i in _file_content(node) or [])
+    return (device_id, inode,
+            hashlib.sha256(ids.encode("utf-8", "surrogatepass")).digest())
+
+
 def _file_malformed(node: dict[str, Any]) -> bool:
     """A file node whose content is no list of blob ids, or that has
     none (``[]``, ``null`` or absent) although its size is above zero
@@ -2654,9 +2676,8 @@ class PurePythonRestorer:
         """
         # Track hardlink targets across the whole traversal (one map for
         # all directories) so cross-directory links restore as links, not
-        # copies.  Keyed by (device_id, inode): two equal inodes on
-        # different source devices must never be cross-linked.
-        hardlink_map: dict[tuple[int, int], Path] = {}
+        # copies.  Keyed by _hardlink_key.
+        hardlink_map: dict[tuple[int, int, bytes], Path] = {}
         stack = [self._walk_folder(tree_id, target_dir, hardlink_map)]
         thrown: BaseException | None = None
         while stack:
@@ -2681,7 +2702,7 @@ class PurePythonRestorer:
         self,
         tree_id: str,
         target_dir: Path,
-        hardlink_map: dict[tuple[int, int], Path],
+        hardlink_map: dict[tuple[int, int, bytes], Path],
     ) -> Generator[tuple[str, Path], None, None]:
         """Restore the items of the folder *tree_id* to *target_dir*;
         for each subfolder, yield its tree id and path, and go on once
@@ -2807,17 +2828,7 @@ class PurePythonRestorer:
             # them propagate (the inner handlers re-raise unchanged).
             try:
                 if node_type == "file":
-                    # #1127: a field that is no whole number counts as
-                    # absent (no hardlink), as in tier 1.
-                    inode = node.get("inode", 0)
-                    links = node.get("links", 1)
-                    device_id = node.get("device_id", 0)
-                    if not (_plain_int(inode) and _plain_int(links)
-                            and _plain_int(device_id)):
-                        inode, links, device_id = 0, 1, 0
-                    # #1077: "device_id" only (0 when absent), as tier 1
-                    # keys it; "device" is a device file's number.
-                    hl_key = (device_id, inode)
+                    hl_key = _hardlink_key(node)
 
                     # Hardlink dedup: if inode already restored, link it.
                     # #1192: as tier 1 (tree.c), a file an earlier run
@@ -2825,7 +2836,7 @@ class PurePythonRestorer:
                     # or exFAT, which have no hardlinks, it is a copy,
                     # and removing it would mean reading its data from
                     # the discs again.
-                    if (inode and links > 1 and hl_key in hardlink_map
+                    if (hl_key is not None and hl_key in hardlink_map
                             and not (self._resume
                                      and self._finished(node, node_path))):
                         src = hardlink_map[hl_key]
@@ -2853,7 +2864,7 @@ class PurePythonRestorer:
 
                     # Register as hardlink source for future occurrences
                     # (the first name stays the source, as in tier 1).
-                    if inode and links > 1:
+                    if hl_key is not None:
                         hardlink_map.setdefault(hl_key, node_path)
 
                 elif node_type == "dir":

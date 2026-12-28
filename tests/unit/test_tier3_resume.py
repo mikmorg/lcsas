@@ -396,6 +396,28 @@ def _partials(folder: Path) -> list[str]:
                   if p.name.endswith(".partial"))
 
 
+def test_one_inode_number_of_two_files_is_no_hardlink(
+    tmp_path: Path,
+) -> None:
+    """#1219: without a device_id, files of two file systems can have one
+    inode number.  The content tells them apart; two names of one file
+    are still a link."""
+    fields: dict[str, object] = {"inode": 7, "links": 2}
+    repo = build_repo(tmp_path, {"a": b"alpha\n", "b": b"bravo\n",
+                                 "c": b"alpha\n"},
+                      file_fields=dict.fromkeys("abc", fields))
+    target = tmp_path / "out"
+    for _run_nr in (1, 2):   # fresh, then a resume
+        restorer = fb.PurePythonRestorer(repo, password=PASSWORD,
+                                         interactive=False)
+        restorer.restore(target)
+        assert restorer.failures == 0
+        assert (target / "a").read_bytes() == b"alpha\n"
+        assert (target / "b").read_bytes() == b"bravo\n"
+        assert os.path.samefile(target / "a", target / "c")
+        assert not os.path.samefile(target / "a", target / "b")
+
+
 def test_a_hardlink_copy_is_kept_when_links_fail(tmp_path: Path) -> None:
     """The review's case: run 1 restores h2 as a copy; the pack is then
     out of reach.  Run 2 keeps both files and reads nothing."""
