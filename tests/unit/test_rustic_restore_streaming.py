@@ -131,7 +131,7 @@ def test_a_set_timeout_kills_rustic(tmp_path, fake_rustic, monkeypatch):
     assert time.monotonic() - started < 20
 
 
-def test_failure_masks_the_password_path(tmp_path, fake_rustic, monkeypatch):
+def test_failure_names_the_password_file(tmp_path, fake_rustic, monkeypatch):
     monkeypatch.setenv("FAKE_RUSTIC_MODE", "fail")
     out = io.StringIO()
     repo, pw, target = _args(tmp_path)
@@ -142,8 +142,8 @@ def test_failure_masks_the_password_path(tmp_path, fake_rustic, monkeypatch):
     exc = info.value
     assert exc.returncode == 2
     for text in (out.getvalue(), exc.stderr, exc.output, " ".join(exc.cmd)):
-        assert str(pw) not in text
-    assert "wrong password in ***" in exc.stderr
+        assert str(pw) in text
+    assert f"wrong password in {pw}" in exc.stderr
 
 
 def test_restore_command_line(tmp_path, fake_rustic, monkeypatch):

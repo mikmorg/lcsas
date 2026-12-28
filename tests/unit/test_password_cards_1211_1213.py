@@ -166,7 +166,7 @@ def _change_password(tmp_path: Path, new: bytes) -> None:
     keys = tmp_path / "mirror" / "keys"
     for old in keys.iterdir():
         old.unlink()
-    _make_key_file(keys, new, name="key1")
+    _make_key_file(keys, new, name="e1" * 32)
     _write_pw_file(tmp_path / "alpha.pw", pw=new)
 
 
@@ -445,7 +445,7 @@ def test_a_card_whose_key_files_cannot_be_read_is_refused(
     cfg = _config(tmp_path, keys_password=None)
     keys = tmp_path / "mirror" / "keys"
     keys.mkdir()
-    (keys / "key0").write_text("not a key file")
+    (keys / ("e0" * 32)).write_text("not a key file")
     assert _card(cfg) == 1
     out = capsys.readouterr().out
     assert ("cannot check the password for repository 'alpha': every key "
@@ -463,7 +463,8 @@ def test_a_card_refused_beside_an_unreadable_key_file_says_to_repair_it(
     the one the password opens, so the owner is sent to keys/ first, not
     off to find another password."""
     cfg = _config(tmp_path, keys_password=b"the password of today")
-    (tmp_path / "mirror" / "keys" / "key9").write_text("not a key file")
+    (tmp_path / "mirror" / "keys" / ("e9" * 32)).write_text(
+        "not a key file")
     assert _card(cfg) == 1
     out = capsys.readouterr().out
     assert (f"The password in {tmp_path / 'alpha.pw'} does NOT unlock "

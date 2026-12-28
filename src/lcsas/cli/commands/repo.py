@@ -159,7 +159,7 @@ def cmd_repo_add(args: argparse.Namespace) -> int:
         _warn_if_not_in_config(join, repo)
         # #1032 Q7: the estate card lists the backup sets.
         _remind_password_card(args, config, join.table(repo_id))
-    logger.info(estate_card_reminder(args, f"so it names set {args.name}"))
+    logger.info(estate_card_reminder(args, f"so it names repository {args.name}"))
     return 0
 
 
@@ -441,7 +441,7 @@ def cmd_repo_retire(args: argparse.Namespace) -> int:
             # #1009, #1032 Q7: the estate card names the retired sets.
             if changed:
                 logger.info(estate_card_reminder(
-                    args, f"so it says set {repo_name} is retired"))
+                    args, f"so it says repository {repo_name} is retired"))
     return rc
 
 

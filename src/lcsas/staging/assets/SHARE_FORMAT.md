@@ -19,7 +19,9 @@ the data, permanently** — there is no way back in through the ciphertext.
 
 To remove that single point of failure, the password may be split with **Shamir
 Secret Sharing (SSS)** into **N shares** such that **any K reconstruct it** and
-**any K−1 reveal nothing**. The default is **2-of-5**. The shares are encoded
+**any K−1 reveal nothing about it except roughly how long it is** (the number
+of words, see "How many words a card has" below). The default is **2-of-5**.
+The shares are encoded
 using **SLIP-0039** (SatoshiLabs Improvement Proposal 39), a published,
 checksummed, word-mnemonic share format.
 
@@ -56,6 +58,11 @@ that is only digits with an optional `.` or `)`, so the words may be typed
 with or without their numbers, and "word N" in an error is the word numbered
 N on the card. Older cards print the words on one line, unnumbered; they are
 read the same way.
+
+A card printed since rc18 also names the `Owner` and the `Archive`, when the
+owner wrote them in lcsas.toml (#1220). Each is one line, cut to fit, and the
+two are never next to each other: a combiner reads lines made of share words
+as part of the share, and the owner's text may be such words.
 
 ## 2. How to reconstruct (summary)
 
@@ -154,9 +161,10 @@ official test vectors (`vectors.json`); the LCSAS source repository keeps a copy
   faces unlimited offline scrypt guessing (rustic's key files: `N=2^17, r=8,
   p=1`, under a second for each guess). **Generate** the
   password — a diceware passphrase of **7+ words** (≈ 90 bits) or an equivalent
-  random string. `lcsas password split` prints a non-blocking warning when the
-  password is under 16 chars or below ~60 estimated bits. Full threat model and
-  entropy table: `source/docs/DISC_CONFIDENTIALITY.md` (on the META disc).
+  random string. `lcsas stage`, `lcsas password card` and `lcsas password
+  split` warn of a password that is easy to guess: under 20 characters unless
+  it is 6 or more words, for one. Full threat model and entropy table:
+  `source/docs/DISC_CONFIDENTIALITY.md` (on the META disc).
 - **Default split: 2-of-5.** A backup's dominant risk is *loss*, so K is kept
   low for restorability; raise it for more privacy at the cost of more ways to
   lose the data.

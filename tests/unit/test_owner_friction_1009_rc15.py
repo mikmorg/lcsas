@@ -384,7 +384,8 @@ def _repo_config(tmp_path: Path, db: Path, table: str) -> Path:
 
 @pytest.mark.parametrize(("split", "line"), [
     ("", "Next: make its password card (lcsas --config {cfg} password card "
-         "--repo songs --output password-card-songs.txt) and write the "
+         "--repo songs --output <your cards folder>/password-card-songs.txt) "
+         "and write the "
          "password on it by hand."),
     ("split = true\nsplit_threshold = 2\nsplit_shares = 3\n",
      "Next: split its password into share cards (lcsas --config {cfg} "

@@ -435,7 +435,10 @@ mark them as pruned" step.
   repository (`rustic init` after the old one was lost). `scan` skips that
   table and exits 1, also with `--yes-prune`; `stage` refuses, whichever
   repositories it was asked for, since every disc carries every
-  repository's metadata. The message names both ways out: put the old
+  repository's metadata. `password split` (and `--record-existing`)
+  refuses before any share or record exists (#1302): the record names the
+  key file, and would make the new repository pass for the old one. The
+  message names both ways out: put the old
   mirror back, or give the new repository its own folder and name. A
   password change, a prune, a moved mirror, a mirror put together from the
   discs and a first scan are not refused

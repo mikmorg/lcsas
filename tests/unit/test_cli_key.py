@@ -391,6 +391,23 @@ class TestSplitCombineRoundTrip:
         assert "can never be rebuilt" in card
 
 
+    @pytest.mark.parametrize("k,n,warned", [(3, 3, 1), (2, 3, 0)])
+    def test_split_with_no_spare_card_warns_once(
+        self, tmp_path: Path, capsys, k: int, n: int, warned: int,
+    ) -> None:
+        """#1220: K = N is allowed, but losing one card loses the password."""
+        pw_file = _write_pw_file(tmp_path / "pw")
+        out = tmp_path / "shares"
+        main([
+            "password", "split", "--repo", "alpha",
+            "--threshold", str(k), "--shares", str(n),
+            "--password-file", str(pw_file), "--output", str(out),
+        ])
+        said = capsys.readouterr()
+        assert (said.out + said.err).count("has no spare card") == warned
+        assert len(_share_card_files(out)) == n
+
+
 # --------------------------------------------------------------------------
 # FUP-03: weak-password advisory (warn, never block).
 # --------------------------------------------------------------------------
@@ -436,6 +453,43 @@ class TestWeakPasswordWarning:
         assert rc == 1  # #1087: no config, so not recorded
         msgs = "\n".join(r.getMessage() for r in caplog.records)
         assert "Weak password" not in msgs
+
+
+    @pytest.mark.parametrize("password", [
+        b"password12345678", b"a" * 16, b"a" * 40, b"12345678901234567890",
+        b"abcdefghijklmnopqrstuvw", b"one two three", b"a b c d e f g h",
+        b"word word word word word word", b"",
+    ])
+    def test_the_rules_catch(self, password: bytes) -> None:
+        """#1220: the old estimate passed the first of these."""
+        from lcsas.config.settings import weak_password_warning
+
+        note = weak_password_warning(password)
+        assert note is not None and note.startswith("Weak password: ")
+
+    @pytest.mark.parametrize("password", [
+        b"anvil copper dune ember fjord grape hazel",
+        b"anvil-copper-dune-ember-fjord-grape",
+        b"kX9mQ2vL7pR4nT8wZ1bC5dF3", b"\xffkX9mQ2vL7pR4nT8wZ1bC",
+        # A known gap: the rules measure no strength.
+        b"Summer2024!Summer2024!",
+    ])
+    def test_the_rules_let_pass(self, password: bytes) -> None:
+        from lcsas.config.settings import weak_password_warning
+
+        assert weak_password_warning(password) is None
+
+    def test_password_card_warns_on_stderr_only(
+        self, tmp_path: Path, capsys,
+    ) -> None:
+        weak = b"password12345678"
+        cfg = _config_file(tmp_path, keys_password=weak)
+        _write_pw_file(tmp_path / "alpha.pw", pw=weak)
+        assert main(["--config", str(cfg), "password", "card"]) == 0
+        said = capsys.readouterr()
+        assert said.err.count("Repository 'alpha': Weak password: ") == 1
+        assert "Weak password" not in said.out
+        assert said.out.startswith("=")  # nothing but the card
 
 
 # --------------------------------------------------------------------------
@@ -730,7 +784,7 @@ class TestSplitRecordedUnderRepoId:
         info = (root / "PASSWORD_INFO.txt").read_text(encoding="utf-8")
         assert "password is SPLIT into 4 share cards." in info
         # One text for both files since #819 (START_HERE's "ANY").
-        assert "You need ANY 3 of them.  Fewer than 3 cards reveal nothing." in info
+        assert "You need ANY 3 of them.  Fewer than 3 cards do not reveal it." in info
 
     def test_recorded_kn_reaches_disc_text_over_config(
         self, tmp_path: Path
@@ -752,7 +806,7 @@ class TestSplitRecordedUnderRepoId:
         info = (root / "PASSWORD_INFO.txt").read_text(encoding="utf-8")
         assert "password is SPLIT into 4 share cards." in info
         # One text for both files since #819 (START_HERE's "ANY").
-        assert "You need ANY 3 of them.  Fewer than 3 cards reveal nothing." in info
+        assert "You need ANY 3 of them.  Fewer than 3 cards do not reveal it." in info
         for name, text in (("START_HERE.txt", start_here),
                            ("PASSWORD_INFO.txt", info)):
             assert "split into 5" not in text.lower(), name
@@ -1377,7 +1431,7 @@ class TestSplitVerifiesAtWrite:
         self, tmp_path: Path, capsys
     ) -> None:
         cfg = _config_file(tmp_path)
-        (tmp_path / "mirror" / "keys" / "0000-corrupt").write_bytes(self._BAD_KEY)
+        (tmp_path / "mirror" / "keys" / ("00" * 32)).write_bytes(self._BAD_KEY)
         out = tmp_path / "shares"
         rc = main([
             "--config", str(cfg),
@@ -1391,7 +1445,7 @@ class TestSplitVerifiesAtWrite:
         self, tmp_path: Path, capsys
     ) -> None:
         cfg = _config_file(tmp_path, keys_password=b"the-REAL-password")
-        (tmp_path / "mirror" / "keys" / "0000-corrupt").write_bytes(self._BAD_KEY)
+        (tmp_path / "mirror" / "keys" / ("00" * 32)).write_bytes(self._BAD_KEY)
         rc = main([
             "--config", str(cfg),
             "password", "split", "--repo", "alpha",
@@ -1401,7 +1455,44 @@ class TestSplitVerifiesAtWrite:
         err = capsys.readouterr().out
         assert "does NOT unlock repository 'alpha' (1 key file(s) checked" in err
         assert "1 more could not be read" in err
-        assert "0000-corrupt" in err
+        assert "00" * 32 in err
+
+    @pytest.mark.parametrize("command", ["card", "verify", "split"])
+    def test_a_stray_file_is_not_a_damaged_key_file(
+        self, tmp_path: Path, capsys, command: str,
+    ) -> None:
+        """#1220 (security-2): with a wrong password and a stray file in
+        keys/, the owner was sent to repair the mirror's keys/."""
+        cfg = _config_file(tmp_path, keys_password=b"the-REAL-password")
+        keys = tmp_path / "mirror" / "keys"
+        for stray in (".DS_Store", "Thumbs.db", KEY0 + ".bak"):
+            (keys / stray).write_bytes(b"not a key")
+        extra = {"card": [], "split": ["--output", str(tmp_path / "s")],
+                 "verify": ["--password-file", str(tmp_path / "alpha.pw")]}
+        assert main(["--config", str(cfg), "password", command, "--repo",
+                     "alpha", *extra[command]]) == 1
+        out = capsys.readouterr().out
+        assert "does NOT unlock repository 'alpha' (1 key file(s) checked" in out
+        assert "could not be read" not in out
+        assert "Repair" not in out
+        assert "Thumbs.db" not in out
+
+    def test_only_stray_files_is_no_key_file(
+        self, tmp_path: Path, capsys,
+    ) -> None:
+        cfg = _config_file(tmp_path, keys_password=None)
+        keys = tmp_path / "mirror" / "keys"
+        keys.mkdir()
+        (keys / ".DS_Store").write_bytes(b"not a key")
+        (keys / "Thumbs.db").write_bytes(b"not a key")
+        assert main(["--config", str(cfg), "password", "verify", "--repo",
+                     "alpha", "--password-file",
+                     str(tmp_path / "alpha.pw")]) == 1
+        assert f"no key files under {keys}" in capsys.readouterr().out
+        # The card is made, and says that nothing was checked.
+        assert main(["--config", str(cfg), "password", "card"]) == 0
+        said = capsys.readouterr()
+        assert f"{keys} holds no key file" in said.err
 
     def test_split_password_file_only_warns_unverified(
         self, tmp_path: Path, caplog
@@ -1414,6 +1505,73 @@ class TestSplitVerifiesAtWrite:
         ])
         assert rc == 1  # #1087: no config, so not recorded
         assert "NOT verified against any repository" in caplog.text
+
+
+class TestCardsNameTheArchive:
+    """#1220: a card found in a drawer says whose archive it is for."""
+
+    @staticmethod
+    def _split(tmp_path: Path, survivability: str) -> tuple[Path, list[Path]]:
+        cfg = _config_file(tmp_path, split="true", split_threshold=2,
+                           split_shares=3)
+        cfg.write_text(cfg.read_text() + "[survivability]\n" + survivability)
+        out = tmp_path / "shares"
+        assert main(["--config", str(cfg), "password", "split", "--repo",
+                     "alpha", "--output", str(out)]) == 0
+        return cfg, _share_card_files(out)
+
+    def test_split_and_card_print_the_owner_and_the_archive(
+        self, tmp_path: Path, capsys,
+    ) -> None:
+        cfg, cards = self._split(
+            tmp_path, 'archive_owner = "Ann Example"\n'
+                      'archive_description = "Family photos"\n')
+        for card in cards:
+            lines = card.read_text(encoding="utf-8").splitlines()
+            assert "Owner      : Ann Example" in lines
+            assert "Archive    : Family photos" in lines
+        capsys.readouterr()
+        assert main(["--config", str(cfg), "password", "card"]) == 0
+        lines = capsys.readouterr().out.splitlines()
+        assert "Owner         : Ann Example" in lines
+        assert "Archive       : Family photos" in lines
+
+    def test_a_placeholder_is_left_out_and_not_refused(
+        self, tmp_path: Path, capsys,
+    ) -> None:
+        cfg, cards = self._split(
+            tmp_path, 'archive_owner = "EDIT ME: your full name"\n'
+                      'archive_description = ""\n')
+        capsys.readouterr()
+        assert main(["--config", str(cfg), "password", "card"]) == 0
+        for text in (cards[0].read_text(encoding="utf-8"),
+                     capsys.readouterr().out):
+            assert "EDIT ME" not in text
+            assert "Owner  " not in text
+            assert "Archive  " not in text
+
+    @pytest.mark.parametrize("old_card", [False, True])
+    def test_record_existing_reads_a_new_card_and_an_old_one(
+        self, tmp_path: Path, capsys, old_card: bool,
+    ) -> None:
+        cfg, cards = self._split(
+            tmp_path, 'archive_owner = "Ann Example"\n'
+                      'archive_description = "academic acid acne acquire"\n')
+        card = cards[0]
+        if old_card:  # as rc17 printed it
+            card.write_text("".join(
+                ln for ln in card.read_text(encoding="utf-8")
+                .splitlines(keepends=True)
+                if not ln.startswith(("Owner  ", "Archive  "))),
+                encoding="utf-8")
+        assert main(["--config", str(cfg), "password", "unsplit", "--repo",
+                     "alpha", "--yes"]) == 0
+        capsys.readouterr()
+        assert main(["--config", str(cfg), "password", "split", "--repo",
+                     "alpha", "--record-existing", "--share-file",
+                     str(card)]) == 0
+        assert ("Recorded the existing 2-of-3 split of repository 'alpha'"
+                in capsys.readouterr().out)
 
 
 class TestCardStamps:
@@ -1540,6 +1698,71 @@ class TestKeyVerify:
         ])
         assert rc == 0
         assert "(1 key file(s) checked" in capsys.readouterr().out
+
+    def test_key_verify_names_the_other_key_files(
+        self, tmp_path: Path, capsys
+    ) -> None:
+        """#1220: a key file nobody remembers is another password."""
+        cfg = _config_file(tmp_path)
+        verify = ["--config", str(cfg), "password", "verify", "--repo",
+                  "alpha", "--password-file", str(tmp_path / "alpha.pw")]
+        assert main(verify) == 0
+        assert "key files" not in capsys.readouterr().out
+        other = "0b" * 32
+        _make_key_file(tmp_path / "mirror" / "keys", b"another one", other)
+        assert main(verify) == 0
+        out = capsys.readouterr().out
+        assert "OK: the password unlocks 'alpha'" in out
+        assert ("Repository 'alpha' has 2 key files, and every disc carries "
+                f"them all. This password does not open 1 of them: {other}."
+                ) in out
+        assert (f"--password-file {tmp_path / 'alpha.pw'} key remove ID"
+                ) in out
+
+    def test_key_verify_of_an_old_password_never_offers_the_key_in_use(
+        self, tmp_path: Path, capsys
+    ) -> None:
+        """#1220: the key file the old password does not open is the one
+        backups and lcsas use."""
+        cfg = _config_file(tmp_path)
+        keys = tmp_path / "mirror" / "keys"
+        (in_use,) = [p.name for p in keys.iterdir()]
+        old, third = "0b" * 32, "0c" * 32
+        _make_key_file(keys, b"the old password", old)
+        old_file = _write_pw_file(tmp_path / "old.pw", pw=b"the old password")
+        verify = ["--config", str(cfg), "password", "verify", "--repo",
+                  "alpha", "--password-file", str(old_file)]
+        assert main(verify) == 0
+        out = capsys.readouterr().out
+        assert (f"This password opens {old}, and the password in use, in "
+                f"{tmp_path / 'alpha.pw'}, does not: it opens {in_use}. "
+                "Remove neither until password_file holds the password you "
+                "keep.") in out
+        assert "key remove" not in out
+        # One that neither opens may go: with the password in use.
+        _make_key_file(keys, b"another one", third)
+        assert main(verify) == 0
+        out = capsys.readouterr().out
+        assert f"Neither password opens 1 of them: {third}." in out
+        assert (f"--password-file {tmp_path / 'alpha.pw'} key remove ID"
+                ) in out
+        assert str(old_file) not in out
+
+    def test_key_verify_gives_no_removal_command_without_the_password_in_use(
+        self, tmp_path: Path, capsys
+    ) -> None:
+        """#1220: password_file opens nothing, so no command can use it."""
+        cfg = _config_file(tmp_path)
+        good = _write_pw_file(tmp_path / "good.pw")
+        _write_pw_file(tmp_path / "alpha.pw", pw=b"opens nothing")
+        other = "0b" * 32
+        _make_key_file(tmp_path / "mirror" / "keys", b"another one", other)
+        assert main(["--config", str(cfg), "password", "verify", "--repo",
+                     "alpha", "--password-file", str(good)]) == 0
+        out = capsys.readouterr().out
+        assert f"This password does not open 1 of them: {other}." in out
+        assert "key remove" not in out
+        assert "set password_file to the password you keep" in out
 
     def test_key_verify_detects_stale_shares(
         self, tmp_path: Path, capsys

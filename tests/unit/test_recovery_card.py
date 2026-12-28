@@ -105,7 +105,7 @@ def test_builder_non_split_omits_kn() -> None:
         disc_count=None,
         card_date="2026-06-13",
     )
-    assert "share cards reconstruct" not in card
+    assert "share cards rebuild" not in card
     assert "combine_shares.py" not in card
     # No catalog -> disc inventory is a fill-in blank, still printable.
     assert "______" in card
@@ -156,7 +156,7 @@ def test_cli_split_one_set_says_any_k_of_n(tmp_path: Path) -> None:
     rc = main(["--config", str(cfg), "estate", "card", "--output", str(out)])
     assert rc == 0
     text = out.read_text(encoding="utf-8")
-    assert "Any 2 of 5 share cards reconstruct the" in text
+    assert "Any 2 of 5 share cards rebuild the" in text
     assert "own password" not in text
 
 
@@ -166,7 +166,7 @@ def test_cli_non_split_to_stdout(tmp_path: Path, capsys) -> None:
     assert rc == 0
     out = capsys.readouterr().out
     assert "LCSAS ESTATE CARD" in out
-    assert "share cards reconstruct" not in out
+    assert "share cards rebuild" not in out
 
 
 def test_cli_requires_config(capsys) -> None:

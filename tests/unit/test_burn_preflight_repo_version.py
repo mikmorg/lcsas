@@ -463,6 +463,145 @@ def test_stage_aborts_on_v3_before_iso(tmp_path):
     xorriso.create_iso.assert_not_called()
 
 
+# ── #1220: what stage says of the passwords that open a set ──
+
+
+def _add_key(tmp_path: Path, password: bytes, name: str) -> None:
+    """Another key file in the mirror's keys/.  It holds a master key of
+    its own, so one that PASSWORD opens must sort after the real one."""
+    from tests.unit.test_cli_key import _make_key_file as make
+
+    make(tmp_path / "mirror" / "family" / "keys", password, name)
+
+
+def _said(caplog) -> list[str]:
+    return [r.getMessage() for r in caplog.records
+            if "key files" in r.getMessage()
+            or "Weak password" in r.getMessage()]
+
+
+def _stage_env(tmp_path: Path):
+    orch, xorriso = _orch_env(
+        tmp_path, version=2, password_file=_password_file(tmp_path))
+    return orch, xorriso
+
+
+def test_stage_is_silent_with_one_key_file(tmp_path, caplog):
+    orch, xorriso = _stage_env(tmp_path)
+    (tmp_path / "mirror" / "family" / "keys" / ".DS_Store").write_bytes(b"x")
+    (tmp_path / "mirror" / "family" / "keys" / "Thumbs.db").write_bytes(b"x")
+    with caplog.at_level(logging.WARNING):
+        orch.stage()
+    assert not [m for m in _said(caplog) if "key files" in m]
+    xorriso.create_iso.assert_called()
+
+
+def test_stage_names_a_key_file_of_another_password_and_goes_on(
+    tmp_path, caplog,
+):
+    orch, xorriso = _stage_env(tmp_path)
+    other, damaged = "0b" * 32, "0c" * 32
+    _add_key(tmp_path, b"a password from long ago", other)
+    (tmp_path / "mirror" / "family" / "keys" / damaged).write_text("{}")
+    with caplog.at_level(logging.WARNING):
+        orch.stage()
+    (said,) = [m for m in _said(caplog) if "key files" in m]
+    assert said.startswith("Repository 'Family' has 3 key files, and every "
+                           "disc carries them all.")
+    assert f"does not open 1 of them: {other}." in said
+    assert "key remove ID" in said
+    assert f"1 could not be read, so it is not known what opens them: {damaged}." in said
+    xorriso.create_iso.assert_called()
+
+
+def test_stage_counts_key_files_of_the_same_password(tmp_path, caplog):
+    orch, _xorriso = _stage_env(tmp_path)
+    _add_key(tmp_path, PASSWORD, "fe" * 32)
+    with caplog.at_level(logging.WARNING):
+        orch.stage()
+    (said,) = [m for m in _said(caplog) if "key files" in m]
+    assert said.startswith("Repository 'Family' has 2 key files")
+    assert said.endswith("opens each of them.")
+    assert "fe" * 32 not in said and "key remove" not in said
+
+
+@pytest.mark.parametrize("password,warned", [
+    (b"password12345678", 1),
+    (b"anvil copper dune ember fjord grape hazel", 0)])
+def test_a_weak_password_is_warned_of(
+    tmp_path, caplog, password, warned,
+):
+    pw = tmp_path / "family.key"
+    pw.write_bytes(password + b"\n")
+    orch, _xorriso = _orch_env(tmp_path, version=2, password_file=pw)
+    with caplog.at_level(logging.WARNING):
+        orch._warn_of_passwords()
+    said = [m for m in _said(caplog) if "Weak password" in m]
+    assert len(said) == warned
+    if warned:
+        assert said[0].startswith("Repository 'Family': Weak password: ")
+        assert password.decode() not in said[0]
+
+
+def test_the_warnings_cover_a_repository_with_no_new_packs(tmp_path, caplog):
+    """Its key files go on the disc too; a retired one's do not."""
+    from tests.unit.test_cli_key import _make_key_file as make
+
+    orch, _xorriso = _stage_env(tmp_path)
+    other = "fe" * 32
+    for name in ("Documents", "Old"):
+        repo_dir = tmp_path / "mirror" / name.lower()
+        _build_repo(repo_dir, version=2)
+        make(repo_dir / "keys", b"a password from long ago", other)
+        register_repo(orch._conn, name.lower(), name, str(repo_dir))
+        orch._config.repositories[name.lower()] = RepositoryConfig(
+            name=name.lower(), mirror_path=repo_dir,
+            password_file=_password_file(tmp_path))
+    orch._conn.execute(
+        "UPDATE repositories SET status = 'retired' WHERE repo_id = 'old'")
+    orch._conn.commit()
+    with caplog.at_level(logging.WARNING):
+        orch._warn_of_passwords()
+    (said,) = [m for m in _said(caplog) if "key files" in m]
+    assert said.startswith("Repository 'Documents' has 2 key files")
+    assert f"does not open 1 of them: {other}." in said
+
+
+def test_no_room_for_the_key_check_does_not_stop_a_stage(
+    tmp_path, monkeypatch, caplog,
+):
+    """The temporary folder cannot be made: that says nothing of the key
+    files, and the stage goes on."""
+    from lcsas.burn import format_preflight
+
+    def full(*_a, **_k):
+        raise OSError(28, "No space left on device")
+
+    orch, _xorriso = _stage_env(tmp_path)
+    _add_key(tmp_path, b"a password from long ago", "0b" * 32)
+    monkeypatch.setattr(
+        format_preflight.tempfile, "TemporaryDirectory", full)
+    with caplog.at_level(logging.WARNING):
+        orch._warn_of_passwords()
+    (said,) = [m for m in _said(caplog) if "key files" in m]
+    assert "could not be checked: " in said
+    assert "No space left on device" in said
+    assert "could not be read" not in said and "key remove" not in said
+    # password split's own look for the key file raises nothing either.
+    assert format_preflight.unlocking_key_file(
+        tmp_path / "mirror" / "family" / "keys", PASSWORD) is None
+
+
+def test_a_mirror_that_moved_does_not_stop_the_warnings(tmp_path, caplog):
+    orch, _xorriso = _stage_env(tmp_path)
+    orch._config.repositories["family"] = RepositoryConfig(
+        name="family", mirror_path=tmp_path / "gone",
+        password_file=_password_file(tmp_path))
+    with caplog.at_level(logging.WARNING):
+        orch._warn_of_passwords()
+    assert not [m for m in _said(caplog) if "key files" in m]
+
+
 def test_stage_names_its_packs_last_registered_first(tmp_path, monkeypatch):
     """#1226: each repository's own planned packs, the last registered first:
     the order that decides between files with the same time."""

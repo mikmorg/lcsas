@@ -64,12 +64,14 @@ key ID from the mirror's `keys/` directory.
 **Expected outcome:** New row with fresh UUID and absolute mirror path;
 log line `Registered repository '<name>' (id: <uuid>)`, and last the line
 `Next: print the estate card again (lcsas estate card --output
-estate-card.txt) so it names set <name>.` (`password split` and
+<file>) so it names repository <name>.` (`password split` and
 `repo retire` end with the same reminder, each with its own last
-words). `lcsas status` repeats the reminder, with `so it matches the
+words). `<file>` is the file the last estate card was written to, or
+`<your cards folder>/estate-card.txt` when none is recorded or its
+folder is gone (#1227). `lcsas status` repeats the reminder, with `so it matches the
 archive.`, until `lcsas estate card` is run again (#1044): `estate card`
-writes the date and a hash of the card (without its date and disc
-count) to `<catalog>.estate-card` beside the catalog, and `status`
+writes the date, the file it wrote and a hash of the card (without its
+date and disc count) to `<catalog>.estate-card` beside the catalog, and `status`
 compares it with the card it would print now. No record and at least
 one burned disc also reminds. Subsequent
 `lcsas scan --repo <name>` can associate packs with this repository.
@@ -430,8 +432,7 @@ owner's filesystem — never in the staging area or on disc.
    each repository's key ID and key filename for the human reader.
    (`HolographicInjector.write_key_info` in `src/lcsas/staging/metadata.py`)
 4. `SubprocessRusticRunner._run` passes `--password-file <path>` per
-   call; the path is scrubbed from error output via
-   `mask_password_path`. (`SubprocessRusticRunner._run` in
+   call. (`SubprocessRusticRunner._run` in
    `src/lcsas/rustic/wrapper.py`)
 
 **Expected outcome:**
@@ -441,7 +442,9 @@ owner's filesystem — never in the staging area or on disc.
   this disc.
 - `PASSWORD_INFO.txt` names each repository's key ID and key filename — never the
   password.
-- Rustic error logs never include the password file path.
+- A rustic error names the password file it was given; the path is no
+  secret, and it says which file was wrong. The password itself is never
+  on a command line or in a log.
 
 **Variant axes that apply:**
 
@@ -460,8 +463,7 @@ owner's filesystem — never in the staging area or on disc.
     packs on the volume" contract; would silently regress if
     `_get_mirror_paths` changed.
   - No test checks that the owner's password never appears in
-    staging output. `mask_password_path` is tested but not within the
-    staging pipeline.
+    staging output.
   - No assertion on `metadata/<repo_id>/keys/` permissions.
 
 **Source refs:**
@@ -471,7 +473,6 @@ owner's filesystem — never in the staging area or on disc.
 - Metadata subdir list: `METADATA_SUBDIRS` in `src/lcsas/utils/pack_layout.py`
 - PASSWORD_INFO renderer: `HolographicInjector.write_key_info` in `src/lcsas/staging/metadata.py`
 - Rustic password handling: `SubprocessRusticRunner._run` in `src/lcsas/rustic/wrapper.py`
-- Password masking: `mask_password_path` in `src/lcsas/log.py`
 
 ---
 

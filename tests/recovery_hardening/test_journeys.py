@@ -150,9 +150,9 @@ def test_a_set_added_after_the_meta_disc_owner_side(archives: _Archives) -> None
     archive = archives[LATE]
     config = shlex.quote(str(archive.meta.parents[1] / "install" / "lcsas.toml"))
     lead = (f"Next: print the estate card again (lcsas --config {config} "
-            f"estate card --output estate-card.txt) ")
-    tails = {"repo add": f"so it names set {LETTERS}.",
-             "password split": f"so it shows set {LETTERS}'s share cards."}
+            f"estate card --output <your cards folder>/estate-card.txt) ")
+    tails = {"repo add": f"so it names repository {LETTERS}.",
+             "password split": f"so it shows the share cards of repository {LETTERS}."}
     for step, tail in tails.items():
         said = archive.said[step]
         assert said.rc == 0, said

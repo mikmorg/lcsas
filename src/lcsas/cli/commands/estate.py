@@ -117,6 +117,7 @@ def cmd_estate_card(args: argparse.Namespace) -> int:
             db_path, date.today().isoformat(),
             _fingerprint(sets_config, card_states, retired, locations),
             _fingerprint(status_config, states, retired, locations),
+            output=args.output,
         )
     if drift:
         # On stderr: with no --output the card itself is on stdout.
@@ -390,9 +391,30 @@ def card_record_path(db_path: Path) -> Path:
     return db_path.with_name(db_path.name + ".estate-card")
 
 
+def _recorded_output(record_path: Path) -> Path | None:
+    """The ``output`` of the record at *record_path*; None when there is
+    no record, or one with no path (rc17 and before wrote none)."""
+    try:
+        output = json.loads(record_path.read_text(encoding="utf-8"))["output"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return Path(output) if isinstance(output, str) and output else None
+
+
+def printed_card_path(db_path: Path) -> Path | None:
+    """The file the last estate card was written to (#1227), while its
+    folder is still there; else None."""
+    output = _recorded_output(card_record_path(db_path))
+    try:
+        return output if output is not None and output.parent.is_dir() else None
+    except OSError:
+        return None
+
+
 def _record_card_printed(
     db_path: Path, card_date: str, fingerprint: str,
     status_fingerprint: str | None = None,
+    *, output: Path | None = None,
 ) -> None:
     """Write the record atomically.  A failure only warns: the card was
     printed, and 'status' then reminds once too often.
@@ -401,6 +423,10 @@ def _record_card_printed(
     makes (``Reads.NONE``), is recorded only when it differs from
     *fingerprint* (``Reads.PATHS``): a table at a symlink of its catalog
     mirror path, before the first scan.
+
+    *output*, the file the card was written to, is recorded as a full
+    path for the reminder to print again (#1227).  A card on stdout
+    (None) keeps the path recorded before it.
 
     Up to rc16 a record could also list the locations the card called
     complete, which 'status' then kept counting as complete; #1313
@@ -411,6 +437,9 @@ def _record_card_printed(
                                  "fingerprint": fingerprint}
     if status_fingerprint is not None and status_fingerprint != fingerprint:
         record["status_fingerprint"] = status_fingerprint
+    written = output.absolute() if output is not None else _recorded_output(path)
+    if written is not None:
+        record["output"] = str(written)
     try:
         tmp.write_text(json.dumps(record) + "\n", encoding="utf-8")
         os.replace(tmp, path)

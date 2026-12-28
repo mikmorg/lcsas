@@ -175,6 +175,12 @@ def read_repo_key_ids(repo_path: Path) -> list[str]:
     return [n for n in names if _KEY_ID.fullmatch(n)] or names
 
 
+def real_key_ids(repo_path: Path) -> list[str]:
+    """:func:`read_repo_key_ids` with only the names a key file has (64
+    hex digits), so empty when ``keys/`` holds nothing but other files."""
+    return [n for n in read_repo_key_ids(repo_path) if _KEY_ID.fullmatch(n)]
+
+
 #: Seconds a mirror probe waits before it reports the mirror unknown
 #: (a stale or hung mount, #427).
 MIRROR_PROBE_TIMEOUT_S = 5.0

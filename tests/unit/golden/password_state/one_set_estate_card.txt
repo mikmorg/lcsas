@@ -37,8 +37,8 @@ FIRST STEP — start the restore
   to restore into, then the password.
 
 THE PASSWORD IS SPLIT INTO SHARE CARDS
-  Any 2 of 3 share cards reconstruct the
-  password; fewer reveal nothing.  Share holders:
+  Any 2 of 3 share cards rebuild the
+  password; fewer do not reveal it.  Share holders:
     1. ______________________   2. ______________________
     3. ______________________
   When the restore gets to the password, it asks for the share
@@ -51,8 +51,9 @@ THE PASSWORD IS SPLIT INTO SHARE CARDS
   or, if that will not run,
       python3 combine_shares.py <card1> <card2>
   (RESTORE.txt or RESTORE_WINDOWS.txt names <machine>).
-  If you rebuilt the password by hand, type P at the
-  share-card question and then the password.
+  Type the password it prints when the restore asks for the
+  password.  If it asks for a share card instead, type P and
+  then the password.
 
 IF YOU GET STUCK
   A disc that will not read can often be repaired: see

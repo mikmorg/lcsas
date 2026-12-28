@@ -433,15 +433,15 @@ the rustic `--password-file` contract).
    ([`src/lcsas/rustic/wrapper.py`](../../src/lcsas/rustic/wrapper.py),
    `SubprocessRunnerBase._env()` in
    [`src/lcsas/utils/subprocess.py`](../../src/lcsas/utils/subprocess.py)).
-4. *Log scrubbing*: on a rustic error, the wrapper masks the password
-   path in both argv and stderr before re-raising — credentials never
-   land in tracebacks
+4. *Errors*: on a rustic error, the wrapper logs rustic's messages and
+   raises the error as it is
    (the `CalledProcessError` handler in
-   `SubprocessRusticRunner._run()`).
+   `SubprocessRusticRunner._run()`). The password itself is never on
+   the command line, so it cannot be in either.
 
-**Expected outcome:** Rustic authenticates against the repository; the
-password path appears as `***` in any LCSAS log line that quotes a
-failing rustic invocation.
+**Expected outcome:** Rustic authenticates against the repository; an
+error names the password file it was given (its path is no secret,
+#1220), so the owner sees which file was wrong.
 
 **Variant axes that apply:**
 - *Multi-repository*: each repository carries its own `password_file`
@@ -460,9 +460,9 @@ failing rustic invocation.
   file and rely on the existence check.
 
   **Gaps:**
-  - The wrapper-level masking is covered:
-    `tests/unit/test_rustic_wrapper.py::TestPasswordPathMasking::test_exception_masks_password_path_in_stderr`
-    asserts the password path is masked in the raised exception. No
+  - That the error names the password file is covered:
+    `tests/unit/test_rustic_wrapper.py::TestPasswordPathInErrors::test_the_error_names_the_password_file`
+    asserts that the raised exception names the password file. No
     CLI-level test asserts it end to end through `restore exec`.
   - No test covers a `LCSAS_PASSWORD` env var because the feature does
     not exist — if added it would need both a wrapper change and a
@@ -479,7 +479,7 @@ failing rustic invocation.
   [`src/lcsas/config/settings.py`](../../src/lcsas/config/settings.py)
 - Rustic argv: `SubprocessRusticRunner._run()` in
   [`src/lcsas/rustic/wrapper.py`](../../src/lcsas/rustic/wrapper.py)
-- Log masking: the `CalledProcessError` handler in
+- Error handling: the `CalledProcessError` handler in
   `SubprocessRusticRunner._run()`
 
 ## Workflow: partial restore (single file / subtree)

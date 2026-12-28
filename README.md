@@ -141,9 +141,9 @@ is registered (step 6) and before the first `lcsas stage`:
   a check code that shows a copied password is right
   (`lcsas password card --check FILE --code CODE`).
 - **Share cards** — `lcsas password split --repo family` splits the password
-  into five cards, any two of which rebuild it; one card alone tells
-  nothing. Give each card to a different person, and set `split = true` for
-  the repository in the config.
+  into five cards, any two of which rebuild it; one card alone
+  does not reveal it. Give each card to a different person, and set
+  `split = true` for the repository in the config.
 
 Check either one with `lcsas password verify --repo family`
 (`--password-file FILE`, or `--share-file CARD` twice), and print the estate

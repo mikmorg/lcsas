@@ -154,19 +154,3 @@ def setup_logging(verbose: bool = False) -> logging.Logger:
 def get_logger() -> logging.Logger:
     """Return the ``lcsas`` logger (creates it unconfigured if needed)."""
     return logging.getLogger("lcsas")
-
-
-_PASSWORD_SUFFIXES = (".key", ".pem", ".pass", ".password", ".secret")
-
-
-def mask_password_path(path: str) -> str:
-    """Mask a path if it looks like a password file.
-
-    Returns ``***`` if the path ends with a known password-file suffix,
-    otherwise returns the path unchanged.
-    """
-    lower = path.lower()
-    for suffix in _PASSWORD_SUFFIXES:
-        if lower.endswith(suffix):
-            return "***"
-    return path

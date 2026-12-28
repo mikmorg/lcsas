@@ -542,5 +542,5 @@ def test_estate_card_cli_uniform_archive_prints_recorded_kn(
     out = tmp_path / "card.txt"
     assert main(["--config", str(cfg), "estate", "card", "--output", str(out)]) == 0
     card = out.read_text(encoding="utf-8")
-    assert "Any 3 of 5 share cards reconstruct the" in card
+    assert "Any 3 of 5 share cards rebuild the" in card
     assert "Any 2 of 5" not in card

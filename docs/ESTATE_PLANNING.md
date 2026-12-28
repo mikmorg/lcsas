@@ -99,7 +99,9 @@ This document provides a checklist and templates to make that possible.
 A single copy of the password is a single point of failure: lose it and the
 archive is gone forever; let the wrong person find it and the archive is
 exposed. LCSAS can instead **split the password into N share cards such that
-any K reconstruct it and any K−1 reveal nothing** (default **2-of-5**). This
+any K reconstruct it and any K−1 reveal nothing about it except roughly how
+long it is** (the number of words on a card; see `SHARE_FORMAT.md`, "How many
+words a card has"). The default is **2-of-5**. This
 biases toward restorability — the dominant risk for a backup is *loss*, not
 theft.
 
@@ -113,6 +115,15 @@ theft.
   Hand the cards to separate trusted share holders or places (e.g. three
   relatives, a friend, one attorney), never to a place where discs are kept.
   No single share holder can read the archive.
+  Once the cards are printed, **delete the folder of card files**: together
+  those files are the password.
+
+  Share cards and password cards print `archive_owner` and
+  `archive_description` from `lcsas.toml` on purpose, so that a holder, years
+  later, knows whose card it is and what it is for (#1220). Whoever finds a
+  card learns that too. To keep it off the cards, leave `archive_owner` and
+  `archive_description` out of `lcsas.toml`; the discs and the estate card
+  then leave them out as well.
   With `--config`, the split's **K/N and identifier are recorded in the
   catalog** so disc instructions can be derived from the split you actually
   performed (and the next-step reminder is printed).
