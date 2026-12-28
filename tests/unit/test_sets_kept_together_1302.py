@@ -106,6 +106,25 @@ def test_large_packs_kept_together_only_when_it_costs_no_disc() -> None:
         {"a", "b"}, {"a", "b"}]
 
 
+    # With a minimum fill the third volume would wait, and two discs that
+    # are not full would be burned: no more discs, but not as good.
+    plan = _plan(packs, min_fill_pct=70)
+    assert plan.underfilled is None
+    assert [len(v) for v, _b in plan.volumes] == [2, 2]
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_a_minimum_fill_leaves_no_more_waiting(seed: int) -> None:
+    rnd = random.Random(seed)
+    packs = _packs(rnd, a=30 * GB, b=70 * GB, c=rnd.randrange(5, 60) * GB)
+    plan = _plan(packs, min_fill_pct=80)
+    alone = _plan(_by_size_alone(packs), min_fill_pct=80)
+    assert len(plan.volumes) == len(alone.volumes)
+    assert (plan.underfilled is None) == (alone.underfilled is None)
+    staged, most = (sum(b for _v, b in p.volumes) for p in (plan, alone))
+    assert staged >= 0.99 * most
+
+
 def test_a_last_volume_that_waits_is_not_made_fuller_to_be_burned() -> None:
     """One full volume and a tail that waits for more data must not
     become two half-full discs."""

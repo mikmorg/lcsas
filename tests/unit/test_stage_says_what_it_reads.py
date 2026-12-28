@@ -49,11 +49,15 @@ def test_the_slow_decoder_is_said_once(tmp_path, monkeypatch, caplog, native):
     assert len(said) == (0 if native else 1)
 
 
-def test_a_restore_after_a_stage_still_warns(tmp_path):
+def test_a_restore_after_a_stage_still_warns():
     """The stage's silenced read used up the reader's one warning."""
+    import os
     import subprocess
     import sys
+    from pathlib import Path
 
+    # The child imports the same lcsas as this test.
+    src = str(Path(restic_fallback.__file__).parents[2])
     code = """
 import sys
 sys.modules["zstandard"] = None  # its import fails
@@ -66,7 +70,8 @@ assert fb._decompress_zstd(frame) == b"abc"
 assert fb._decompress_zstd(frame) == b"abc"
 """
     done = subprocess.run([sys.executable, "-c", code], capture_output=True,
-                          text=True, check=False)
+                          text=True, check=False,
+                          env={**os.environ, "PYTHONPATH": src})
     assert done.returncode == 0, done.stderr
     before, after = done.stderr.split("then")
     assert "slow built-in" not in before

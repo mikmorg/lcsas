@@ -179,17 +179,34 @@ def plan_volumes(
             return VolumePlan(volumes=volumes, underfilled=underfilled)
         return VolumePlan(volumes=volumes, tail=tail)
 
-    def discs(plan: VolumePlan) -> tuple[int, int]:
-        media = plan.media(main)
-        return len(media), media[-1].media_type.capacity_bytes if media else 0
-
     # #1302: sorting every pack by size alone fills the volumes best, and
     # mixes all repositories on every volume.  It is the measure: a plan
-    # that keeps each repository together is taken when it burns no more
-    # discs, and no larger last one.
-    mixed, *together = [finished(v) for v in _bin_packs(packs, main)]
-    return next((plan for plan in together if discs(plan) <= discs(mixed)),
-                mixed)
+    # that keeps each repository together is taken when it is as good.
+    mixed, *together = _bin_packs(packs, main)
+    measure_plan = finished(mixed)
+    for volumes in together:
+        plan = finished(volumes)
+        if (len(volumes) <= len(mixed)
+                and _as_good(plan, measure_plan, main)):
+            return plan
+    return measure_plan
+
+
+def _as_good(plan: VolumePlan, mixed: VolumePlan, main: MediaSpace) -> bool:
+    """Whether *plan* burns no more discs than *mixed* and no larger last
+    one, and leaves no last volume waiting that *mixed* does not.  When
+    both leave one (#701), *plan* may put 1% less on the discs."""
+    def last(p: VolumePlan) -> int:
+        media = p.media(main)
+        return media[-1].media_type.capacity_bytes if media else 0
+
+    def staged(p: VolumePlan) -> int:
+        return sum(size for _packs, size in p.volumes)
+
+    return (len(plan.volumes) <= len(mixed.volumes)
+            and last(plan) <= last(mixed)
+            and (plan.underfilled is None or mixed.underfilled is not None)
+            and staged(plan) * 100 >= staged(mixed) * 99)
 
 
 def tail_media(
