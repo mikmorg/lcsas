@@ -989,10 +989,10 @@ options:
                         recovery/scripts/fetch_upstream.sh` to populate the
                         cache.
   --allow-incomplete    Permit a meta disc missing per-target binaries or root
-                        restore artifacts (single-arch developer builds). By
-                        default the build fails loud and lists every missing
-                        artifact so an incomplete meta disc never ships
-                        unnoticed.
+                        restore artifacts, or built from recovery/bin/
+                        programs that differ from the last commit (developer
+                        builds). By default the build stops and names every
+                        such file, so a disc like that never ships unnoticed.
   --allow-missing-metadata
                         Permit a meta disc that carries no Rustic keys for a
                         live repository whose packs are on discs. By default

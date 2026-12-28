@@ -56,6 +56,29 @@ def cmd_meta_build(args: argparse.Namespace) -> int:
         ),
     )
 
+    # #1223: the committed tier-1 programs are the ones bin-parity rebuilt
+    # and compared.  Refuse a changed one before anything is written.
+    changed = builder.changed_tier1_binaries()
+    if changed:
+        names = ", ".join(changed)
+        if getattr(args, "allow_incomplete", False):
+            logger.warning(
+                "%d file(s) in recovery/bin/ differ from the last commit "
+                "and go on this meta disc, because --allow-incomplete was "
+                "given: %s", len(changed), names,
+            )
+        else:
+            logger.error(
+                "%d file(s) in recovery/bin/ differ from the last commit: "
+                "%s. A meta disc carries the committed programs, which a "
+                "gate rebuilds and compares. Put them back with 'git "
+                "checkout HEAD -- recovery/bin', or commit the new ones "
+                "from the bin-parity artifact. --allow-incomplete builds a "
+                "disc for development with them. Nothing was written.",
+                len(changed), names,
+            )
+            return 1
+
     logger.info(f"Building meta disc in {output} ...")
     try:
         builder.build()

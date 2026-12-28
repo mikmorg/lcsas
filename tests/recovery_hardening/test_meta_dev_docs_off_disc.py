@@ -7,9 +7,13 @@ Windows design plan, the owner's readiness checklist, two redirect stubs)
 next to RESTORE.txt.  Every meta disc burned them, so a non-technical heir
 browsing the disc met hundreds of lines of developer noise.
 
+recovery/ also held CLAUDE.md and four fault-injection and benchmark
+tools, and bin/ carried each tier-1 program twice, under the repository's
+short name and under the rust triple (#1228).
+
 WHAT THIS GATE ASSERTS
 ----------------------
-  * None of the nine files is anywhere in a built meta tree, whether
+  * None of these files is anywhere in a built meta tree, whether
     recovery/ is copied from a git checkout or from a plain folder.
   * The audit-gate files that stay in recovery/docs/ have no row in
     either on-disc manifest, and every row left points at a real file
@@ -22,12 +26,19 @@ WHAT THIS GATE ASSERTS
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import shutil
+import sys
 from pathlib import Path
 
 import pytest
 
-from lcsas.meta.builder import DEV_ONLY_RECOVERY_FILES, MetaVolumeBuilder
+from lcsas.meta.builder import (
+    DEV_ONLY_RECOVERY_FILES,
+    SHORT_ARCH_BIN_DIRS,
+    MetaVolumeBuilder,
+)
+from lcsas.meta.required_contents import APPROVED_TARGETS
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -43,6 +54,13 @@ DEV_RECORDS = (
     "AUDIT_FINDINGS.md",
 )
 MOVED = ("WINDOWS_RECOVERY_PLAN.txt", "UX_CONCERNS.txt", "READINESS_CHECKLIST.txt")
+DEV_TOOLS = (
+    "CLAUDE.md",
+    "malloc_inject.c",
+    "run_coverage_fault_inject.sh",
+    "run_fault_inject.py",
+    "scaling_bench.py",
+)
 DELETED = ("DEFERRED_WORK.txt", "AUDIT_FINDINGS.md")
 
 
@@ -68,7 +86,7 @@ def _check_manifest(manifest: Path) -> None:
         if rel.startswith("./bin/"):
             continue  # built binaries: covered by the bin tests
         name = rel.rsplit("/", 1)[-1]
-        assert name not in DEV_RECORDS, f"{manifest.name} still lists {rel}"
+        assert name not in DEV_RECORDS + DEV_TOOLS, f"{manifest.name} still lists {rel}"
         path = manifest.parent / rel
         assert path.is_file(), f"{manifest} lists {rel}, absent on the disc"
         assert hashlib.sha256(path.read_bytes()).hexdigest() == sha, rel
@@ -89,7 +107,7 @@ def test_no_developer_record_on_the_disc(
 
     found = sorted(
         p.relative_to(out).as_posix() for p in out.rglob("*")
-        if p.name in DEV_RECORDS
+        if p.name in DEV_RECORDS + DEV_TOOLS
     )
     assert found == [], f"developer records on the meta disc: {found}"
     assert not (out / "source" / "docs" / "development" / "recovery").exists()
@@ -113,4 +131,46 @@ def test_records_live_where_the_references_point() -> None:
         assert (REPO_ROOT / "recovery" / rel).is_file(), rel
     assert {r.rsplit("/", 1)[-1] for r in DEV_ONLY_RECOVERY_FILES} | set(
         MOVED
-    ) | set(DELETED) == set(DEV_RECORDS)
+    ) | set(DELETED) == set(DEV_RECORDS + DEV_TOOLS)
+
+
+@pytest.mark.parametrize("from_git", [True, False], ids=["git", "plain-folder"])
+def test_the_disc_has_each_program_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, from_git: bool,
+) -> None:
+    """recovery/bin/ on the disc holds the approved rust triples and
+    nothing else, and the manifest agrees (#1228)."""
+    recovery_dir = REPO_ROOT / "recovery"
+    if not from_git:
+        recovery_dir = tmp_path / "plain-recovery"
+        shutil.copytree(REPO_ROOT / "recovery", recovery_dir, symlinks=True,
+                        ignore=shutil.ignore_patterns("build"))
+    out = _build_docs_and_recovery(tmp_path, monkeypatch, recovery_dir)
+    bin_dir = out / "recovery" / "bin"
+    assert {p.name for p in bin_dir.iterdir()} == set(APPROVED_TARGETS)
+    rows = {
+        line.split("  ", 1)[1].split("/")[2]
+        for line in (out / "recovery" / "MANIFEST.sha256").read_text(
+            encoding="utf-8").splitlines()
+        if "  ./bin/" in line
+    }
+    assert rows == set(APPROVED_TARGETS)
+
+
+def test_the_short_names_are_the_ones_bin_parity_builds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The folders left off the disc, the builder's map and bin_parity.py's
+    name the same six."""
+    spec = importlib.util.spec_from_file_location(
+        "bin_parity", REPO_ROOT / "recovery" / "scripts" / "bin_parity.py")
+    assert spec is not None and spec.loader is not None
+    bin_parity = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, "bin_parity", bin_parity)
+    spec.loader.exec_module(bin_parity)
+    assert {f"bin/{short}" for short in bin_parity.TRIPLES} == set(
+        SHORT_ARCH_BIN_DIRS)
+    assert set(bin_parity.TRIPLES.values()) == set(APPROVED_TARGETS)
+    committed = REPO_ROOT / "recovery" / "bin"
+    assert {f"bin/{p.name}" for p in committed.iterdir()
+            if p.is_dir()} == set(SHORT_ARCH_BIN_DIRS)

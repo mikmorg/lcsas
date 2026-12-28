@@ -1297,9 +1297,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--allow-incomplete", action="store_true",
         help=(
             "Permit a meta disc missing per-target binaries or root "
-            "restore artifacts (single-arch developer builds). By default "
-            "the build fails loud and lists every missing artifact so an "
-            "incomplete meta disc never ships unnoticed."
+            "restore artifacts, or built from recovery/bin/ programs that "
+            "differ from the last commit (developer builds). By default "
+            "the build stops and names every such file, so a disc like "
+            "that never ships unnoticed."
         ),
     )
     meta_build.add_argument(

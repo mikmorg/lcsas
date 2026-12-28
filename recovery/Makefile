@@ -622,7 +622,7 @@ open('$(abspath $(BUILD))/coverage.txt', 'w').write(line + '\n')"
 # gitignored), and no `find` predicate can separate the two (#425).
 #
 # `make manifest` writes the manifests the disc would carry for this
-# checkout (bin/ as it stands) to build/manifest/, for review.
+# checkout (the committed tier-1 programs included) to build/manifest/, for review.
 # tests/recovery_hardening/test_manifest_freshness.py checks a built
 # tree: every file has a row, every row has a file, every hash matches.
 #

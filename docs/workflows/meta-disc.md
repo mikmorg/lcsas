@@ -167,7 +167,8 @@ else is refused, and nothing in it is removed: the root
   `START_HERE.txt`, `PASSWORD_INFO.txt`, and `CONFIG_SUMMARY.txt`.
 - Optional `--catalog` (or `config.db_path`) to seed the repository metadata.
 - The committed recovery binaries under `recovery/bin/<arch>/` (part of
-  the checkout) and the pinned upstream cache (run
+  the checkout; the build refuses one that differs from the last commit,
+  #1223) and the pinned upstream cache (run
   `sh recovery/scripts/fetch_upstream.sh`) for a *complete* build —
   otherwise the RST-05 completeness gate fails loud unless
   `--allow-incomplete` is given.
@@ -238,7 +239,9 @@ else is refused, and nothing in it is removed: the root
       `recovery/MANIFEST.sha256` and `recovery/docs/MANIFEST.sha256` from
       the files now there (`recovery_manifests`, #894; neither is kept in
       git). From a git checkout it copies only the
-      git-tracked files under `recovery/`, plus `recovery/bin/` as it stands, so untracked files such as the
+      git-tracked files under `recovery/`, less the developer files in
+      `DEV_ONLY_RECOVERY_FILES`, and the tier-1 programs go on under
+      their rust triple only (#1228), so untracked files such as the
       fuzzer output a local `make audit-gate` leaves in
       `recovery/fuzz/corpus/` stay off the disc (#562). Outside a git
       checkout it copies the whole folder minus build debris and fuzzer
@@ -331,7 +334,8 @@ The directory is ready to feed to `xorriso` for ISO mastering.
 - **Storage stage:** the META disc is always one of the discs; each
   refresh re-bundles tools and source from the current project tree.
 - **Completeness:** default builds enforce the full per-target contract
-  (RST-05); `--allow-incomplete` permits a single-arch dev build.
+  (RST-05); `--allow-incomplete` permits a single-arch dev build, or one
+  from changed programs in `recovery/bin/`.
 
 **Test coverage:**
 - `tests/unit/test_meta_builder.py` (build creates expected directory

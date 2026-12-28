@@ -55,12 +55,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 _NOT_DOCS = {"specs", "vendored", "tests", "fuzz"}
 
 # Docs left as they are, with the reason.  Keep this short.
-_ALLOWED: dict[str, str] = {
-    # Agent instructions for the recovery/ tree; CLAUDE.md files are the
-    # owner's to edit.  It names recovery/docs/AUDIT.md, which stays in
-    # the source repository.
-    "recovery/CLAUDE.md": "agent instructions, edited by the owner",
-}
+_ALLOWED: dict[str, str] = {}
 
 # A Markdown link: the (target) half of [text](target).
 _MD_LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)")

@@ -394,6 +394,31 @@ class TestCmdMetaBuildGate:
         assert "INCOMPLETE" in caplog.text
         assert "built successfully" in caplog.text
 
+    def test_a_changed_tier1_program_is_refused(
+        self, tmp_path, monkeypatch, caplog
+    ):
+        """#1223: a program in recovery/bin/ that is not the committed one
+        used to ship, and a strict verify passed it.  The build now stops
+        before it writes anything; --allow-incomplete warns."""
+        from lcsas.meta.builder import MetaVolumeBuilder
+
+        monkeypatch.setenv("LCSAS_RECOVERY_CACHE", str(tmp_path / "empty-cache"))
+        monkeypatch.setattr(
+            MetaVolumeBuilder, "changed_tier1_binaries",
+            lambda self: ["recovery/bin/x86_64/lcsas-restore"],
+        )
+        out = tmp_path / "meta"
+        args = ["meta", "build", "--output", str(out),
+                "--allow-no-dvdisaster-source"]
+        assert main(args) == 1
+        assert "recovery/bin/x86_64/lcsas-restore" in caplog.text
+        assert "Nothing was written" in caplog.text
+        assert not out.exists()
+
+        caplog.clear()
+        assert main([*args, "--allow-incomplete"]) == 0
+        assert "recovery/bin/x86_64/lcsas-restore" in caplog.text
+
     def test_reports_which_repos_got_their_keys(
         self, tmp_path, monkeypatch, caplog
     ):

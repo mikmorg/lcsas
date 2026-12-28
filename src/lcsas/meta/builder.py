@@ -243,7 +243,7 @@ _RETIRED_META_FILES = (
 # itself), so neither counts as a file the manifest is missing.
 UNLISTED_MANIFESTS = frozenset({"MANIFEST.sha256", "docs/MANIFEST.sha256"})
 
-# Developer-process records an heir does not need (#724).  The audit-gate
+# Developer-process files an heir does not need (#724).  The audit-gate
 # family stays in recovery/docs/, where recovery/Makefile,
 # recovery/scripts/exemptions_check.py and the tests read it, so the
 # builder leaves it out of the copy and out of both on-disc manifests.
@@ -254,6 +254,13 @@ DEV_ONLY_RECOVERY_FILES = frozenset({
     "docs/EXEMPTIONS.md",
     "docs/SANITIZER_SUPPRESSIONS.txt",
     "docs/STATUS_LEDGER.md",
+    # #1228: agent instructions, and the audit gate's fault-injection and
+    # benchmark tools.  No target an heir builds with needs them.
+    "CLAUDE.md",
+    "scripts/malloc_inject.c",
+    "scripts/run_coverage_fault_inject.sh",
+    "scripts/run_fault_inject.py",
+    "scripts/scaling_bench.py",
 })
 DEV_ONLY_DOC_DIRS = frozenset({"development/recovery"})
 
@@ -282,11 +289,18 @@ def _skip_relpaths(
 
 
 # Build debris that never belongs on a meta disc (recovery/.gitignore).
-# Applied to bin/, which is copied as it stands, and to the whole tree
-# when git cannot say which files are tracked.
+# Applied to the whole tree when git cannot say which files are tracked.
 _RECOVERY_DEBRIS = (
     "build", "build-*", "dist", "__pycache__", "*.pyc", "*.pyo", "*.o", "*.a",
 )
+
+# recovery/bin/ in the source tree: one folder per target, under a short
+# name.  The disc has the same programs under the rust triple only (#1228),
+# where _bundle_tier1_binaries puts them.
+SHORT_ARCH_BIN_DIRS = frozenset({
+    "bin/x86_64", "bin/aarch64", "bin/armv7",
+    "bin/aarch64-macos", "bin/x86_64-macos", "bin/x86_64-windows",
+})
 
 # Fuzzer output that recovery/fuzz/.gitignore keeps out of git, by the
 # directory it sits in: in fuzz/corpus/<target>/, names that start with
@@ -319,12 +333,14 @@ def _fallback_recovery_ignore(
 ) -> Callable[[str, list[str]], set[str]]:
     """``copytree`` ignore callable for a recovery/ tree outside git.
 
-    Skips build debris and gitignored fuzzer output.  The fuzzer check
+    Skips build debris, gitignored fuzzer output, the developer files and
+    the short-name bin/ folders.  The fuzzer check
     looks at the parent directory, not just the name: tracked files such
     as ``tests/fixtures/repo/index/<sha256>`` are hex-named too.
     """
     debris = shutil.ignore_patterns(*_RECOVERY_DEBRIS)
-    dev_only = _skip_relpaths(src_root, DEV_ONLY_RECOVERY_FILES)
+    dev_only = _skip_relpaths(
+        src_root, DEV_ONLY_RECOVERY_FILES | SHORT_ARCH_BIN_DIRS)
 
     def ignore(directory: str, names: list[str]) -> set[str]:
         skipped = set(debris(directory, names)) | dev_only(directory, names)
@@ -1252,7 +1268,7 @@ class MetaVolumeBuilder:
 
         Which source files are copied is decided by
         ``_copy_recovery_tree``: in a git checkout, only the tracked ones
-        plus ``bin/`` (#562).
+        (#562).
 
         Missing per-arch binaries are silently skipped; the recovery
         cascade falls through to the vendored ``rustic-static`` (tier 2)
@@ -1286,10 +1302,8 @@ class MetaVolumeBuilder:
         # keep working without the full ~600 MB download.
         self._bundle_upstream_binaries(dst)
 
-        # Phase 21.10.b: bundle per-target prebuilt lcsas-restore (the
-        # tier-1 C89 binary) cross-built by `make build-recovery` or
-        # `lcsas recovery build --arch X`.  Tolerant of missing builds
-        # for the same reason as the upstream bundler.
+        # The tier-1 programs committed in recovery/bin/<short-arch>/.
+        # Tolerant of a missing one for the same reason.
         self._bundle_tier1_binaries(dst)
 
         # Phase 21.4: regenerate the meta disc's recovery/MANIFEST.sha256
@@ -1306,10 +1320,9 @@ class MetaVolumeBuilder:
         recovery/MANIFEST.sha256 lists the files we author, and git is
         its oracle: every tracked file under recovery/ except ``bin/`` and
         the two manifests.  So in a git checkout this copies exactly the
-        tracked files, plus ``bin/`` as it stands (build debris aside),
-        because ``_regenerate_recovery_manifest`` lists whatever ends up
-        under ``bin/``.  Untracked files, such as the thousands of
-        fuzzer-generated corpus entries a local ``make audit-gate``
+        tracked files, less ``bin/``: ``_bundle_tier1_binaries`` puts the
+        committed programs on the disc under their rust triple.  Untracked
+        files, such as the thousands of fuzzer-generated corpus entries a local ``make audit-gate``
         leaves behind, stay off the disc (#562).  Tracked files are copied
         as they are in the work tree, local edits included.
 
@@ -1339,7 +1352,7 @@ class MetaVolumeBuilder:
         gone: list[str] = []
         for rel in tracked:
             if rel.split("/", 1)[0] == "bin":
-                continue  # copied whole below
+                continue  # _bundle_tier1_binaries (#1228)
             if rel in DEV_ONLY_RECOVERY_FILES:
                 continue  # stays in the repository (#724)
             src_file = src / rel
@@ -1354,13 +1367,6 @@ class MetaVolumeBuilder:
                 "Meta disc: %d tracked recovery/ file(s) are missing from "
                 "the work tree and were not bundled: %s",
                 len(gone), ", ".join(gone),
-            )
-
-        bin_src = src / "bin"
-        if bin_src.is_dir():
-            shutil.copytree(
-                str(bin_src), str(dst / "bin"),
-                ignore=shutil.ignore_patterns(*_RECOVERY_DEBRIS),
             )
 
     def unlisted_recovery_files(self) -> list[str]:
@@ -1508,39 +1514,21 @@ class MetaVolumeBuilder:
             )
 
     def _bundle_tier1_binaries(self, recovery_dst: Path) -> None:
-        """Copy cross-built lcsas-restore binaries into per-target dirs.
+        """Copy the committed tier-1 programs into per-target folders.
 
-        ``RecoveryBuilder.cross_build`` (`src/lcsas/recovery/build.py:99`)
-        writes the C89 lcsas-restore binary to
-        ``recovery/bin/<short-arch>/lcsas-restore[.exe]`` using its
-        short-arch convention (``x86_64``, ``aarch64``,
-        ``x86_64-windows``, …).  ``recovery/scripts/restore.sh`` (the
-        Phase 21.1.c dispatcher) looks for it at
-        ``recovery/bin/<rust-triple>/lcsas-restore[.exe]`` using the
-        rust-style target triple.
+        The repository keeps ``lcsas-restore``, ``lcsas-shares`` and
+        ``lcsas-ecc`` in ``recovery/bin/<short-arch>/``; restore.sh,
+        restore.bat and the heir docs look for them in
+        ``recovery/bin/<rust-triple>/``.  This is the only step that puts
+        them on the disc, under the triple only (#1228).
 
-        Phase 21.10.b closes the naming gap at bundle time: for every
-        approved rust-triple target whose short-arch mapping has a
-        pre-built lcsas-restore in the source recovery tree, copy it
-        into the meta disc tree under the rust-triple path.  Targets
-        without a mapping (`armv7`, the two macOS targets) are
-        skipped silently; targets whose short-arch directory is
-        empty are also skipped (owner hasn't built that arch yet).
+        In a git checkout only tracked files are copied, as in the rest
+        of recovery/: a program built by hand and left in recovery/bin/
+        stays off the disc, with a warning (#1223).  A tracked one that
+        differs from the commit is ``changed_tier1_binaries``'s to name.
 
-        KEY-05 extends the same relocation to ``lcsas-shares[.exe]``
-        (the static share combiner): the heir-facing Windows docs
-        name a single on-disc bin dir per target, so the combiner must
-        live next to lcsas-restore under the rust triple.  The
-        short-arch copies remain on disc too (``_copy_recovery_tree``
-        copies the source ``recovery/bin/`` as it stands).
-
-        The owner triggers the underlying cross-builds with
-        ``lcsas recovery build --arch <short-arch>`` for each desired
-        target, or `make build-recovery` to do all reachable targets
-        in one shot.
-
-        See `docs/history/CROSS_PLATFORM_META_RFC.md` §6 Q6 for the gap
-        analysis; Phase 21.11 / 21.12 closed the remaining targets.
+        A missing program is skipped here; the required-contents check
+        after the build names it.
         """
         # rust-triple → (short_arch_dir_name, lcsas-restore_filename)
         # Phase 21.12 closed the last open mapping; every approved
@@ -1560,6 +1548,8 @@ class MetaVolumeBuilder:
         )
 
         src_recovery = self._recovery_dir
+        tracked, _why_not = _git_tracked_files(src_recovery)
+        untracked: list[str] = []
         for rust_triple, mapping in tier1_map.items():
             if mapping is None:
                 continue
@@ -1588,6 +1578,10 @@ class MetaVolumeBuilder:
                 src_bin = src_recovery / "bin" / short_arch / name
                 if not src_bin.is_file():
                     continue
+                rel = f"bin/{short_arch}/{name}"
+                if tracked is not None and rel not in tracked:
+                    untracked.append(f"recovery/{rel}")
+                    continue
                 dst_bin_dir = recovery_dst / "bin" / rust_triple
                 dst_bin_dir.mkdir(parents=True, exist_ok=True)
                 dst_bin = dst_bin_dir / name
@@ -1596,6 +1590,36 @@ class MetaVolumeBuilder:
                 # binaries don't care about the +x mode, but extra +x
                 # never hurts).
                 os.chmod(str(dst_bin), 0o755)
+        if untracked:
+            _logger.warning(
+                "Meta disc: %d program(s) in recovery/bin/ are not in git "
+                "and were not bundled: %s",
+                len(untracked), ", ".join(untracked),
+            )
+
+    def changed_tier1_binaries(self) -> list[str]:
+        """The files in recovery/bin/ that differ from the last commit.
+
+        The committed programs are the ones the bin-parity gate rebuilt
+        and compared; a changed one is not (#1223).  ``cmd_meta_build``
+        refuses to build from it.  Empty outside a git checkout, where
+        git cannot say; the build then warns.
+        """
+        env = {k: v for k, v in os.environ.items()
+               if k not in _GIT_LOCATION_VARS}
+        try:
+            proc = subprocess.run(
+                ["git", "-C", str(self._recovery_dir),
+                 "-c", "core.fileMode=false", "diff", "--name-only",
+                 "--relative", "-z", "HEAD", "--", "bin"],
+                capture_output=True, timeout=120, check=False, env=env,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return []
+        if proc.returncode != 0:
+            return []
+        return [f"recovery/{os.fsdecode(p)}"
+                for p in proc.stdout.split(b"\0") if p]
 
     def _regenerate_recovery_manifest(self, recovery_dst: Path) -> None:
         """Write recovery/MANIFEST.sha256 and recovery/docs/MANIFEST.sha256.
@@ -2142,6 +2166,10 @@ class MetaVolumeBuilder:
     def _build_sha(self) -> str:
         """The short git commit of ``project_root`` ("unknown" outside git).
 
+        It ends in ``-dirty`` when a tracked file that goes on the disc
+        differs from that commit (#1223), so a disc never claims to be a
+        commit it is not.
+
         Read from the project root, the tree most of the disc comes from
         (#1095), with git's location variables cleared as
         ``_git_tracked_files`` does.  A project root that is not the top
@@ -2164,7 +2192,17 @@ class MetaVolumeBuilder:
             return "unknown"
         if Path(lines[0]).resolve() != self._project_root.resolve():
             return "unknown"
-        return lines[1].strip()
+        sha = lines[1].strip()
+        try:
+            changed = subprocess.run(
+                ["git", "-C", str(self._project_root),
+                 "-c", "core.fileMode=false", "diff", "--quiet", "HEAD",
+                 "--", "recovery", "src", *_DOC_ITEMS],
+                capture_output=True, timeout=120, check=False, env=env,
+            ).returncode
+        except (OSError, subprocess.TimeoutExpired):
+            return sha
+        return f"{sha}-dirty" if changed == 1 else sha
 
     def _write_restore_script(self) -> None:
         """Install the meta disc's one restore driver as ``/restore.sh``.

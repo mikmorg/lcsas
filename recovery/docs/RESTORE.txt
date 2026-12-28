@@ -1617,14 +1617,6 @@ PHYSICAL SWAP STEPS (single optical drive)
      and keeps waiting; eject and retry with the correct disc.
   7. Repeat for each additional DATA disc as prompted.
 
-NOTE ON THE TEST RIG vs. A REAL RESTORE
-
-Automated tests use a setuid C wrapper called disc-loader to simulate
-disc swaps without human interaction.  In a real restore you must do
-the eject/insert step by hand.  A passing test therefore does NOT
-guarantee that the UX is smooth for a real heir — this section exists
-because the test rig hid the gap for some time.
-
 EXPECTED SWAP COUNT (FIRST-CONTACT COST)
 
 Even with the pack cache enabled, the first contact with each DATA disc

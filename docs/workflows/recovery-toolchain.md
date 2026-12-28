@@ -291,17 +291,21 @@ copy is audited by `lcsas meta verify` against the merged
 
 **What goes onto the META disc:** this listing is a developer's tool,
 not the disc's manifest.  `lcsas meta build` bundles the git-tracked
-files under `recovery/` (minus the developer records in
-`DEV_ONLY_RECOVERY_FILES`), plus `recovery/bin/` as it stands, and then
+files under `recovery/` (minus the developer files in
+`DEV_ONLY_RECOVERY_FILES`), with the committed tier-1 programs under
+their rust triple (`recovery/bin/x86_64/` goes on the disc as
+`recovery/bin/x86_64-unknown-linux-musl/`, and so on), and then
 computes the disc's `recovery/MANIFEST.sha256` and
 `recovery/docs/MANIFEST.sha256` from those files (#894; neither is kept
 in git).  `make -C recovery manifest` writes the manifests a disc built
 from the checkout would carry to `recovery/build/manifest/`, for review. Untracked files, such as the fuzzer output a local
 `make audit-gate` adds to `recovery/fuzz/corpus/`, never reach the disc,
 so `lcsas meta verify --strict` passes even when the checkout has them
-(#562). Tracked files are copied with any local edits, so build a META
-disc you will burn from a clean checkout of the release; that keeps the
-disc reproducible.
+(#562). A tracked file in `recovery/bin/` that differs from the last
+commit stops the build (#1223); any other tracked file is copied with
+its local edits, and the build id that `restore.sh --version` prints then
+ends in `-dirty`. So build a META disc you will burn from a clean
+checkout of the release.
 
 **Source refs:** `cmd_recovery` (`src/lcsas/cli/commands/recovery.py`);
 `RecoveryBuilder.write_manifest` (`src/lcsas/recovery/build.py`);

@@ -2119,47 +2119,32 @@ def _make_recovery_source(root: Path) -> Path:
     (rec / "MANIFEST.sha256").write_text("".join(
         f"{_sha256(data)}  ./{rel}\n" for rel, data in sorted(files.items())
     ))
-    (rec / "bin" / "x86_64").mkdir(parents=True)
-    from tests.unit.test_meta_root_manifest_1074 import minimal_header
+    from tests.unit.test_meta_root_manifest_1074 import (
+        SHORT_ARCH,
+        minimal_header,
+    )
 
-    # An x86-64 ELF header: a strict verify reads it (#1074).
-    (rec / "bin" / "x86_64" / "lcsas-restore").write_bytes(
-        minimal_header("x86_64-unknown-linux-musl") + b" restore")
+    # The committed tier-1 programs; a strict verify reads their headers
+    # (#1074).
+    for short, target in SHORT_ARCH.items():
+        exe = ".exe" if "windows" in target else ""
+        (rec / "bin" / short).mkdir(parents=True)
+        for name in ("lcsas-restore", "lcsas-shares", "lcsas-ecc"):
+            (rec / "bin" / short / f"{name}{exe}").write_bytes(
+                minimal_header(target) + name.encode())
     return rec
 
 
 def _add_untracked(rec: Path) -> None:
-    """Drop the junk, a stray note, and untracked files under bin/.
-
-    bin/ holds the required-contents binary stubs so a strict verify of
-    the bundled tree can pass; bin/ is bundled as it stands and its
-    manifest rows are regenerated, so untracked files there are fine.
-    """
-    from lcsas.meta.required_contents import (
-        APPROVED_TARGETS,
-        required_meta_paths,
-        tier1_binary_paths,
-    )
-    from tests.unit.test_meta_root_manifest_1074 import minimal_header
-
-    # #1074: a strict verify reads the tier-1 binaries' headers.
-    headers = {
-        rel: minimal_header(target)
-        for target in APPROVED_TARGETS
-        for rel in tier1_binary_paths(target)
-    }
+    """Drop the junk, a stray note, and an untracked file under bin/."""
     for rel in (*_JUNK, "notes.txt", "bin/x86_64/untracked-helper"):
         (rec / rel).parent.mkdir(parents=True, exist_ok=True)
         (rec / rel).write_bytes(b"untracked\n")
-    for rel in required_meta_paths():
-        if rel.startswith("recovery/bin/"):
-            stub = rec / rel[len("recovery/"):]
-            stub.parent.mkdir(parents=True, exist_ok=True)
-            stub.write_bytes(headers.get(rel, b"contract-stub\n"))
 
 
-def _stub_root_contents(out: Path) -> None:
-    """Lay down the required meta disc files outside recovery/."""
+def _stub_required_contents(out: Path) -> None:
+    """Lay down the required meta disc files the build did not: those
+    outside recovery/, and the upstream programs under recovery/bin/."""
     from lcsas.meta.required_contents import required_meta_paths
 
     for rel in required_meta_paths():
@@ -2204,18 +2189,78 @@ class TestRecoveryBundleTrackedOnly:
         assert (bundled / "docs" / "MANIFEST.sha256").is_file()
         # The tracked script keeps its exec bit (copy2, not a bare copy).
         assert os.access(bundled / "scripts" / "restore.sh", os.X_OK)
-        # bin/ goes on as it stands, untracked files included.
-        assert (bundled / "bin" / "x86_64" / "lcsas-restore").is_file()
-        assert (bundled / "bin" / "x86_64" / "untracked-helper").is_file()
+        # bin/ too: the committed programs, under their rust triple only
+        # (#1228), and no untracked file (#1223).
+        from lcsas.meta.required_contents import APPROVED_TARGETS
+        assert {p.name for p in (bundled / "bin").iterdir()} == set(
+            APPROVED_TARGETS)
+        assert (bundled / "bin" / "x86_64-unknown-linux-musl"
+                / "lcsas-restore").is_file()
+        assert not list(bundled.rglob("untracked-helper"))
 
         assert b.unlisted_recovery_files() == []
-        _stub_root_contents(out)
+        _stub_required_contents(out)
+        b._regenerate_recovery_manifest(bundled)
         # #1074: the disc root's manifest, as build() writes it last.
         from lcsas.meta.builder import ROOT_MANIFEST, root_manifest
         (out / ROOT_MANIFEST).write_text(root_manifest(out))
         caplog.clear()
         assert main(["meta", "verify", str(out), "--strict"]) == 0, caplog.text
         assert "EXTRA" not in caplog.text
+
+    def test_an_untracked_tier1_program_is_not_bundled(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture,
+    ):
+        """#1223: a program built by hand under an approved name is not
+        the committed one; it stays off the disc and is named."""
+        proj = tmp_path / "proj"
+        rec = _make_recovery_source(proj)
+        _git("init", "-q", cwd=proj)
+        _git("add", "-A", cwd=proj)
+        _git("rm", "-q", "--cached", "recovery/bin/armv7/lcsas-ecc",
+             cwd=proj)
+        dst = tmp_path / "meta" / "recovery"
+        dst.mkdir(parents=True)
+        with caplog.at_level(logging.WARNING, logger="lcsas.meta.builder"):
+            MetaVolumeBuilder(
+                tmp_path / "meta", project_root=proj, recovery_dir=rec,
+            )._bundle_tier1_binaries(dst)
+        armv7 = dst / "bin" / "armv7-unknown-linux-gnueabihf"
+        assert (armv7 / "lcsas-restore").is_file()
+        assert not (armv7 / "lcsas-ecc").exists()
+        assert "recovery/bin/armv7/lcsas-ecc" in caplog.text
+
+    def test_a_changed_tier1_program_is_named(self, tmp_path: Path):
+        """#1223: what bin-parity compared is the commit, so any
+        difference from it is reported, staged or not."""
+        proj = tmp_path / "proj"
+        rec = _make_recovery_source(proj)
+        b = MetaVolumeBuilder(tmp_path / "meta", project_root=proj,
+                              recovery_dir=rec)
+        _git("init", "-q", cwd=proj)
+        _git("add", "-A", cwd=proj)
+        _git("-c", "user.name=t", "-c", "user.email=t@example.invalid",
+             "commit", "-q", "-m", "x", cwd=proj)
+        assert b.changed_tier1_binaries() == []
+        (rec / "docs" / "TIERS.txt").write_text("edited\n")
+        (rec / "bin" / "x86_64" / "notes").write_text("untracked\n")
+        assert b.changed_tier1_binaries() == []
+        (rec / "bin" / "x86_64" / "lcsas-restore").write_bytes(b"rebuilt")
+        (rec / "bin" / "aarch64" / "lcsas-ecc").unlink()
+        _git("add", "recovery/bin/x86_64/lcsas-restore", cwd=proj)
+        assert b.changed_tier1_binaries() == [
+            "recovery/bin/aarch64/lcsas-ecc",
+            "recovery/bin/x86_64/lcsas-restore",
+        ]
+
+    def test_outside_git_no_program_is_called_changed(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    ):
+        monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
+        rec = _make_recovery_source(tmp_path / "proj")
+        assert MetaVolumeBuilder(
+            tmp_path / "meta", recovery_dir=rec,
+        ).changed_tier1_binaries() == []
 
     def test_outside_git_skips_fuzzer_output_and_warns(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
