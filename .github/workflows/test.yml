@@ -178,7 +178,10 @@ jobs:
         # them from a known-good run, never chase a flake.
         # #1314/#1318: PR run 51228618523 (2026-12-23): 7916 passed, more
         # than 5% above 7435.  --min-passed 7757 (2% below).
-        run: python3 scripts/ci_min_passed.py /tmp/unit.xml --min-passed 7757 --max-skipped 10 --max-xfailed 0
+        # #1223: a skip ceiling more than 2 above the skips fails now (this
+        # one was 10 over 3).  PR run of #1320 (2026-12-23): 4 skipped, two
+        # visudo variants, the release-tag check and the reach check.
+        run: python3 scripts/ci_min_passed.py /tmp/unit.xml --min-passed 7757 --max-skipped 4 --max-xfailed 0
 
       - name: Lifecycle reach check (without --cov)
         # test_every_status_write_is_reached_by_a_row traces the status
@@ -320,12 +323,16 @@ jobs:
       # / 1 xfailed, more than 5% above 1885.  FLOOR = 1956 (2% below).
       # #1317: PR run 51247944106 (2026-12-23): 2129 passed / 62 skipped
       # / 1 xfailed, more than 5% above 1956.  FLOOR = 2086 (2% below).
+      # #1302: +4 skips, test_old_release_restore.py's restore.bat test
+      # (one a release, LCSAS_OLD_RELEASE), which old-release.yml runs:
+      # 66.  #1223: a ceiling more than 2 above the skips fails now.
       FLOOR: "2086"
-      MAX_SKIPPED: "63"
+      MAX_SKIPPED: "66"
       # #1223: the xfail ceiling.  That run: 1 xfailed (the restore.bat
       # wine_gap case of test_restore_script_outcomes.py, a strict xfail:
       # CI's wine cmd cannot show its outcome).  A new xfail raises it in
-      # the same PR, as a new skip raises MAX_SKIPPED.
+      # the same PR, as a new skip raises MAX_SKIPPED, and a fixed one
+      # lowers it (a ceiling above the count fails).
       MAX_XFAILED: "1"
 
     steps:
@@ -458,7 +465,8 @@ jobs:
       - name: Skip-rot floor
         # Fails if fewer than FLOOR tests passed — catches a regression that
         # silently turns assertions into skips.  See env.FLOOR for re-baseline.
-        # #1099: and fails on more than MAX_SKIPPED skips.
+        # #1099: and fails on more than MAX_SKIPPED skips, or on a ceiling
+        # more than 2 above them (#1223).
         # The named tests are the restore paths the suite exists for
         # (tiers 1, 2, 2b and 3, restore.sh, restore.bat under wine); each
         # PASSED in run 48104776901.  The restore.bat tier-2 junction tests
