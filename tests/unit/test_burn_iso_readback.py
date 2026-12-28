@@ -514,10 +514,11 @@ class TestTrayCycle:
         device.write_bytes(iso.read_bytes()[: 32 * _SECTOR])
         with _drive():
             assert _run(iso, device, tmp_path / "again") == 1
-        text = " ".join(capsys.readouterr().err.split())
-        assert "(truncated burn?)" in text.split("Reading the disc once more")[1]
-        assert "(truncated burn?)" not in text.split(
-            "Reading the disc once more")[0]
+        got = capsys.readouterr()
+        assert "Reading the disc once more" in got.out
+        assert "(truncated burn?)" not in got.out
+        # Said once: after the second read, not after the first.
+        assert got.err.count("(truncated burn?)") == 1
 
     def test_it_waits_until_the_drive_shows_the_disc(self, tmp_path, iso, tray):
         """After the tray cycle the drive shows nothing for the first two
