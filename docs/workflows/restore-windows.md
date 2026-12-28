@@ -465,7 +465,13 @@ layout) or several.
     id, the target folder, the META letter and the drive letters;
     never the password), reads it back, and writes `TOOLS\Resume LCSAS
     restore.bat`, with a copy on the Desktop (the folder Explorer has
-    in HKCU `Shell Folders`, else `%USERPROFILE%\Desktop`).
+    in HKCU `Shell Folders`, else, or when that folder is not there,
+    `%USERPROFILE%\Desktop`). `cmd` writes and reads both files in the
+    active code page, so the launcher's first command sets the page they
+    were written in (`CP_NOW`), and the usual tools folder is written as
+    `%LOCALAPPDATA%\lcsas-tools`; another tools folder is read back
+    too, and no launcher is offered when it does not come back the same
+    (#1062, #1226).
 13. **The password** (section "The password", #607, #608). It reaches
     the programs in a file in `%TEMP%` (`lcsas-pw-*.txt`), deleted on
     every way out; the first pass also deletes any `lcsas-pw-*.txt` and
@@ -572,7 +578,7 @@ disc and the whole copy again.
 1. Double-click `Resume LCSAS restore.bat` on the Desktop (or in the
    tools folder). It exists once the folder question (step 8) was
    answered on a relocated run.
-2. The launcher ends its own batch with `(goto)`, `cd`s to
+2. The launcher sets the code page of the stopped run, ends its own batch with `(goto)`, `cd`s to
    `%SystemDrive%\` and runs `TOOLS\recovery\scripts\restore.bat
    --resume`.
 3. `--resume` reads `resume.cfg` (`:read_resume`): the set, the target
@@ -880,7 +886,9 @@ owner's #627 decisions):
     "Access is denied.".
   - *Stop-and-resume leg — q at a disc box, then the Desktop launcher*
     (#609, #615): `q` at the second box exits 75 and keeps the tools
-    folder, `resume.cfg` (no password) and the Desktop launcher; the
+    folder, `resume.cfg` (no password) and the Desktop launcher (run
+    with code page 850, carried on with 437, into a folder with a letter
+    outside ASCII, #1062); the
     launcher then finishes the restore with no META disc, exit 0, and
     the tools folder and launcher are gone.
 - The wine suites run the real `restore.bat` through wine's `cmd`. They

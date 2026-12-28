@@ -557,6 +557,10 @@ def test_stop_and_carry_on_from_the_tools_folder(fx: _Fixture) -> None:
         assert PASSWORD.encode() not in raw, f"password in {kept}"
         assert b"\n" not in raw.replace(b"\r\n", b""), f"{kept} is not CRLF"
     assert (fx.desktop / LAUNCHER).read_bytes() == (tools / LAUNCHER).read_bytes()
+    # #1062: the usual tools folder by its variable, never by a name that
+    # another code page would read as another folder.
+    assert b'set "TOOLS=%LOCALAPPDATA%\\lcsas-tools"' in (tools / LAUNCHER).read_bytes()
+    assert "tools" not in cfg, cfg
     assert any((tools / "pack-cache").rglob("*")), "disc A was not cached"
     temp = fx.user_dir / "Temp"
     assert not list(temp.glob("lcsas-pw-*")), "password file left in %TEMP%"

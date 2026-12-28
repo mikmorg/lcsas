@@ -670,8 +670,9 @@ def test_restore_bat_resume_cfg_never_holds_the_password():
     cfg = [ln[ln.index("echo ") + 5:] for ln in body if '"%CFG%" echo ' in ln]
     keys = [c.split("=", 1)[0] for c in cfg if not c.startswith("#")]
     # older (#1002): the label of the older disc chosen with O, or nothing.
+    # tools (#1062): only for a tools folder that is not the usual one.
     assert keys == ["backup_set", "restore_folder", "meta", "letters", "snapshot",
-                    "older"], cfg
+                    "older", "tools"], cfg
     code = _code(content)
     asks = [i for i, ln in enumerate(code) if 'set /p "PW_TYPED=Password: "' in ln]
     assert len(asks) == 1, asks
@@ -702,7 +703,12 @@ def test_restore_bat_resume_launcher_ends_itself_before_the_restore():
     of this line as it stands."""
     lines = _launcher_lines(RESTORE_BAT.read_text())
     assert lines[0] == "@echo off"
-    assert 'set "TOOLS=!TOOLS!"' in lines
+    # The code page the file is written in comes first, on its own line,
+    # before any line that can hold a letter outside A-Z (#1062, #1226).
+    # The shape only: windows-e2e's stop-and-resume leg runs it.
+    assert lines[1] == (
+        "%SystemRoot%\\System32\\chcp.com !CP_NOW! ^>nul 2^>nul"), lines
+    assert 'set "TOOLS=!LN_TOOLS!"' in lines
     goto = [ln for ln in lines if ln.startswith("(goto) 2>nul & ")]
     assert len(goto) == 1, lines
     # Last: nothing after it is ever read (and wine, which runs on past a
@@ -723,6 +729,32 @@ def test_restore_bat_resume_launcher_ends_itself_before_the_restore():
     ], cmds
     # The script deletes the Desktop copy itself on rc 0 (it may be the
     # one that ran), so the order above is safe from either copy.
+
+
+def test_restore_bat_resume_launcher_reads_what_was_written():
+    """#1062 (resume-launcher-page), #1226 (restore-bat-8): cmd writes and
+    reads the launcher and resume.cfg in the active code page.  A
+    restore stopped in a window with page 850 and carried on in one with
+    437 or 1252 looked for its tools folder, or restored into a folder,
+    under another name.  Now: the page goes into the launcher, the usual
+    tools folder is named by %LOCALAPPDATA%, another one is read back
+    before the launcher is offered, and a Desktop that is not where
+    Explorer says falls back to the profile's."""
+    body = _label_body(RESTORE_BAT.read_text(), ":save_resume")
+    at = body.index('set "LN_TOOLS=%%LOCALAPPDATA%%\\lcsas-tools"')
+    assert body[at + 1:at + 4] == [
+        'if /i "!TOOLS!"=="!LOCALAPPDATA!\\lcsas-tools" goto :ln_tools_known',
+        'set "LN_TOOLS=!TOOLS!"',
+        '>>"%CFG%" echo tools=!TOOLS!'], body[at:at + 4]
+    back = body.index("call :read_resume")
+    first = body.index('> "%LAUNCHER%" echo @echo off')
+    assert at < back < first
+    assert ('if defined RS_tools if not "!RS_tools!"=="!TOOLS!" goto :resume_unsaved'
+            in body[back:first])
+    assert "call :cp_save" in body[back:first]
+    assert body[first + 1] == "if not defined CP_NOW goto :ln_page_done"
+    gone = body.index('if defined DESKTOP if not exist "!DESKTOP!\\" set "DESKTOP="')
+    assert body[gone + 1] == 'if not defined DESKTOP set "DESKTOP=%USERPROFILE%\\Desktop"'
 
 
 def test_restore_bat_newest_disc_step_comes_before_the_menu():

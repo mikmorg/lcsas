@@ -951,17 +951,27 @@ function Get-PackMap {
 
 # Start $Bat in cmd.exe with stdin held open and stdout+stderr in
 # $OutFile; LCSAS_INTERACTIVE=on makes tier 1 ask at the disc box
-# although its stdin is a pipe.
+# although its stdin is a pipe.  -CodePage: the window has that code page
+# (set by a cmd that then starts another for $Bat, as a cmd that is
+# running keeps the page it had).  -BatArgs: words after $Bat.
 function Start-RestoreProcess {
     param(
         [string]$Bat,
         [string]$OutFile,
         [string]$WorkDir,
-        [hashtable]$Env = @{}
+        [hashtable]$Env = @{},
+        [int]$CodePage = 0,
+        [string]$BatArgs = ''
     )
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = 'cmd.exe'
     $psi.Arguments = "/c `"`"$Bat`" > `"$OutFile`" 2>&1`""
+    if ($CodePage) {
+        # Through a variable, so that the outer cmd sees only the pairs of
+        # quotes and still takes the ">"; /s takes off the outer pair.
+        $psi.EnvironmentVariables['E2E_BAT'] = "`"$Bat`" $BatArgs"
+        $psi.Arguments = "/c `"chcp $CodePage >nul & cmd /d /s /c `"%E2E_BAT%`" > `"$OutFile`" 2>&1`""
+    }
     $psi.UseShellExecute = $false
     $psi.RedirectStandardInput = $true
     $psi.StandardInputEncoding = [System.Text.UTF8Encoding]::new($false)
@@ -1519,9 +1529,14 @@ function Invoke-StopAndResumeLeg {
     $bat = "${letter}:\$BatRel"
     if (-not (Test-Path -LiteralPath $bat)) { throw "no $bat on the meta disc" }
 
-    $target = Join-Path $env:RUNNER_TEMP $TargetName
+    # #1062, #1226: a folder with an o with a stroke, byte 9B in code page
+    # 850 and another letter in 437.  The run stops in a window with 850
+    # and is carried on in one with 437.  Given as an argument: what is
+    # typed into a pipe goes through the code page as well.
+    $target = Join-Path $env:RUNNER_TEMP ($TargetName + '-' + [char]0xF8)
     if (Test-Path -LiteralPath $target) { Remove-Item -Recurse -Force -LiteralPath $target }
     New-Item -ItemType Directory -Force -Path $target | Out-Null
+    $foldersBefore = @(Get-ChildItem -LiteralPath $env:RUNNER_TEMP -Directory | ForEach-Object { $_.Name })
     $pw = (Get-Content (Join-Path $Fixture 'repo.pw') -Raw).Trim()
     $outStop = Join-Path $env:RUNNER_TEMP "out-$TargetName-stop.txt"
     $outResume = Join-Path $env:RUNNER_TEMP "out-$TargetName-resume.txt"
@@ -1543,11 +1558,9 @@ function Invoke-StopAndResumeLeg {
         # boxes from the META disc on, and Invoke-SingleDriveLeg runs it.
         Write-Host "Starting (one drive, q at the second box): $bat"
         $proc = Start-RestoreProcess -Bat $bat -OutFile $outStop -WorkDir "${letter}:\" `
-            -Env @{ LCSAS_NEWEST_DISC_PROMPT = '0'; LCSAS_BACKUP_SET = $sets.restore.id }
-        $text = Wait-ForOutput -Path $outStop -Pattern 'Restore to which folder\?' -Proc $proc -Seconds 300
-        if ($text -cnotmatch 'Restore to which folder\?') { throw "no folder prompt; output so far:`n$text" }
-        $proc.StandardInput.WriteLine($target)
-        $text = Wait-ForOutput -Path $outStop -Pattern 'Password: ' -Proc $proc -Seconds 120
+            -Env @{ LCSAS_NEWEST_DISC_PROMPT = '0'; LCSAS_BACKUP_SET = $sets.restore.id } `
+            -CodePage 850 -BatArgs "--restore-folder `"$target`""
+        $text = Wait-ForOutput -Path $outStop -Pattern 'Password: ' -Proc $proc -Seconds 300
         if ($text -cnotmatch 'Password: ') { throw "no password prompt; output so far:`n$text" }
         $proc.StandardInput.WriteLine($pw)
         $stop = Invoke-DiscBoxes -Proc $proc -OutFile $outStop -Letter $letter -Current $current `
@@ -1570,6 +1583,10 @@ function Invoke-StopAndResumeLeg {
         Assert-SetNamed -Out $out -Sets $sets -Problems $problems
         Assert-OnlyThisPlatform -Out $out -Problems $problems -CheckFolder
         Assert-ToolsDirKept -Problems $problems -Password $pw
+        $said = [System.IO.File]::ReadAllText($launcher)
+        foreach ($want in 'chcp.com 850 >nul', 'set "TOOLS=%LOCALAPPDATA%\lcsas-tools"') {
+            if (-not $said.Contains($want)) { $problems.Add("the launcher lacks '$want' (#1062)") }
+        }
         # D item 6 (C8): the pack cache the run carrying on will trust.
         # Checked now, while the tools folder is kept: a finished restore
         # removes the cache.  Every pack of the disc(s) read before the
@@ -1584,7 +1601,7 @@ function Invoke-StopAndResumeLeg {
         $desk = Get-DesktopLauncher
         if (-not (Test-Path -LiteralPath $desk)) { throw "no launcher on the Desktop: $desk" }
         Write-Host "Carrying on with $desk; ${letter}: holds $(Split-Path $current -Leaf), not the META disc"
-        $proc = Start-RestoreProcess -Bat $desk -OutFile $outResume -WorkDir $env:USERPROFILE
+        $proc = Start-RestoreProcess -Bat $desk -OutFile $outResume -WorkDir $env:USERPROFILE -CodePage 437
         $text = Wait-ForOutput -Path $outResume -Pattern 'Password: ' -Proc $proc -Seconds 120
         if ($text -cnotmatch 'Password: ') { throw "no password prompt on resume; output so far:`n$text" }
         $proc.StandardInput.WriteLine($pw)
@@ -1629,6 +1646,11 @@ function Invoke-StopAndResumeLeg {
         -What 'over the stop and the carrying on' -Problems $problems
     Assert-NoAccessDenied -Out $out -Problems $problems
     Test-TreeAgainstManifest -Fixture $Fixture -Target $target -Problems $problems
+    $strays = @(Get-ChildItem -LiteralPath $env:RUNNER_TEMP -Directory |
+                Where-Object { $_.Name.StartsWith($TargetName) -and $foldersBefore -notcontains $_.Name })
+    if ($strays.Count -gt 0) {
+        $problems.Add("carrying on restored into another folder: $(($strays | ForEach-Object { $_.Name }) -join ', ')")
+    }
     $pwLeft = @(Get-TempNames 'lcsas-pw-*' | Where-Object { $pwBefore -notcontains $_ })
     if ($pwLeft.Count -gt 0) { $problems.Add("password file(s) left in %TEMP%: $($pwLeft -join ', ')") }
     Assert-ToolsDirGone -Problems $problems

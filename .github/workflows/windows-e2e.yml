@@ -618,6 +618,9 @@ jobs:
       # "Resume LCSAS restore.bat", also on the Desktop.  Then, with a data
       # disc in the META disc's letter, the Desktop launcher finishes the
       # restore: exit 0, tree byte-exact, tools folder and launcher gone.
+      # The restore folder has a letter outside ASCII, the stopped run has
+      # code page 850 and the one that carries on 437: resume.cfg must
+      # still name that folder (#1062, #1226).
       # Runs the launcher's (goto) line, which wine cannot.  The newest-
       # data-disc step is skipped (LCSAS_NEWEST_DISC_PROMPT=0) so the boxes
       # count from the META disc on; the single-drive leg runs the step.

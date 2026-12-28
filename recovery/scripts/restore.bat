@@ -2951,7 +2951,8 @@ REM CP_OLD = the number of the active code page, from chcp's one line
 REM ("Active code page: 850." -- in any language: the digits after the
 REM colon), to set it back after a switch to 65001 (#1062).  Unset when
 REM there is no such number, when it is 0 (wine), or when it is 65001
-REM already: then nothing is switched.
+REM already: then nothing is switched.  CP_NOW = the same number, 65001
+REM too, for "Resume LCSAS restore.bat".
 set "CP_LINE="
 for /f "delims=" %%A in ('chcp 2^>nul ^<nul') do set "CP_LINE=%%A"
 call :cp_parse
@@ -2962,6 +2963,7 @@ goto :eof
 REM CP_LINE (chcp's line) to CP_OLD; see :cp_save.  %CP_LINE%, not
 REM !CP_LINE!: wine's for /f does not expand !VAR! there.
 set "CP_OLD="
+set "CP_NOW="
 if not defined CP_LINE goto :eof
 for /f "tokens=2 delims=:" %%A in ("%CP_LINE%") do set "CP_OLD=%%A"
 if not defined CP_OLD goto :eof
@@ -2970,6 +2972,7 @@ set "CP_OLD=!CP_OLD:.=!"
 call :sp_digits CP_OLD
 if not defined CP_OLD goto :eof
 if "!CP_OLD!"=="0" set "CP_OLD="
+set "CP_NOW=!CP_OLD!"
 if "!CP_OLD!"=="65001" set "CP_OLD="
 goto :eof
 
@@ -4358,7 +4361,8 @@ goto :eof
 REM Read TOOLS\resume.cfg (key=value lines; # starts a comment) into
 REM RS_backup_set, RS_restore_folder, RS_meta, RS_letters, RS_snapshot and
 REM RS_older (#1002: the label of the older disc chosen with O, or nothing).
-for %%K in (backup_set restore_folder meta letters snapshot older) do set "RS_%%K="
+REM RS_tools is only for the read-back in :save_resume.
+for %%K in (backup_set restore_folder meta letters snapshot older tools) do set "RS_%%K="
 if not exist "%TOOLS%\resume.cfg" goto :eof
 for /f "usebackq eol=# tokens=1,* delims==" %%A in ("%TOOLS%\resume.cfg") do set "RS_%%A=%%B"
 goto :eof
@@ -4385,6 +4389,14 @@ set "CFG=%TOOLS%\resume.cfg"
 >>"%CFG%" echo letters=!SAVE_LETTERS!
 >>"%CFG%" echo snapshot=!SNAP!
 >>"%CFG%" echo older=!OLDER_LABEL!
+REM LN_TOOLS: the tools folder as the launcher names it.  The usual one
+REM by its variable, so no letter of the user's name goes through the
+REM code page (#1062); any other as it is, and read back below.
+set "LN_TOOLS=%%LOCALAPPDATA%%\lcsas-tools"
+if /i "!TOOLS!"=="!LOCALAPPDATA!\lcsas-tools" goto :ln_tools_known
+set "LN_TOOLS=!TOOLS!"
+>>"%CFG%" echo tools=!TOOLS!
+:ln_tools_known
 REM Read it back: a folder name that cmd cannot carry through a file
 REM (one with a "!" in it) must not send a resumed restore elsewhere.
 call :read_resume
@@ -4392,16 +4404,28 @@ if not "!RS_backup_set!"=="!SAVE_SET!" goto :resume_unsaved
 if not "!RS_restore_folder!"=="!TARGET!" goto :resume_unsaved
 if not "!RS_meta!"=="!LCSAS_RELOCATED!" goto :resume_unsaved
 if not "!RS_snapshot!"=="!SNAP!" goto :resume_unsaved
+if defined RS_tools if not "!RS_tools!"=="!TOOLS!" goto :resume_unsaved
+if not defined RS_tools if "!LN_TOOLS!"=="!TOOLS!" goto :resume_unsaved
 REM The launcher.  (goto) ends it before the restore runs, as the
 REM relaunch above, so this copy may delete the one on the Desktop at
 REM the end; it removes the tools folder once .done is there.
+REM cmd reads and writes these two files in the active code page: a
+REM folder with a letter outside A-Z saved in a window with one page and
+REM read in a window with another is another folder.  So the launcher
+REM first sets the page they were written in, on a line of its own: a
+REM line is read in the page that was active when it began (#1226).  No
+REM such line when chcp gives no number (wine).
+call :cp_save
 set "LAUNCHER=%TOOLS%\Resume LCSAS restore.bat"
 > "%LAUNCHER%" echo @echo off
+if not defined CP_NOW goto :ln_page_done
+>>"%LAUNCHER%" echo %%SystemRoot%%\System32\chcp.com !CP_NOW! ^>nul 2^>nul
+:ln_page_done
 >>"%LAUNCHER%" echo REM Carries on the LCSAS restore that stopped.  restore.bat wrote
 >>"%LAUNCHER%" echo REM this file, and deletes it once the restore has finished.  The
 >>"%LAUNCHER%" echo REM META disc is not needed: the restore runs from the folder below.
 >>"%LAUNCHER%" echo setlocal
->>"%LAUNCHER%" echo set "TOOLS=!TOOLS!"
+>>"%LAUNCHER%" echo set "TOOLS=!LN_TOOLS!"
 >>"%LAUNCHER%" echo if exist "%%TOOLS%%\resume.cfg" goto :carry_on
 >>"%LAUNCHER%" echo echo There is no stopped LCSAS restore to carry on in %%TOOLS%%
 >>"%LAUNCHER%" echo echo To restore, put the META disc in and run restore.bat from it.
@@ -4412,10 +4436,11 @@ set "LAUNCHER=%TOOLS%\Resume LCSAS restore.bat"
 if not exist "%LAUNCHER%" goto :resume_unsaved
 set "RESUME_CMD=%LAUNCHER%"
 REM The Desktop: where Explorer has it (OneDrive may have moved it),
-REM else %USERPROFILE%\Desktop.
+REM else %USERPROFILE%\Desktop, also when the one it names is not there.
 set "DESKTOP="
 for /f "tokens=1,2,*" %%A in ('reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders" /v Desktop 2^>nul ^<nul') do if /i "%%A"=="Desktop" set "DESKTOP=%%C"
 if defined PROFILE_BANG goto :eof
+if defined DESKTOP if not exist "!DESKTOP!\" set "DESKTOP="
 if not defined DESKTOP set "DESKTOP=%USERPROFILE%\Desktop"
 if not exist "!DESKTOP!\" goto :eof
 copy /Y "%LAUNCHER%" "!DESKTOP!\Resume LCSAS restore.bat" >nul 2>nul
