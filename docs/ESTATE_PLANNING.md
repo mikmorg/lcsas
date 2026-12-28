@@ -465,6 +465,32 @@ carries `combine_shares.py`, so share cards can be combined with no META disc.
   BDXL-capable** — many ordinary BD drives are NOT, and a non-BDXL drive
   reads none of the 100 GB discs
 
+### 6. When Blanks or Drives Are No Longer Sold
+
+Discs do not have to be replaced because they are old. But one kind of
+blank, or the drives that read it, can go off the market. That will most
+likely happen first to 100 GB discs: far fewer drives read them (BDXL)
+than read 25 GB and 50 GB discs.
+
+- [ ] **Keep a spare.** Put a second drive that reads your discs with the
+  offsite discs, and a few blank discs of each kind you use with it. If you
+  use 100 GB discs, the drive must be a BDXL one. Each time you read the
+  offsite discs, read one of them in the spare drive.
+- [ ] **When you can no longer buy your blanks, change the media type.** Set
+  `media_type` (or `media_types`) of the collection in `lcsas.toml` to one you
+  can buy; without collections, `media_type` in `[defaults]`. Only new discs
+  change. The discs you have stay good, and a restore reads both kinds.
+- [ ] **When drives that read your discs become hard to find, move the data
+  while you still have two that work.** Set the new media type first. Then
+  burn the data again onto the new kind of disc, one location at a time, as in
+  [Re-burn the archive onto fresh discs](guides/occasional-tasks.md#re-burn-the-archive-onto-fresh-discs)
+  (for a collection: `lcsas consolidate --all --collection NAME`). It copies
+  from the mirror, so the old discs are not read. Keep the old discs until
+  every new one is burned and read back, and longer if you want the backups
+  that were pruned from the mirror: only the old discs hold those.
+- [ ] **Tell your heirs which drive the discs need**, in the letter, and that
+  the spare one is with the offsite discs.
+
 ---
 
 ## If You Cannot Act, and Who Comes After the First Heir

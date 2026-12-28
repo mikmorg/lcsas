@@ -112,6 +112,11 @@ ones, a minimum fill outside 0 to 100, a `max_volumes` below 1, a
 `verify_days` outside 1 to 36500, or a `fill_last_volume` that is not
 `true` or `false`. The error names the collection and the key.
 
+To change to another disc type, change `media_type` here. Only discs staged
+from then on are of the new type; the discs already burned stay valid and
+are still counted. What to do when blanks or drives of a type are no longer
+sold: [ESTATE_PLANNING.md](../ESTATE_PLANNING.md#6-when-blanks-or-drives-are-no-longer-sold).
+
 **Source refs:** `load_config`, `_load_collections`,
 `_collection_media_types`, `CollectionConfig`
 (`src/lcsas/config/settings.py`).
