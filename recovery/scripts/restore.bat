@@ -2194,20 +2194,19 @@ goto :pw_next
 REM Try the password before the restore (#608).  77 = a key file
 REM rejected it; anything else is left to the restore itself to report.
 set "BIN=%RECOVERY%\bin\%ARCH%\lcsas-restore.exe"
+set "PW_CRASH="
 if not defined T1_HERE goto :pw_ok
 echo [lcsas-restore] checking the password ...
 "%BIN%" --repo "%REPO%" --password-file "%PWFILE%" --list-snapshots >nul 2>nul <nul
 set "PW_RC=%ERRORLEVEL%"
 REM A program that crashed (#1069) ends with a Windows error code such as
 REM 0xC0000005, which cmd shows as a negative number (-1073741819): the
-REM password could not be checked.  That is said, never taken for
-REM "accepted" in silence; the restore then reports the crash itself.
+REM password could not be checked.  That is said (at :pw_ok, once the
+REM window is cleared: PW_CRASH), never taken for "accepted" in silence;
+REM the restore then reports the crash itself.
 REM 0xC000013A (-1073741510) is Ctrl-C, not a crash.
 call :is_crash %PW_RC%
-if not defined IS_CRASH goto :pw_crash_said
-echo [lcsas-restore] could not check the password: lcsas-restore.exe stopped
-echo                 with code %PW_RC% ^(it crashed^).
-:pw_crash_said
+if defined IS_CRASH set "PW_CRASH=%PW_RC%"
 if not "%PW_RC%"=="77" goto :pw_ok
 del /f /q "%PWFILE%" >nul 2>nul
 set "PW_WRONG=1"
@@ -2253,6 +2252,8 @@ REM (#1219).  Without it the way on is the one of a missing program: tier
 REM 2 when one place holds the set, else :tier1_missing.
 call :t1_check
 if defined PW_ON_SCREEN call :clear_typed
+if defined PW_CRASH echo [lcsas-restore] could not check the password: lcsas-restore.exe stopped
+if defined PW_CRASH echo                 with code %PW_CRASH% ^(it crashed^).
 if defined LIST_SNAPSHOTS goto :list_snapshots
 REM --snapshot ID that is the start of no snapshot of the set (#966): said
 REM now, and no way to carry on is offered, as it would fail the same
@@ -4749,7 +4750,10 @@ REM this window stay on its screen for the hours the restore runs, and
 REM the arrow keys bring them back.  cls clears the screen and what can
 REM be scrolled back to, doskey /reinstall the list of typed lines.  A
 REM password from a file or a variable was never shown: nothing is
-REM cleared then.  What the restore works on is said again.
+REM cleared then.  What the restore works on is said again, and so is
+REM every warning from before the password that still holds: the disc
+REM this script runs from must stay in, there is no pack cache, the disc
+REM prompts have no labels.
 set "PW_ON_SCREEN="
 doskey /reinstall >nul 2>nul <nul
 cls
@@ -4759,6 +4763,15 @@ if defined LIST_SNAPSHOTS goto :eof
 echo  Restoring !SET_NAME! into:
 echo     !TARGET!
 echo  A click in this window pauses it: press Esc to go on.
+if not defined STAYING_ON_DISC goto :ct_disc_said
+echo [lcsas-restore] the programs are not in !TOOLS_TOP! -- staying on disc.
+echo                 Do not eject the META disc until the restore has finished.
+call :say_stay_why
+:ct_disc_said
+if not defined CACHE_OK echo [lcsas-restore] there is no pack cache folder, so a disc may be asked for
+if not defined CACHE_OK echo                 more than once.
+if not defined CATALOG_PICK goto :eof
+if not defined CATALOG_ARG echo [lcsas-restore] the disc prompts will not name the discs.
 goto :eof
 
 :say_stay_why

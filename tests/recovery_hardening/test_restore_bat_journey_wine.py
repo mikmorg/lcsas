@@ -883,9 +883,62 @@ def test_password_asked_again_until_it_is_right(fresh: _Wine, tmp_path: Path) ->
     cleared = out.index("The window was cleared, so that what you typed")
     assert out.rindex("Password: ") < cleared < out.index("[tier 1] running"), out
     assert out.count("The window was cleared") == 1, out
+    # No warning that does not hold in this run.
+    for never in ("staying on disc", "no pack cache folder", "will not name the discs"):
+        assert never not in out, out
     _assert_restored(wine.drive_c / "docs", docs, out)
     assert not list(wine.temp.glob("lcsas-pw-*")), "password file left"
     assert (tools / ".done").is_file()
+
+
+def test_the_cleared_window_says_again_that_the_disc_must_stay_in(
+    fresh: _Wine, tmp_path: Path,
+) -> None:
+    """#1226 (restore-bat-11): the copy to the tools folder fails, so the
+    script stays on the META disc and says not to eject it; there is no
+    pack cache folder either.  The clear after the typed password wiped
+    both warnings just before the first disc was asked for.  Files where
+    the script wants folders make both fail."""
+    wine = fresh
+    docs = _docs()
+    _build_set(tmp_path, docs)
+    meta = tmp_path / "meta"
+    _write_meta(meta, [docs])
+    disc_b = tmp_path / "disc_b"
+    _write_disc(disc_b, LABEL_B, [docs], [docs],
+                _catalog(tmp_path / "cat.db", [docs], None))
+    tools = wine.drive_c / "lcsas-stuck"
+    (tools / "in-place").mkdir(parents=True)
+    (tools / ".lcsas-tools").write_text("made by the test\r\n")
+    (tools / "recovery").write_text("a file, not a folder\n")
+    (tools / "in-place" / "pack-cache").write_text("a file, not a folder\n")
+    _make_read_only(meta)
+    try:
+        _map_drive(wine.prefix, "d", meta)
+        _map_drive(wine.prefix, "e", disc_b)
+        run = _Run(wine, "D:\\restore.bat",
+                   {"LCSAS_TOOLS_DIR": "C:\\lcsas-stuck",
+                    "LCSAS_NEWEST_DISC_PROMPT": "0"})
+        try:
+            run.answer("Restore to which folder?", "C:\\docs-stuck")
+            before = run.answer("Password: ", docs.password)
+            run.expect("The window was cleared")
+            after = run.expect("[tier 1] running")
+            run.expect("Restore complete")
+        finally:
+            rc = run.finish()
+        out = run.text
+        _assert_clean(out)
+        assert rc == 0, f"rc={rc}\n{out}"
+        assert "cannot create the pack cache folder" in before, out
+        assert "C:\\lcsas-stuck -- staying on disc." in after, out
+        assert "Do not eject the META disc until the restore has finished." in after, out
+        assert "press Ctrl-C now" in after, out
+        assert "there is no pack cache folder" in after, out
+        assert "will not name the discs" not in after, "the catalog was copied"
+        _assert_restored(wine.drive_c / "docs-stuck", docs, out)
+    finally:
+        _make_writable(meta)
 
 
 def test_split_password_from_two_of_three_cards(fresh: _Wine, tmp_path: Path) -> None:

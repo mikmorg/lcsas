@@ -267,9 +267,11 @@ class _Ran:
 
 def _run(rig: _Rig, meta: _Meta, drives: dict[str, Path],
          env_extra: dict[str, str] | None = None, *,
-         args: tuple[str, ...] = (), tools_name: str | None = None) -> _Ran:
+         args: tuple[str, ...] = (), tools_name: str | None = None,
+         type_password: bool = False) -> _Ran:
     """restore.bat from E: (the META disc), the other drives mapped, the
-    folder question answered E:\\restored, as the script contract runs it."""
+    folder question answered E:\\restored, as the script contract runs it.
+    ``type_password``: at the prompt, not in LCSAS_PASSWORD."""
     wine = rig.wine
     _harden_prefix_drives(wine.prefix)
     _map_drive(wine.prefix, "e", meta.root)
@@ -292,10 +294,14 @@ def _run(rig: _Rig, meta: _Meta, drives: dict[str, Path],
                 "LCSAS_FORCE_NONEMPTY_RESTORE_FOLDER", "LCSAS_PACK_CACHE_DIR",
                 "LCSAS_TIER_FALLBACK", "LCSAS_RELOCATED"):
         env.pop(var, None)
+    answers = "E:\\restored\n"
+    if type_password:
+        env.pop("LCSAS_PASSWORD")
+        answers += PASSWORD + "\n"
     env.update(env_extra or {})
     res = subprocess.run(
         ["wine", "cmd", "/c", "E:\\recovery\\scripts\\restore.bat", *args],
-        input="E:\\restored\n", env=env, cwd=wine.prefix / "drive_c",
+        input=answers, env=env, cwd=wine.prefix / "drive_c",
         capture_output=True, text=True, errors="replace", timeout=180)
     argv_file = meta.bindir / "rustic-static.argv"
     calls: list[list[str]] = []
@@ -484,6 +490,22 @@ def test_a_restore_program_blocked_after_the_password_is_said(
     assert ran.rc == 64, f"rc={ran.rc}\n{out}"
     assert BAD in out, out
     assert "[tier 1]" not in out and "Restore complete" not in out, out
+
+
+def test_a_crash_at_the_password_check_is_said_after_the_window_is_cleared(
+        rig: _Rig, tmp_path: Path) -> None:
+    """#1226 (restore-bat-11): lcsas-restore.exe crashes when it tries a
+    typed password (#1069).  The line about it was printed and then
+    cleared from the window at once, with the password."""
+    meta = _meta(tmp_path, rig, tier1_rc=0)
+    (meta.bindir / "lcsas-restore.list").write_text("-1073741819\n")
+    disc_f = _data_disc(tmp_path / "disc_f", (0, 1))
+    out = _run(rig, meta, {"f": disc_f}, type_password=True).out
+    assert out.count("could not check the password") == 1, out
+    assert "with code -1073741819 (it crashed)." in out, out
+    assert (out.index("The window was cleared")
+            < out.index("could not check the password")
+            < out.index("[tier 1] running")), out
 
 
 _NO_USE = {

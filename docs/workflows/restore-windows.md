@@ -481,7 +481,9 @@ layout) or several.
     (when the marker says the set is split), and the keyboard. The
     script says once that a typed password is visible; once a typed one
     (or typed share cards) is accepted, `:clear_typed` runs `cls` and
-    `doskey /reinstall` and says again what is restored (#1226). Before tier 1
+    `doskey /reinstall` and says again what is restored, and each warning
+    that still holds: the META disc must stay in, no pack cache, disc
+    prompts without labels, a crash at the password check (#1226). Before tier 1
     starts, `lcsas-restore.exe --list-snapshots` tries it
     (`:pw_check`): exit 77 means a key rejected it, and the script says
     `That password is wrong: it does not open the backup set <name>.`

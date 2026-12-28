@@ -1206,11 +1206,12 @@ def test_restore_bat_checks_that_the_restore_program_starts():
 def test_restore_bat_says_why_it_stays_on_the_disc():
     """#1219: when the copy off the disc fails, a computer with one disc
     drive cannot go on: the data discs need the drive.  Both places say
-    the likely causes and what to do."""
+    the likely causes and what to do, and so does :clear_typed (#1226),
+    which clears the window they were said in."""
     content = RESTORE_BAT.read_text()
     code = _code(content)
     stays = [i for i, ln in enumerate(code) if ln.endswith("-- staying on disc.")]
-    assert len(stays) == 2, stays
+    assert len(stays) == 3, stays
     for i in stays:
         assert code[i + 2] == "call :say_stay_why", code[i:i + 3]
     why = "\n".join(_label_body(content, ":say_stay_why"))
@@ -1443,6 +1444,35 @@ def test_restore_bat_clears_what_was_typed_before_the_restore():
     assert [ln for ln in code if ln == "cls"] == ["cls"]
 
 
+def test_restore_bat_says_again_what_the_cleared_window_still_needed():
+    """#1226 (restore-bat-11): the clear also wiped warnings printed just
+    before it: do not eject the META disc, no pack cache folder, disc
+    prompts without labels, and that lcsas-restore.exe crashed on the
+    password (#1069).  Each comes after the clear.  Functional proof
+    (wine): test_restore_bat_journey_wine.py (the disc and the cache),
+    test_restore_bat_tier2_junction_wine.py (the crash)."""
+    content = RESTORE_BAT.read_text()
+    code = _code(content)
+    # Not cut at the subroutine's first plain "goto :eof" by accident.
+    body = _label_body(content, ":clear_typed")
+    after = body[body.index("cls"):]
+    at = after.index("if not defined STAYING_ON_DISC goto :ct_disc_said")
+    said = after[at:after.index(":ct_disc_said")]
+    assert any("Do not eject the META disc" in ln for ln in said), said
+    assert "call :say_stay_why" in said
+    assert any(ln.startswith("if not defined CACHE_OK echo ") for ln in after), after
+    assert any(ln.startswith("if not defined CATALOG_ARG echo ") for ln in after), after
+    # The crash: kept in PW_CRASH, said only after the clear.
+    check = code[code.index(":pw_check"):code.index(":pw_ok")]
+    assert check.index('set "PW_CRASH="') < check.index(
+        "if not defined T1_HERE goto :pw_ok")
+    assert 'if defined IS_CRASH set "PW_CRASH=%PW_RC%"' in check
+    said_at = [i for i, ln in enumerate(code) if "could not check the password" in ln]
+    assert len(said_at) == 1, said_at
+    assert (code.index("if defined PW_ON_SCREEN call :clear_typed") < said_at[0]
+            < code.index("if defined LIST_SNAPSHOTS goto :list_snapshots"))
+
+
 def test_restore_bat_takes_password_file():
     """#953: restore.sh takes --password-file FILE; restore.bat refused
     it as an unknown argument.  It sets LCSAS_PASSWORD_FILE (a full
@@ -1504,10 +1534,12 @@ def test_restore_bat_heir_inputs_966():
     code = _code(content)
     assert 'if /i "%~1"=="--list-snapshots" goto :pa_list' in code
     assert code[code.index(":tier1_present") + 1] == "if defined LIST_SNAPSHOTS goto :pw_section"
-    assert code[code.index(":pw_ok") + 1:code.index(":pw_ok") + 4] == [
-        "call :t1_check",
-        "if defined PW_ON_SCREEN call :clear_typed",
-        "if defined LIST_SNAPSHOTS goto :list_snapshots"]
+    ok = code.index(":pw_ok")
+    assert code[ok + 1:ok + 3] == [
+        "call :t1_check", "if defined PW_ON_SCREEN call :clear_typed"]
+    # Between them only the line about a crash (#1069).
+    assert all(ln.startswith("if defined PW_CRASH echo ") for ln in
+               code[ok + 3:code.index("if defined LIST_SNAPSHOTS goto :list_snapshots")])
     listing = _label_body(content, ":list_snapshots")
     assert '"%BIN%" --repo "%REPO%" --password-file "%PWFILE%" --list-snapshots <nul' in listing
     i = code.index(":pw_ok")

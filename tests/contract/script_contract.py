@@ -752,7 +752,9 @@ int main(int argc, char **argv) {
             /* --help: the start check.  A .help file beside the program
                gives its exit code there (a program that does not start).
                A .help-later file becomes that .help file once --list-
-               has run (a program blocked in the middle of the run). */
+               has run (a program blocked in the middle of the run).
+               A .list file gives the exit code of --list- (a program
+               that crashes on the password check). */
             if (!GetModuleFileNameA(NULL, self, MAX_PATH)) return 99;
             dot = strrchr(self, '.');
             if (dot) *dot = '\0';
@@ -764,6 +766,11 @@ int main(int argc, char **argv) {
             if (strcmp(argv[i], "--help")) {
                 sprintf(out, "%s.help-later", self);
                 rename(out, path);
+                sprintf(path, "%s.list", self);
+                if ((f = fopen(path, "r")) != NULL) {
+                    if (fscanf(f, "%d", &rc) != 1) rc = 98;
+                    fclose(f);
+                }
             }
             return rc;
         }
