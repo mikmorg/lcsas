@@ -221,4 +221,4 @@ jobs:
         run: pytest tests/unit/test_property_*.py -v --junitxml=/tmp/property-long.xml
       - name: Every property test ran (not skipped)
         # 27 test functions, one of them with three cases.
-        run: python3 scripts/ci_min_passed.py /tmp/property-long.xml --min-passed 28 --max-skipped 0
+        run: python3 scripts/ci_min_passed.py /tmp/property-long.xml --min-passed 38 --max-skipped 0
