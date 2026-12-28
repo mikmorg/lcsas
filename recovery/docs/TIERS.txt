@@ -290,16 +290,17 @@ The cascade chooses WHICH TOOL reads the bytes; it assumes the bytes
 themselves are intact.  That assumption is upheld by two independent
 guards applied before/within any tier:
 
-  * RS03 ECC parity (~15% of capacity), wrapped around every burned
-    image, repairs bit-rotted / scratched sectors back to their
-    original bytes.  The parity is spent at restore time by the
-    BUNDLED in-house repair tool ``lcsas-ecc`` -- a small C89 RS03
-    decoder cross-built for all six approved targets and shipped on the
-    META disc next to ``lcsas-restore`` -- so the repair half of this
-    layer needs NOTHING installed (no dvdisaster, no ddrescue).  The
-    heir-facing entry point is ``restore.sh --check-disc <image>``
-    (``restore.bat --check-disc`` on Windows): it runs
-    ``lcsas-ecc verify`` and, on damage, offers ``lcsas-ecc fix``.
+  * RS03 ECC parity (about 12% of a full disc, more on a part-filled
+    one), wrapped around every burned image, repairs bit-rotted /
+    scratched sectors back to their original bytes.  The parity is
+    spent at restore time by the BUNDLED in-house repair tool
+    ``lcsas-ecc`` -- a small C89 RS03 decoder cross-built for all six
+    approved targets and shipped on the META disc next to
+    ``lcsas-restore`` -- so the repair half of this layer needs
+    NOTHING installed (no dvdisaster, no ddrescue).  The heir-facing
+    entry point is ``restore.sh --check-disc <image>`` (``restore.bat
+    --check-disc`` on Windows): it runs ``lcsas-ecc verify`` and, on
+    damage, offers ``lcsas-ecc fix``.
     An image with no ECC data ``lcsas-ecc`` can use (its exit 2:
     none in the image, or ECC data it found but refused, such as a
     damaged header no parity confirms or a grown or cut image, #1139)

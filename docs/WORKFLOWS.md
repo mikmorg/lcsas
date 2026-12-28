@@ -64,14 +64,13 @@ rather than a top-level axis.
 
 - **Media type** — one of `CD700`, `BD25`, `BD50`, `BDXL100`, `MDISC25`,
   `MDISC50`, `MDISC100`, `TEST_TINY`, `TEST_SMALL` (defined in
-  `src/lcsas/config/media.py`). The seven production types carry 15% ECC
-  overhead; the test-only `TEST_TINY` and `TEST_SMALL` carry 0% (see the
-  ECC axis below). A collection may list several (`media_types`): the
-  last volume of a stage then goes on the smallest listed type that
-  holds it ([workflows/collections.md](workflows/collections.md)).
+  `src/lcsas/config/media.py`). On the seven production types 15% of the
+  capacity is kept free for ECC; on the test-only `TEST_TINY` and
+  `TEST_SMALL`, 0% (see the ECC axis below). A collection may list several
+  (`media_types`): the last volume of a stage then goes on the smallest listed
+  type that holds it ([workflows/collections.md](workflows/collections.md)).
   `CD700` suits bounded collections and realistic-size testing, not
-  decades-scale archival — see the sizing and durability notes in
-  `media.py`.
+  decades-scale archival — see the sizing and durability notes in `media.py`.
 - **Multi-repository** — single registered repository vs. several repositories
   sharing the same discs, each with its own password.
 - **OS** — Linux host, Linux live USB, Windows, macOS. Determines
@@ -80,8 +79,9 @@ rather than a top-level axis.
   staging area (assembled ISO image on SSD/HDD), the discs (burned discs).
 - **Multi-copy** — exactly 1 location vs. N locations holding discs of the
   same volume; exercises `volume_copies` rows and `location move`.
-- **ECC** — Always enabled for production media types (BD-R, M-Disc, BDXL — 15%
-  RS03 overhead). The test-only `TEST_TINY` media type is implicitly skipped
+- **ECC** — Always enabled for production media types (BD-R, M-Disc, BDXL):
+  stage keeps 15% of the capacity free for the RS03 data. The test-only
+  `TEST_TINY` media type is implicitly skipped
   (`MediaType.ecc_overhead_pct == 0`). There is no owner-facing toggle.
 - **Live distro** — yes (restore run from a live system booted from USB) vs. no
   (workflow runs under the host OS).

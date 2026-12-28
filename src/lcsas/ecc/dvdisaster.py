@@ -179,8 +179,9 @@ def rs03_pad_target_bytes(image_bytes: int, capacity_bytes: int) -> int | None:
       post-ECC size check decide.
 
     Padding goes to the next rung only, not straight to the medium's own
-    rung: the parity there is already ample (at least 118 roots), and a full-medium pad would turn a tiny last volume
-    into a 24 GB image for no real gain.
+    rung: the parity there is already ample (at least 118 roots), and a
+    full-medium pad would turn a tiny last volume into a 24 GB image for
+    no real gain.
 
     Raises:
         ValueError: if the image is too large for any RS03 medium.

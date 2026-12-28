@@ -1579,13 +1579,13 @@ If the disc itself is unreadable (cracks, scratches, drive errors):
 
   1. Try a different optical drive (drives differ in how aggressively
      they retry weak sectors).
-  2. The discs include RS03 error-correction data (~15% of capacity),
-     and the META disc ships its OWN repair tool -- lcsas-ecc.exe --
-     so you do NOT need to install dvdisaster.  The one extra
-     program you need is a disc-imaging program, for step a:
-     Windows cannot copy a whole disc into an image file by itself,
-     and restore.bat --check-disc works on an image file, not on
-     the drive.
+  2. The discs include RS03 error-correction data (about 12% of a full
+     disc, more on a part-filled one), and the META disc ships its OWN
+     repair tool -- lcsas-ecc.exe -- so you do NOT need to install
+     dvdisaster.  The one extra program you need is a disc-imaging
+     program, for step a: Windows cannot copy a whole disc into an
+     image file by itself, and restore.bat --check-disc works on an
+     image file, not on the drive.
 
      a. Make an image of the scratched disc with a disc-imaging
         program.  ImgBurn (Read mode: Disc -> Image) is one example:

@@ -837,7 +837,8 @@ SCRATCHED / DAMAGED DISC?
   sh restore.sh --check-disc /path/to/disc.iso
   Runs the bundled in-house RS03 ECC tool (lcsas-ecc) to scan the disc
   image for damage and, if any is found, offers to REPAIR it using the
-  ~15% parity that was burned alongside your data.  No externally
+  error-correction data burned with your data (about 12% of a full
+  disc, more on a part-filled one).  No externally
   installed dvdisaster or ddrescue is required -- the repair tool ships
   on this META disc.  It takes an image file, not the drive: image the
   damaged disc first, e.g.

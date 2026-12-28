@@ -994,11 +994,11 @@ If the disc returns I/O errors:
      read, and step 2 can use it.
 
   2. Repair the image with the BUNDLED in-house ECC tool.  Every disc
-     is augmented with DVDisaster RS03 parity (~15% of capacity), and
-     the META disc ships its own RS03 repair tool -- lcsas-ecc -- so
-     you do NOT need to install dvdisaster or anything else.  The
-     easiest path is the one-shot helper, which scans the image and
-     offers to repair it:
+     carries DVDisaster RS03 error-correction data (about 12% of a
+     full disc, more on a part-filled one), and the META disc ships
+     its own RS03 repair tool -- lcsas-ecc -- so you do NOT need to
+     install dvdisaster or anything else.  The easiest path is the
+     one-shot helper, which scans the image and offers to repair it:
 
          sh /mnt/restore.sh --check-disc /media/$USER/USBDISK/disc.iso
 
@@ -1032,22 +1032,22 @@ If the disc returns I/O errors:
      refuses a file that is not exactly a ddrescue map, and says why;
      the image is not touched.
 
-     With the default 15% redundancy, roughly 13-15% of unreadable
-     sectors can be repaired.  Higher configured redundancy raises
-     this proportionally (augmented mode may exceed the configured
-     figure, so treat 13-15% as a conservative floor).  The parity is
-     spread over the disc in small groups of sectors, and each group
-     can lose only so many.  Where a group has lost more, lcsas-ecc
-     still repairs every other group.  It writes a group back only
-     when the parity rebuilds it and the disc's own checksums agree
-     with what it rebuilt; a group it cannot repair, or cannot check
-     because the checksums for it are lost too, is left as it was.
-     It then says how many sectors it repaired (perhaps none) and how
-     many are still damaged, and exits 1.  Use another disc with the
-     same label if you have one.  Without one, go on to step 3 with
-     the image: the restore reads what it can, and lists what it
-     could not in RESTORE_FAILURES.txt.  Treat ANY read error as a
-     signal to re-burn -- do not wait.
+     How much can be repaired: the disc's sectors belong to groups of
+     255, spread over the whole disc.  On a full Blu-ray disc each
+     group can lose at most 30 of its 255 sectors, about 12%; on a
+     part-filled disc it can lose more.  A wrong sector that nothing
+     marks as damaged counts as two.  "lcsas-ecc info IMAGE" prints
+     the number for your disc on its line "nroots".  Where a group has
+     lost more, lcsas-ecc still repairs every other group.  It writes
+     a group back only when the parity rebuilds it and the disc's own
+     checksums agree with what it rebuilt; a group it cannot repair,
+     or cannot check because the checksums for it are lost too, is
+     left as it was.  It then says how many sectors it repaired
+     (perhaps none) and how many are still damaged, and exits 1.  Use
+     another disc with the same label if you have one.  Without one,
+     go on to step 3 with the image: the restore reads what it can,
+     and lists what it could not in RESTORE_FAILURES.txt.  Treat ANY
+     read error as a signal to re-burn -- do not wait.
 
      The repair writes the repaired image next to the old one (as
      disc.iso.part) and only then replaces it, so it needs free space
