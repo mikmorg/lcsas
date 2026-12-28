@@ -1078,14 +1078,17 @@ HOW LONG AND HOW MUCH SPACE
     room to spare.
 
   * The copy goes to the tools folder, usually on drive C:.  When C: is
-    small, put it on another drive, for example a USB disk E:.  Open a
-    Command Prompt and type (D: is the drive of the META disc):
+    small, put the tools folder on another drive, for example a USB disk
+    E:.  Name a new folder: it is deleted when the restore has finished.
+    Open a Command Prompt and type (D: is the drive of the META disc):
 
-        set LCSAS_PACK_CACHE_DIR=E:\lcsas-packs
+        set LCSAS_TOOLS_DIR=E:\lcsas-tools
         D:\restore.bat
 
-    restore.bat does not delete a folder you named yourself: delete it
-    when the restore has finished.
+    If the restore stops, "Resume LCSAS restore.bat" on your Desktop
+    carries on from that folder.  The USB disk must then be connected,
+    under the same drive letter.  Choose a restore folder on a drive
+    with room too, for example E:\restored.
 
 ────────────────────────────────────────────────────────────────────
 ITEMS NOT RESTORED
@@ -1136,6 +1139,10 @@ to the size of the discs; delete it yourself afterwards):
 
     set LCSAS_PACK_CACHE_DIR=E:\lcsas-packs
     D:\restore.bat
+
+"Resume LCSAS restore.bat" does not remember that folder.  If the run
+stops, open a Command Prompt, type the same "set" line, then run the
+Resume file from there with the command the script printed.
 
 ────────────────────────────────────────────────────────────────────
 WHAT IF restore.bat DOES NOT RUN?
@@ -1476,11 +1483,13 @@ same as for restore.sh; see RESTORE.txt):
         share card
   Any other code is the one lcsas-restore.exe stopped with (its 2,
   a usage error, is reported as 1); the message above says how to
-  carry on.  The tools folder goes after exit 0.  After exit 4 it
-  stays only when a data disc was not there ("pack not found" in
+  carry on.  The tools folder goes after a restore that ends with
+  exit 0; --list-snapshots keeps it.  After exit 4 it stays only when
+  a data disc was not there ("pack not found" in
   RESTORE_FAILURES.txt).  After any other exit it stays, so the
-  restore can carry on.  Once a backup set is restored, Q at the menu or the folder question for the next
-  set ends the run with 0, and the tools folder goes.
+  restore can carry on.  Once a backup set is restored, Q at the menu
+  or the folder question for the next set ends the run with 0, and the
+  tools folder goes.
 
 ────────────────────────────────────────────────────────────────────
 ON OLDER WINDOWS (XP / Vista / unpatched 7-8)

@@ -40,6 +40,16 @@ def test_pages_say_when_the_tools_folder_stays_after_exit_4(
     assert "On every exit but 0 and 4" not in flat
 
 
+@pytest.mark.parametrize("page", ["RESTORE.txt", "RESTORE_WINDOWS.txt"])
+def test_exit_codes_say_that_a_list_keeps_the_tools_folder(page: str) -> None:
+    """#1224 (x-consistency-4): --list-snapshots ends with exit 0 and keeps
+    the tools folder, so "goes after exit 0" was not true for it."""
+    flat = _flat((RECOVERY_DOCS / page).read_text(encoding="utf-8"))
+    assert ("goes after a restore that ends with exit 0; --list-snapshots "
+            "keeps it.") in flat
+    assert "goes after exit 0" not in flat
+
+
 def test_restore_txt_says_what_becomes_of_a_file_with_the_lists_name() -> None:
     """#1226 (restore-python-13): the list replaces a restored file of the
     same name, and a run with nothing to list deletes one that starts as
@@ -87,18 +97,24 @@ def test_exit_64_is_not_explained_by_a_disc_for_one_machine() -> None:
 
 def test_windows_guide_says_how_long_and_where_the_copies_go() -> None:
     """#1302 (steady-state-scale-4): the Windows guide gave no disc count
-    and no time, and named the variable that moves the copies off drive
-    C: only under "ITEMS NOT RESTORED"."""
+    and no time, and said how to move the copies off drive C: only under
+    "ITEMS NOT RESTORED".  The folder to move is the tools folder: the
+    Resume file knows it, and does not know LCSAS_PACK_CACHE_DIR."""
     text = (RECOVERY_DOCS / "RESTORE_WINDOWS.txt").read_text(encoding="utf-8")
     assert text.count("\nHOW LONG AND HOW MUCH SPACE\n") == 1
     section = text.split("\nHOW LONG AND HOW MUCH SPACE\n", 1)[1].split("\n\u2500")[0]
     assert "you put each data disc in about once" in _flat(section)
     assert "minutes" in section
-    assert "        set LCSAS_PACK_CACHE_DIR=E:" in section
-    assert "does not delete a folder you named yourself" in _flat(section)
+    assert "        set LCSAS_TOOLS_DIR=E:" in section
+    assert "LCSAS_PACK_CACHE_DIR" not in section
     script = (REPO_ROOT / "recovery" / "scripts" / "restore.bat").read_text(
         encoding="utf-8")
-    assert "if not defined LCSAS_PACK_CACHE_DIR (" in script
+    assert 'set "LCSAS_PACK_CACHE_DIR=%TOOLS%\\pack-cache"' in script
+    assert 'echo set "TOOLS=!LN_TOOLS!"' in script
+    save = script.split("\n:save_resume\n", 1)[1].split("\n:resume_unsaved\n", 1)[0]
+    assert "PACK_CACHE" not in save
+    later = text.split("set LCSAS_PACK_CACHE_DIR=E:", 1)[1].split("\n\u2500")[0]
+    assert '"Resume LCSAS restore.bat" does not remember that folder.' in later
     need = text.split("You DO need:", 1)[1].split("QUICK START", 1)[0]
     assert "HOW LONG AND HOW MUCH SPACE" in need
 
