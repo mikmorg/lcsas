@@ -167,6 +167,19 @@ def test_old_config_key_is_an_error_naming_the_new_key(tmp_path, text, message):
     assert message in str(exc.value)
 
 
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ('[repos.a]\nmirror_path = "m"\nencryption_key_id = "k1"\n',
+         "[repos.a] encryption_key_id was removed: delete the line"),
+    ],
+)
+def test_removed_config_key_is_an_error_saying_what_to_do(tmp_path, text, message):
+    with pytest.raises(ValueError, match=r"was removed") as exc:
+        load_config(_toml(tmp_path, text))
+    assert message in str(exc.value)
+
+
 def test_old_config_key_fails_a_command_with_the_message(tmp_path, capsys):
     cfg = _toml(tmp_path, '[paths]\ndatabase = "x.db"\n')
     assert main(["--config", str(cfg), "status"]) == 1

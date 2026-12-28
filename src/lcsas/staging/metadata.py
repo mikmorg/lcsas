@@ -2363,11 +2363,9 @@ source/docs/RESTIC_FORMAT_SPEC.md on the LCSAS META disc.
             lines.append("")
         else:
             # #1261: a set with no table is listed too, by its catalog
-            # name; the config names no key or password file for it.
+            # name; the config names no password file for it.
             for name, repo in _page_sets(config, states).items():
                 lines.append(f"Backup set: {name}")
-                if repo is not None and repo.encryption_key_id:
-                    lines.append(f"  Key ID: {repo.encryption_key_id}")
                 if repo is not None and repo.password_file:
                     # #955: the owner's file, which the heir does not
                     # have; the heir types the password itself.
@@ -2481,14 +2479,11 @@ source/docs/RESTIC_FORMAT_SPEC.md on the LCSAS META disc.
         if owner_text.archive_owner or owner_text.archive_description:
             lines.append("")
 
-        sets = _page_sets(config, states) if list_sets else {}
+        sets = backup_set_names(config, states) if list_sets else []
         if sets:
             lines.append("BACKUP SETS")
             lines.append("-----------")
-            for name, repo in sets.items():
-                lines.append(f"  {name}")
-                if repo is not None and repo.encryption_key_id:
-                    lines.append(f"    Key ID: {repo.encryption_key_id}")
+            lines += [f"  {name}" for name in sets]
             lines.append("")
 
         lines.append("NOTE: Filesystem paths are omitted because they are")

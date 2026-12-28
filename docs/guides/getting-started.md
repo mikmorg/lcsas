@@ -203,7 +203,9 @@ archive_description = "Family documents and photos"
 # Printed on every disc: someone an heir can ask for technical help.
 technical_contact   = "EDIT ME: a name and how to reach them"
 # Printed on every disc and on the cards: WHO holds the password.
-# Name a person, never a place a thief could look in.
+# Name a person, never a place a thief could look in. It is free text for
+# all repositories: if different people hold the passwords, say who holds
+# which ("family: ask Ann; work: ask Bob").
 password_hints      = "EDIT ME: for example, Ask my sister Ann"
 
 [repos.family]

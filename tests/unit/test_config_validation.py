@@ -335,7 +335,8 @@ class TestStagingRepoOverlap:
         repo = self._repo(tmp_path / "elsewhere")
         errors = validate_config(_with(cfg, staging_path=repo.mirror_path,
                                        repositories={"family": repo}))
-        assert _errors_mentioning(errors, "[paths] staging and [repos.family] mirror_path are the same folder:")
+        assert _errors_mentioning(
+            errors, "[paths] staging and [repos.family] mirror_path are the same folder:")
 
     def test_mirror_base_is_not_checked_beside_a_table(self, tmp_path):
         """#1222: nothing reads mirror_base once there is a table, so
@@ -638,12 +639,12 @@ class TestUnknownKeyWarnings:
     [repos.family]
     mirror_path = "/mnt/mirror/family"
     password_file = "/root/keys/family.key"
-    encryption_key_id = "k1"
             """,
             caplog,
         )
         assert not [w for w in warns if "Unknown" in w], warns
-        assert cfg.repositories["family"].encryption_key_id == "k1"
+        assert cfg.repositories["family"].password_file == Path(
+            "/root/keys/family.key")
 
     def test_warnings_do_not_make_validate_config_fail(self, tmp_path, caplog):
         """Unknown keys are advisory: a config that loads with warnings and has

@@ -116,7 +116,6 @@ class RepositoryConfig:
     name: str
     mirror_path: Path               # e.g. /mnt/mirror/family
     password_file: Path | None = None
-    encryption_key_id: str = ""
     # Per-repository password split (#587).  None = use the [defaults]
     # value; LCSASConfig.repo_split resolves the pair.
     key_split: bool | None = None
@@ -198,11 +197,17 @@ _RETIRED_REPO_KEYS = (
     ("key_threshold", "split_threshold"),
     ("key_shares", "split_shares"),
 )
+# Config keys removed before v1.0.0, with what to do instead.
+_REMOVED_REPO_KEYS = (
+    # #1222: no command read it; the catalog records the key file itself.
+    ("encryption_key_id", "delete the line"),
+)
 
 
 def retired_toml_key_errors(raw: dict[str, Any]) -> list[str]:
     """One error per retired config key, in the form ``[section] OLD was
-    renamed: use NEW``.  An old key is never ignored."""
+    renamed: use NEW``, or ``[section] OLD was removed: WHAT TO DO``.  An
+    old key is never ignored."""
     found: list[str] = []
     for section, old, new in _RETIRED_KEYS:
         table = raw.get(section, {})
@@ -216,6 +221,9 @@ def retired_toml_key_errors(raw: dict[str, Any]) -> list[str]:
             for old, new in _RETIRED_REPO_KEYS:
                 if old in cfg:
                     found.append(f"[repos.{name}] {old} was renamed: use {new}")
+            for old, instead in _REMOVED_REPO_KEYS:
+                if old in cfg:
+                    found.append(f"[repos.{name}] {old} was removed: {instead}")
     return found
 
 
@@ -244,8 +252,8 @@ def unknown_toml_keys(raw: dict[str, Any]) -> list[str]:
         "password_hints", "technical_contact",
     }
     known_repo_keys = {
-        "mirror_path", "password_file", "encryption_key_id",
-        "split", "split_threshold", "split_shares", "sources",
+        "mirror_path", "password_file", "split", "split_threshold",
+        "split_shares", "sources",
     }
 
     unknown_sections = set(raw.keys()) - known_sections
@@ -306,9 +314,8 @@ _SURVIVE_TYPES = {
     "password_hints": "str", "technical_contact": "str",
 }
 _REPO_TYPES = {
-    "mirror_path": "str", "password_file": "str", "encryption_key_id": "str",
-    "split": "bool", "split_threshold": "int", "split_shares": "int",
-    "sources": "strlist",
+    "mirror_path": "str", "password_file": "str", "split": "bool",
+    "split_threshold": "int", "split_shares": "int", "sources": "strlist",
 }
 _COLLECTION_TYPES = {
     "location": "str", "media_type": "str", "media_types": "strlist",
@@ -526,7 +533,6 @@ def load_config(config_path: Path) -> LCSASConfig:  # noqa: C901
             name=repo_name,
             mirror_path=resolve(repo_cfg["mirror_path"]),
             password_file=resolve(pw_file) if pw_file else None,
-            encryption_key_id=repo_cfg.get("encryption_key_id", ""),
             key_split=None if repo_split is None else bool(repo_split),
             key_threshold=repo_cfg.get("split_threshold"),
             key_shares=repo_cfg.get("split_shares"),
