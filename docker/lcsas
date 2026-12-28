@@ -66,7 +66,9 @@ args=( --rm -i )
 
 # Only allocate a TTY when there actually is one; -t breaks under cron, pipes
 # and CI.  -i stays on regardless: restore and multi-repository paths prompt.
-if [ -t 0 ] && [ -t 1 ]; then
+# #1221: stderr counts too.  With -t Docker sends the container's stderr to
+# stdout, so "2>errors.log" typed at a terminal would leave that file empty.
+if [ -t 0 ] && [ -t 1 ] && [ -t 2 ]; then
     args+=( -t )
 fi
 

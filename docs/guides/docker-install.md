@@ -366,7 +366,7 @@ open a newer one.
 | v1.0.0-rc15 (there was no rc14) | **v11** | Commands and flags, [below](#v100-rc15-commands-and-flags) |
 | v1.0.0-rc16 | **v12** | Flags and new refusals, [below](#v100-rc16-flags-and-refusals) |
 | v1.0.0-rc17 | v12 | No name and no format changes. A dvdisaster older than 0.79.6 is refused; the image has 0.79.10. An image built from an earlier release cannot stage 100 GB discs. New refusals and a changed copy command, [below](#v100-rc17-refusals-and-the-copy-to-the-writer-computer) |
-| v1.0.0-rc18 | v12 | Config keys, flags, exit codes and where messages go, [below](#v100-rc18-config-keys-flags-and-exit-codes): scripts and cron jobs may need a change. Copy `lcsas-stage-all` too. Run `lcsas config check` after the upgrade. |
+| v1.0.0-rc18 | v12 | Config keys, flags, exit codes and where messages go, [below](#v100-rc18-config-keys-flags-and-exit-codes): scripts and cron jobs may need a change. Copy `lcsas` and `lcsas-stage-all` too. Run `lcsas config check` after the upgrade. |
 | v1.0.0 | v12 | The last release candidate with the version changed |
 
 Every release: make a new META disc. No disc already burned has to be burned
@@ -514,6 +514,9 @@ scripts and cron jobs:
 - `2>/dev/null` now hides the errors: take it out.
 - `lcsas verify --all --iso > /dev/null` in a crontab now does what you may
   want: cron mails you only when there is a warning or an error.
+- Copy the `docker/lcsas` of this release too: with the old one,
+  `lcsas scan 2> errors.log` typed at a terminal leaves `errors.log` empty
+  and shows the errors on the screen.
 - `lcsas status --json` is as before: stdout is the JSON document alone.
 - `lcsas-stage-all` still prints what each stage says, its errors too, on
   stdout.

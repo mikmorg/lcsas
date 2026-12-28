@@ -16,9 +16,12 @@ import pytest
 WRAPPER = Path(__file__).resolve().parents[2] / "docker" / "lcsas"
 
 
-def _run(tmp_path: Path, *args: str) -> tuple[subprocess.CompletedProcess[str], str]:
+def _run(
+    tmp_path: Path, *args: str, **streams: int,
+) -> tuple[subprocess.CompletedProcess[str], str]:
     """The wrapper's result, and what it passed to ``docker run`` ("" when
-    it started none)."""
+    it started none).  *streams*: its stdin, stdout or stderr, when not
+    captured."""
     root, extra = tmp_path / "root", tmp_path / "extra"
     bin_dir, log = tmp_path / "bin", tmp_path / "docker.log"
     for folder in (root, extra, bin_dir):
@@ -32,7 +35,8 @@ def _run(tmp_path: Path, *args: str) -> tuple[subprocess.CompletedProcess[str], 
            "LCSAS_CONFIG": str(root / "lcsas.toml")}
     result = subprocess.run(
         ["bash", str(WRAPPER), *[a.replace("@", str(tmp_path)) for a in args]],
-        env=env, capture_output=True, text=True, timeout=60, check=False)
+        env=env, text=True, timeout=60, check=False,
+        **{"stdout": subprocess.PIPE, "stderr": subprocess.PIPE, **streams})
     return result, log.read_text() if log.exists() else ""
 
 
@@ -72,6 +76,27 @@ def test_a_path_in_a_mount_reaches_the_container(
     result, ran = _run(tmp_path, "estate", "card", *words)
     assert result.returncode == 0, result.stderr
     assert " ".join(words).replace("@", str(tmp_path)) in ran
+
+
+@pytest.mark.parametrize("piped", [None, "stdin", "stdout", "stderr"])
+def test_a_terminal_only_when_all_three_streams_are_one(
+    tmp_path: Path, piped: str | None,
+) -> None:
+    """#1221: with ``-t`` Docker sends stderr to stdout, so ``lcsas scan
+    2>errors.log`` typed at a terminal left the file empty."""
+    leader, terminal = os.openpty()
+    streams = dict.fromkeys(("stdin", "stdout", "stderr"), terminal)
+    if piped is not None:
+        streams[piped] = subprocess.DEVNULL
+    try:
+        result, ran = _run(tmp_path, "scan", **streams)
+    finally:
+        os.close(terminal)
+        os.close(leader)
+    assert result.returncode == 0
+    words = ran.split()
+    assert ("-t" in words) == (piped is None), ran
+    assert "-i" in words, "a question could not be answered"
 
 
 def test_no_arguments_prints_the_header_comment(tmp_path: Path) -> None:
