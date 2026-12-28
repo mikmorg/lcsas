@@ -1,0 +1,18 @@
+Package: lcsas-burner
+Version: @VERSION@
+Architecture: all
+Maintainer: LCSAS maintainers <noreply@lcsas.invalid>
+Installed-Size: @INSTALLED_SIZE@
+Depends: lcsas-core (= @VERSION@), rsync, openssh-client
+Section: utils
+Priority: optional
+Homepage: https://github.com/mikmorg/lcsas
+Description: backups on optical discs that an heir can restore (disc writer)
+ For the computer with the disc writer, when LCSAS makes the ISO images on
+ another one, the server:
+ .
+  * lcsas-fetch copies the ISO images from the server;
+  * lcsas-burn burns them and reads each disc back;
+  * lcsas-send-receipts has the server record the discs.
+ .
+ They reach the server over ssh. They need no password of the archive.

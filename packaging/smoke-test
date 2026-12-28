@@ -1,0 +1,146 @@
+#!/usr/bin/env bash
+#
+# smoke-test -- install the packages in a clean container and use them (#1333).
+#
+#   docker run --rm -v FOLDER:/packages:ro \
+#       -v "$PWD/packaging/smoke-test:/smoke-test:ro" \
+#       ubuntu:24.04 bash /smoke-test /packages complete
+#
+# FOLDER is where packaging/build_deb.py put the packages.  The last word
+# says what this system must do with the package lcsas:
+#
+#   complete   install it, and make an ISO image with it (Ubuntu 24.04)
+#   refused    refuse it, because its dvdisaster is too old (Debian 12)
+#
+# Everywhere, lcsas-core and lcsas-burner must install, answer, and leave
+# nothing behind when they are removed.
+#
+# It installs and removes packages as root, so it runs in a container only.
+# .github/workflows/packages.yml runs it on both systems.
+
+set -euo pipefail
+
+say()  { printf '\n== %s\n' "$*"; }
+fail() { printf 'smoke-test: FAILED: %s\n' "$*" >&2; exit 1; }
+
+exec < /dev/null    # a question fails the test instead of waiting
+[ -e /.dockerenv ] || fail "run it in a throwaway container: it installs and removes packages"
+[ "$#" -eq 2 ] || fail "usage: smoke-test FOLDER complete|refused"
+case "$2" in complete|refused) want=$2 ;; *) fail "usage: smoke-test FOLDER complete|refused" ;; esac
+cd "$1"
+core=$(echo ./lcsas-core_*_all.deb)
+burner=$(echo ./lcsas-burner_*_all.deb)
+complete=$(echo ./lcsas_*.deb)
+for file in "$core" "$burner" "$complete"; do
+    [ -f "$file" ] || fail "not exactly one package: $file"
+done
+export DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8
+apt_install() { apt-get install -y --no-install-recommends "$@"; }
+
+# After a removal, no file or folder of ours may be left.
+nothing_left() {
+    local left
+    left=$(find /usr /etc -name '*lcsas*')
+    [ -z "$left" ] || fail "left behind after the removal: $left"
+}
+
+say "1. lcsas-core and lcsas-burner"
+apt-get update
+apt_install "$core" "$burner"
+version=$(dpkg-deb -f "$core" Version)
+[ "$(lcsas --version)" = "lcsas ${version/\~/}" ] \
+    || fail "lcsas --version says '$(lcsas --version)', the package is $version"
+lcsas burn-iso --help > /dev/null
+for helper in lcsas-fetch lcsas-burn lcsas-send-receipts; do
+    "$helper" --help | grep -q "^$helper" || fail "$helper --help says nothing of itself"
+done
+[ -f /usr/share/lcsas/examples/lcsas-burner.conf ] || fail "no example settings file"
+
+say "2. Their removal"
+apt-get purge -y lcsas-burner lcsas-core
+nothing_left
+
+if [ "$want" = refused ]; then
+    say "3. lcsas is refused here"
+    need=$(dpkg-deb -f "$complete" Depends | grep -o 'dvdisaster ([^)]*)')
+    apt-cache policy dvdisaster | tee /tmp/policy
+    # Refused for its version, not because apt knows no dvdisaster at all.
+    grep -q 'Candidate: [0-9]' /tmp/policy || fail "apt offers no dvdisaster here"
+    if apt_install "$core" "$complete" > /tmp/refusal 2>&1; then
+        fail "lcsas was installed here, but its dvdisaster is too old"
+    fi
+    cat /tmp/refusal
+    grep -qF "$need" /tmp/refusal || fail "apt does not name $need as the reason"
+    nothing_left
+    say "PASSED: lcsas-core and lcsas-burner install; lcsas is refused, and apt says why"
+    exit 0
+fi
+
+say "3. lcsas, beside a rustic of the owner"
+# It must stay as it is, and LCSAS must not run it.
+cat > /usr/local/bin/rustic <<'SH'
+#!/bin/sh
+: > /tmp/own-rustic-ran
+exit 99
+SH
+chmod 755 /usr/local/bin/rustic
+own=$(sha256sum /usr/local/bin/rustic)
+apt_install "$core" "$burner" "$complete"
+lcsas-rustic --version
+dvdisaster --version
+lcsas-receipts --help | grep -q '^lcsas-receipts' || fail "lcsas-receipts --help says nothing of itself"
+[ -f /usr/share/lcsas/examples/lcsas.toml ] || fail "no example config"
+
+say "4. Back up, scan, stage a CD with RS03 error correction"
+useradd --create-home owner
+home=/home/owner
+owner() { (cd "$home" && runuser -u owner -- env HOME="$home" "$@"); }
+owner mkdir -p "$home/lcsas/mirror" "$home/lcsas/staging" "$home/data" "$home/.config/lcsas"
+owner sh -c 'umask 077; echo "smoke test password" > lcsas/password.txt'
+owner sh -c 'head -c 3000000 /dev/urandom > data/file.bin'
+# CD700 is the smallest media type with error correction.
+owner sh -c 'cat > .config/lcsas/lcsas.toml' <<TOML
+[paths]
+staging = "$home/lcsas/staging"
+catalog = "$home/lcsas/catalog.db"
+
+[defaults]
+media_type          = "CD700"
+label_prefix        = "SMOKE"
+metadata_reserve_mb = 0
+
+[survivability]
+password_hints = "Smoke test: no real archive"
+
+[repos.documents]
+mirror_path   = "$home/lcsas/mirror/documents"
+password_file = "$home/lcsas/password.txt"
+TOML
+rustic() {
+    owner lcsas-rustic -r "$home/lcsas/mirror/documents" \
+        --password-file "$home/lcsas/password.txt" "$@"
+}
+rustic init
+rustic backup "$home/data"
+owner lcsas init
+owner lcsas repo add documents "$home/lcsas/mirror/documents"
+owner lcsas scan
+owner lcsas stage
+iso=$(find "$home/lcsas/staging" -name '*.iso')
+[ -f "$iso" ] || fail "expected one ISO image, got: $iso"
+[ -f "$iso.staged" ] || fail "the stage wrote no $iso.staged"
+size=$(stat -c %s "$iso")
+echo "staged: ${iso##*/}, $size bytes"
+# 3 MB of data: only the error correction can fill the rest of the CD.
+[ "$size" -gt 500000000 ] || fail "the ISO image has no error correction data"
+owner lcsas verify "$(basename "$iso" .iso)" --iso
+owner dvdisaster -i "$iso" -t > /tmp/dvdisaster.log || { cat /tmp/dvdisaster.log; fail "dvdisaster refuses the ISO image"; }
+[ ! -e /tmp/own-rustic-ran ] || fail "lcsas ran the owner's rustic, not the one it brought"
+
+say "5. The removal"
+apt-get purge -y lcsas lcsas-burner lcsas-core
+nothing_left
+[ "$(sha256sum /usr/local/bin/rustic)" = "$own" ] || fail "the owner's rustic was changed"
+[ -f "$iso" ] || fail "the removal touched the owner's files"
+
+say "PASSED: the three packages install, make an ISO image, and go away"

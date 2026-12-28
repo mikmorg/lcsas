@@ -1,0 +1,60 @@
+name: packages
+
+# The Debian/Ubuntu packages lcsas-core, lcsas-burner and lcsas build,
+# install, work and go away again (#1333).
+#
+# packaging/smoke-test does the checking, in a clean container of each
+# system: on Ubuntu 24.04 all three install, and lcsas backs up, scans and
+# stages a CD with RS03 error correction; on Debian 12 lcsas-core and
+# lcsas-burner install, and apt refuses lcsas, because Debian 12 has
+# dvdisaster 0.79.5.  Any failed step fails the job; nothing in it skips.
+#
+# The packages stay on the runner and go away with it: this workflow keeps
+# no artifact and publishes nothing.  They are attached to a release only
+# by hand, from v1.0.0 on, when the owner says so each time
+# (packaging/README.md).
+#
+# No `schedule:` here (#462).
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/packages.yml"
+      - "packaging/**"
+      # The version, and the oldest Python.
+      - "pyproject.toml"
+      # The oldest xorriso and dvdisaster, which become dependencies.
+      - "src/lcsas/burn/tool_versions.py"
+      # The commands and flags the helpers and the smoke test use.
+      - "src/lcsas/cli/parser.py"
+      # The rustic that the package lcsas brings.
+      - "recovery/UPSTREAM.sha256"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  packages:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the packages
+        run: |
+          python3 packaging/build_deb.py --output "$RUNNER_TEMP/packages"
+          for file in "$RUNNER_TEMP"/packages/*.deb; do
+            dpkg-deb --info "$file"
+          done
+      # Tags, not digests: the packages are for these systems as they are
+      # today, and apt inside takes today's packages anyway.
+      - name: Debian 12 (lcsas is refused, the other two work)
+        run: |
+          docker run --rm -v "$RUNNER_TEMP/packages:/packages:ro" \
+            -v "$PWD/packaging/smoke-test:/smoke-test:ro" \
+            debian:12 bash /smoke-test /packages refused
+      - name: Ubuntu 24.04 (all three, and a staged ISO image)
+        run: |
+          docker run --rm -v "$RUNNER_TEMP/packages:/packages:ro" \
+            -v "$PWD/packaging/smoke-test:/smoke-test:ro" \
+            ubuntu:24.04 bash /smoke-test /packages complete
