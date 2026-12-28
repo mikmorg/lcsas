@@ -38,6 +38,7 @@ from lcsas.utils.pack_layout import (
 from lcsas.utils.timestamps import parse_utc
 
 if TYPE_CHECKING:
+    from lcsas.config.settings import RepositoryConfig
     from lcsas.db.password_state import PasswordState, PasswordStates
 
 # restore.standalone_builder is a stdlib-only leaf that generates the tier-3 reader
@@ -410,7 +411,8 @@ def split_view(
 
     *config*: the config whose tables the page lists (the config join's
     ``heir_config``).  A table is looked up by the table name its state
-    has (``state.config_name``).  *states*: the password states, read
+    has (``state.config_name``) and listed by the name the pages give its
+    set (:func:`_shown_tables`).  *states*: the password states, read
     with the same join; None is no catalog, the config's split.
 
     Beside the tables, the active catalog repositories with no table
@@ -434,12 +436,12 @@ def split_view(
     stated = {s.config_name: s.split for s in states
               if s.config_name is not None}
     listed: dict[str, tuple[int, int] | None] = {}
-    for name in sorted(config.repositories):
-        if name in stated:
-            split = stated[name]
+    for table, name in _shown_tables(config, states).items():
+        if table in stated:
+            split = stated[table]
             listed[name] = None if split is None else (split.k, split.n)
             continue
-        says, k, n = config.repo_split(name)
+        says, k, n = config.repo_split(table)
         listed[name] = (k, n) if says else None
     # #1261: the sets with no table, whose markers are on the disc too.
     for state in untabled_sets(config, states):
@@ -478,13 +480,38 @@ def untabled_sets(
         key=lambda s: s.name))
 
 
+def _shown_tables(
+    config: LCSASConfig, states: PasswordStates | None,
+) -> dict[str, str]:
+    """Each table of *config*, sorted, and the name the pages give its
+    backup set: the table name, but the catalog name for a table named by
+    its repository's catalog ID (#1217,
+    :meth:`~lcsas.db.password_state.PasswordStates.shown_names`)."""
+    names = states.shown_names() if states is not None else {}
+    placed = {s.config_name: names[s.repo_id] for s in states or ()
+              if s.repo_id is not None and s.config_name is not None}
+    return {t: placed.get(t, t) for t in sorted(config.repositories)}
+
+
+def _page_sets(
+    config: LCSASConfig, states: PasswordStates | None,
+) -> dict[str, RepositoryConfig | None]:
+    """The backup sets a page names, sorted, each with its table: those of
+    *config* (the config join's ``heir_config``, named by
+    :func:`_shown_tables`) and :func:`untabled_sets`, which have none
+    (#1261)."""
+    sets: dict[str, RepositoryConfig | None] = {
+        s.name: None for s in untabled_sets(config, states)}
+    for table, name in _shown_tables(config, states).items():
+        sets[name] = config.repositories[table]
+    return dict(sorted(sets.items()))
+
+
 def backup_set_names(
     config: LCSASConfig, states: PasswordStates | None,
 ) -> list[str]:
-    """The backup sets a page names, sorted: *config*'s tables (the
-    config join's ``heir_config``) and :func:`untabled_sets` (#1261)."""
-    return sorted({*config.repositories,
-                   *(s.name for s in untabled_sets(config, states))})
+    """The names of :func:`_page_sets`."""
+    return list(_page_sets(config, states))
 
 
 def _untabled_view(
@@ -2337,8 +2364,7 @@ source/docs/RESTIC_FORMAT_SPEC.md on the LCSAS META disc.
         else:
             # #1261: a set with no table is listed too, by its catalog
             # name; the config names no key or password file for it.
-            for name in backup_set_names(config, states):
-                repo = config.repositories.get(name)
+            for name, repo in _page_sets(config, states).items():
                 lines.append(f"Backup set: {name}")
                 if repo is not None and repo.encryption_key_id:
                     lines.append(f"  Key ID: {repo.encryption_key_id}")
@@ -2455,13 +2481,12 @@ source/docs/RESTIC_FORMAT_SPEC.md on the LCSAS META disc.
         if owner_text.archive_owner or owner_text.archive_description:
             lines.append("")
 
-        names = backup_set_names(config, states) if list_sets else []
-        if names:
+        sets = _page_sets(config, states) if list_sets else {}
+        if sets:
             lines.append("BACKUP SETS")
             lines.append("-----------")
-            for name in names:
+            for name, repo in sets.items():
                 lines.append(f"  {name}")
-                repo = config.repositories.get(name)
                 if repo is not None and repo.encryption_key_id:
                     lines.append(f"    Key ID: {repo.encryption_key_id}")
             lines.append("")

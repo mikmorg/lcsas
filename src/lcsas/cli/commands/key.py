@@ -157,7 +157,7 @@ def cmd_key_card(args: argparse.Namespace) -> int:
                 check_code = _check_code(password)
 
     card = _recovery_card_text(
-        repo=repo_name,
+        repo=_card_set_name(args, config, repo_name),
         key_file_name=repo_cfg.password_file.name,
         # #1160 decision 11: a hint of blanks prints the fill-in blank.
         storage_hints=owner_text.password_hints,
@@ -234,6 +234,36 @@ def _check_card_password(
     )
     if err is not None:
         raise PasswordRefusedError(err)
+
+
+def _card_set_name(
+    args: argparse.Namespace, config: LCSASConfig | None, repo: str,
+) -> str:
+    """The backup set's name on its card: *repo*, the ``--repo`` word, but
+    for a catalog ID (a table named by it, or the word for a repository
+    with no table) the name the discs give the set (#1217): the restore
+    asks for the set by that name, never by a UUID.  *repo* too when
+    there is no catalog, or it cannot be read."""
+    from lcsas.config.table_join import Reads, TableJoin
+    from lcsas.db.password_state import password_states
+    from lcsas.exceptions import LcsasError
+
+    if config is None:
+        return repo
+    db_path = _resolve_db_path(args, config)
+    if not db_path.exists():
+        return repo
+    try:
+        with _open_catalog(args, config, mode="read", db_path=db_path) as conn:
+            join = TableJoin.of(conn, config, reads=Reads.NONE)
+            found = join.find(repo)
+            if found is None or found.repo_id != repo:
+                return repo
+            names = password_states(conn, config, join).shown_names()
+    except (LcsasError, sqlite3.Error, ValueError, OSError) as e:
+        logger.debug("No set name for the card from the catalog: %s", e)
+        return repo
+    return names.get(repo, repo)
 
 
 def _say_card_split(
@@ -1298,12 +1328,13 @@ def cmd_key_split(args: argparse.Namespace) -> int:
     # the owner's alone.
     out_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
 
+    set_name = _card_set_name(args, config, args.repo)
     for i, mnemonic in enumerate(mnemonics, start=1):
         share_path = out_dir / f"{args.repo}-share-{i}.txt"
         card_path = out_dir / f"{args.repo}-share-{i}-card.txt"
         _write_private_file(share_path, (mnemonic + "\n").encode("utf-8"))
         card = _share_card_text(
-            args.repo, i, threshold, shares, mnemonic, split_date, split_id
+            set_name, i, threshold, shares, mnemonic, split_date, split_id
         )
         _write_private_file(card_path, card.encode("utf-8"))
 

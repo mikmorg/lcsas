@@ -228,7 +228,8 @@ def _warn_repo_names(join: TableJoin, config: LCSASConfig) -> None:
         repo = join.repository(key)
         if repo is not None and join.name_clash(key) is not None:
             continue  # _config_check_repo_tables reports it (#1186)
-        if (repo is not None and repo.name != key
+        # A table named by the catalog ID is shown by the catalog name.
+        if (repo is not None and key not in (repo.name, repo.repo_id)
                 and join.evidence(key) == "mirror path"):
             logger.warning(
                 f"[repos.{key}]: its mirror {repo_cfg.mirror_path} is "

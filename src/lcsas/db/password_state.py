@@ -587,6 +587,32 @@ class PasswordStates(Sequence[PasswordState]):
         """The state of the catalog repository *repo_id*, or None."""
         return self._by_id.get(repo_id)
 
+    def shown_names(self) -> dict[str, str]:
+        """By repo_id, the name a page, a card or a marker gives each
+        catalog repository's backup set (#1217).
+
+        :attr:`PasswordState.name`, except for a table named by its own
+        repository's catalog ID, which the config join advises when a
+        name would be a guess: an heir cannot tell sets apart by a UUID,
+        so the set has its catalog name.  It keeps the ID when another
+        set has that name, ignoring case: no two sets share a name
+        because of this rule.  ``--repo``, ``repo_split`` and the
+        ``config.repositories`` keys take the table name, never this."""
+        rows = [(s.repo_id, s) for s in self._states if s.repo_id is not None]
+        shown = {rid: (s.catalog_name or rid) if s.config_name == rid
+                 else s.name for rid, s in rows}
+        out = dict(shown)
+        for rid, state in rows:
+            if state.config_name != rid:
+                continue
+            others = {name.lower() for r, name in shown.items() if r != rid}
+            # A retired set is listed by its catalog name.
+            others |= {(s.catalog_name or "").lower() for r, s in rows
+                       if r != rid and not s.active}
+            if shown[rid].lower() in others:
+                out[rid] = rid
+        return out
+
     def record_for(self, repo_id: str) -> Split | None:
         """The recorded split of *repo_id*.
 

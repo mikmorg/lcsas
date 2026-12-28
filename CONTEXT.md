@@ -151,7 +151,9 @@ _Avoid_: config block, repo config
 
 **Table name**:
 The `<name>` of a repository table, what `--repo` usually takes. It may
-differ from the catalog name.
+differ from the catalog name. The discs and the cards name a backup set by
+it, except a table named by the catalog ID: that set is named by its catalog
+name there, unless another set has that name.
 _Avoid_: config key, table key ("key" means a key file)
 
 **Catalog name**, **catalog ID**:

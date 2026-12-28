@@ -27,6 +27,9 @@ from tests.unit.password_state_archive import (
     KEY_NEW,
     KEY_NOW,
     KEY_OLD,
+    NOT_SPLIT,
+    PHOTOS,
+    SPLIT_2_OF_3,
     Archive,
     Repo,
     archive,
@@ -118,6 +121,89 @@ def test_discs_and_the_card_list_only_the_joined_active_sets(
     assert "  Backup sets : documents\n" in card
     assert "newset" not in card
     assert "    photos: retired.  None of its backups is on a disc.\n" in card
+
+
+def test_a_table_named_by_the_catalog_id_is_shown_by_the_catalog_name(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    """#1217: the config join advises naming a table by the catalog ID.
+    Discs and cards then named the backup set by that UUID, which no heir
+    can tell from another.  They name it by its catalog name, and its
+    split, read by the table name, is still found."""
+    pw = tmp_path / "pw"
+    pw.write_text("a long enough password for the test\n")
+    a = archive(tmp_path, [
+        Repo("photos", key=PHOTOS, record=(2, 3, 7),
+             table=f'password_file = "{pw}"\n{SPLIT_2_OF_3}'),
+        Repo("documents", table=NOT_SPLIT)])
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        a.run("config", "check")
+    assert "rename it back" not in caplog.text
+    assert a.stage() == 0
+    disc = a.disc()
+    start, info, summary = (
+        (disc / page).read_text(encoding="utf-8") for page in (
+            "START_HERE.txt", "PASSWORD_INFO.txt", "CONFIG_SUMMARY.txt"))
+    rc, card = stdout_of(a, "estate", "card")
+    assert rc == 0
+    for page in (start, info, summary, card):
+        assert PHOTOS not in page
+    assert "  Backup sets on these discs: documents, photos\n" in start
+    assert "  Backup sets : documents, photos\n" in card
+    at = info.splitlines().index("Backup set: photos")
+    assert info.splitlines()[at + 1:at + 3] == [
+        "  The owner's password file (not on these discs): pw",
+        "  Password: SPLIT into 3 share cards (any 2 rebuild it)"]
+    at = summary.splitlines().index("BACKUP SETS")
+    assert summary.splitlines()[at + 2:at + 5] == [
+        "  documents", "  photos", ""]
+    marker = disc / "metadata" / PHOTOS / "LCSAS_BACKUP_SET.txt"
+    assert "\nname=photos\n" in marker.read_text(encoding="utf-8")
+
+    # The restore asks for the set by that name, so its cards have it too.
+    rc, card = stdout_of(a, "password", "card", "--repo", PHOTOS,
+                         "--no-verify-repo")
+    assert rc == 0
+    assert "Backup set    : photos\n" in card and PHOTOS not in card
+    out = tmp_path / "shares"
+    assert a.run("password", "split", "--repo", PHOTOS, "--no-verify-repo",
+                 "--yes", "--output", str(out)) == 0
+    share = (out / f"{PHOTOS}-share-1-card.txt").read_text(encoding="utf-8")
+    assert "Backup set : photos\n" in share and PHOTOS not in share
+
+
+def test_a_table_named_by_the_catalog_id_keeps_it_when_the_name_is_taken(
+    tmp_path: Path,
+) -> None:
+    """#1217: another set is shown as 'photos' (its table has that name,
+    or it is retired under it), so the first keeps its ID: two sets
+    never share one name."""
+    from lcsas.db.password_state import password_states
+    from lcsas.staging.metadata import backup_set_names
+    from lcsas.staging.repo_marker import repo_markers
+
+    def shown(other: str, table: str | None, *, retired: bool) -> list[str]:
+        conn = get_memory_connection()
+        create_all(conn)
+        register_repo(conn, "id-1", "photos", "/m/1")
+        register_repo(conn, "id-2", other, "/m/2")
+        if retired:
+            set_repo_status(conn, "id-2", "retired")
+        config = _config(tmp_path, **{
+            "id-1": "/m/1", **({table: "/m/2"} if table else {})})
+        join = TableJoin.of(conn, config, reads=Reads.NONE)
+        states = password_states(conn, config, join)
+        names = backup_set_names(join.heir_config(config), states)
+        marker = repo_markers(conn, ["id-1"], config=config,
+                              config_names=join.config_names())["id-1"]
+        assert marker.name in names
+        return names
+
+    assert shown("docs", "docs", retired=False) == ["docs", "photos"]
+    assert shown("docs", "photos", retired=False) == ["id-1", "photos"]
+    assert shown("Photos", "Photos", retired=False) == ["Photos", "id-1"]
+    assert shown("photos", None, retired=True) == ["id-1"]
 
 
 def test_config_check_names_a_table_never_registered(
