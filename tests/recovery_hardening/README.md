@@ -29,7 +29,6 @@ binary or before a release:
 | `LCSAS_SANITIZE=1` | `test_tier1_sanitize.py` — runs `make sanitize`, asserts 0 ASan/UBSan/LSan findings. |
 | `LCSAS_FAULT_INJECT=1` | `test_tier1_fault_inject.py` — malloc fault-injection sweep over every tier-1 unit binary. |
 | `LCSAS_ZSTD_QEMU=1` | `test_tier3_zstd_qemu.py` — tier-3 zstd restore under aarch64 CPython via qemu-user (`make test-tier3-qemu`). |
-| `LCSAS_OPTIONAL_ARCHES` | suppresses skips for cross-compile arches a dev doesn't have a toolchain for. |
 
 Adjacent gates that live in OTHER tiers (named here only so it is clear
 they are not in this directory): `LCSAS_ECC_REPAIR=1` drives the real
@@ -37,6 +36,17 @@ dvdisaster RS03 repair proof under `tests/integration/`, and
 `LCSAS_BLIND_ACK_COST=1` acknowledges the LLM API cost of the
 `make blind-restore*` blind-agent e2e harness under
 `tests/e2e/cdemu_blind_restore/`.
+
+## Variables only a developer sets
+
+No restore program reads these, so `recovery/docs/ENV_VARS.txt`, which is
+on the META disc, does not list them (#1226).
+
+| Env var | Default | Read by | What it does |
+|---------|---------|---------|--------------|
+| `LCSAS_BLIND_ACK_COST` | unset | the root `Makefile` | The `make blind-restore*` targets start a real Claude agent, which costs money on every run. They refuse to start unless this is `1`. |
+| `LCSAS_RECOVERY_CACHE` | `~/.cache/lcsas/recovery-binaries` | `recovery/scripts/fetch_upstream.sh`, `lcsas meta build` and the tests that need the upstream programs | The folder that holds the downloaded upstream programs (rustic, restic, CPython) and the dvdisaster source. `fetch_upstream.sh` fills it and `lcsas meta build` copies from it. Name a shared folder to download them once for several checkouts. |
+| `LCSAS_OPTIONAL_ARCHES` | unset | `test_meta_bundling_completeness.py` | A **comma-separated** list of rust triples, for example `aarch64-apple-darwin,x86_64-apple-darwin`. The test that looks for a built `lcsas-restore` for every target then skips these instead of failing. For a computer without the cross-compiler; CI leaves it unset, so all six must be there. |
 
 ## Catalogue
 
