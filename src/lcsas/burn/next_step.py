@@ -18,6 +18,8 @@ from lcsas.config.restage import restage_command
 from lcsas.exceptions import BurnError
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from lcsas.db.password_state import SplitDate
 
 
@@ -254,8 +256,7 @@ def on_their_way_steps(
                 steps.append(lead + " ".join(
                     r.receipt_fix or r.fix for r in plan.refusals))
                 continue
-            again = [label for label in cases[case]
-                     if _failed_at(conn, label) is not None]
+            again = failed_disc_labels(conn, cases[case])
             if again:
                 # #1216: a stage leaves its packs out for this re-burn.
                 steps.append(
@@ -1584,6 +1585,14 @@ def _failed_at(conn: sqlite3.Connection, label: str) -> str | None:
             WHERE v.label = ? AND v.status IN ('STAGING', 'BURNING')
               AND {disc_failed_sql("v")}""", (label,)).fetchone()
     return None if row is None else str(row[0] or ANY_LOCATION)
+
+
+def failed_disc_labels(
+    conn: sqlite3.Connection, labels: Iterable[str],
+) -> list[str]:
+    """Those of the never-burned volumes *labels* whose last disc failed
+    its check (#1216), in the order given."""
+    return [label for label in labels if _failed_at(conn, label) is not None]
 
 
 def failed_disc_steps(conn: sqlite3.Connection, labels: list[str]) -> str:

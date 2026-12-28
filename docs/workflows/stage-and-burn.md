@@ -542,6 +542,13 @@ created (`BurnOrchestrator._refuse_waiting_gap`, on every path: plain,
     discs was burned, you can discard it (lcsas session abort S1). Then
     stage again.
 
+When the last disc of a waiting volume failed its check and its ISO is
+kept, the refusal says so, and that the ISO is there to burn it again
+(#1216).  If that is so of every volume of the session that has no disc,
+the abort is offered with no condition.  The abort is not offered while
+another volume of the session has a disc in service at that location: it
+would be refused (#1318).
+
 A stage for one location does not say "for good": the next stage for it
 that has new packs carries the snapshot too.
 

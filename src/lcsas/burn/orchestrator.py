@@ -3437,7 +3437,8 @@ class BurnOrchestrator:
         A snapshot is left off this session's discs when it needs packs
         that are neither on a durable volume nor in this session.  When
         every such pack sits on a volume that waits to be burned (never
-        burned, its disc not failed), burning both sessions would leave
+        burned, or its disc failed its check and the ISO is kept to burn
+        it again, #1216), burning both sessions would leave
         the highest-labelled disc without that snapshot, and no later
         ``stage`` would carry it: every pack is then archived.  So stop
         before anything is created and name the waiting session.
@@ -3519,21 +3520,50 @@ class BurnOrchestrator:
             # #1299: its discs may have been burned with burn-iso, their
             # receipts not imported yet; 'session abort' would then delete
             # volumes that are on discs.
-            step = (" ".join(r.receipt_fix or r.fix for r in plan.refusals)
-                    if plan.refused else
-                    f"Burn it first ({plan.command}). If its discs were "
-                    f"burned on another computer, import their receipts "
-                    f"instead (lcsas catalog import-receipts <receipt "
-                    f"files>). Only if none of its discs was burned, you "
-                    f"can discard it (lcsas session abort {session_id}). "
-                    f"Then stage again.")
+            failed, step = (
+                ("", " ".join(r.receipt_fix or r.fix for r in plan.refusals))
+                if plan.refused else self._waiting_gap_steps(
+                    session_id, labels[session_id], plan.command))
             parts.append(
                 f"Session {session_id} "
                 f"({', '.join(sorted(labels[session_id]))}) is staged and "
-                f"waits to be burned. Staging now would leave {sets} {off}. "
-                f"{step}"
+                f"waits to be burned. {failed}Staging now would leave {sets} "
+                f"{off}. {step}"
             )
         raise WaitingSessionGapError(" ".join(parts))
+
+    def _waiting_gap_steps(
+        self, session_id: str, waiting: Iterable[str], command: str,
+    ) -> tuple[str, str]:
+        """What :meth:`_refuse_waiting_gap` says of a session that
+        ``burn`` takes (*command*): which of its *waiting* volumes had a
+        disc that failed its check (#1216; "" when none did), and what to
+        do.  The abort is offered as
+        :func:`~lcsas.burn.next_step.on_their_way_steps` words it: not
+        when it would be refused (:func:`half_burned`), and with no
+        condition when every volume of the session without a disc had a
+        failed one."""
+        from lcsas.burn.next_step import failed_disc_labels
+
+        no_disc = self._session_volumes_without_disc(session_id)
+        names = [label for _vid, label, _status in no_disc]
+        failed = failed_disc_labels(self._conn, sorted(waiting))
+        note = (f"The last disc of {', '.join(failed)} failed its check, and "
+                f"the ISO is kept to burn it again. " if failed else "")
+        discard = f"discard it (lcsas session abort {session_id}). "
+        if half_burned(self._conn, [vid for vid, _label, _status in no_disc]):
+            discard = ""
+        elif not failed:
+            discard = (f"Only if none of its discs was burned, you can "
+                       f"{discard}")
+        elif len(failed_disc_labels(self._conn, names)) == len(names):
+            discard = f"Or {discard}"
+        else:
+            discard = f"Only if no good disc of it was burned, you can {discard}"
+        return note, (
+            f"Burn it first ({command}). If its discs were burned on another "
+            f"computer, import their receipts instead (lcsas catalog "
+            f"import-receipts <receipt files>). {discard}Then stage again.")
 
     def _refuse_while_on_their_way(
         self, for_location: str, repo_ids: Sequence[str] | None,
