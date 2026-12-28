@@ -459,9 +459,10 @@ failing rustic invocation.
 
   **Gaps:**
   - The wrapper-level masking is covered:
-    `tests/unit/test_rustic_wrapper.py::TestPasswordPathMasking::test_exception_masks_password_path_in_stderr`
-    asserts the password path is masked in the raised exception. No
-    CLI-level test asserts it end to end through `restore exec`.
+    `tests/unit/test_rustic_wrapper.py::TestPasswordPathMasking::test_password_path_is_in_no_message`
+    asserts the password path is masked in the command, stdout and
+    stderr of the raised exception, and in the log. No CLI-level
+    test asserts it end to end through `restore exec`.
   - No test covers a `LCSAS_PASSWORD` env var because the feature does
     not exist — if added it would need both a wrapper change and a
     dedicated test (decided against, #491).

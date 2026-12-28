@@ -7,7 +7,9 @@ silently turns assertions into skips can't keep CI green (GATE-02).
 
 from __future__ import annotations
 
+import ast
 import importlib.util
+import re
 from pathlib import Path
 
 import pytest
@@ -303,3 +305,38 @@ def test_an_xfail_ceiling_above_the_xfails_is_stale(
                       "--max-xfailed", str(ceiling)]) == rc
     said = f"ceiling stale: set --max-xfailed {xfails} " in capsys.readouterr().err
     assert said == bool(rc)
+
+
+# --- #1228: a deleted test must not stay required by a workflow -----------
+
+
+def _defines(node_id: str) -> bool:
+    """Whether the test file of *node_id* defines the test it names."""
+    file, *names = node_id.split("::")
+    path = REPO_ROOT / file
+    if not path.is_file():
+        return False
+    body: list[ast.stmt] = ast.parse(path.read_text(encoding="utf-8")).body
+    for name in names:
+        found = [n for n in body if isinstance(
+            n, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
+            and n.name == name]
+        if not found:
+            return False
+        body = found[0].body
+    return True
+
+
+def test_every_required_test_exists() -> None:
+    """Else its CI job is red on every run, which no local run shows."""
+    required: list[tuple[str, str]] = []
+    for workflow in sorted((REPO_ROOT / ".github/workflows").glob("*.yml")):
+        text = workflow.read_text(encoding="utf-8")
+        # target-fs.yml names its one file once, as f=tests/...
+        for file in re.findall(r"^\s*f=(tests/\S+)$", text, re.M):
+            text = text.replace("$f::", f"{file}::")
+        ids = re.findall(r"""--require[ =]["']?([^\s"'\[]+::[^\s"'\[]+)""", text)
+        required += [(workflow.name, node_id) for node_id in ids]
+    assert {name for name, _ in required} >= {"test.yml", "target-fs.yml"}, (
+        "the pattern no longer finds --require")
+    assert [r for r in required if not _defines(r[1])] == []
