@@ -27,7 +27,6 @@ from tests.unit.test_consolidate_execute import archive as archive  # noqa: F401
 from tests.unit.unverified_stage import ALLOW
 from tests.unit.volume_status import force_status
 
-
 _USAGE = namedtuple("_USAGE", "total used free")
 
 
