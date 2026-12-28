@@ -1290,8 +1290,8 @@ class BurnOrchestrator:
 
         FMT-03: before any ISO is mastered, decode-prove each repository with
         the tier-3 Python reader's :class:`Repository` (config version
-        1-2 + index + one blob, of the newest of its *planned* packs,
-        #1226).  A repository whose live rustic has outrun
+        1-2 + index + one blob, of the newest of its *planned* packs by
+        the time of its file in the mirror, #1226).  A repository whose live rustic has outrun
         the pinned recovery readers (e.g. a future v3 format) is refused here,
         so no disc that no shipped reader can open is ever burned.
 
@@ -1309,7 +1309,9 @@ class BurnOrchestrator:
         from lcsas.db.repos import get_repo
 
         join = self._join()
-        newest_first = sorted(planned, key=lambda p: p.pack_id, reverse=True)
+        # The check picks the newest by the file's time; of two with the
+        # same time, the one registered last.
+        last_first = sorted(planned, key=lambda p: p.pack_id, reverse=True)
         for repo_id in sorted(set(repo_ids)):
             repo = get_repo(self._conn, repo_id)
             repo_cfg = join.table(repo_id)
@@ -1343,7 +1345,7 @@ class BurnOrchestrator:
                 )
             check_repo_recoverable(
                 mirror, password_file,
-                [p.sha256 for p in newest_first if p.repo_id == repo_id])
+                [p.sha256 for p in last_first if p.repo_id == repo_id])
 
     def _join(self, *, name_key_files: bool = False) -> TableJoin:
         """The config join of this config and catalog, as they are now

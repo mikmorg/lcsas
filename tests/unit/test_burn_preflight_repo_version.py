@@ -16,6 +16,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import shutil
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -312,16 +313,33 @@ def test_the_newest_planned_pack_is_sampled(tmp_path):
     packs = sorted({p for ids in layout.values() for p in ids})
     assert len(packs) >= 3
     pw = _password_file(tmp_path)
+
+    def written(pack_id: str, when: int) -> None:
+        os.utime(repo / "data" / pack_id[:2] / pack_id, (when, when))
+
     for bad in packs:
         good = [p for p in packs if p != bad]
         path = repo / "data" / bad[:2] / bad
         whole = path.read_bytes()
         damage(path, _IN_CIPHERTEXT)
-        with pytest.raises(FormatDriftError, match="a blob the pinned readers"):
+        for pack_id in good:
+            written(pack_id, 1_000_000)
+        # The newest file is read, wherever it is in the list.
+        written(bad, 2_000_000)
+        for planned in ([bad, *good], [*good, bad]):
+            with pytest.raises(FormatDriftError,
+                               match="a blob the pinned readers"):
+                check_repo_recoverable(repo, pw, planned)
+        # An older one is not: it does not say what is written now.
+        written(bad, 500_000)
+        for planned in ([bad, *good], [*good, bad]):
+            assert check_repo_recoverable(repo, pw, planned) is None
+        # Of files with the same time, the first in the list.
+        written(bad, 1_000_000)
+        with pytest.raises(FormatDriftError):
             check_repo_recoverable(repo, pw, [bad, *good])
-        # Not the first planned pack: this one says what is written now.
         assert check_repo_recoverable(repo, pw, [*good, bad]) is None
-        # The first one is not in the mirror, or not in the index.
+        # One that is not in the index, or not in the mirror.
         assert check_repo_recoverable(repo, pw, ["0" * 64, *good]) is None
         path.unlink()
         assert check_repo_recoverable(repo, pw, [bad, *good]) is None
@@ -445,8 +463,9 @@ def test_stage_aborts_on_v3_before_iso(tmp_path):
     xorriso.create_iso.assert_not_called()
 
 
-def test_stage_names_its_packs_newest_first(tmp_path, monkeypatch):
-    """#1226: each repository's own planned packs, the last scanned first."""
+def test_stage_names_its_packs_last_registered_first(tmp_path, monkeypatch):
+    """#1226: each repository's own planned packs, the last registered first:
+    the order that decides between files with the same time."""
     orch, _xorriso = _orch_env(
         tmp_path, version=2, password_file=_password_file(tmp_path),
     )
@@ -467,8 +486,9 @@ def test_stage_names_its_packs_newest_first(tmp_path, monkeypatch):
 
 
 def test_stage_refuses_a_new_pack_the_readers_cannot_open(tmp_path):
-    """#1226, from stage: the old pack is on a disc, the new one does not
-    open."""
+    """#1226, from stage: one scan registered old and new packs, in the
+    order of the mirror's folders, so the newest pack, which does not
+    open, has the lowest pack_id."""
     orch, xorriso = _orch_env(
         tmp_path, version=2, password_file=_password_file(tmp_path),
     )
@@ -483,7 +503,11 @@ def test_stage_refuses_a_new_pack_the_readers_cannot_open(tmp_path):
         register_pack(
             conn, sha256=pack_id, repo_id="family",
             size_bytes=(repo / "data" / pack_id[:2] / pack_id).stat().st_size)
-    damage(repo / "data" / packs[-1][:2] / packs[-1], _IN_CIPHERTEXT)
+    for pack_id in packs:
+        os.utime(repo / "data" / pack_id[:2] / pack_id, (1_000_000, 1_000_000))
+    newest = repo / "data" / packs[0][:2] / packs[0]
+    damage(newest, _IN_CIPHERTEXT)
+    os.utime(newest, (2_000_000, 2_000_000))
     with pytest.raises(FormatDriftError, match="a blob the pinned readers"):
         orch.stage()
     xorriso.create_iso.assert_not_called()

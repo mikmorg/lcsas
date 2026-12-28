@@ -44,6 +44,7 @@ from lcsas.restore.restic_fallback import (
     quiet_log,
     try_keys_with_file,
 )
+from lcsas.utils.pack_layout import find_pack_file
 
 _logger = logging.getLogger(__name__)
 
@@ -101,9 +102,10 @@ def _check_repo_recoverable(
         mirror_path: Root of the Rustic mirror repository (the directory
             containing ``config``, ``keys/``, ``index/``, ``data/``).
         password_file: File whose first line is the repository password.
-        planned_packs: Pack IDs about to be burned, newest first.  The blob
-            read is one of the first of them that is in the index and the
-            mirror; with none, of any pack.
+        planned_packs: Pack IDs about to be burned.  The blob read is one
+            of the newest of them by the time of its file in the mirror
+            (of two with the same time, the first one here), of those the
+            index lists and the mirror holds; with none, of any pack.
 
     Raises:
         FormatDriftError: config version unsupported, an unknown compression
@@ -180,21 +182,26 @@ def _check_repo_recoverable(
     # the discs that hold it; it is not a format the readers cannot decode.
     data = mirror_path / "data"
 
-    def in_mirror(pack_id: str) -> bool:
-        return ((data / pack_id[:2] / pack_id).is_file()
-                or (data / pack_id).is_file())
-
-    # #1226: a pack about to be burned, the newest first: a rustic that
-    # was updated writes new packs, and an old one proves nothing of them.
+    # #1226: the newest pack about to be burned: a rustic that was updated
+    # writes new packs, and an old one proves nothing of them.  Its file's
+    # time says when it was written; the catalog does not, as one scan
+    # registers its packs in the order of the mirror's folders.
     wanted = set(planned_packs)
     blob_of = {loc.pack_id: bid for bid, loc in blob_index.items()
                if loc.pack_id in wanted}
-    sample_blob_id = next(
-        (blob_of[pack_id] for pack_id in planned_packs
-         if pack_id in blob_of and in_mirror(pack_id)),
-        None,
-    ) or next(
-        (bid for bid, loc in blob_index.items() if in_mirror(loc.pack_id)),
+    newest: tuple[int, str] | None = None
+    for pack_id in planned_packs:
+        if pack_id not in blob_of:
+            continue
+        path = find_pack_file(data, pack_id)
+        if path is None:
+            continue
+        written = path.stat().st_mtime_ns
+        if newest is None or written > newest[0]:
+            newest = (written, pack_id)
+    sample_blob_id = blob_of[newest[1]] if newest is not None else next(
+        (bid for bid, loc in blob_index.items()
+         if find_pack_file(data, loc.pack_id) is not None),
         None,
     )
     if sample_blob_id is None:
