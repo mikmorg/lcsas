@@ -41,12 +41,6 @@ class Profile:
     name: str
     make_source: Callable[[Path], None]
     smoke: bool = False
-    # When set, the profile is run as an `xfail(strict=True)`: the
-    # mismatch it surfaces is a known tier-1 ↔ tier-2 divergence
-    # tracked under the referenced issue.  When the divergence is
-    # fixed the test becomes XPASS (strict) and forces the marker to
-    # be removed alongside the fix.
-    xfail_reason: str | None = None
 
 
 # ── Source-content generators (each materialises files under src/) ──
@@ -149,7 +143,7 @@ def _should_run(profile: Profile) -> bool:
 
 @pytest.mark.parametrize("profile", PROFILES, ids=lambda p: p.name)
 def test_tier1_vs_tier2_byte_identical(
-    profile: Profile, tmp_path: Path, request: pytest.FixtureRequest,
+    profile: Profile, tmp_path: Path,
 ) -> None:
     if not _should_run(profile):
         pytest.skip(
@@ -161,10 +155,6 @@ def test_tier1_vs_tier2_byte_identical(
     bin_path = find_restore_bin()
     if bin_path is None:
         pytest.skip("no lcsas-restore binary; run `make -C recovery`")
-    if profile.xfail_reason is not None:
-        request.applymarker(
-            pytest.mark.xfail(reason=profile.xfail_reason, strict=True)
-        )
 
     src = tmp_path / "src"
     src.mkdir()

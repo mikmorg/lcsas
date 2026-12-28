@@ -73,3 +73,29 @@ def test_audit_doc_quotes_the_ci_threshold() -> None:
         f"that the workflow actually runs (CI integration section). The doc "
         f"and the workflow have drifted apart."
     )
+
+
+def test_audit_doc_lists_the_paths_the_workflow_watches() -> None:
+    """The page named ``recovery/MANIFEST.sha256``, a generated file that
+    is not in the repository and that the workflow does not watch."""
+    workflow = WORKFLOW.read_text().split("pull_request:", 1)[0]
+    watched = set(re.findall(r'^\s+- "(recovery/[^"]+)"', workflow, re.MULTILINE))
+    assert watched, "no push paths found in audit-gate.yml"
+    section = AUDIT_DOC.read_text().split("`push` triggers on paths matching", 1)[1]
+    section = section.split("`pull_request`", 1)[0]
+    assert set(re.findall(r"`(recovery/[^`]+)`", section)) == watched
+
+
+def test_audit_doc_lists_the_differential_profiles() -> None:
+    """The page counted seven opt-in profiles after an eighth was added,
+    and still called ``setuid_modes`` an expected failure."""
+    source = (Path(__file__).parent / "test_tier1_vs_tier2_differential.py").read_text()
+    profiles = re.findall(r'^    Profile\("(\w+)"', source, re.MULTILINE)
+    smoke = re.findall(r'^    Profile\("(\w+)".*smoke=True', source, re.MULTILINE)
+    assert profiles and smoke == ["small_file"]
+    section = AUDIT_DOC.read_text().split("## Differential oracle", 1)[1]
+    section = section.split("\n## ", 1)[0]
+    listed = section.split("content profile (", 1)[1].split(")", 1)[0]
+    assert re.findall(r"\w+", listed) == profiles
+    assert f"The remaining {len(profiles) - 1} profiles" in section
+    assert "xfail" not in section
