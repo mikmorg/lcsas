@@ -491,7 +491,8 @@ SCRIPT_CASES: tuple[ScriptCase, ...] = (
                   "stderr into that pipe (not inside the old tier-2 ( ) block, "
                   "and, since #1231, not at top level either), so the words "
                   "are not seen and the run ends with exit 1.  windows-e2e "
-                  "does not run this case."),
+                  "runs this case on real cmd: its step \"Tier-2 "
+                  "wrong-password leg\"."),
     ),
     ScriptCase(
         name="tier 2b restic says wrong password (exit 12)",
@@ -747,8 +748,32 @@ int main(int argc, char **argv) {
     int i, rc = 0;
     FILE *f, *o;
     for (i = 1; i < argc; i++) {
-        if (!strcmp(argv[i], "--help") || !strncmp(argv[i], "--list-", 7))
-            return 0;
+        if (!strcmp(argv[i], "--help") || !strncmp(argv[i], "--list-", 7)) {
+            /* --help: the start check.  A .help file beside the program
+               gives its exit code there (a program that does not start).
+               A .help-later file becomes that .help file once --list-
+               has run (a program blocked in the middle of the run).
+               A .list file gives the exit code of --list- (a program
+               that crashes on the password check). */
+            if (!GetModuleFileNameA(NULL, self, MAX_PATH)) return 99;
+            dot = strrchr(self, '.');
+            if (dot) *dot = '\0';
+            sprintf(path, "%s.help", self);
+            if (!strcmp(argv[i], "--help") && (f = fopen(path, "r")) != NULL) {
+                if (fscanf(f, "%d", &rc) != 1) rc = 98;
+                fclose(f);
+            }
+            if (strcmp(argv[i], "--help")) {
+                sprintf(out, "%s.help-later", self);
+                rename(out, path);
+                sprintf(path, "%s.list", self);
+                if ((f = fopen(path, "r")) != NULL) {
+                    if (fscanf(f, "%d", &rc) != 1) rc = 98;
+                    fclose(f);
+                }
+            }
+            return rc;
+        }
         if (!strcmp(argv[i], "--restore-folder") && i + 1 < argc) target = argv[i + 1];
     }
     if (!GetModuleFileNameA(NULL, self, MAX_PATH)) return 99;

@@ -26,7 +26,7 @@ same way:
 
 The *behaviour* for a lost volume is already right. `DEPRECATED` is not
 in `DURABLE_VOLUME_STATUSES`, so `get_unarchived_packs()` (through
-`_HAS_DURABLE_LINK`, `src/lcsas/db/queries.py`) puts its packs back into
+`ON_DURABLE_VOLUME`, `src/lcsas/db/pack_copies.py`) puts its packs back into
 the next `lcsas stage`; the redundancy report and the deprecation guard
 stop counting it; restore pick lists never choose it. What was wrong is the
 *word*: every owner display said `DEPRECATED`, which reads as

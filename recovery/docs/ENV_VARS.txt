@@ -46,8 +46,8 @@ the end lists them apart from the variables you may set.
       LCSAS_BLIND_ACK_COST, LCSAS_RECOVERY_CACHE, LCSAS_OPTIONAL_ARCHES
   Internal: the scripts set them for their own next run (see INTERNAL
   VARIABLES below):
-      LCSAS_RELOCATED, LCSAS_RESUME, LCSAS_ANOTHER_PASS,
-      LCSAS_NEXT_FOLDER, LCSAS_SETS_RESTORED
+      LCSAS_RELOCATED, LCSAS_PASSWORD_FILE_ARG, LCSAS_RESUME,
+      LCSAS_ANOTHER_PASS, LCSAS_NEXT_FOLDER, LCSAS_SETS_RESTORED
 
 ────────────────────────────────────────────────────────────────────
 VARIABLE               DEFAULT   SINCE   WHAT IT DOES
@@ -134,10 +134,12 @@ LCSAS_SHARES_DIR
             any backup set, split or not in its marker.  A file with a
             mistake is named and left out, and the rest are combined,
             as in restore.sh (since rc10, #627; up to rc9 one bad file
-            failed the whole folder).  If the cards do not rebuild the
-            password, it says why and asks on the keyboard (the cards,
-            or P and the password); a run whose input has ended stops
-            there with 77.
+            failed the whole folder).  So is one it cannot read: give
+            the files names in plain letters and digits, as cmd may
+            not find a name with other letters.  If the cards do not
+            rebuild the password, it says why and asks on the keyboard
+            (the cards, or P and the password); a run whose input has
+            ended stops there with 77.
   Why:      Opt-in — the cards are secrets; scripted use needs an
             explicit choice, like LCSAS_PASSWORD_FILE.  The folder also serves
             a set whose marker does not say its password is split.
@@ -177,9 +179,10 @@ LCSAS_PLATFORM
             misreports on an emulated or cross-compiled host.
             Relocated, restore.sh copies only that triple's folder.
   Windows:  restore.bat reads it too: unset, it picks
-            x86_64-pc-windows-gnu from PROCESSOR_ARCHITECTURE (AMD64
-            or x86), and refuses ARM64.  It copies only that triple's
-            programs into the tools folder.
+            x86_64-pc-windows-gnu from PROCESSOR_ARCHITECTURE (AMD64,
+            x86 or ARM64: Windows 11 on ARM runs the same programs).
+            It copies only that triple's programs into the tools
+            folder.
   Why:      Opt-in — auto-detection is correct in the vast majority of
             cases; overriding it is an escape hatch for unusual hosts.
 
@@ -827,6 +830,13 @@ LCSAS_RELOCATED
   disc's original mount path or drive letter.  Not a knob; do not set
   manually.  (restore.sh's relocation also exports LCSAS_TOOLS_DIR with
   the folder it used.)
+
+LCSAS_PASSWORD_FILE_ARG
+  Internal: restore.bat sets it when it runs its copy in the tools
+  folder, to the full path of the file given with --password-file
+  (empty without one).  The copy runs from another folder, so the name
+  as it was typed may not lead to the file there.  Not a knob; do not
+  set manually: LCSAS_PASSWORD_FILE is the one to set.
 
 LCSAS_RESUME
   Internal: resume.sh sets it to 1 when the tools folder holds the

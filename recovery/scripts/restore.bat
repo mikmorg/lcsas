@@ -55,10 +55,17 @@ REM relaunches this one, see the end of the guard below) into the local
 REM scope and out of the caller's environment.  The relaunch runs after
 REM the copy on the disc has ended, so it sets the variable in the caller's
 REM own environment; without this a later run from the same prompt
-REM would think it had already been relocated.
-for %%R in ("%LCSAS_RELOCATED%") do (set "LCSAS_RELOCATED=" & setlocal enabledelayedexpansion & set "LCSAS_RELOCATED=%%~R")
+REM would think it had already been relocated.  LCSAS_PASSWORD_FILE_ARG, the
+REM file --password-file named (#1219), comes and goes the same way.
+for %%R in ("%LCSAS_RELOCATED%") do for %%P in ("%LCSAS_PASSWORD_FILE_ARG%") do (set "LCSAS_RELOCATED=" & set "LCSAS_PASSWORD_FILE_ARG=" & setlocal enabledelayedexpansion & set "LCSAS_RELOCATED=%%~R" & set "LCSAS_PASSWORD_FILE_ARG=%%~P")
+REM cmd runs a program named without a folder (findstr, attrib, chcp)
+REM from the current folder first, before Windows' own.  Started from a
+REM downloads folder or a disc, a file of that name there would run
+REM instead.  With this set, cmd does not look in the current folder.
+REM In this script's own scope only: every program started here gets it.
+set "NoDefaultCurrentDirectoryInExePath=1"
 REM The script's own state, never taken from the caller's environment.
-for %%V in (CACHE_SET_HERE ANOTHER_PASS STAYING_ON_DISC METADATA_SET_HERE PW_NOTE_SAID NEWEST_ROOT LIST_SNAPSHOTS OLDER_LABEL) do set "%%V="
+for %%V in (CACHE_SET_HERE ANOTHER_PASS STAYING_ON_DISC METADATA_SET_HERE PW_NOTE_SAID NEWEST_ROOT LIST_SNAPSHOTS OLDER_LABEL T1_HERE T1_BAD PW_ON_SCREEN) do set "%%V="
 REM The ids of the backup sets restored in this run, and how many (#966).
 set "RESTORED_LIST= "
 set "RESTORED_N=0"
@@ -197,8 +204,13 @@ REM target triple: bin\x86_64-pc-windows-gnu\.  The variable is named
 REM ARCH for historical reasons; treat it as the target triple.  It is
 REM known before the relocation, which copies only this triple (#612).
 REM
-REM Override with LCSAS_PLATFORM if auto-detection misfires (e.g. running
-REM under an x86 emulator on Windows ARM64).
+REM Windows on ARM (ARM64) gets the same triple (#1219): Windows 11 runs
+REM x86-64 programs there itself.  Windows 10 on ARM runs only 32-bit
+REM ones, and 32-bit Windows (x86) none of these: there the start check
+REM (:t1_check) says that the program does not start.  Up to rc17 ARM64
+REM was refused, with a workaround that cannot read a set from the discs.
+REM
+REM Override with LCSAS_PLATFORM if auto-detection misfires.
 set "ARCH="
 if defined LCSAS_PLATFORM (
     set "ARCH=%LCSAS_PLATFORM%"
@@ -206,20 +218,12 @@ if defined LCSAS_PLATFORM (
     if /i "%PROCESSOR_ARCHITECTURE%"=="AMD64"   set "ARCH=x86_64-pc-windows-gnu"
     if /i "%PROCESSOR_ARCHITECTURE%"=="x86"     set "ARCH=x86_64-pc-windows-gnu"
     if /i "%PROCESSOR_ARCHITEW6432%"=="AMD64"   set "ARCH=x86_64-pc-windows-gnu"
-    if /i "%PROCESSOR_ARCHITECTURE%"=="ARM64" (
-        echo ERROR: Windows ARM64 is not yet supported in the bundled toolchain.
-        echo Reason: upstream rustic does not ship aarch64-pc-windows-msvc.
-        echo Workaround: install rustic via winget or build from source, then run
-        echo  rustic.exe --repository "D:\metadata\<set>" --password-file PWFILE
-        echo             restore latest TARGETDIR
-        pause
-        exit /b 1
-    )
+    if /i "%PROCESSOR_ARCHITECTURE%"=="ARM64"   set "ARCH=x86_64-pc-windows-gnu"
 )
 
 if "%ARCH%"=="" (
     echo ERROR: unsupported processor architecture: %PROCESSOR_ARCHITECTURE%
-    echo Supported: AMD64 / x86 ^(both map to x86_64-pc-windows-gnu^)
+    echo Supported: AMD64 / x86 / ARM64 ^(all map to x86_64-pc-windows-gnu^)
     pause
     exit /b 1
 )
@@ -416,6 +420,7 @@ mkdir "%TOOLS%\recovery\docs" 2>nul
 if not exist "%TOOLS%\recovery\bin\%ARCH%\" (
     echo [lcsas-restore] cannot create !TOOLS! -- staying on disc.
     echo                 Do not eject this disc until the restore has finished.
+    call :say_stay_why
     set "STAYING_ON_DISC=1"
     goto :after_relocate
 )
@@ -471,6 +476,7 @@ if errorlevel 1 set "COPY_BAD=1"
 if defined COPY_BAD (
     echo [lcsas-restore] could not copy the recovery programs to !TOOLS! -- staying on disc.
     echo                 Do not eject this disc until the restore has finished.
+    call :say_stay_why
     rmdir /s /q "!TOOLS!\recovery" 2>nul
     set "STAYING_ON_DISC=1"
     goto :after_relocate
@@ -490,7 +496,8 @@ REM %%-expanded, still runs in the caller's context, and the exit code
 REM is the copy's.  Ending the batch also undoes setlocal, which puts
 REM the cwd back on the disc (blocking Explorer's Eject), so cd off it
 REM here, and set LCSAS_RELOCATED (the disc's drive letter, e.g. "E:\")
-REM here too.  Measured on windows-latest with every other placement of
+REM here too, with LCSAS_PASSWORD_FILE_ARG (the full path of the file given with
+REM --password-file, or nothing).  Measured on windows-latest with every other placement of
 REM the exit.
 REM
 REM When the copy returns, the tools folder goes only if the restore
@@ -513,7 +520,7 @@ REM missing", skips the rest of the line and goes on with the next one,
 REM so under wine the run carries on from the disc, not relocated.  The
 REM wine tests check the copy that way; windows-e2e runs this line.
 :relaunch
-(goto) 2>nul & cd /d %SystemDrive%\ & set "LCSAS_RELOCATED=%~d0\" & call "%TOOLS%\recovery\scripts\restore.bat" %* & call set "LCSAS_RC=%%ERRORLEVEL%%" & (if exist "%TOOLS%\.done" if exist "%TOOLS%\.lcsas-tools" (rmdir /s /q "%TOOLS%"&if exist "%TOOLS%\" (ping -n 3 127.0.0.1 >nul&rmdir /s /q "%TOOLS%"))) 2>nul & cmd /c exit %%LCSAS_RC%%
+(goto) 2>nul & cd /d %SystemDrive%\ & set "LCSAS_RELOCATED=%~d0\" & set "LCSAS_PASSWORD_FILE_ARG=%PWFILE_ARG%" & call "%TOOLS%\recovery\scripts\restore.bat" %* & call set "LCSAS_RC=%%ERRORLEVEL%%" & (if exist "%TOOLS%\.done" if exist "%TOOLS%\.lcsas-tools" (rmdir /s /q "%TOOLS%"&if exist "%TOOLS%\" (ping -n 3 127.0.0.1 >nul&rmdir /s /q "%TOOLS%"))) 2>nul & cmd /c exit %%LCSAS_RC%%
 
 :after_relocate
 REM ----- Auto-discover recovery root from this script's path --------
@@ -690,6 +697,8 @@ REM asked about after the set menu (:empty_list).
 for %%I in ("%RECOVERY%\..") do set "DISC_ROOT=%%~fI"
 set "DISC_ROOT_S=%DISC_ROOT%"
 if not "%DISC_ROOT_S:~-1%"=="\" set "DISC_ROOT_S=%DISC_ROOT_S%\"
+REM T1_HERE: lcsas-restore.exe is here and starts (:t1_check, #1219).
+call :t1_check
 if defined RESUME goto :newest_done
 REM A META disc: relocated from one, or (C2) no label in VOLUME_INFO.txt
 REM and recovery\scripts\restore.bat at the root.
@@ -712,13 +721,14 @@ REM (tier 2), which restores a set whose packs are all on one data disc
 REM in a drive (:t2_place, #1231).  restore.bat runs no tier 2b or 3, so
 REM these two files are its a_tier_is_here (restore.sh).  They are the
 REM files :t2_place and the banner look for: keep the three in step.
+REM A lcsas-restore.exe that does not start counts as none (T1_HERE).
 REM With a labelled data disc in (or any, staying on the disc),
 REM :newest_in asks only with lcsas-restore.exe.
-if not exist "%RECOVERY%\bin\%ARCH%\lcsas-restore.exe" if not exist "%RECOVERY%\bin\%ARCH%\rustic-static.exe" goto :newest_done
+if not defined T1_HERE if not exist "%RECOVERY%\bin\%ARCH%\rustic-static.exe" goto :newest_done
 REM --list-snapshots: only lcsas-restore.exe lists them (the banner
 REM stops such a run with 64 without it), so rustic-static.exe alone
 REM is no reason to swap discs either.
-if defined LIST_SNAPSHOTS if not exist "%RECOVERY%\bin\%ARCH%\lcsas-restore.exe" goto :newest_done
+if defined LIST_SNAPSHOTS if not defined T1_HERE goto :newest_done
 if defined STAYING_ON_DISC goto :newest_done
 echo.
 echo  Take the META disc out and put in your NEWEST data disc: the
@@ -782,7 +792,7 @@ REM kept.  A higher-numbered disc put in for it might not hold the set,
 REM where the disc in does.  restore.sh asks here with any tier.
 REM One with no label is said, and the question asked (see above).
 if "%LCSAS_NEWEST_DISC_PROMPT%"=="0" goto :newest_found
-if not exist "%RECOVERY%\bin\%ARCH%\lcsas-restore.exe" goto :newest_found
+if not defined T1_HERE goto :newest_found
 REM NI_LABEL: the disc the question names (nothing: none is in).  NI_HIGH,
 REM NI_Y, NI_S: the highest-numbered disc shown so far (-1 when none has
 REM a label: :find_newest sets them so).  NI_N: ENTERs.
@@ -1289,7 +1299,9 @@ echo  at the other location.  With no such disc, go on with this one.
 :left_off_gap
 echo.
 :left_off_said
-REM Tier 1's program missing, for a backup set read from the discs (no
+REM Tier 1's program missing, or there but not starting (:t1_check,
+REM #1219: blocked by antivirus or Smart App Control, or a Windows that
+REM cannot run it), for a backup set read from the discs (no
 REM data\ in its folder): tier 2 cannot ask for discs, so nothing here
 REM can restore the set (C5, #631).  Antivirus may have removed the
 REM program; say so now, before the folder and the password, and stop.
@@ -1301,17 +1313,19 @@ REM for --list-snapshots: only lcsas-restore.exe lists them, so that
 REM stops here with 64 as before rc16.  T2_PLACE and T2_TRIED start
 REM empty for each backup set: tier 2 below uses a place found here or
 REM after tier 1, and :tier1_missing says whether tier 2 was tried.
+call :t1_check
 set "T2_PLACE="
 set "T2_WHY="
 set "T2_SPREAD="
 set "T2_TRIED="
 set "T2_RAN="
-if exist "%RECOVERY%\bin\%ARCH%\lcsas-restore.exe" goto :tier1_present
+if defined T1_HERE goto :tier1_present
 if exist "%REPO%\data\" goto :tier1_present
 if defined LIST_SNAPSHOTS goto :tier1_missing
 call :t2_place
 if not defined T2_PLACE goto :tier1_missing
-echo lcsas-restore.exe is missing, so rustic-static.exe restores this
+if defined T1_BAD echo lcsas-restore.exe does not start, so rustic-static.exe restores this
+if not defined T1_BAD echo lcsas-restore.exe is missing, so rustic-static.exe restores this
 echo backup set: every pack it needs is in !T2_PLACE!\data.
 echo.
 :tier1_present
@@ -1786,8 +1800,10 @@ REM disc) gets the pointer to the share combiner (rc13 final review).
 if defined SPLIT_K goto :pw_prompt
 if defined SPLIT_NONE goto :pw_prompt
 echo If PASSWORD_INFO.txt says the password is SPLIT into share cards,
-echo rebuild it first with bin\%ARCH%\lcsas-shares.exe -- see
-echo recovery\docs\RESTORE_WINDOWS.txt, "SHARE CARDS (SPLIT PASSWORDS)".
+echo type Q then ENTER to quit.  Rebuild it into a file with
+echo bin\%ARCH%\lcsas-shares.exe, as "SHARE CARDS (SPLIT PASSWORDS)" in
+echo recovery\docs\RESTORE_WINDOWS.txt shows, then start again with
+echo restore.bat --password-file and the name of that file.
 :pw_prompt
 echo.
 REM Cleared first: `set /p` keeps the old value on an empty answer.
@@ -1799,6 +1815,7 @@ set /p "PW_TYPED=Password: "
 REM `if not defined`, not `if "%PW_TYPED%"==""`: a '"' in the password
 REM broke that comparison's syntax (#482).
 if not defined PW_TYPED goto :pw_empty
+set "PW_ON_SCREEN=1"
 if /i "!PW_TYPED!"=="q" goto :pw_gave_up
 REM C: back to the share cards, after P at them (#966).
 if defined SPLIT_K if defined PW_OWN if exist "%KS_EXE%" if /i "!PW_TYPED!"=="c" goto :pw_cards
@@ -1859,6 +1876,7 @@ for /f "delims=" %%F in ('dir /b /a-d "%LCSAS_SHARES_DIR%" 2^>nul') do (
     set /a SH_N+=1
     set "SH_NAME_!SH_N!=%%F"
     copy /y "%LCSAS_SHARES_DIR%\%%F" "!SH_DIR!\card!SH_N!.txt" >nul 2>nul
+    if not exist "!SH_DIR!\card!SH_N!.txt" call :shares_dir_unread
 )
 if "%SH_N%"=="0" goto :shares_dir_bad
 set "SH_ARGS="
@@ -1916,14 +1934,15 @@ REM mistyped word (exit 3), so only that card is asked again.  Then all
 REM K are combined into PWFILE, and the folder goes.
 if not exist "%KS_EXE%" (
     echo [lcsas-restore] lcsas-shares.exe is missing, so the share cards
-    echo                 cannot be used here: type the rebuilt password.
+    echo                 cannot be used here.
+    call :say_rebuild
     set "PW_OWN=1"
     goto :pw_next
 )
 call :new_shares_dir
 if not defined SH_DIR (
-    echo [lcsas-restore] cannot make a folder for the share cards in %%TEMP%%:
-    echo                 type the rebuilt password instead.
+    echo [lcsas-restore] cannot make a folder for the share cards in %%TEMP%%.
+    call :say_rebuild
     set "PW_OWN=1"
     goto :pw_next
 )
@@ -1953,6 +1972,7 @@ REM "any share card you have not typed yet").
 set "SHARE="
 set /p "SHARE=Words of the card: "
 if not defined SHARE goto :share_empty
+set "PW_ON_SCREEN=1"
 if /i "!SHARE!"=="q" goto :shares_gave_up
 if /i "!SHARE!"=="p" goto :shares_own
 REM R starts again, with any card (#966).
@@ -2165,11 +2185,10 @@ goto :pw_gave_up
 :keyshare_broken
 REM lcsas-shares.exe answered with a code it never gives for a card
 REM (KRC): it does not work on this computer.  The cards are not to
-REM blame, so the rebuilt password is asked for instead.
+REM blame, so the password is asked for instead.
 echo [lcsas-restore] lcsas-shares.exe does not work on this computer
-echo                 ^(exit %KRC%^); the cards are not to blame.  Rebuild the
-echo                 password as RESTORE_WINDOWS.txt "SHARE CARDS" says,
-echo                 then type it.
+echo                 ^(exit %KRC%^); the cards are not to blame.
+call :say_rebuild
 set "PW_OWN=1"
 goto :pw_next
 
@@ -2177,20 +2196,19 @@ goto :pw_next
 REM Try the password before the restore (#608).  77 = a key file
 REM rejected it; anything else is left to the restore itself to report.
 set "BIN=%RECOVERY%\bin\%ARCH%\lcsas-restore.exe"
-if not exist "%BIN%" goto :pw_ok
+set "PW_CRASH="
+if not defined T1_HERE goto :pw_ok
 echo [lcsas-restore] checking the password ...
 "%BIN%" --repo "%REPO%" --password-file "%PWFILE%" --list-snapshots >nul 2>nul <nul
 set "PW_RC=%ERRORLEVEL%"
 REM A program that crashed (#1069) ends with a Windows error code such as
 REM 0xC0000005, which cmd shows as a negative number (-1073741819): the
-REM password could not be checked.  That is said, never taken for
-REM "accepted" in silence; the restore then reports the crash itself.
+REM password could not be checked.  That is said (at :pw_ok, once the
+REM window is cleared: PW_CRASH), never taken for "accepted" in silence;
+REM the restore then reports the crash itself.
 REM 0xC000013A (-1073741510) is Ctrl-C, not a crash.
 call :is_crash %PW_RC%
-if not defined IS_CRASH goto :pw_crash_said
-echo [lcsas-restore] could not check the password: lcsas-restore.exe stopped
-echo                 with code %PW_RC% ^(it crashed^).
-:pw_crash_said
+if defined IS_CRASH set "PW_CRASH=%PW_RC%"
 if not "%PW_RC%"=="77" goto :pw_ok
 del /f /q "%PWFILE%" >nul 2>nul
 set "PW_WRONG=1"
@@ -2231,6 +2249,13 @@ pause
 goto :wrong_password
 
 :pw_ok
+REM Antivirus may take the program away once it has run: looked at again
+REM (#1219).  Without it the way on is the one of a missing program: tier
+REM 2 when one place holds the set, else :tier1_missing.
+call :t1_check
+if defined PW_ON_SCREEN call :clear_typed
+if defined PW_CRASH echo [lcsas-restore] could not check the password: lcsas-restore.exe stopped
+if defined PW_CRASH echo                 with code %PW_CRASH% ^(it crashed^).
 if defined LIST_SNAPSHOTS goto :list_snapshots
 REM --snapshot ID that is the start of no snapshot of the set (#966): said
 REM now, and no way to carry on is offered, as it would fail the same
@@ -2239,7 +2264,7 @@ REM that came out (its "ID" header line) is judged: else tier 1 says.
 REM findstr with /c and /i only, the forms wine's findstr takes too: an
 REM id found anywhere in the list counts as found (tier 1 then says).
 if /i "!SNAP!"=="latest" goto :snap_found
-if not exist "%BIN%" goto :snap_found
+if not defined T1_HERE goto :snap_found
 set "SNAP8=%SNAP:~0,8%"
 set "SNAP_LIST=%TEMP%\lcsas-snaps-%RANDOM%.txt"
 "%BIN%" --repo "%REPO%" --password-file "%PWFILE%" --list-snapshots >"%SNAP_LIST%" 2>nul <nul
@@ -2282,7 +2307,7 @@ REM the same run starts without one).
 set "T1_RC="
 set "IS_CRASH="
 set "BIN=%RECOVERY%\bin\%ARCH%\lcsas-restore.exe"
-if exist "%BIN%" (
+if defined T1_HERE (
     echo.
     echo [tier 1] running !BIN!
     call :drop_old_failures
@@ -2302,7 +2327,7 @@ if exist "%BIN%" (
     REM only fail identically (and leave a partial tree behind first);
     REM stop here instead of falling through.  Exit 77 must be raised at
     REM TOP LEVEL: a bare "exit /b 77" INSIDE this parenthesized
-    REM `if exist "%BIN%"` block does NOT propagate to `cmd /c` on real
+    REM `if defined T1_HERE` block does NOT propagate to `cmd /c` on real
     REM Windows (cmd /c returns 0), so goto a top-level label to exit.
     REM The tools folder stays: the restore has not finished (#609).
     if !RC! equ 77 (
@@ -2471,6 +2496,9 @@ echo.
 echo  Looked for:
 echo    !RECOVERY!\bin\%ARCH%\lcsas-restore.exe
 echo    !RECOVERY!\bin\%ARCH%\rustic-static.exe
+if defined T1_BAD echo  lcsas-restore.exe is there but does not start.
+echo  Antivirus software or Windows may have removed or blocked a program:
+echo  see "SMARTSCREEN WARNING" in the guide named below.
 echo.
 echo  A manual restore with the tier-3 Python reader on the disc
 echo  (requires a Python 3 install on this host) is described in
@@ -2528,7 +2556,11 @@ echo  An entry can be a whole folder: the files inside it are missing too.
 echo  Everything else was restored to: !TARGET!
 echo  The items, and why, are listed in
 echo    !TARGET!\RESTORE_FAILURES.txt
-echo  See "ITEMS NOT RESTORED" in RESTORE.txt for what to do.
+REM #1219: this computer has no copy of a guide by now (the tools folder
+REM goes), so the disc is named, and what another run costs.
+echo  See "ITEMS NOT RESTORED" in RESTORE_WINDOWS.txt for what to do: it
+echo  is on the META disc, in the folder recovery\docs.
+echo  A restore into another folder reads the data discs again.
 echo ============================================================
 :restore_asked
 REM Another backup set from the same discs?  The drill restores one set,
@@ -2803,12 +2835,15 @@ goto :eof
 :pa_password_file
 set "PA_FIRST="
 if "%~2"=="" goto :pa_password_file_missing
-REM As a full path: the copy in the tools folder runs from %SystemDrive%\
-REM and gets the same arguments, so it keeps the path this run made.
-set "PWFILE_ARG=1"
-if defined LCSAS_RELOCATED if defined LCSAS_PASSWORD_FILE goto :pa_password_file_kept
+REM As a full path.  The copy in the tools folder gets the same words
+REM but runs from %SystemDrive%\, where a file named without its folder
+REM is another file: the relaunch line hands the full path over in
+REM LCSAS_PASSWORD_FILE_ARG, and the copy takes that.  Not LCSAS_PASSWORD_FILE:
+REM the reader may have set it to another file, and the word on the
+REM command line wins (#1219).
 set "LCSAS_PASSWORD_FILE=%~f2"
-:pa_password_file_kept
+if defined LCSAS_RELOCATED if defined LCSAS_PASSWORD_FILE_ARG set "LCSAS_PASSWORD_FILE=!LCSAS_PASSWORD_FILE_ARG!"
+set "PWFILE_ARG=!LCSAS_PASSWORD_FILE!"
 shift
 shift
 goto :pa_next
@@ -2927,7 +2962,8 @@ REM CP_OLD = the number of the active code page, from chcp's one line
 REM ("Active code page: 850." -- in any language: the digits after the
 REM colon), to set it back after a switch to 65001 (#1062).  Unset when
 REM there is no such number, when it is 0 (wine), or when it is 65001
-REM already: then nothing is switched.
+REM already: then nothing is switched.  CP_NOW = the same number, 65001
+REM too, for "Resume LCSAS restore.bat".
 set "CP_LINE="
 for /f "delims=" %%A in ('chcp 2^>nul ^<nul') do set "CP_LINE=%%A"
 call :cp_parse
@@ -2938,6 +2974,7 @@ goto :eof
 REM CP_LINE (chcp's line) to CP_OLD; see :cp_save.  %CP_LINE%, not
 REM !CP_LINE!: wine's for /f does not expand !VAR! there.
 set "CP_OLD="
+set "CP_NOW="
 if not defined CP_LINE goto :eof
 for /f "tokens=2 delims=:" %%A in ("%CP_LINE%") do set "CP_OLD=%%A"
 if not defined CP_OLD goto :eof
@@ -2946,6 +2983,7 @@ set "CP_OLD=!CP_OLD:.=!"
 call :sp_digits CP_OLD
 if not defined CP_OLD goto :eof
 if "!CP_OLD!"=="0" set "CP_OLD="
+set "CP_NOW=!CP_OLD!"
 if "!CP_OLD!"=="65001" set "CP_OLD="
 goto :eof
 
@@ -2967,7 +3005,7 @@ set "SP_WHOLE="
 set "SP_HUGE="
 if not defined CATALOG_ARG goto :eof
 set "SP_BIN=%RECOVERY%\bin\%ARCH%\lcsas-restore.exe"
-if not exist "%SP_BIN%" goto :eof
+if not defined T1_HERE goto :eof
 REM The chosen set's size; else, SP_WHOLE, the size of every set.
 for %%I in ("%REPO%") do set "SP_ID=%%~nxI"
 call :sp_pending --repo-id "%SP_ID%"
@@ -3175,6 +3213,17 @@ set "SH_DIR=%TEMP%\lcsas-shares-%RANDOM%%RANDOM%"
 rmdir /s /q "%SH_DIR%" 2>nul
 mkdir "%SH_DIR%" 2>nul
 if not exist "%SH_DIR%\" set "SH_DIR="
+goto :eof
+
+:shares_dir_unread
+REM Card file SH_N of LCSAS_SHARES_DIR could not be copied (#1062): a name
+REM with letters the window's code page does not have comes out of dir
+REM as another name.  Said, with the name as it came out, and not
+REM counted, so the other cards are still combined.
+echo [lcsas-restore] cannot read this card file in LCSAS_SHARES_DIR; it is left out:
+echo                 !SH_NAME_%SH_N%!
+echo                 Rename it with plain letters and digits, card1.txt for one.
+set /a SH_N-=1
 goto :eof
 
 :shares_dir_one
@@ -3702,7 +3751,7 @@ if defined RESUME goto :eof
 if defined LIST_SNAPSHOTS goto :eof
 if /i not "!SNAP!"=="latest" goto :eof
 if not exist "!REPO!\snapshots\" goto :eof
-if not exist "%RECOVERY%\bin\%ARCH%\lcsas-restore.exe" if not exist "%RECOVERY%\bin\%ARCH%\rustic-static.exe" goto :eof
+if not defined T1_HERE if not exist "%RECOVERY%\bin\%ARCH%\rustic-static.exe" goto :eof
 call :snapshots_listed "!REPO!"
 if defined SL_ANY goto :eof
 call :copy_disc_label
@@ -4334,7 +4383,8 @@ goto :eof
 REM Read TOOLS\resume.cfg (key=value lines; # starts a comment) into
 REM RS_backup_set, RS_restore_folder, RS_meta, RS_letters, RS_snapshot and
 REM RS_older (#1002: the label of the older disc chosen with O, or nothing).
-for %%K in (backup_set restore_folder meta letters snapshot older) do set "RS_%%K="
+REM RS_tools is only for the read-back in :save_resume.
+for %%K in (backup_set restore_folder meta letters snapshot older tools) do set "RS_%%K="
 if not exist "%TOOLS%\resume.cfg" goto :eof
 for /f "usebackq eol=# tokens=1,* delims==" %%A in ("%TOOLS%\resume.cfg") do set "RS_%%A=%%B"
 goto :eof
@@ -4361,6 +4411,14 @@ set "CFG=%TOOLS%\resume.cfg"
 >>"%CFG%" echo letters=!SAVE_LETTERS!
 >>"%CFG%" echo snapshot=!SNAP!
 >>"%CFG%" echo older=!OLDER_LABEL!
+REM LN_TOOLS: the tools folder as the launcher names it.  The usual one
+REM by its variable, so no letter of the user's name goes through the
+REM code page (#1062); any other as it is, and read back below.
+set "LN_TOOLS=%%LOCALAPPDATA%%\lcsas-tools"
+if /i "!TOOLS!"=="!LOCALAPPDATA!\lcsas-tools" goto :ln_tools_known
+set "LN_TOOLS=!TOOLS!"
+>>"%CFG%" echo tools=!TOOLS!
+:ln_tools_known
 REM Read it back: a folder name that cmd cannot carry through a file
 REM (one with a "!" in it) must not send a resumed restore elsewhere.
 call :read_resume
@@ -4368,16 +4426,28 @@ if not "!RS_backup_set!"=="!SAVE_SET!" goto :resume_unsaved
 if not "!RS_restore_folder!"=="!TARGET!" goto :resume_unsaved
 if not "!RS_meta!"=="!LCSAS_RELOCATED!" goto :resume_unsaved
 if not "!RS_snapshot!"=="!SNAP!" goto :resume_unsaved
+if defined RS_tools if not "!RS_tools!"=="!TOOLS!" goto :resume_unsaved
+if not defined RS_tools if "!LN_TOOLS!"=="!TOOLS!" goto :resume_unsaved
 REM The launcher.  (goto) ends it before the restore runs, as the
 REM relaunch above, so this copy may delete the one on the Desktop at
 REM the end; it removes the tools folder once .done is there.
+REM cmd reads and writes these two files in the active code page: a
+REM folder with a letter outside A-Z saved in a window with one page and
+REM read in a window with another is another folder.  So the launcher
+REM first sets the page they were written in, on a line of its own: a
+REM line is read in the page that was active when it began (#1226).  No
+REM such line when chcp gives no number (wine).
+call :cp_save
 set "LAUNCHER=%TOOLS%\Resume LCSAS restore.bat"
 > "%LAUNCHER%" echo @echo off
+if not defined CP_NOW goto :ln_page_done
+>>"%LAUNCHER%" echo %%SystemRoot%%\System32\chcp.com !CP_NOW! ^>nul 2^>nul
+:ln_page_done
 >>"%LAUNCHER%" echo REM Carries on the LCSAS restore that stopped.  restore.bat wrote
 >>"%LAUNCHER%" echo REM this file, and deletes it once the restore has finished.  The
 >>"%LAUNCHER%" echo REM META disc is not needed: the restore runs from the folder below.
 >>"%LAUNCHER%" echo setlocal
->>"%LAUNCHER%" echo set "TOOLS=!TOOLS!"
+>>"%LAUNCHER%" echo set "TOOLS=!LN_TOOLS!"
 >>"%LAUNCHER%" echo if exist "%%TOOLS%%\resume.cfg" goto :carry_on
 >>"%LAUNCHER%" echo echo There is no stopped LCSAS restore to carry on in %%TOOLS%%
 >>"%LAUNCHER%" echo echo To restore, put the META disc in and run restore.bat from it.
@@ -4388,10 +4458,11 @@ set "LAUNCHER=%TOOLS%\Resume LCSAS restore.bat"
 if not exist "%LAUNCHER%" goto :resume_unsaved
 set "RESUME_CMD=%LAUNCHER%"
 REM The Desktop: where Explorer has it (OneDrive may have moved it),
-REM else %USERPROFILE%\Desktop.
+REM else %USERPROFILE%\Desktop, also when the one it names is not there.
 set "DESKTOP="
 for /f "tokens=1,2,*" %%A in ('reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders" /v Desktop 2^>nul ^<nul') do if /i "%%A"=="Desktop" set "DESKTOP=%%C"
 if defined PROFILE_BANG goto :eof
+if defined DESKTOP if not exist "!DESKTOP!\" set "DESKTOP="
 if not defined DESKTOP set "DESKTOP=%USERPROFILE%\Desktop"
 if not exist "!DESKTOP!\" goto :eof
 copy /Y "%LAUNCHER%" "!DESKTOP!\Resume LCSAS restore.bat" >nul 2>nul
@@ -4428,8 +4499,8 @@ REM set's snapshots with their dates, from lcsas-restore.exe.
 :list_snapshots
 set "LS_RC=1"
 echo.
-if not exist "%BIN%" echo No reader here can list them ^(see RESTORE_WINDOWS.txt^).
-if not exist "%BIN%" goto :list_done
+if not defined T1_HERE echo No reader here can list them ^(see RESTORE_WINDOWS.txt^).
+if not defined T1_HERE goto :list_done
 echo The snapshots of !SET_NAME! ^(give one to --snapshot ID^):
 "%BIN%" --repo "%REPO%" --password-file "%PWFILE%" --list-snapshots <nul
 set "LS_RC=%ERRORLEVEL%"
@@ -4525,15 +4596,25 @@ REM Since rc16 (#1231) rustic-static.exe restores such a set when one
 REM place holds every pack of its pack list (:t2_place, at the banner):
 REM not here.  It cannot ask for discs, so on Windows a set spread over
 REM several discs, with no pack cache that holds it all, ends here.
+REM Since #1219 also when the program is there but does not start
+REM (T1_BAD, :t1_check).
 :tier1_missing
 for %%I in ("%RECOVERY%\bin\%ARCH%\lcsas-restore.exe") do set "TM_EXE=%%~fI"
 for %%I in ("%RECOVERY%\docs") do set "TM_DOCS=%%~fI"
 echo ============================================================
-echo  ERROR: the restore program is missing:
+if not defined T1_BAD echo  ERROR: the restore program is missing:
+if defined T1_BAD echo  ERROR: the restore program is there but does not start:
 echo    !TM_EXE!
 echo.
-echo  Antivirus software may have removed it ^(put it in
-echo  "quarantine"^).  Only that program can ask for the data discs one
+if defined T1_BAD goto :tier1_missing_blocked
+echo  Antivirus software may have removed it ^(put it in "quarantine"^).
+goto :tier1_missing_need
+:tier1_missing_blocked
+echo  Antivirus software or Smart App Control ^(Windows 11^) may be
+echo  blocking it.  Or this Windows cannot run it: it needs a 64-bit
+echo  Windows 10 or 11, and on an ARM computer Windows 11.
+:tier1_missing_need
+echo  Only that program can ask for the data discs one
 if defined T2_TRIED goto :tier1_missing_tried
 echo  by one, so nothing was restored.  rustic-static.exe can restore a
 echo  backup set only when the pack cache, or one data disc in a drive,
@@ -4549,8 +4630,11 @@ call :t2_say_why
 echo.
 echo  Restore it from your antivirus program's quarantine list, or
 echo  allow it, then run restore.bat again from the META disc.  See
-echo  "SMARTSCREEN WARNING" in RESTORE_WINDOWS.txt, in the folder
+echo  "SMARTSCREEN WARNING" and "SMART APP CONTROL" in
+echo  RESTORE_WINDOWS.txt, in the folder
 echo    !TM_DOCS!
+echo  Or use another Windows computer, or the Python reader: see
+echo  "MANUAL PYTHON RESTORE" in the same file.
 echo ============================================================
 pause
 exit /b 64
@@ -4604,7 +4688,10 @@ echo  An entry can be a whole folder: the files inside it are missing too.
 echo  Everything else was restored to: !TARGET!
 echo  The items, and why, are listed in
 echo    !TARGET!\RESTORE_FAILURES.txt
-echo  See "ITEMS NOT RESTORED" in RESTORE.txt for what to do.
+for %%I in ("%RECOVERY%\docs") do set "TM_DOCS=%%~fI"
+echo  See "ITEMS NOT RESTORED" in RESTORE_WINDOWS.txt for what to do, in
+echo  the folder
+echo    !TM_DOCS!
 echo.
 echo  Some of them could not be read: a data disc was not in a drive
 echo  ^("pack not found" in that list^).  Insert the data disc^(s^), then
@@ -4658,6 +4745,85 @@ if exist "%TARGET%\LCSAS_NOT_FINISHED.txt" echo  rustic-static.exe left there ma
 echo ============================================================
 pause
 exit /b 1
+
+:clear_typed
+REM #1226 (restore-bat-11): the password, or the share cards, typed in
+REM this window stay on its screen for the hours the restore runs, and
+REM the arrow keys bring them back.  cls clears the screen and what can
+REM be scrolled back to, doskey /reinstall the list of typed lines.  A
+REM password from a file or a variable was never shown: nothing is
+REM cleared then.  What the restore works on is said again, and so is
+REM every warning from before the password that still holds: the disc
+REM this script runs from must stay in, there is no pack cache, the disc
+REM prompts have no labels.
+set "PW_ON_SCREEN="
+doskey /reinstall >nul 2>nul <nul
+cls
+echo.
+echo  The window was cleared, so that what you typed does not stay on it.
+if defined LIST_SNAPSHOTS goto :eof
+echo  Restoring !SET_NAME! into:
+echo     !TARGET!
+echo  A click in this window pauses it: press Esc to go on.
+if not defined STAYING_ON_DISC goto :ct_disc_said
+echo [lcsas-restore] the programs are not in !TOOLS_TOP! -- staying on disc.
+echo                 Do not eject the META disc until the restore has finished.
+call :say_stay_why
+:ct_disc_said
+if not defined CACHE_OK echo [lcsas-restore] there is no pack cache folder, so a disc may be asked for
+if not defined CACHE_OK echo                 more than once.
+if not defined CATALOG_PICK goto :eof
+if not defined CATALOG_ARG echo [lcsas-restore] the disc prompts will not name the discs.
+goto :eof
+
+:say_rebuild
+REM The share cards cannot be combined by this run.  The steps of the
+REM guide write the password to a file and show nothing (#1062), so there
+REM is nothing to type at the "Password:" that comes next: quit first,
+REM as one restore runs at a time.
+echo                 If you know the password, type it below.  If not, type
+echo                 Q then ENTER to quit.  Rebuild the password into a file
+echo                 as RESTORE_WINDOWS.txt "SHARE CARDS" says, then start
+echo                 again with restore.bat --password-file and the name of
+echo                 that file.
+goto :eof
+
+:say_stay_why
+REM Why the copy may have failed, and what a reader with one disc drive
+REM can do (#1219): the data discs need the drive this disc is in.
+echo                 The drive of that folder may be full, or antivirus software
+echo                 may have blocked a program ^(see "SMARTSCREEN WARNING" in
+echo                 RESTORE_WINDOWS.txt^).
+echo                 The data discs then need another disc drive.  With only one
+echo                 drive, press Ctrl-C now, free some space or allow the
+echo                 programs ^(or set LCSAS_TOOLS_DIR to a new folder on another
+echo                 drive^), and run restore.bat again.
+goto :eof
+
+:t1_check
+REM T1_HERE = 1 when lcsas-restore.exe is here and starts (#1219); T1_BAD
+REM = 1 when it is here and does not: antivirus or Smart App Control
+REM blocks it, or this Windows cannot run it.  --help prints the usage
+REM and ends with 0.  The exit code is set to 99 first: a program cmd
+REM cannot start may leave it as it was.  Tried twice, two seconds
+REM apart: a virus scanner may hold a program that was just copied.
+set "T1_HERE="
+set "T1_BAD="
+set "T1_EXE=%RECOVERY%\bin\%ARCH%\lcsas-restore.exe"
+if not exist "%T1_EXE%" goto :eof
+cmd /c exit 99 <nul
+"%T1_EXE%" --help >nul 2>nul <nul
+if "%ERRORLEVEL%"=="0" goto :t1_starts
+ping -n 3 127.0.0.1 >nul 2>nul <nul
+if not exist "%T1_EXE%" goto :eof
+cmd /c exit 99 <nul
+"%T1_EXE%" --help >nul 2>nul <nul
+if "%ERRORLEVEL%"=="0" goto :t1_starts
+set "T1_BAD=1"
+goto :eof
+:t1_starts
+set "T1_HERE=1"
+goto :eof
 
 :is_crash
 REM %1 = an exit code.  IS_CRASH = 1 when it is a Windows error code

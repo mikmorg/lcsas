@@ -10,8 +10,12 @@ name: ecc-repair
 #   - pull_request on the ECC paths gives immediate coverage to the
 #     highest-risk edits (argument drift, wrong image targeted, redundancy
 #     semantics) without waiting for Monday.  That includes the tier-1 RS03
-#     codec (recovery/src/lcsas-ecc) and the ISO/burn layout the proof
-#     builds on (#484); not wider, since the run takes ~80 min.
+#     codec (recovery/src/lcsas-ecc) and what the proof imports: the ISO
+#     mastering (src/lcsas/iso) and the media sizes (config/media.py),
+#     #484.  Not wider, since the run takes ~80 min: src/lcsas/burn was
+#     listed until #1228, but the proof runs none of it, so most owner-side
+#     PRs paid for a run that could not notice them.
+#     test_workflow_contracts.py ties the list to the imports.
 # Background: plan GATE-05, kept at tag archive/pre-1.0-history (#692).
 #
 # No `schedule:` here, on purpose (#462): GitHub disables a scheduled file
@@ -25,7 +29,8 @@ on:
       - "src/lcsas/ecc/**"
       - "recovery/src/lcsas-ecc/**"
       - "src/lcsas/iso/**"
-      - "src/lcsas/burn/**"
+      # The media sizes the images are padded to.
+      - "src/lcsas/config/media.py"
       - "tests/integration/test_ecc_repair.py"
       # The >4 GiB image on the 32-bit builds (#1067) and its generator.
       - "tests/integration/test_ecc_large_image.py"

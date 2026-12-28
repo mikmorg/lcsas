@@ -78,7 +78,8 @@ def _sub(text: str, label: str) -> str:
 def test_the_old_code_page_is_read_in_any_language(tmp_path: Path) -> None:
     """:cp_parse takes the digits after the colon of chcp's line; 0
     (wine) and 65001 (already UTF-8) switch nothing, nor does a line
-    with no number."""
+    with no number.  CP_NOW, the page "Resume LCSAS restore.bat" sets, is
+    the same number, and 65001 too."""
     text = RESTORE_BAT.read_text()
     cases = {
         "Active code page: 850": "850",
@@ -93,7 +94,7 @@ def test_the_old_code_page_is_read_in_any_language(tmp_path: Path) -> None:
     body = ["@echo off", "setlocal enabledelayedexpansion"]
     for line in cases:
         body += [f'set "CP_LINE={line}"', "call :cp_parse",
-                 f"echo [{line}]=[!CP_OLD!]"]
+                 f"echo [{line}]=[!CP_OLD!] now=[!CP_NOW!]"]
     body.append("goto :eof")
     script = "\r\n".join(body) + "\r\n" + (
         _sub(text, "cp_parse") + _sub(text, "sp_digits")).replace("\n", "\r\n")
@@ -108,4 +109,5 @@ def test_the_old_code_page_is_read_in_any_language(tmp_path: Path) -> None:
                          timeout=TIMEOUT)
     out = res.stdout + res.stderr
     for line, want in cases.items():
-        assert f"[{line}]=[{want}]" in out, out
+        now = "65001" if "65001" in line else want
+        assert f"[{line}]=[{want}] now=[{now}]" in out, out

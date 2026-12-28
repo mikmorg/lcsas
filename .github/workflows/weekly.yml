@@ -20,11 +20,13 @@ name: weekly
 #   live-usb-smoke   live-usb-smoke.yml   live-USB Secure-Boot restore drill
 #                                         (BOOT-04)
 #   opt-in-gates     opt-in-gates.yml     the LCSAS_* opt-in hardening gates
+#                                         and the long property run (#1223)
 #                                         (#694)
 #   target-fs        target-fs.yml        both readers restore onto real
 #                                         FAT32 and exFAT targets (#1104)
 #   old-release      old-release.yml      HEAD's readers restore archives made
-#                                         by old release tags (#1104)
+#                                         by old release tags, through
+#                                         restore.sh and restore.bat (#1104)
 #   docker-image     docker-image.yml     the host-A Docker image builds, and
 #                                         stages and repairs inside (#1300)
 #
@@ -234,7 +236,7 @@ jobs:
               opt-in-gates)
                 title="opt-in-gates: weekly LCSAS_* hardening gates went red"
                 detail=$(cat <<'EOF'
-          One of the opt-in recovery-hardening gates (malloc fault injection, tier-1 vs tier-2 differential, petabyte stress fixture, tier-3 zstd under aarch64 qemu) failed, or ran fewer tests than its floor.  The job name in the run says which.
+          One of the opt-in recovery-hardening gates (malloc fault injection, tier-1 vs tier-2 differential, petabyte stress fixture, tier-3 zstd under aarch64 qemu, the property tests with 2000 random examples) failed, or ran fewer tests than its floor.  The job name in the run says which.
           EOF
                 ) ;;
               target-fs)
@@ -246,7 +248,7 @@ jobs:
               old-release)
                 title="old-release: an old release's archive no longer restores"
                 detail=$(cat <<'EOF'
-          An archive made by an old release tag (its own owner commands, real rustic) did not come back byte for byte through today's restore.sh with tier 1 or tier 3.  Every disc an heir holds was written by some old release: a reader change that breaks one must not ship.
+          An archive made by an old release tag (its own owner commands, real rustic) did not come back byte for byte through today's restore.sh with tier 1 or tier 3, or through today's restore.bat under wine.  Every disc an heir holds was written by some old release: a reader change that breaks one must not ship.
           EOF
                 ) ;;
               docker-image)

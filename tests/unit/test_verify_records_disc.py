@@ -212,8 +212,9 @@ def test_a_failed_iso_check_keeps_the_staged_packs_held(
 ) -> None:
     """(c) A failed check of a staged volume's ISO image is no failed
     disc: its packs stay held for it, as they are for any volume waiting
-    to be burned.  A VERIFY_FAIL of the disc still releases them
-    (BURN-05); so does no legacy ISO check."""
+    to be burned.  A VERIFY_FAIL of the disc releases them (BURN-05)
+    once the ISO is gone (#1216), which no ISO check does, a legacy one
+    neither."""
     db, vid = _catalog(tmp_path, status="STAGING", discs=())
     conn = get_connection(db)
     try:
@@ -237,6 +238,9 @@ def test_a_failed_iso_check_keeps_the_staged_packs_held(
     iso_says["ok"] = False
     assert _verify(db, LABEL, "--iso") == 1
     assert _checks(db, vid) == [("CONDITION_CHECK", None, None)]
+    assert not released()
+    # No ISO is kept below: only a failed disc releases the packs then.
+    (tmp_path / "staging" / f"{LABEL}.iso").unlink()
     assert not released()
 
     conn = get_connection(db)
@@ -717,3 +721,56 @@ def test_the_disc_catalog_cuts_old_iso_paths_to_file_names(
         f"Batch SHA-256 verify: {LABEL}.iso",
         f"ISO image check passed (ECC): {LABEL}.iso; no disc was read",
     ]
+
+
+@pytest.mark.parametrize("batch", [False, True])
+def test_a_passed_check_is_recorded_whole_or_not_at_all(
+    tmp_path: Path, disc_says: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch, batch: bool,
+) -> None:
+    """#1216: the disc, its VERIFY_PASS and the volume's new status are
+    one commit.  A command killed between them left a STAGING volume with
+    a verified disc, which no later check made VERIFIED."""
+    from lcsas.db.lifecycle import VolumeLifecycle
+
+    if batch:
+        db, vid = _catalog(tmp_path, status="BURNED")
+        args = ("--all", "--disc")
+    else:
+        db, vid = _catalog(tmp_path, status="STAGING", discs=())
+        args = (LABEL, "--disc", "--location", "Home")
+
+    def recorded() -> tuple[str, list[tuple[str, str | None]], list[str]]:
+        conn = get_connection(db)
+        try:
+            return (
+                conn.execute("SELECT status FROM volumes").fetchone()[0],
+                [(c.location, c.last_verified_at)
+                 for c in get_copies_for_volume(conn, vid)],
+                [e.event_type for e in get_events_for_volume(conn, vid)])
+        finally:
+            conn.close()
+
+    before = recorded()
+
+    class Killed(BaseException):
+        pass
+
+    def killed(self: object, *_args: object, **_kw: object) -> None:
+        raise Killed
+
+    with monkeypatch.context() as patched:
+        patched.setattr(VolumeLifecycle, "disc_check_passed", killed)
+        with pytest.raises(Killed):
+            _verify(db, *args)
+    assert recorded() == before
+
+    assert _verify(db, *args) == 0
+    status, discs, events = recorded()
+    assert status == "VERIFIED"
+    assert [where for where, _checked in discs] == ["Home"]
+    assert discs != before[1]
+    assert "VERIFY_PASS" in events
+    # Nothing to promote any more: the pass is committed all the same.
+    assert _verify(db, *args) == 0
+    assert recorded()[2].count("VERIFY_PASS") == 2

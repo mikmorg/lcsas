@@ -202,7 +202,10 @@ def _newest_failures(
         if loc not in missing_at:
             missing_at[loc] = {
                 p.pack_id
-                for p in get_unarchived_or_missing_at_location(conn, loc)
+                for p in get_unarchived_or_missing_at_location(
+                    # #1216: the failed volume holds its packs while its
+                    # ISO is kept, which is no remedy yet.
+                    conn, loc, failed_hold=False)
                 if p.repo_id not in retired
             }
         return bool(packs) and not packs & missing_at[loc]

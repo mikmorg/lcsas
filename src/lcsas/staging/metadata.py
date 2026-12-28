@@ -22,6 +22,7 @@ from lcsas.config.media import MediaType, human_bytes, media_type_text
 from lcsas.config.settings import LCSASConfig
 from lcsas.db.models import Pack, Volume
 from lcsas.db.repos import RetiredSet
+from lcsas.db.schema import STATISTICS_TABLES
 from lcsas.db.snapshots import DISC_BLANKED_SNAPSHOT_COLUMNS
 from lcsas.exceptions import StagingError
 from lcsas.restore.standalone_builder import build_standalone
@@ -1305,7 +1306,8 @@ def _blank_disc_columns(db: Path) -> None:
     ``VACUUM``.  An UPDATE alone leaves the old text in the file's free
     space, where any hex viewer would find it; ``secure_delete`` zeroes
     what the UPDATE frees and ``VACUUM`` drops every free page, including
-    those the master catalog had before the copy.  Raises if a row keeps
+    those the master catalog had before the copy.  SQLite's statistics
+    tables are dropped (#1225).  Raises if a row keeps
     a value, so a disc never carries one by accident.  A table or column
     the file does not have is left out.
     """
@@ -1340,6 +1342,10 @@ def _blank_disc_columns(db: Path) -> None:
             )
         if "detail" in columns("volume_events"):
             _iso_check_details_to_names(conn)
+        # #1225: the master's planner statistics, of no use to a restore;
+        # sqlite_stat4 can hold values of the rows it sampled.
+        for table in STATISTICS_TABLES:
+            conn.execute(f"DROP TABLE IF EXISTS {table}")
         conn.commit()
         conn.execute("VACUUM")
         for table, cols in blanks:

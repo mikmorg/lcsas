@@ -559,13 +559,19 @@ def _resolve_repo_names_to_ids(
 
 def _oldest_pack_text(packs: Iterable[Pack]) -> str:
     """How long the oldest of *packs* has been in the catalog (#1299), as
-    "recorded 2026-03-01, 120 days ago": how far a location lags.  "" when
-    no date can be read."""
+    :func:`_oldest_text` says it: how far a location lags."""
+    return _oldest_text(p.created_at for p in packs)
+
+
+def _oldest_text(dates_recorded: Iterable[str]) -> str:
+    """The oldest of *dates_recorded*, as "recorded 2026-03-01, 120 days
+    ago"; "" when no date can be read."""
     from datetime import UTC, datetime
 
     from lcsas.utils.timestamps import parse_utc
 
-    dates = [d for p in packs if (d := parse_utc(p.created_at)) is not None]
+    dates = [d for text in dates_recorded
+             if (d := parse_utc(text)) is not None]
     if not dates:
         return ""
     oldest = min(dates)

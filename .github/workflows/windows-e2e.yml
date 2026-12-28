@@ -558,6 +558,22 @@ jobs:
             -BatRel 'restore.bat' -TargetName 'restored-env-password' `
             -PasswordFile 'repo-env.pw' -EnvPassword
 
+      # ---- #1219, #1226: from the reader's own folder ------------------------
+      # restore.bat --password-file "my pw.txt", run in the folder that holds
+      # that file, with LCSAS_PASSWORD_FILE naming a wrong one.  The copy in
+      # the tools folder runs from C:\: up to rc17 it took the wrong one, or
+      # looked for the file in C:\.  wine cannot run the relaunch line that
+      # hands the full path over.  findstr.bat, attrib.bat and others lie in
+      # the same folder: cmd would run them before Windows' own programs.
+      - name: Hand-over leg — --password-file from another folder, decoy programs beside it
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          $ErrorActionPreference = "Stop"
+          . (Join-Path $env:GITHUB_WORKSPACE 'repo/tests/e2e/windows_e2e_lib.ps1')
+          Invoke-RelocationLeg -Fixture (Join-Path $PWD 'fixture') `
+            -BatRel 'restore.bat' -TargetName 'restored-hand-over' -HandOver
+
       # ---- #517: eject the meta disc after relocation ------------------------
       # LAST before the dismount step, because it ejects the meta ISO (the
       # wrong-password step re-finds the meta drive by scanning volumes).
@@ -602,6 +618,9 @@ jobs:
       # "Resume LCSAS restore.bat", also on the Desktop.  Then, with a data
       # disc in the META disc's letter, the Desktop launcher finishes the
       # restore: exit 0, tree byte-exact, tools folder and launcher gone.
+      # The restore folder has a letter outside ASCII, the stopped run has
+      # code page 850 and the one that carries on 437: resume.cfg must
+      # still name that folder (#1062, #1226).
       # Runs the launcher's (goto) line, which wine cannot.  The newest-
       # data-disc step is skipped (LCSAS_NEWEST_DISC_PROMPT=0) so the boxes
       # count from the META disc on; the single-drive leg runs the step.
@@ -657,6 +676,22 @@ jobs:
           Invoke-Tier2JunctionLeg -Fixture (Join-Path $PWD 'fixture') `
             -Pins (Join-Path $env:GITHUB_WORKSPACE 'repo/recovery/UPSTREAM.sha256') `
             -TargetName 'restored-tier2-junction'
+
+      # ---- Tier 2 with a wrong password --------------------------------------
+      # Right after the step above, with its META copy (no lcsas-restore.exe)
+      # and its pack cache: rustic-static.exe is the first to try the
+      # password and refuses it in its own words; restore.bat must find them
+      # and end with 77.  wine's cmd cannot show this (the wine_gap in
+      # tests/contract/script_contract.py).
+      - name: Tier-2 wrong-password leg — rustic-static.exe refuses the password, exit 77
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          $ErrorActionPreference = "Stop"
+          . (Join-Path $env:GITHUB_WORKSPACE 'repo/tests/e2e/windows_e2e_lib.ps1')
+          Invoke-Tier2WrongPasswordLeg -Fixture (Join-Path $PWD 'fixture')
+          # The leg expects 77 from cmd /c; the step's result is the leg's.
+          exit 0
 
       - name: Dismount ISOs
         if: always()

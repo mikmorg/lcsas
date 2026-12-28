@@ -134,3 +134,85 @@ def test_compare_tree_reports_missing_mismatched_and_extra(tmp_path: Path) -> No
     manifest["b.bin"] = smoke.sha256(tmp_path / "b.bin")
     del manifest["gone.bin"]
     assert smoke.compare_tree(tmp_path, manifest) == []
+
+
+# --- fallback (#1223, tests-ci-2) ---------------------------------------
+
+MAC = "aarch64-apple-darwin"
+COPY = "/private/var/folders/x/lcsas-macos-e2e.a/meta-copy"
+SAID = {
+    "2": f"[tier 2] using vendored rustic-static ({MAC})\n",
+    "2b": f"[tier 2b] using stock restic ({COPY}/recovery/bin/{MAC}/restic)\n",
+    "3": f"[tier 3] falling back to Python ({COPY}/recovery/bin/{MAC}/python/"
+         f"bin/python3 + {COPY}/python_reader.py)\n",
+}
+
+
+def _meta_copy(root: Path) -> Path:
+    for triple in (MAC, "x86_64-apple-darwin"):
+        bindir = root / "recovery" / "bin" / triple
+        (bindir / "python" / "bin").mkdir(parents=True)
+        for name in ("lcsas-restore", "lcsas-shares", "rustic-static", "restic",
+                     "python/bin/python3"):
+            (bindir / name).write_bytes(b"x")
+    return root
+
+
+@pytest.mark.parametrize("tier, left", [
+    ("2", ["lcsas-shares", "restic", "rustic-static"]),
+    ("2b", ["lcsas-shares", "restic"]),
+    ("3", ["lcsas-shares"]),
+])
+def test_remove_earlier_tiers_leaves_the_tier_and_those_after(
+    tmp_path: Path, tier: str, left: list[str],
+) -> None:
+    meta = _meta_copy(tmp_path)
+    smoke.remove_earlier_tiers(meta, tier)
+    for bindir in (meta / "recovery" / "bin").iterdir():
+        assert sorted(p.name for p in bindir.iterdir() if p.is_file()) == left
+        assert (bindir / "python" / "bin" / "python3").is_file()
+    # A META disc without them (no recovery cache) proves nothing.
+    with pytest.raises(smoke.CheckError, match="has no lcsas-restore"):
+        smoke.remove_earlier_tiers(meta, tier)
+
+
+@pytest.mark.parametrize("tier", ["2", "2b", "3"])
+def test_fallback_check_wants_that_tier_alone_from_the_disc(tier: str) -> None:
+    smoke.check_fallback_said("noise\n" + SAID[tier], tier, MAC)
+    others = [text for t, text in SAID.items() if t != tier]
+    for bad in ("", *others, SAID[tier] + others[0], SAID[tier] + others[1],
+                smoke.TIER1_MARK + "\n" + SAID[tier],
+                SAID[tier] + "[tier 2] exited 1, falling through to tier 3\n"):
+        with pytest.raises(smoke.CheckError):
+            smoke.check_fallback_said(bad, tier, MAC)
+
+
+@pytest.mark.parametrize("tier, line", [
+    ("2", "[tier 2] using vendored rustic-static (x86_64-apple-darwin)\n"),
+    ("2b", "[tier 2b] using stock restic (/opt/homebrew/bin/restic)\n"),
+    ("3", "[tier 3] falling back to Python (/usr/bin/python3 + /m/python_reader.py)\n"),
+])
+def test_fallback_check_refuses_the_computers_own_program(tier: str, line: str) -> None:
+    with pytest.raises(smoke.CheckError, match="META disc's program"):
+        smoke.check_fallback_said(line, tier, MAC)
+
+
+def test_fallback_marks_are_what_restore_sh_prints() -> None:
+    text = (REPO_ROOT / "recovery" / "scripts" / "restore.sh").read_text(encoding="utf-8")
+    for printed in ("'[tier 2] using vendored rustic-static (%s)\\n'",
+                    "'[tier 2b] using stock %s (%s)\\n'",
+                    "'[tier 3] falling back to Python (%s + %s)\\n'",
+                    "'[tier %s] exited %d, falling through to tier %s\\n'"):
+        assert printed in text, printed
+
+
+def test_workflow_restores_by_each_fallback_tier() -> None:
+    """A Mac heir's tiers 2, 2b and 3 were never started on a Mac, and the
+    fixture's META disc did not even carry them."""
+    text = (REPO_ROOT / ".github" / "workflows" / "macos-e2e.yml").read_text(
+        encoding="utf-8")
+    for tier in smoke.FALLBACK_MARKS:
+        assert f'fallback "$PWD/fixture" --tier {tier}\n' in text, tier
+    fetch = text.index("fetch_upstream.sh --manifest")
+    assert fetch < text.index("macos_restore_smoke.py fixture")
+    assert '"LCSAS_RECOVERY_CACHE=$RUNNER_TEMP/recovery-binaries" >> "$GITHUB_ENV"' in text

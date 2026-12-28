@@ -112,7 +112,7 @@ def test_restore_windows_covers_both_endings() -> None:
 
 def test_restore_bat_points_at_the_combiner_only_when_the_split_is_unknown() -> None:
     """The note "If PASSWORD_INFO.txt says the password is SPLIT ...,
-    rebuild it first" showed for a set whose marker says split=none:
+    Rebuild it into a file" showed for a set whose marker says split=none:
     only a set whose marker says nothing gets it now.  A split set never
     did: the script asks for the cards."""
     pw_ask = _label_body(RESTORE_BAT, ":pw_ask")

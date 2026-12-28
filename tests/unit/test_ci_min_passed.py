@@ -144,16 +144,16 @@ def test_xfails_do_not_count_against_the_skip_ceiling(
     tmp_path: Path, capsys: pytest.CaptureFixture[str],
 ) -> None:
     """#1162: 12 strict xfails (#1160's characterization tests) plus 3 real
-    skips must pass a ceiling of 10; the summary names the xfails."""
+    skips must pass a ceiling of 5; the summary names the xfails."""
     f = _write_xfails(tmp_path / "j.xml", skips=3, xfails=12, passes=20)
-    assert _cmp.main([str(f), "--min-passed", "20", "--max-skipped", "10"]) == 0
+    assert _cmp.main([str(f), "--min-passed", "20", "--max-skipped", "5"]) == 0
     out = capsys.readouterr().out
     assert "passed=20 skipped=3 xfailed=12 " in out
     assert "--min-passed 19 --max-skipped 3" in out
     assert "xfailed=12 (not counted as skips)" in out
     # Real skips still fail the ceiling, and xfails are still not passes.
     f = _write_xfails(tmp_path / "k.xml", skips=11, xfails=12, passes=20)
-    assert _cmp.main([str(f), "--min-passed", "20", "--max-skipped", "10"]) == 1
+    assert _cmp.main([str(f), "--min-passed", "20", "--max-skipped", "5"]) == 1
     assert _cmp.main([str(f), "--min-passed", "21"]) == 1
 
 
@@ -270,3 +270,36 @@ def test_xfail_ceiling_zero_catches_a_first_xfail(tmp_path: Path) -> None:
     f = _write_xfails(tmp_path / "k.xml", skips=0, xfails=0, passes=20)
     assert _cmp.main([str(f), "--min-passed", "20", "--max-skipped", "0",
                       "--max-xfailed", "0"]) == 0
+
+
+# --- #1223: a ceiling above the run is stale, as a floor below it is ----
+
+
+@pytest.mark.parametrize("skips, ceiling, rc", [
+    (3, 3, 0), (3, 5, 0), (3, 6, 1),
+    (3, 10, 1),  # the unit ceiling as it stood until rc18
+    (0, 0, 0), (0, 2, 0), (0, 3, 1),
+])
+def test_a_skip_ceiling_more_than_two_above_is_stale(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+    skips: int, ceiling: int, rc: int,
+) -> None:
+    f = _write_xfails(tmp_path / "j.xml", skips=skips, xfails=0, passes=20)
+    assert _cmp.main([str(f), "--min-passed", "20",
+                      "--max-skipped", str(ceiling)]) == rc
+    said = f"ceiling stale: set --max-skipped {skips} " in capsys.readouterr().err
+    assert said == bool(rc)
+
+
+@pytest.mark.parametrize("xfails, ceiling, rc", [
+    (1, 1, 0), (1, 2, 1), (0, 0, 0), (0, 1, 1),
+])
+def test_an_xfail_ceiling_above_the_xfails_is_stale(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+    xfails: int, ceiling: int, rc: int,
+) -> None:
+    f = _write_xfails(tmp_path / "j.xml", skips=0, xfails=xfails, passes=20)
+    assert _cmp.main([str(f), "--min-passed", "20",
+                      "--max-xfailed", str(ceiling)]) == rc
+    said = f"ceiling stale: set --max-xfailed {xfails} " in capsys.readouterr().err
+    assert said == bool(rc)

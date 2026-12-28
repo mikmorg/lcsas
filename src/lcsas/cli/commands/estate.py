@@ -217,18 +217,11 @@ def card_disc_locations(
     volume, or of one burned and later deprecated.  A location with
     none is left out: heir text names no location that holds no disc
     (#1020).  Empty on a catalog that cannot answer."""
-    from lcsas.constants import (
-        STATUS_BURNED,
-        STATUS_CONSOLIDATING,
-        STATUS_DEPRECATED,
-        STATUS_VERIFIED,
-    )
+    from lcsas.constants import STATUS_DEPRECATED
+    from lcsas.db.pack_copies import DURABLE_VOLUME_STATUSES
     from lcsas.db.queries import get_location_summary, retired_packs_missing
 
-    burned = (
-        STATUS_BURNED, STATUS_VERIFIED, STATUS_CONSOLIDATING,
-        STATUS_DEPRECATED,
-    )
+    burned = (*DURABLE_VOLUME_STATUSES, STATUS_DEPRECATED)
     try:
         rows = conn.execute(
             "SELECT c.location, v.media_type, COUNT(*) "
@@ -280,12 +273,8 @@ def card_catalog_facts(
     discs the heir can hold, the password states by the join 'status'
     makes (``Reads.NONE``: each set's stated split), and one sentence
     per retired backup set."""
-    from lcsas.constants import (
-        STATUS_BURNED,
-        STATUS_CONSOLIDATING,
-        STATUS_DEPRECATED,
-        STATUS_VERIFIED,
-    )
+    from lcsas.constants import STATUS_DEPRECATED
+    from lcsas.db.pack_copies import DURABLE_VOLUME_STATUSES
 
     # #684: count the volumes the heir can hold: burned (and
     # beyond) with at least one ACTIVE disc.  Not in-progress
@@ -293,10 +282,7 @@ def card_catalog_facts(
     # volume whose every disc was destroyed or retired (a lost
     # volume, Q33, or one superseded by consolidation).  Copies
     # of one volume share its label, so this counts labels.
-    burned = (
-        STATUS_BURNED, STATUS_VERIFIED, STATUS_CONSOLIDATING,
-        STATUS_DEPRECATED,
-    )
+    burned = (*DURABLE_VOLUME_STATUSES, STATUS_DEPRECATED)
     row = conn.execute(
         "SELECT COUNT(*) FROM volumes v "
         f"WHERE v.status IN ({', '.join('?' * len(burned))}) "

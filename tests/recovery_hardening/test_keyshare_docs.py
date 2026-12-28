@@ -91,6 +91,47 @@ def test_recover_windows_has_key_shares_section():
     )
 
 
+def test_recover_windows_sends_the_rebuilt_password_to_a_file():
+    """#1062: the guide had the reader rebuild the password on the screen
+    and type it again.  The combiner prints UTF-8, which a Command Prompt
+    shows as other letters, so a password with an accent was typed wrong.
+    Both combiners write a file now, and restore.bat takes that file."""
+    start = _RECOVER_WIN.index("IF THE MENU DOES NOT SAY THE PASSWORD IS SPLIT")
+    steps = _RECOVER_WIN[start:_RECOVER_WIN.index("SHARE_FORMAT.md", start)]
+    assert steps.count("> C:\\Users\\me\\password.txt") == 2, steps
+    assert "restore.bat --password-file C:\\Users\\me\\password.txt" in steps
+    assert "del C:\\Users\\me\\password.txt" in steps
+    # A run already waiting is ended first, and the file stays until the
+    # restore is done: a stopped one needs it to carry on.
+    order = ['waiting at "Password:", type Q', "restore.bat --password-file",
+             "Keep the file until", "del C:\\Users\\me\\password.txt",
+             "set LCSAS_PASSWORD_FILE=C:\\Users\\me\\password.txt",
+             'lcsas-tools\\Resume LCSAS restore.bat"']
+    at = [steps.find(w) for w in order]
+    assert -1 not in at and at == sorted(at), (at, steps)
+    assert "not PowerShell" in steps
+
+
+def test_recover_windows_says_how_to_save_the_password_in_utf8():
+    """#1062: "Notepad's UTF-8, the default" is not the default on
+    Windows 10 before 1903.  Both places that have the reader make a
+    password file name the Encoding choice."""
+    assert "the\ndefault on Windows 10 and 11" not in _RECOVER_WIN
+    for heading in ("\nTHE PASSWORD\n", "\nMANUAL PYTHON RESTORE ("):
+        section = _RECOVER_WIN[_RECOVER_WIN.index(heading):][:9000]
+        assert "Encoding" in section and "1903" in section, heading
+
+
+def test_recover_windows_names_every_unsigned_program():
+    """#1199: Smart App Control blocks rustic-static.exe as well, so tier
+    2 is no way out; the guide named only our three programs."""
+    start = _RECOVER_WIN.index("\nSMART APP CONTROL (Windows 11)")
+    section = _RECOVER_WIN[start:_RECOVER_WIN.index("\nTHE PASSWORD\n", start)]
+    for name in ("lcsas-restore.exe", "lcsas-shares.exe", "lcsas-ecc.exe",
+                 "rustic-static.exe"):
+        assert name in section, name
+
+
 def test_restore_bat_points_split_key_users_at_keyshare():
     """restore.bat must mention lcsas-shares.exe so a split-key user
     sitting at the Password: prompt learns about the pre-step."""

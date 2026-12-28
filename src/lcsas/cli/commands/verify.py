@@ -661,8 +661,8 @@ def cmd_verify(args: argparse.Namespace) -> int:
             passed = outcome == "PASS"
             if passed:
                 if record_location:
-                    # Uncommitted: the add_event() below commits the
-                    # disc record atomically with the VERIFY_PASS event.
+                    # Uncommitted: committed below, together with the
+                    # VERIFY_PASS event and the volume's new status.
                     checked_disc = add_volume_copy(
                         conn, vol.volume_id, stamp_location,
                         notes=(
@@ -680,8 +680,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
                     if media_batch:
                         logger.info(f"  Media batch {media_batch} recorded "
                                     "on it")
-                # Stamp uncommitted: the add_event() below commits it
-                # atomically with the VERIFY_PASS event.
+                # Uncommitted too, for the same reason.
                 elif touch_last_verified(
                     conn, vol.volume_id, stamp_location,
                     disc_number=stamp_disc, commit=False,
@@ -764,27 +763,31 @@ def cmd_verify(args: argparse.Namespace) -> int:
                       "VERIFY_PASS" if passed else "VERIFY_FAIL",
                       location=stamp_location,
                       detail=args.detail or "Disc verify",
-                      disc_id=checked_disc)
+                      disc_id=checked_disc, commit=False)
         else:
             assert iso_path is not None
             detail = iso_check_detail(passed, iso_how, iso_path.name)
             if args.detail:
                 detail += f"; {args.detail}"
-            add_event(conn, vol.volume_id, "CONDITION_CHECK", detail=detail)
+            add_event(conn, vol.volume_id, "CONDITION_CHECK", detail=detail,
+                      commit=False)
 
         # A passing disc check may promote the volume to VERIFIED: a
         # BURNED one, or (#678) a STAGING/BURNING one whose disc this
         # check identified, read and recorded.  An ISO check never does:
         # VERIFIED means a disc was read back (#906).
+        promoted = None
         if passed and reads_disc:
             promoted = VolumeLifecycle(conn).disc_check_passed(
                 vol.volume_id, disc_recorded=recorded_disc,
             )
-            if promoted is not None:
-                logger.info(
-                    f"Volume {vol.label}: promoted {vol.status} → VERIFIED"
-                )
-        elif passed and vol.status == "BURNED":
+        # #1216: the check's result, the disc and the status together.
+        conn.commit()
+        if promoted is not None:
+            logger.info(
+                f"Volume {vol.label}: promoted {vol.status} → VERIFIED"
+            )
+        elif passed and not reads_disc and vol.status == "BURNED":
             logger.info(
                 f"Volume {vol.label} stays BURNED: checking its ISO image "
                 f"does not verify a disc."
@@ -931,16 +934,17 @@ def _verify_all_disc(
     Iterates ACTIVE discs of BURNED/VERIFIED volumes (optionally
     filtered to --location), prompting the owner to insert each
     disc.  A PASS stamps ``last_verified_at`` on the disc's row (committed
-    atomically with its VERIFY_PASS event); a FAIL records VERIFY_FAIL
-    and leaves the stamp untouched; a wrong disc in the drive records
+    atomically with its VERIFY_PASS event and the volume's new status);
+    a FAIL records VERIFY_FAIL and leaves the stamp untouched; a wrong disc in the drive records
     nothing (FMA-03: owner error is not evidence).
     """
     from lcsas.db.lifecycle import VolumeLifecycle
+    from lcsas.db.pack_copies import STAYING_SQL
     from lcsas.db.volume_copies import touch_last_verified
     from lcsas.db.volume_events import add_event
 
     params: tuple[Any, ...] = ()
-    where = "vc.status = 'ACTIVE' AND v.status IN ('BURNED', 'VERIFIED')"
+    where = f"vc.status = 'ACTIVE' AND v.status IN {STAYING_SQL}"
     if args.location:
         where += " AND vc.location = ?"
         params = (args.location,)
@@ -989,18 +993,19 @@ def _verify_all_disc(
             conn, row["volume_id"], label, device,
         )
         if outcome == "PASS":
-            # Uncommitted stamp + event commit together (one transaction).
+            # The stamp, the event and the status commit together.
             touch_last_verified(conn, row["volume_id"], location,
                                 disc_number=row["id"], commit=False)
             add_event(conn, row["volume_id"], "VERIFY_PASS",
                       location=location, detail="Batch disc verify",
-                      disc_id=row["id"])
-            logger.info(f"  Stamped last_verified_at on the disc at {location}")
+                      disc_id=row["id"], commit=False)
             # The lifecycle reads the status afresh: an earlier disc of
             # the same volume may already have promoted it in this run.
             promoted = VolumeLifecycle(conn).disc_check_passed(
                 row["volume_id"],
             )
+            conn.commit()
+            logger.info(f"  Stamped last_verified_at on the disc at {location}")
             if promoted is not None:
                 logger.info(f"Volume {label}: promoted BURNED → VERIFIED")
             results.append((label, shown, "PASS"))

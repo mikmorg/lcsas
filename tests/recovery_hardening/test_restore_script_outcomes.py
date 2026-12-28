@@ -18,6 +18,7 @@ Named ``test_restore_*`` so ``make shell-coverage`` traces it.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -115,3 +116,19 @@ def test_restore_bat(case: ScriptCase, tmp_path: Path,
 def test_every_bat_gap_says_why() -> None:
     for case in SCRIPT_CASES:
         assert case.bat is not None or case.bat_why, case.name
+
+
+def test_every_wine_gap_names_the_windows_e2e_step_that_runs_it() -> None:
+    """What wine cannot show must run on real cmd: a gap that said
+    "windows-e2e does not run this case" stood for months (doc-15)."""
+    workflow = (Path(__file__).resolve().parents[2] / ".github" / "workflows"
+                / "windows-e2e.yml").read_text(encoding="utf-8")
+    steps = re.findall(r"^      - name: (.+)$", workflow, re.MULTILINE)
+    assert steps
+    gaps = [case for case in SCRIPT_CASES if case.wine_gap]
+    assert gaps
+    for case in gaps:
+        named = re.findall(r'its step "([^"]+)"', case.wine_gap)
+        assert named, case.name
+        for name in named:
+            assert any(s.startswith(name) for s in steps), f"{case.name}: {name!r}"

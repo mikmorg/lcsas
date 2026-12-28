@@ -389,7 +389,8 @@ def _confirm_last_disc(
     volume_id, location = disc.volume_id, disc.location
     # Only a volume that would become a lost volume: not one already
     # superseded by consolidation (ADR 0003), whose discs may go quietly.
-    from lcsas.db.queries import DURABLE_VOLUME_STATUSES, deprecated_by_loss
+    from lcsas.db.pack_copies import DURABLE_VOLUME_STATUSES
+    from lcsas.db.queries import deprecated_by_loss
 
     status = conn.execute(
         "SELECT status FROM volumes WHERE volume_id = ?", (volume_id,),

@@ -8,6 +8,7 @@ from pathlib import Path
 from lcsas.db import rebuild, schema
 from lcsas.db.connection import get_connection
 from lcsas.restore.planner import RestorePlanner
+from tests.unit.test_db_volume_packs import assert_a_pack_is_on_a_volume_once
 
 # Shared fixtures for the recency-aware merge tests (FMA-06).
 # VOLUME_CREATED_AT is 2026-01-01 00:00:00 UTC == epoch 1767225600;
@@ -67,13 +68,15 @@ def _build_disc(
 def _dump_catalog(db_path: Path) -> dict[str, object]:
     """Every row of every table a rebuild writes, sorted, plus the label
     mark (``user_version``).  ``schema_version`` is left out: its
-    ``applied_at`` is the time the output was created."""
+    ``applied_at`` is the time the output was created.  So are SQLite's
+    planner statistics (#1225): they say nothing of the archive."""
     conn = get_connection(db_path)
     try:
         tables = [
             str(r[0]) for r in conn.execute(
                 "SELECT name FROM sqlite_master WHERE type = 'table' "
-                "AND name NOT IN ('schema_version', 'sqlite_sequence') "
+                "AND name NOT IN ('schema_version', 'sqlite_sequence', "
+                "'sqlite_stat1', 'sqlite_stat4') "
                 "ORDER BY name"
             )
         ]
@@ -172,6 +175,23 @@ class TestRebuildMerge:
         assert vol[1] == "VERIFIED"
 
         target_conn.close()
+
+    def test_a_pack_two_discs_list_on_a_volume_is_there_once(self, tmp_path):
+        """#1335: both disc catalogs say that the volume holds the pack;
+        the rebuilt catalog has one row for it, and refuses a second."""
+        volumes = [("VOL001", "uuid-001", "VERIFIED", VOLUME_CREATED_AT)]
+        packs = (("ab" * 32, 100, 0, "uuid-001"),)
+        _result, output = merged(
+            tmp_path,
+            _build_disc(tmp_path, "old", STALE_MTIME, volumes, packs),
+            _build_disc(tmp_path, "new", FRESH_MTIME, volumes, packs))
+        conn = get_connection(output)
+        try:
+            assert conn.execute(
+                "SELECT COUNT(*) FROM volume_packs").fetchone()[0] == 1
+            assert_a_pack_is_on_a_volume_once(conn)
+        finally:
+            conn.close()
 
     def test_merge_packs_deduplicates_by_sha256(self, tmp_path):
         """Packs are merged with natural-key deduplication: a pack two

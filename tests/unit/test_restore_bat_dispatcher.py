@@ -3,8 +3,7 @@
 Windows `.bat` scripts can't be executed on Linux, so we settle for
 static-content assertions: the file must contain the post-Phase-21.1
 target string, must NOT carry the pre-Phase-21.1 ``x86_64-windows``
-string, and must explicitly reject Windows ARM64 with a documented
-workaround.
+string, and must run the x86-64 programs on Windows on ARM too.
 """
 
 from __future__ import annotations
@@ -47,18 +46,21 @@ def test_restore_bat_does_not_use_legacy_arch_name():
         assert "set \"ARCH=aarch64-windows\"" not in stripped
 
 
-def test_restore_bat_rejects_windows_arm64_with_explanation():
-    """Windows ARM64 is a Phase 21.1 §6 Q1 deferred target — restore.bat
-    must explicitly fail (not silently fall through to a non-existent
-    binary) when run on it, and the message must mention winget or
-    'install rustic' so the user knows what to do."""
-    content = RESTORE_BAT.read_text()
-    assert "ARM64" in content
-    assert (
-        "Windows ARM64 is not yet supported" in content
-        or "ARM64 is not supported" in content
-    )
-    assert ("winget" in content) or ("install rustic" in content.lower())
+def test_restore_bat_runs_the_x86_64_programs_on_windows_arm64():
+    """#1219 (restore-bat-4): ARM64 was refused with exit 1 and told to
+    install rustic, which cannot read a set from the discs.  Windows 11
+    on ARM runs x86-64 programs itself, so it gets the same triple; where
+    they do not start (Windows 10 on ARM), the start check says so
+    (test_restore_bat_checks_that_the_restore_program_starts).  Not
+    tried on a real ARM computer."""
+    code = [ln.strip() for ln in RESTORE_BAT.read_text().splitlines()
+            if ln.strip() and not ln.strip().startswith("REM")]
+    arm = [ln for ln in code if '=="ARM64"' in ln]
+    assert [" ".join(ln.split()) for ln in arm] == [
+        'if /i "%PROCESSOR_ARCHITECTURE%"=="ARM64" set "ARCH=x86_64-pc-windows-gnu"'
+    ], arm
+    text = "\n".join(code).lower()
+    assert "winget" not in text and "install rustic" not in text
 
 
 def test_restore_bat_honors_lcsas_target_override():
@@ -209,6 +211,7 @@ def test_restore_bat_relaunch_reads_nothing_more_from_the_disc():
     code = _code_lines(block)
     assert code[-1].startswith(
         '(goto) 2>nul & cd /d %SystemDrive%\\ & set "LCSAS_RELOCATED=%~d0\\" '
+        '& set "LCSAS_PASSWORD_FILE_ARG=%PWFILE_ARG%" '
         '& call "%TOOLS%\\recovery\\scripts\\restore.bat" %* & '
     ), code[-1]
     assert not any(ln.startswith('call "%TOOLS%') for ln in code), code
@@ -260,8 +263,10 @@ def test_restore_bat_takes_the_relocation_sentinel_out_of_the_callers_env():
     content = RESTORE_BAT.read_text()
     code = _code_lines(content, ("REM", "@"))
     assert code[0] == (
-        'for %%R in ("%LCSAS_RELOCATED%") do (set "LCSAS_RELOCATED=" & '
-        'setlocal enabledelayedexpansion & set "LCSAS_RELOCATED=%%~R")'
+        'for %%R in ("%LCSAS_RELOCATED%") do for %%P in ("%LCSAS_PASSWORD_FILE_ARG%") do '
+        '(set "LCSAS_RELOCATED=" & set "LCSAS_PASSWORD_FILE_ARG=" & '
+        'setlocal enabledelayedexpansion & set "LCSAS_RELOCATED=%%~R" & '
+        'set "LCSAS_PASSWORD_FILE_ARG=%%~P")'
     ), code[0]
     assert "setlocal enabledelayedexpansion" not in code[1:], (
         "a second setlocal would bring the caller's LCSAS_RELOCATED back"
@@ -270,6 +275,17 @@ def test_restore_bat_takes_the_relocation_sentinel_out_of_the_callers_env():
 
 def _code(content: str) -> list[str]:
     return _code_lines(content, ("REM", "@"))
+
+
+def test_restore_bat_runs_no_program_from_the_current_folder():
+    """#1226 (restore-bat-12): cmd looks for findstr, attrib or chcp in the
+    current folder before Windows' own, so a findstr.bat beside a file
+    the reader downloaded ran instead.  The switch that stops it is set
+    right after the setlocal, before any program runs.  What it does is
+    proved only on real cmd (windows-e2e's hand-over leg has decoys in
+    the current folder); wine does not read it."""
+    code = _code(RESTORE_BAT.read_text())
+    assert code[1] == 'set "NoDefaultCurrentDirectoryInExePath=1"', code[:3]
 
 
 def test_restore_bat_searches_the_meta_disc_letter_after_a_swap():
@@ -654,8 +670,9 @@ def test_restore_bat_resume_cfg_never_holds_the_password():
     cfg = [ln[ln.index("echo ") + 5:] for ln in body if '"%CFG%" echo ' in ln]
     keys = [c.split("=", 1)[0] for c in cfg if not c.startswith("#")]
     # older (#1002): the label of the older disc chosen with O, or nothing.
+    # tools (#1062): only for a tools folder that is not the usual one.
     assert keys == ["backup_set", "restore_folder", "meta", "letters", "snapshot",
-                    "older"], cfg
+                    "older", "tools"], cfg
     code = _code(content)
     asks = [i for i, ln in enumerate(code) if 'set /p "PW_TYPED=Password: "' in ln]
     assert len(asks) == 1, asks
@@ -686,7 +703,12 @@ def test_restore_bat_resume_launcher_ends_itself_before_the_restore():
     of this line as it stands."""
     lines = _launcher_lines(RESTORE_BAT.read_text())
     assert lines[0] == "@echo off"
-    assert 'set "TOOLS=!TOOLS!"' in lines
+    # The code page the file is written in comes first, on its own line,
+    # before any line that can hold a letter outside A-Z (#1062, #1226).
+    # The shape only: windows-e2e's stop-and-resume leg runs it.
+    assert lines[1] == (
+        "%SystemRoot%\\System32\\chcp.com !CP_NOW! ^>nul 2^>nul"), lines
+    assert 'set "TOOLS=!LN_TOOLS!"' in lines
     goto = [ln for ln in lines if ln.startswith("(goto) 2>nul & ")]
     assert len(goto) == 1, lines
     # Last: nothing after it is ever read (and wine, which runs on past a
@@ -707,6 +729,32 @@ def test_restore_bat_resume_launcher_ends_itself_before_the_restore():
     ], cmds
     # The script deletes the Desktop copy itself on rc 0 (it may be the
     # one that ran), so the order above is safe from either copy.
+
+
+def test_restore_bat_resume_launcher_reads_what_was_written():
+    """#1062 (resume-launcher-page), #1226 (restore-bat-8): cmd writes and
+    reads the launcher and resume.cfg in the active code page.  A
+    restore stopped in a window with page 850 and carried on in one with
+    437 or 1252 looked for its tools folder, or restored into a folder,
+    under another name.  Now: the page goes into the launcher, the usual
+    tools folder is named by %LOCALAPPDATA%, another one is read back
+    before the launcher is offered, and a Desktop that is not where
+    Explorer says falls back to the profile's."""
+    body = _label_body(RESTORE_BAT.read_text(), ":save_resume")
+    at = body.index('set "LN_TOOLS=%%LOCALAPPDATA%%\\lcsas-tools"')
+    assert body[at + 1:at + 4] == [
+        'if /i "!TOOLS!"=="!LOCALAPPDATA!\\lcsas-tools" goto :ln_tools_known',
+        'set "LN_TOOLS=!TOOLS!"',
+        '>>"%CFG%" echo tools=!TOOLS!'], body[at:at + 4]
+    back = body.index("call :read_resume")
+    first = body.index('> "%LAUNCHER%" echo @echo off')
+    assert at < back < first
+    assert ('if defined RS_tools if not "!RS_tools!"=="!TOOLS!" goto :resume_unsaved'
+            in body[back:first])
+    assert "call :cp_save" in body[back:first]
+    assert body[first + 1] == "if not defined CP_NOW goto :ln_page_done"
+    gone = body.index('if defined DESKTOP if not exist "!DESKTOP!\\" set "DESKTOP="')
+    assert body[gone + 1] == 'if not defined DESKTOP set "DESKTOP=%USERPROFILE%\\Desktop"'
 
 
 def test_restore_bat_newest_disc_step_comes_before_the_menu():
@@ -1090,7 +1138,7 @@ def test_restore_bat_tier1_missing_stops_a_set_read_from_the_discs():
     # to tier 2 too (:t2_place), after a line that says so; not for
     # --list-snapshots, which only lcsas-restore.exe can do (64 still).
     guard = [
-        'if exist "%RECOVERY%\\bin\\%ARCH%\\lcsas-restore.exe" goto :tier1_present',
+        "if defined T1_HERE goto :tier1_present",
         'if exist "%REPO%\\data\\" goto :tier1_present',
         "if defined LIST_SNAPSHOTS goto :tier1_missing",
         "call :t2_place",
@@ -1098,10 +1146,13 @@ def test_restore_bat_tier1_missing_stops_a_set_read_from_the_discs():
     ]
     at = code.index(guard[0])
     assert code[at:at + 5] == guard, code[at:at + 5]
-    assert code.index(":tier1_present") - at == 8, code[at:at + 9]
-    # The tier-2 state starts empty for each set.
-    assert code[at - 5:at] == ['set "T2_PLACE="', 'set "T2_WHY="', 'set "T2_SPREAD="',
-                               'set "T2_TRIED="', 'set "T2_RAN="'], code[at - 5:at]
+    # #1219: nine, with the line for a program that does not start.
+    assert code.index(":tier1_present") - at == 9, code[at:at + 10]
+    # The tier-2 state starts empty for each set, and the program is
+    # looked at again.
+    assert code[at - 6:at] == ["call :t1_check",
+                               'set "T2_PLACE="', 'set "T2_WHY="', 'set "T2_SPREAD="',
+                               'set "T2_TRIED="', 'set "T2_RAN="'], code[at - 6:at]
     assert code.index(":repo_selected") < at < code.index(":ask_target")
     save = next(i for i, ln in enumerate(code) if ln.endswith("call :save_resume"))
     assert at < code.index(":pw_next") and at < save
@@ -1116,6 +1167,56 @@ def test_restore_bat_tier1_missing_stops_a_set_read_from_the_discs():
         assert want in text, want
     # Static: only real cmd.exe drops an exit code given inside a block.
     assert code.index(":tier1_missing") > code.index(":wrong_password"), "top level"
+
+
+def test_restore_bat_checks_that_the_restore_program_starts():
+    """#1219 (restore-bat-2): only the file's presence was looked at, so a
+    lcsas-restore.exe that antivirus or Smart App Control blocks, or that
+    this Windows cannot run, was found out after the folder and the
+    password, in a stop that named no cause.  Now :t1_check starts it
+    (--help) before the newest-disc question, at the banner, and once
+    more after the password, and every later step goes by T1_HERE, never
+    by the file alone.  Functional proof (wine, a stub):
+    test_restore_bat_tier2_junction_wine.py."""
+    content = RESTORE_BAT.read_text()
+    code = _code(content)
+    check = _label_body(content, ":t1_check")
+    run = '"%T1_EXE%" --help >nul 2>nul <nul'
+    first = check.index(run)
+    # An exit code left from before never counts as the program's.
+    assert check[first - 1] == "cmd /c exit 99 <nul", check
+    assert check[first + 1] == 'if "%ERRORLEVEL%"=="0" goto :t1_starts', check
+    calls = [i for i, ln in enumerate(code) if ln == "call :t1_check"]
+    assert len(calls) == 3, calls
+    assert calls[0] < code.index(":newest_ask")
+    assert code.index(":repo_selected") < calls[1] < code.index(":ask_target")
+    assert code[calls[2] - 1] == ":pw_ok"
+    # After the first check nothing asks for the file itself.
+    by_file = [ln for ln in code[calls[0]:]
+               if re.search(r"if (not )?exist \"[^\"]*lcsas-restore\.exe\"", ln)]
+    assert by_file == [], by_file
+    assert "if defined T1_HERE (" in code
+    # The stop says which of the two it is, and what else to use.
+    body = "\n".join(_label_body(content, ":tier1_missing"))
+    for want in ("does not start:", "SMART APP CONTROL", "ARM computer",
+                 "another Windows computer", "MANUAL PYTHON RESTORE"):
+        assert want in body, want
+
+
+def test_restore_bat_says_why_it_stays_on_the_disc():
+    """#1219: when the copy off the disc fails, a computer with one disc
+    drive cannot go on: the data discs need the drive.  Both places say
+    the likely causes and what to do, and so does :clear_typed (#1226),
+    which clears the window they were said in."""
+    content = RESTORE_BAT.read_text()
+    code = _code(content)
+    stays = [i for i, ln in enumerate(code) if ln.endswith("-- staying on disc.")]
+    assert len(stays) == 3, stays
+    for i in stays:
+        assert code[i + 2] == "call :say_stay_why", code[i:i + 3]
+    why = "\n".join(_label_body(content, ":say_stay_why"))
+    for want in ("may be full", "antivirus", "another disc drive", "LCSAS_TOOLS_DIR"):
+        assert want in why, want
 
 
 def test_restore_bat_shares_dir_leaves_out_a_bad_card():
@@ -1134,6 +1235,19 @@ def test_restore_bat_shares_dir_leaves_out_a_bad_card():
     assert "echo [lcsas-restore] leaving out !SH_NAME_%1!: it has a mistake:" in code
 
 
+def test_restore_bat_shares_dir_names_a_file_it_cannot_read():
+    """#1062: each copy is checked, and a card file that did not come
+    over is named and not counted.  Functional proof (wine):
+    test_restore_bat_journey_wine.py."""
+    content = RESTORE_BAT.read_text()
+    code = _code(content)
+    at = code.index('if not exist "!SH_DIR!\\card!SH_N!.txt" call :shares_dir_unread')
+    assert code[at - 1].startswith('copy /y "%LCSAS_SHARES_DIR%\\%%F" '), code[at - 1]
+    body = _label_body(content, ":shares_dir_unread")
+    assert any("!SH_NAME_%SH_N%!" in ln for ln in body), body
+    assert body[-2] == "set /a SH_N-=1", body
+
+
 def test_restore_bat_a_combiner_that_does_not_work_asks_for_the_password():
     """#627 item 8: a card checked alone that exits 2 (or any code but 0,
     1 and 3) is not the card's fault; restore.bat asked for that card
@@ -1145,6 +1259,27 @@ def test_restore_bat_a_combiner_that_does_not_work_asks_for_the_password():
     body = body[:body.index("goto :pw_next") + 1]
     assert 'set "PW_OWN=1"' in body
     assert code.count("goto :keyshare_broken") == 3
+
+
+def test_restore_bat_sends_a_rebuilt_password_in_as_a_file():
+    """#1062: the guide's share steps write the password to a file and
+    show nothing, but four messages told the reader to rebuild it and
+    then type it at a "Password:" that was already waiting.  Each says to
+    quit first and to start again with --password-file."""
+    content = RESTORE_BAT.read_text()
+    code = _code(content)
+    assert "ype the rebuilt password" not in "\n".join(code)
+    assert code.count("call :say_rebuild") == 3
+    for said in ("lcsas-shares.exe is missing, so", "folder for the share cards in",
+                 "lcsas-shares.exe does not work on this computer"):
+        at = next(i for i, ln in enumerate(code) if said in ln)
+        assert "call :say_rebuild" in code[at:at + 3], code[at:at + 3]
+    ask = code[code.index(":pw_ask"):code.index(":pw_prompt")]
+    for lines in (_label_body(content, ":say_rebuild"), ask):
+        said = " ".join(" ".join(re.sub(r"^echo\b", "", ln) for ln in lines).split())
+        at = [said.find(w) for w in ("Q then ENTER to quit", "into a file",
+                                     "restore.bat --password-file")]
+        assert -1 not in at and at == sorted(at), said
 
 
 def test_restore_bat_lcsas_repo_refuses_a_name_two_sets_share():
@@ -1279,14 +1414,104 @@ def test_restore_bat_marker_names_the_set_and_guards_another_set():
     assert "already holds the restore of ANOTHER backup set.  Files" in "\n".join(code)
 
 
+def test_restore_bat_names_only_sections_its_guide_has():
+    """#1219 (restore-bat-9): after a restore with items left out the
+    script pointed to "ITEMS NOT RESTORED" in RESTORE.txt, a guide it
+    never copies to the computer and that is written for restore.sh.
+    Every section it names in quotes is one of RESTORE_WINDOWS.txt, and
+    no message sends the reader to RESTORE.txt."""
+    echoes = []
+    for ln in _code(RESTORE_BAT.read_text()):
+        m = re.search(r"\becho[ .(](.*)$", ln)
+        if m:
+            echoes.append(re.sub(r"\^([()&<>|])", r"\1", m.group(1)))
+    said = " ".join(" ".join(echoes).split())
+    guide = (RESTORE_BAT.parents[1] / "docs" / "RESTORE_WINDOWS.txt").read_text(
+        encoding="utf-8")
+    lines = guide.splitlines()
+    names = set(re.findall(r'"([A-Z][A-Z0-9 .,?()/-]{5,})"', said))
+    assert {"ITEMS NOT RESTORED", "SMARTSCREEN WARNING"} <= names, names
+    for name in sorted(names):
+        assert any(ln.startswith(name) for ln in lines), (
+            f"RESTORE_WINDOWS.txt has no section {name!r}")
+    assert not re.search(r"(?<![A-Z_])RESTORE\.txt", said)
+    # Each message says where that guide is.
+    code = _code(RESTORE_BAT.read_text())
+    for label, where in ((":restore_partial", "recovery\\docs"),
+                         (":restore_discs_missing", "!TM_DOCS!")):
+        body = code[code.index(label):]
+        at = next(i for i, ln in enumerate(body) if "ITEMS NOT RESTORED" in ln)
+        assert any(where in ln for ln in body[at:at + 3]), label
+
+
+def test_restore_bat_clears_what_was_typed_before_the_restore():
+    """#1226 (restore-bat-11): a typed password or share card stayed on
+    the screen, and in the window's list of typed lines, for the hours
+    the restore runs.  Only a typed one: what a file, a variable or
+    LCSAS_SHARES_DIR gave was never shown.  That real cmd clears both is
+    not something a test here or windows-e2e (no console) can see."""
+    content = RESTORE_BAT.read_text()
+    code = _code(content)
+    marked = [i for i, ln in enumerate(code) if ln == 'set "PW_ON_SCREEN=1"']
+    assert [code[i - 1] for i in marked] == [
+        "if not defined PW_TYPED goto :pw_empty",
+        "if not defined SHARE goto :share_empty"]
+    ok = code.index(":pw_ok")
+    assert "if defined PW_ON_SCREEN call :clear_typed" in code[ok:ok + 3]
+    body = _label_body(content, ":clear_typed")
+    assert "cls" in body and "doskey /reinstall >nul 2>nul <nul" in body
+    after = "\n".join(body[body.index("cls"):])
+    assert "!SET_NAME!" in after and "!TARGET!" in after
+    assert [ln for ln in code if ln == "cls"] == ["cls"]
+
+
+def test_restore_bat_says_again_what_the_cleared_window_still_needed():
+    """#1226 (restore-bat-11): the clear also wiped warnings printed just
+    before it: do not eject the META disc, no pack cache folder, disc
+    prompts without labels, and that lcsas-restore.exe crashed on the
+    password (#1069).  Each comes after the clear.  Functional proof
+    (wine): test_restore_bat_journey_wine.py (the disc and the cache),
+    test_restore_bat_tier2_junction_wine.py (the crash)."""
+    content = RESTORE_BAT.read_text()
+    code = _code(content)
+    body = _label_body(content, ":clear_typed")
+    after = body[body.index("cls"):]
+    at = after.index("if not defined STAYING_ON_DISC goto :ct_disc_said")
+    said = after[at:after.index(":ct_disc_said")]
+    assert any("Do not eject the META disc" in ln for ln in said), said
+    assert "call :say_stay_why" in said
+    assert any(ln.startswith("if not defined CACHE_OK echo ") for ln in after), after
+    assert any(ln.startswith("if not defined CATALOG_ARG echo ") for ln in after), after
+    # The crash: kept in PW_CRASH, said only after the clear.
+    check = code[code.index(":pw_check"):code.index(":pw_ok")]
+    assert check.index('set "PW_CRASH="') < check.index(
+        "if not defined T1_HERE goto :pw_ok")
+    assert 'if defined IS_CRASH set "PW_CRASH=%PW_RC%"' in check
+    said_at = [i for i, ln in enumerate(code) if "could not check the password" in ln]
+    assert len(said_at) == 1, said_at
+    assert (code.index("if defined PW_ON_SCREEN call :clear_typed") < said_at[0]
+            < code.index("if defined LIST_SNAPSHOTS goto :list_snapshots"))
+
+
 def test_restore_bat_takes_password_file():
     """#953: restore.sh takes --password-file FILE; restore.bat refused
     it as an unknown argument.  It sets LCSAS_PASSWORD_FILE (a full
-    path, kept by the copy in the tools folder), and a file that is not
-    there stops at once with exit 2, as in restore.sh."""
+    path), and a file that is not there stops at once with exit 2, as in
+    restore.sh.
+
+    #1219 (restore-bat-5): the copy in the tools folder runs from C:\\,
+    so it takes the full path the disc's copy made, which the relaunch
+    line hands over in LCSAS_PASSWORD_FILE_ARG; an LCSAS_PASSWORD_FILE the
+    reader had set never wins over the word on the command line.
+    Functional proof: test_restore_bat_journey_wine.py (the copy's half)
+    and windows-e2e's hand-over leg (the relaunch line too)."""
     code = _code(RESTORE_BAT.read_text())
     assert 'if /i "%~1"=="--password-file" goto :pa_password_file' in code
-    assert 'set "LCSAS_PASSWORD_FILE=%~f2"' in code
+    at = code.index('set "LCSAS_PASSWORD_FILE=%~f2"')
+    assert code[at + 1:at + 3] == [
+        'if defined LCSAS_RELOCATED if defined LCSAS_PASSWORD_FILE_ARG '
+        'set "LCSAS_PASSWORD_FILE=!LCSAS_PASSWORD_FILE_ARG!"',
+        'set "PWFILE_ARG=!LCSAS_PASSWORD_FILE!"'], code[at:at + 3]
     assert ('if defined PWFILE_ARG if not exist "!LCSAS_PASSWORD_FILE!" '
             'goto :arg_pwfile_bad') in code
 
@@ -1329,7 +1554,12 @@ def test_restore_bat_heir_inputs_966():
     code = _code(content)
     assert 'if /i "%~1"=="--list-snapshots" goto :pa_list' in code
     assert code[code.index(":tier1_present") + 1] == "if defined LIST_SNAPSHOTS goto :pw_section"
-    assert code[code.index(":pw_ok") + 1] == "if defined LIST_SNAPSHOTS goto :list_snapshots"
+    ok = code.index(":pw_ok")
+    assert code[ok + 1:ok + 3] == [
+        "call :t1_check", "if defined PW_ON_SCREEN call :clear_typed"]
+    # Between them only the line about a crash (#1069).
+    assert all(ln.startswith("if defined PW_CRASH echo ") for ln in
+               code[ok + 3:code.index("if defined LIST_SNAPSHOTS goto :list_snapshots")])
     listing = _label_body(content, ":list_snapshots")
     assert '"%BIN%" --repo "%REPO%" --password-file "%PWFILE%" --list-snapshots <nul' in listing
     i = code.index(":pw_ok")

@@ -16,6 +16,13 @@ name: opt-in-gates
 #                                        tier 1 under RSS and time budgets.
 #   tier3-qemu     LCSAS_ZSTD_QEMU=1     the tier-3 Python reader's zstd
 #                  (make test-tier3-qemu) decoder under an aarch64 CPython.
+#   property-long  LCSAS_HYPOTHESIS_     the property tests with 2000 random
+#                  EXAMPLES=2000         examples each.  In test.yml they
+#                                        try the same 200 at every push
+#                                        (#1223).
+#
+# A property-long failure is a new bug, found by chance: the log prints the
+# failing example, and a @reproduce_failure line to replay it.
 #
 # Every job PROVES its tests ran: a self-skipping test that skips here is
 # green with nothing checked, so each job counts passed tests with
@@ -33,6 +40,11 @@ on:
       - ".github/actions/install-rustic/**"
       # tier3-qemu runs the tier-3 reader (#837).
       - "src/lcsas/restore/**"
+      # property-long runs the property tests, over the Python reader and
+      # the share cards (#1223).
+      - "src/lcsas/keyshare/**"
+      - "tests/unit/test_property_*.py"
+      - "tests/unit/hypothesis_profile.py"
       # fault-inject and diff-petabyte build tier 1 from source (#1101): a
       # tier-1 C change gets the malloc sweep, the full tier-1 vs tier-2
       # differential (8 profiles skip without LCSAS_DIFF) and the petabyte
@@ -189,3 +201,24 @@ jobs:
         run: make test-tier3-qemu
       - name: Both tests ran (not skipped)
         run: python3 scripts/ci_min_passed.py /tmp/tier3-qemu.xml --min-passed 2 --max-skipped 0
+
+  property-long:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install LCSAS (editable, with dev deps)
+        run: make dev
+      - name: Property tests, 2000 random examples each
+        # Hypothesis derandomizes in CI, so the unit job tries the same 200
+        # examples for ever.  This profile (tests/unit/hypothesis_profile.py)
+        # tries new ones each week.
+        env:
+          LCSAS_HYPOTHESIS_EXAMPLES: "2000"
+        run: pytest tests/unit/test_property_*.py -v --junitxml=/tmp/property-long.xml
+      - name: Every property test ran (not skipped)
+        # 27 test functions, one of them with three cases.
+        run: python3 scripts/ci_min_passed.py /tmp/property-long.xml --min-passed 38 --max-skipped 0

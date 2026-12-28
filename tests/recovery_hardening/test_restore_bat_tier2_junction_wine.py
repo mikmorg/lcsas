@@ -40,6 +40,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import threading
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -265,11 +266,44 @@ class _Ran:
     argv: list[list[str]]
 
 
+def _wine_cmd(argv: list[str], env: dict[str, str], cwd: Path,
+              folder: str, password: str | None) -> tuple[int, str]:
+    """Run it; return the exit code and what it said.  The password is
+    sent only once its prompt is out: wine's ``set /p`` takes everything
+    that is in the pipe as one answer."""
+    if password is None:
+        res = subprocess.run(argv, input=folder, env=env, cwd=cwd,
+                             capture_output=True, text=True, errors="replace",
+                             timeout=180)
+        return res.returncode, res.stdout + res.stderr
+    proc = subprocess.Popen(argv, env=env, cwd=cwd, bufsize=0,
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT)
+    assert proc.stdin is not None and proc.stdout is not None
+    stop = threading.Timer(180, proc.kill)
+    stop.start()
+    try:
+        proc.stdin.write(folder.encode())
+        seen = b""
+        while b"Password: " not in seen:
+            chunk = os.read(proc.stdout.fileno(), 4096)
+            if not chunk:
+                break
+            seen += chunk
+        rest, _ = proc.communicate(password.encode())
+    finally:
+        stop.cancel()
+    out = (seen + rest).decode("utf-8", "replace").replace("\r\n", "\n")
+    return proc.returncode, out
+
+
 def _run(rig: _Rig, meta: _Meta, drives: dict[str, Path],
          env_extra: dict[str, str] | None = None, *,
-         args: tuple[str, ...] = (), tools_name: str | None = None) -> _Ran:
+         args: tuple[str, ...] = (), tools_name: str | None = None,
+         type_password: bool = False) -> _Ran:
     """restore.bat from E: (the META disc), the other drives mapped, the
-    folder question answered E:\\restored, as the script contract runs it."""
+    folder question answered E:\\restored, as the script contract runs it.
+    ``type_password``: at the prompt, not in LCSAS_PASSWORD."""
     wine = rig.wine
     _harden_prefix_drives(wine.prefix)
     _map_drive(wine.prefix, "e", meta.root)
@@ -292,11 +326,13 @@ def _run(rig: _Rig, meta: _Meta, drives: dict[str, Path],
                 "LCSAS_FORCE_NONEMPTY_RESTORE_FOLDER", "LCSAS_PACK_CACHE_DIR",
                 "LCSAS_TIER_FALLBACK", "LCSAS_RELOCATED"):
         env.pop(var, None)
+    if type_password:
+        env.pop("LCSAS_PASSWORD")
     env.update(env_extra or {})
-    res = subprocess.run(
+    rc, out = _wine_cmd(
         ["wine", "cmd", "/c", "E:\\recovery\\scripts\\restore.bat", *args],
-        input="E:\\restored\n", env=env, cwd=wine.prefix / "drive_c",
-        capture_output=True, text=True, errors="replace", timeout=180)
+        env, wine.prefix / "drive_c", "E:\\restored\n",
+        PASSWORD + "\n" if type_password else None)
     argv_file = meta.bindir / "rustic-static.argv"
     calls: list[list[str]] = []
     if argv_file.is_file():
@@ -307,8 +343,7 @@ def _run(rig: _Rig, meta: _Meta, drives: dict[str, Path],
                 call = []
             else:
                 call.append(line)
-    return _Ran(rc=res.returncode, out=res.stdout + res.stderr,
-                tools=wine.prefix / "drive_c" / name, argv=calls)
+    return _Ran(rc=rc, out=out, tools=wine.prefix / "drive_c" / name, argv=calls)
 
 
 def _no_tier2_folder(ran: _Ran) -> list[Path]:
@@ -426,6 +461,80 @@ def test_a_set_spread_over_two_discs_has_no_tier2(
         assert ran.rc == 1, f"rc={ran.rc}\n{out}"
         assert "The restore stopped before it finished (code 1)." in out, out
     assert _packs_intact(disc_f, (0, 1)) == [] and _packs_intact(disc_g, (2, 3)) == []
+
+
+BAD = "ERROR: the restore program is there but does not start:"
+
+
+def _does_not_start(meta: _Meta, when: str = "help") -> None:
+    """lcsas-restore.exe is there, but its start check fails (5, as a
+    blocked program; see STUB_C): from the beginning, or
+    ("help-later") once it has tried the password."""
+    (meta.bindir / f"lcsas-restore.{when}").write_text("5\n")
+
+
+def test_a_restore_program_that_does_not_start_stops_at_once(
+        rig: _Rig, tmp_path: Path) -> None:
+    """#1219 (restore-bat-2): lcsas-restore.exe is on the disc, but Windows
+    does not start it (antivirus, Smart App Control, a Windows that
+    cannot run it).  The run asked for the folder and the password and
+    then said "The restore stopped before it finished".  Now it stops at
+    the banner, exit 64, and names the causes."""
+    meta = _meta(tmp_path, rig, tier1_rc=0)
+    _does_not_start(meta)
+    disc_f = _data_disc(tmp_path / "disc_f", (0, 1))
+    ran = _run(rig, meta, {"f": disc_f})
+    out = ran.out
+    assert ran.rc == 64, f"rc={ran.rc}\n{out}"
+    assert BAD in out, out
+    assert "Smart App Control" in out and "MANUAL PYTHON RESTORE" in out, out
+    for never in ("the restore program is missing", "Restore to which folder?",
+                  "[tier 1]", "[tier 2]"):
+        assert never not in out, f"{never!r}\n{out}"
+
+
+def test_a_restore_program_that_does_not_start_gives_way_to_tier2(
+        rig: _Rig, tmp_path: Path) -> None:
+    """#1219: the same program, and a set with its own data\\: tier 2 reads
+    it at once, as when the program is missing."""
+    meta = _meta(tmp_path, rig, tier1_rc=1)
+    _put_packs(meta.repo, (0, 1, 2, 3))
+    _does_not_start(meta)
+    ran = _run(rig, meta, {})
+    assert ran.rc == 0, f"rc={ran.rc}\n{ran.out}"
+    assert "[tier 1]" not in ran.out and NEXT_TIER_RAN in ran.out, ran.out
+
+
+def test_a_restore_program_blocked_after_the_password_is_said(
+        rig: _Rig, tmp_path: Path) -> None:
+    """#1219: antivirus takes the program away once it has run, to try the
+    password.  Up to rc17 that ended in a generic stop; now it is the
+    stop of a program that does not start, exit 64."""
+    meta = _meta(tmp_path, rig, tier1_rc=0)
+    _does_not_start(meta, "help-later")
+    disc_f = _data_disc(tmp_path / "disc_f", (0, 1))
+    ran = _run(rig, meta, {"f": disc_f})
+    out = ran.out
+    assert "checking the password" in out, out
+    assert ran.rc == 64, f"rc={ran.rc}\n{out}"
+    assert BAD in out, out
+    assert "[tier 1]" not in out and "Restore complete" not in out, out
+
+
+def test_a_crash_at_the_password_check_is_said_after_the_window_is_cleared(
+        rig: _Rig, tmp_path: Path) -> None:
+    """#1226 (restore-bat-11): lcsas-restore.exe crashes when it tries a
+    typed password (#1069).  The line about it was printed and then
+    cleared from the window at once, with the password."""
+    meta = _meta(tmp_path, rig, tier1_rc=0)
+    (meta.bindir / "lcsas-restore.list").write_text("-1073741819\n")
+    disc_f = _data_disc(tmp_path / "disc_f", (0, 1))
+    out = _run(rig, meta, {"f": disc_f}, type_password=True).out
+    assert out.count("could not check the password") == 1, out
+    assert "with code -1073741819 (it crashed)." in out, out
+    assert (out.index("The window was cleared")
+            < out.index("could not check the password")
+            < out.index("[tier 1] running")), out
 
 
 _NO_USE = {
