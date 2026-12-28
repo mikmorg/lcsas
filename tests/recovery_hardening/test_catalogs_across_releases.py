@@ -34,7 +34,8 @@ v1.0's catalog as committed before schema v11, with its set's metadata.
 v1.0's own catalog is made again at its tag, by an LCSAS that writes v11,
 so without it nothing here would read a v10 catalog.  It is never remade
 and is not a release (no tag); it is read unmigrated and migrated like a
-release's catalog.
+release's catalog.  ``schema-v12/`` is kept the same way (#1334): the
+last schema whose history was in note text, not in columns.
 """
 from __future__ import annotations
 
@@ -113,25 +114,30 @@ CATALOGS = _catalogs()
 #: The schema v10 disc catalog kept for good (#969, the module docstring).
 V10 = "schema-v10"
 V10_CATALOG = f"{V10}/catalog.db.gz"
+#: The schema v12 one (#1334).
+V12 = "schema-v12"
+V12_CATALOG = f"{V12}/catalog.db.gz"
+#: The kept catalogs -> their schema version.
+KEPT = {V10: 10, V12: 12}
 
 
 def _info(release: str) -> dict[str, object]:
-    """A release's ``<release>.json``, or the kept v10 catalog's, which
-    carries its own copy of the set's metadata."""
-    if release == V10:
+    """A release's ``<release>.json``, or a kept catalog's, which names
+    its own copy of the set's metadata (the v10 one's, for both)."""
+    if release in KEPT:
         info: dict[str, object] = json.loads(
-            (FIXTURES / V10 / "catalog.json").read_text())
-        info["repo_base"] = f"{V10}/repo"
+            (FIXTURES / release / "catalog.json").read_text())
+        info.setdefault("repo_base", f"{V10}/repo")
         return info
     return _releases()[release]
 
 
 def _expect(release: str, kind: str) -> Expect:
-    return Expect(10) if release == V10 else KINDS[kind]
+    return Expect(KEPT[release]) if release in KEPT else KINDS[kind]
 
 
-#: Every catalog read unmigrated: each release's, and the kept v10 one.
-READ_CATALOGS = [*CATALOGS, (V10_CATALOG, V10, "")]
+#: Every catalog read unmigrated: each release's, and the kept ones.
+READ_CATALOGS = [*CATALOGS, (V10_CATALOG, V10, ""), (V12_CATALOG, V12, "")]
 
 
 def test_every_release_has_its_catalogs() -> None:
@@ -387,6 +393,27 @@ def test_the_kept_v10_catalog_is_v10(tmp_path: Path) -> None:
     assert V10 not in _releases()
 
 
+def test_the_kept_v12_catalog_is_v12(tmp_path: Path) -> None:
+    """The kept catalog is v12, its history in note text only: the ISO
+    pair on session and disc rows, and no v13 column."""
+    db = _unpack(V12_CATALOG, tmp_path / "catalog.db")
+    conn = sqlite3.connect(db)
+    try:
+        assert conn.execute(
+            "SELECT MAX(version) FROM schema_version").fetchone()[0] == 12
+        cols = {t: {str(r[1]) for r in conn.execute(
+            f"PRAGMA table_info({t})")}
+            for t in ("volumes", "volume_copies", "session_volumes",
+                      "volume_events")}
+        assert "deprecated_cause" not in cols["volumes"]
+        assert "retired_at" not in cols["volume_copies"]
+        assert "iso_sha256" in cols["volume_copies"] & cols["session_volumes"]
+        assert "disc_id" in cols["volume_events"]
+    finally:
+        conn.close()
+    assert V12 not in _releases()
+
+
 @pytest.mark.parametrize(("name", "release"), RELEASE_CATALOGS)
 @pytest.mark.parametrize("reader", ["tier1", "tier3"])
 def test_readers_name_the_disc_after_migration(
@@ -422,11 +449,14 @@ def test_catalog_rebuild_reads_the_migrated_disc(
         assert main(["catalog", "rebuild", "--output", str(out),
                      str(disc)]) == 0, caplog.text
     assert _labels(out) == info["labels"], caplog.text
-    conn = sqlite3.connect(out)
-    try:
-        assert conn.execute("SELECT COUNT(*) FROM volume_copies").fetchone(
-        )[0] == 2
-        assert conn.execute("SELECT COUNT(*) FROM meta_discs").fetchone(
-        )[0] == 1
-    finally:
-        conn.close()
+    # Every disc the migrated catalog knows, the two just recorded too.
+    counts = []
+    for db in (disc / "catalog.db", out):
+        conn = sqlite3.connect(db)
+        try:
+            counts.append([conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
+                           for t in ("volume_copies", "meta_discs")])
+        finally:
+            conn.close()
+    assert counts[0] == counts[1]
+    assert counts[0][0] >= 2 and counts[0][1] >= 1

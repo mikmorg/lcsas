@@ -1,0 +1,64 @@
+{
+  "burn_evidence": {
+    "LCSAS_TEST_TINY_2026_0001": null,
+    "LCSAS_TEST_TINY_2026_0002": null
+  },
+  "burn_unknown": [],
+  "consolidation_sources": {},
+  "deprecated_by_loss": [],
+  "disc_doubts": {
+    "1": "never read back"
+  },
+  "disc_words": {
+    "1": "in service"
+  },
+  "iso": {
+    "LCSAS_TEST_TINY_2026_0001": [
+      "453cb43974949c5d81093e1a5088ed98dc6d9426a99923af2abbd91e608636fa",
+      868352
+    ],
+    "LCSAS_TEST_TINY_2026_0002": []
+  },
+  "iso_hash": {
+    "LCSAS_TEST_TINY_2026_0001": "453cb43974949c5d81093e1a5088ed98dc6d9426a99923af2abbd91e608636fa",
+    "LCSAS_TEST_TINY_2026_0002": null
+  },
+  "lost": [],
+  "may_burn": {
+    "LCSAS_TEST_TINY_2026_0001": null,
+    "LCSAS_TEST_TINY_2026_0002": null
+  },
+  "on_fewer_discs_than": {
+    "1": [
+      "64c129815d26014cf4a9690cad85f4023439b6696b9e65157b9eae4f9ca71128",
+      "7b22827ab001cdd758368e8c3cc23afcfce0f98bff5cb6b705614bbe9e2063df"
+    ],
+    "2": [
+      "64c129815d26014cf4a9690cad85f4023439b6696b9e65157b9eae4f9ca71128",
+      "7b22827ab001cdd758368e8c3cc23afcfce0f98bff5cb6b705614bbe9e2063df",
+      "bc91ccfb61537f0d91e27924da6f1a3613db4c62c3cc1648bcd80a9ac7367b8d",
+      "d7da9591d3debb2f1b167e5ba0bb22e8f12c01d14ca0e3b2acc36518a4b0703d",
+      "ecbbe795d2aeae701e1ed14f5ed815493f183296778415991d066b5286e8dc5e",
+      "fbeca78982bc900e32ac70a7ccdeb1c73df01b4d5315ca4cf7be4f31c0bcb1df"
+    ],
+    "3": [
+      "64c129815d26014cf4a9690cad85f4023439b6696b9e65157b9eae4f9ca71128",
+      "7b22827ab001cdd758368e8c3cc23afcfce0f98bff5cb6b705614bbe9e2063df",
+      "bc91ccfb61537f0d91e27924da6f1a3613db4c62c3cc1648bcd80a9ac7367b8d",
+      "d7da9591d3debb2f1b167e5ba0bb22e8f12c01d14ca0e3b2acc36518a4b0703d",
+      "ecbbe795d2aeae701e1ed14f5ed815493f183296778415991d066b5286e8dc5e",
+      "fbeca78982bc900e32ac70a7ccdeb1c73df01b4d5315ca4cf7be4f31c0bcb1df"
+    ]
+  },
+  "retired_at": {
+    "LCSAS_TEST_TINY_2026_0001 at Home_Shelf": null
+  },
+  "sessions": {
+    "2026-11-23T18:25:53.770743+00:00-b368fa3a": "COMPLETE",
+    "2026-11-23T18:25:58.837026+00:00-f6e59631": "STAGED"
+  },
+  "unarchived": [
+    "64c129815d26014cf4a9690cad85f4023439b6696b9e65157b9eae4f9ca71128",
+    "7b22827ab001cdd758368e8c3cc23afcfce0f98bff5cb6b705614bbe9e2063df"
+  ]
+}

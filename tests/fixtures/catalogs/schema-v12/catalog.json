@@ -1,0 +1,46 @@
+{
+  "about": "A schema v12 disc catalog kept for good (#1334): the readers, the migration and catalog rebuild stay tested on a v12 catalog after v1.0's catalog is made again at its tag. Never remade. It is schema-v10's catalog, migrated by the last LCSAS of schema v12 and given 13 made-up volumes by that LCSAS's own code, one for each history schema v13 keeps in columns instead of note text ('volumes' says which). Its set's metadata is schema-v10/repo. answers.json is what that LCSAS answered for it.",
+  "disc": {
+    "label": "LCSAS_TEST_TINY_2026_0002",
+    "uuid": "6e10cb3c-3042-43d2-ad2c-9feba0ace1a5"
+  },
+  "labels": [
+    "LCSAS_TEST_TINY_2026_0001",
+    "LCSAS_TEST_TINY_2026_0002",
+    "LCSAS_TEST_TINY_2026_0003",
+    "LCSAS_TEST_TINY_2026_0004",
+    "LCSAS_TEST_TINY_2026_0005",
+    "LCSAS_TEST_TINY_2026_0006",
+    "LCSAS_TEST_TINY_2026_0007",
+    "LCSAS_TEST_TINY_2026_0008",
+    "LCSAS_TEST_TINY_2026_0009",
+    "LCSAS_TEST_TINY_2026_0010",
+    "LCSAS_TEST_TINY_2026_0011",
+    "LCSAS_TEST_TINY_2026_0012",
+    "LCSAS_TEST_TINY_2026_0013",
+    "LCSAS_TEST_TINY_2026_0014",
+    "LCSAS_TEST_TINY_2026_0015"
+  ],
+  "made_by_commit": "a0b21236",
+  "repo_base": "schema-v10/repo",
+  "repo_id": "391696d0-15f9-4819-9e8e-6143adb18d5c",
+  "snapshots": [
+    "0507dcc99c0239b2ce2cd0777a1f4fb457c281de4f3dd4c27f264891f0ec4a1f",
+    "09301cd2364feacfedb06ac74a630301eff3d076f279c9848e500be84fe8402c"
+  ],
+  "volumes": {
+    "LCSAS_TEST_TINY_2026_0003": "lost: its one disc destroyed; its location was renamed later",
+    "LCSAS_TEST_TINY_2026_0004": "deprecated by consolidation",
+    "LCSAS_TEST_TINY_2026_0005": "verified; holds the packs of volume 4",
+    "LCSAS_TEST_TINY_2026_0006": "a lost disc put back in service: BURNED, not read since",
+    "LCSAS_TEST_TINY_2026_0007": "CONSOLIDATING onto volume 8",
+    "LCSAS_TEST_TINY_2026_0008": "staged, not burned",
+    "LCSAS_TEST_TINY_2026_0009": "one disc lost, one in service",
+    "LCSAS_TEST_TINY_2026_0010": "burn state unknown after a catalog rebuild",
+    "LCSAS_TEST_TINY_2026_0011": "lost, burned again, then deprecated by consolidation",
+    "LCSAS_TEST_TINY_2026_0012": "verified; holds the packs of volume 11",
+    "LCSAS_TEST_TINY_2026_0013": "STAGING, but its notes say it was BURNED once",
+    "LCSAS_TEST_TINY_2026_0014": "a disc put back in service, then moved",
+    "LCSAS_TEST_TINY_2026_0015": "its first disc failed its check"
+  }
+}

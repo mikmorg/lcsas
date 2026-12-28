@@ -1,0 +1,238 @@
+{
+  "burn_evidence": {
+    "LCSAS_TEST_TINY_2026_0001": null,
+    "LCSAS_TEST_TINY_2026_0002": null,
+    "LCSAS_TEST_TINY_2026_0003": "a disc of it passed verification at Loft",
+    "LCSAS_TEST_TINY_2026_0004": "a disc of it passed verification at Home_Shelf",
+    "LCSAS_TEST_TINY_2026_0005": "a disc of it passed verification at Home_Shelf",
+    "LCSAS_TEST_TINY_2026_0006": "a disc of it passed verification at Bank",
+    "LCSAS_TEST_TINY_2026_0007": "a disc of it passed verification at Home_Shelf",
+    "LCSAS_TEST_TINY_2026_0008": null,
+    "LCSAS_TEST_TINY_2026_0009": "a disc of it passed verification at Loft",
+    "LCSAS_TEST_TINY_2026_0010": null,
+    "LCSAS_TEST_TINY_2026_0011": "a disc of it passed verification at Home_Shelf",
+    "LCSAS_TEST_TINY_2026_0012": "a disc of it passed verification at Home_Shelf",
+    "LCSAS_TEST_TINY_2026_0013": "it was BURNED when an earlier burn of it started",
+    "LCSAS_TEST_TINY_2026_0014": "a disc of it passed verification at Bank",
+    "LCSAS_TEST_TINY_2026_0015": null
+  },
+  "burn_unknown": [
+    "LCSAS_TEST_TINY_2026_0010"
+  ],
+  "consolidation_sources": {
+    "2026-12-28T13:58:57.631091+00:00-886dea2a": [
+      "LCSAS_TEST_TINY_2026_0007"
+    ]
+  },
+  "deprecated_by_loss": [
+    "LCSAS_TEST_TINY_2026_0003"
+  ],
+  "disc_doubts": {
+    "1": "never read back",
+    "10": null,
+    "11": null,
+    "12": "put back in service since its last check",
+    "13": null,
+    "2": null,
+    "3": null,
+    "4": null,
+    "5": "never read back",
+    "6": null,
+    "7": null,
+    "8": null,
+    "9": null
+  },
+  "disc_words": {
+    "1": "in service",
+    "10": "deprecated",
+    "11": "in service",
+    "12": "in service",
+    "13": "in service",
+    "2": "destroyed",
+    "3": "deprecated",
+    "4": "in service",
+    "5": "in service",
+    "6": "in service",
+    "7": "lost",
+    "8": "in service",
+    "9": "destroyed"
+  },
+  "iso": {
+    "LCSAS_TEST_TINY_2026_0001": [
+      "453cb43974949c5d81093e1a5088ed98dc6d9426a99923af2abbd91e608636fa",
+      868352
+    ],
+    "LCSAS_TEST_TINY_2026_0002": [],
+    "LCSAS_TEST_TINY_2026_0003": [
+      "60743a224ae98fbb376af817620c199544a5e984c9f0f483a6bbee78df9d27ed",
+      800003
+    ],
+    "LCSAS_TEST_TINY_2026_0004": [
+      "e729e27c958c628ade5b3de89c36278cabbd12b594877d5c5b338530e4455ae1",
+      800004
+    ],
+    "LCSAS_TEST_TINY_2026_0005": [
+      "819825efd327b1342587a3c58a4b437aa29e21fcd73cc60e9aa5900831496480",
+      800005
+    ],
+    "LCSAS_TEST_TINY_2026_0006": [
+      "034545f2e6d8ea098399ce4b4993a7a5b259151b49edc3f9e84cac939ce5bbbd",
+      800006
+    ],
+    "LCSAS_TEST_TINY_2026_0007": [
+      "97489632baefc2e9c63d85c0bfb0dd6da1951cd3317641bf05b4dc27dd52725b",
+      800007
+    ],
+    "LCSAS_TEST_TINY_2026_0008": [
+      "096464d167ae44b48c22b0d3df79eb16d1b33980e7869c46fe9b4c237684b0ad",
+      800008
+    ],
+    "LCSAS_TEST_TINY_2026_0009": [
+      "8c1962aac765a5420a665e0c184c4d515c9d62deab4aa8d6bc9500f4913cfc73",
+      800009
+    ],
+    "LCSAS_TEST_TINY_2026_0010": [
+      "9a35d7630570e5601fbdad0033f399a4aceb5749ed2935bba20b369186664851",
+      800010
+    ],
+    "LCSAS_TEST_TINY_2026_0011": [
+      "b7ca17ac69d3dca5c4cd76b765f2cd1f4735267d3337f6f06093fe60e6983277",
+      800011
+    ],
+    "LCSAS_TEST_TINY_2026_0012": [
+      "5ee011f15f0bb66e41be87d38b35ecc4ee141246bb0d93bdd18cc45873cd1d84",
+      800012
+    ],
+    "LCSAS_TEST_TINY_2026_0013": [
+      "80051f5ee5641bb55c338e78504d11ca47144c62447a99efb84af20b9f0c65e8",
+      800013
+    ],
+    "LCSAS_TEST_TINY_2026_0014": [
+      "001d478058aee3d4edc7ffe15311269b7510f9590c13c8d5a0c58c407517a947",
+      800014
+    ],
+    "LCSAS_TEST_TINY_2026_0015": [
+      "b98c78cd048d606f6da78c5753d0d0cab8519d825fb430b3f8127ad0cbc989af",
+      800015
+    ]
+  },
+  "iso_hash": {
+    "LCSAS_TEST_TINY_2026_0001": "453cb43974949c5d81093e1a5088ed98dc6d9426a99923af2abbd91e608636fa",
+    "LCSAS_TEST_TINY_2026_0002": null,
+    "LCSAS_TEST_TINY_2026_0003": "60743a224ae98fbb376af817620c199544a5e984c9f0f483a6bbee78df9d27ed",
+    "LCSAS_TEST_TINY_2026_0004": "e729e27c958c628ade5b3de89c36278cabbd12b594877d5c5b338530e4455ae1",
+    "LCSAS_TEST_TINY_2026_0005": "819825efd327b1342587a3c58a4b437aa29e21fcd73cc60e9aa5900831496480",
+    "LCSAS_TEST_TINY_2026_0006": "034545f2e6d8ea098399ce4b4993a7a5b259151b49edc3f9e84cac939ce5bbbd",
+    "LCSAS_TEST_TINY_2026_0007": "97489632baefc2e9c63d85c0bfb0dd6da1951cd3317641bf05b4dc27dd52725b",
+    "LCSAS_TEST_TINY_2026_0008": "096464d167ae44b48c22b0d3df79eb16d1b33980e7869c46fe9b4c237684b0ad",
+    "LCSAS_TEST_TINY_2026_0009": "8c1962aac765a5420a665e0c184c4d515c9d62deab4aa8d6bc9500f4913cfc73",
+    "LCSAS_TEST_TINY_2026_0010": "9a35d7630570e5601fbdad0033f399a4aceb5749ed2935bba20b369186664851",
+    "LCSAS_TEST_TINY_2026_0011": "b7ca17ac69d3dca5c4cd76b765f2cd1f4735267d3337f6f06093fe60e6983277",
+    "LCSAS_TEST_TINY_2026_0012": "5ee011f15f0bb66e41be87d38b35ecc4ee141246bb0d93bdd18cc45873cd1d84",
+    "LCSAS_TEST_TINY_2026_0013": "80051f5ee5641bb55c338e78504d11ca47144c62447a99efb84af20b9f0c65e8",
+    "LCSAS_TEST_TINY_2026_0014": "001d478058aee3d4edc7ffe15311269b7510f9590c13c8d5a0c58c407517a947",
+    "LCSAS_TEST_TINY_2026_0015": "b98c78cd048d606f6da78c5753d0d0cab8519d825fb430b3f8127ad0cbc989af"
+  },
+  "lost": [
+    "LCSAS_TEST_TINY_2026_0003"
+  ],
+  "may_burn": {
+    "LCSAS_TEST_TINY_2026_0001": null,
+    "LCSAS_TEST_TINY_2026_0002": null,
+    "LCSAS_TEST_TINY_2026_0003": null,
+    "LCSAS_TEST_TINY_2026_0004": "Cannot burn volume LCSAS_TEST_TINY_2026_0004: it is DEPRECATED; its packs are on other volumes, so no new disc of it is burned.",
+    "LCSAS_TEST_TINY_2026_0005": null,
+    "LCSAS_TEST_TINY_2026_0006": null,
+    "LCSAS_TEST_TINY_2026_0007": "Cannot burn volume LCSAS_TEST_TINY_2026_0007: it is CONSOLIDATING; its packs are being consolidated onto a new volume; burn that session and run 'lcsas consolidate --deprecate', or 'lcsas session abort' it to make this volume VERIFIED again.",
+    "LCSAS_TEST_TINY_2026_0008": null,
+    "LCSAS_TEST_TINY_2026_0009": null,
+    "LCSAS_TEST_TINY_2026_0010": null,
+    "LCSAS_TEST_TINY_2026_0011": "Cannot burn volume LCSAS_TEST_TINY_2026_0011: it is DEPRECATED; its packs are on other volumes, so no new disc of it is burned.",
+    "LCSAS_TEST_TINY_2026_0012": null,
+    "LCSAS_TEST_TINY_2026_0013": null,
+    "LCSAS_TEST_TINY_2026_0014": null,
+    "LCSAS_TEST_TINY_2026_0015": null
+  },
+  "on_fewer_discs_than": {
+    "1": [
+      "110527977eff7cc415a11fde91cbcfdac1d8438b28b21ba17707f448d8e73803",
+      "25dd5447aee3d43fd0c0f858e8b40fd4cc0fb9eb0000d2049054ca4407eb5b84",
+      "64c129815d26014cf4a9690cad85f4023439b6696b9e65157b9eae4f9ca71128",
+      "7b22827ab001cdd758368e8c3cc23afcfce0f98bff5cb6b705614bbe9e2063df",
+      "7da838fd31068c178e1b9f15e51f8df39236c084238826489d54c4c4818db32c",
+      "d1f28b90ddf19a2d5e6bc7578b1fe8de43d3600bd7698d1c60bc509b45b51837"
+    ],
+    "2": [
+      "110527977eff7cc415a11fde91cbcfdac1d8438b28b21ba17707f448d8e73803",
+      "176db5ef416d1ce43d779eb64ae6e4f7b0f178870dfbbb9a3a61a0a15f0fecb2",
+      "25dd5447aee3d43fd0c0f858e8b40fd4cc0fb9eb0000d2049054ca4407eb5b84",
+      "29021486354a688427b92965de1ef41cd5014fc2dbc1818804d8fb42ff2161c2",
+      "64c129815d26014cf4a9690cad85f4023439b6696b9e65157b9eae4f9ca71128",
+      "6659a6d5e3a2d040c377644798cd6c6349a75255e7704d98af79bbd3535de137",
+      "7b22827ab001cdd758368e8c3cc23afcfce0f98bff5cb6b705614bbe9e2063df",
+      "7da838fd31068c178e1b9f15e51f8df39236c084238826489d54c4c4818db32c",
+      "8b8357b6ad378667ca923fa0214d4d036e0e2a0cc39182bea43bdef06ee9eef5",
+      "bc91ccfb61537f0d91e27924da6f1a3613db4c62c3cc1648bcd80a9ac7367b8d",
+      "d1f28b90ddf19a2d5e6bc7578b1fe8de43d3600bd7698d1c60bc509b45b51837",
+      "d7da9591d3debb2f1b167e5ba0bb22e8f12c01d14ca0e3b2acc36518a4b0703d",
+      "ecbbe795d2aeae701e1ed14f5ed815493f183296778415991d066b5286e8dc5e",
+      "ed7ffeb83a9c6a3c78f0a4a944601b23e8a20a597a1c0cffb547040350a1eb11"
+    ],
+    "3": [
+      "110527977eff7cc415a11fde91cbcfdac1d8438b28b21ba17707f448d8e73803",
+      "176db5ef416d1ce43d779eb64ae6e4f7b0f178870dfbbb9a3a61a0a15f0fecb2",
+      "25dd5447aee3d43fd0c0f858e8b40fd4cc0fb9eb0000d2049054ca4407eb5b84",
+      "29021486354a688427b92965de1ef41cd5014fc2dbc1818804d8fb42ff2161c2",
+      "64c129815d26014cf4a9690cad85f4023439b6696b9e65157b9eae4f9ca71128",
+      "6659a6d5e3a2d040c377644798cd6c6349a75255e7704d98af79bbd3535de137",
+      "7b22827ab001cdd758368e8c3cc23afcfce0f98bff5cb6b705614bbe9e2063df",
+      "7da838fd31068c178e1b9f15e51f8df39236c084238826489d54c4c4818db32c",
+      "8b8357b6ad378667ca923fa0214d4d036e0e2a0cc39182bea43bdef06ee9eef5",
+      "9afa88403dcd0e2cc193cef6e48633a6a70ff9b510a5cd41ab972011534bf72c",
+      "bc91ccfb61537f0d91e27924da6f1a3613db4c62c3cc1648bcd80a9ac7367b8d",
+      "d1f28b90ddf19a2d5e6bc7578b1fe8de43d3600bd7698d1c60bc509b45b51837",
+      "d7da9591d3debb2f1b167e5ba0bb22e8f12c01d14ca0e3b2acc36518a4b0703d",
+      "ecbbe795d2aeae701e1ed14f5ed815493f183296778415991d066b5286e8dc5e",
+      "ed7ffeb83a9c6a3c78f0a4a944601b23e8a20a597a1c0cffb547040350a1eb11"
+    ]
+  },
+  "retired_at": {
+    "LCSAS_TEST_TINY_2026_0001 at Home_Shelf": null,
+    "LCSAS_TEST_TINY_2026_0003 at Loft": "2026-12-28T13:58:57.450+00:00",
+    "LCSAS_TEST_TINY_2026_0004 at Home_Shelf": "2026-12-28T13:58:57.533+00:00",
+    "LCSAS_TEST_TINY_2026_0005 at Home_Shelf": null,
+    "LCSAS_TEST_TINY_2026_0006 at Bank": "2026-12-28T13:58:57.571+00:00",
+    "LCSAS_TEST_TINY_2026_0007 at Home_Shelf": null,
+    "LCSAS_TEST_TINY_2026_0009 at Loft": "2026-12-28T13:58:57.700+00:00",
+    "LCSAS_TEST_TINY_2026_0009 at Office": null,
+    "LCSAS_TEST_TINY_2026_0011 at Home_Shelf": "2026-12-28T13:58:57.836+00:00",
+    "LCSAS_TEST_TINY_2026_0012 at Home_Shelf": null,
+    "LCSAS_TEST_TINY_2026_0014 at Home_Shelf": null,
+    "LCSAS_TEST_TINY_2026_0014 at Office": null
+  },
+  "sessions": {
+    "2026-11-23T18:25:53.770743+00:00-b368fa3a": "COMPLETE",
+    "2026-11-23T18:25:58.837026+00:00-f6e59631": "STAGED",
+    "2026-12-28T13:58:57.418962+00:00-128cfc78": "COMPLETE",
+    "2026-12-28T13:58:57.461349+00:00-d807e532": "COMPLETE",
+    "2026-12-28T13:58:57.497303+00:00-3f7f27e2": "COMPLETE",
+    "2026-12-28T13:58:57.543123+00:00-6c0a65c9": "COMPLETE",
+    "2026-12-28T13:58:57.589905+00:00-8424c8f4": "COMPLETE",
+    "2026-12-28T13:58:57.631091+00:00-886dea2a": "STAGED",
+    "2026-12-28T13:58:57.652806+00:00-1a31ac8d": "COMPLETE",
+    "2026-12-28T13:58:57.709981+00:00-95209e33": "STAGED",
+    "2026-12-28T13:58:57.734776+00:00-a8489db2": "COMPLETE",
+    "2026-12-28T13:58:57.798216+00:00-95d645fa": "COMPLETE",
+    "2026-12-28T13:58:57.848189+00:00-80bcdbea": "STAGED",
+    "2026-12-28T13:58:57.913562+00:00-8a0df628": "COMPLETE",
+    "2026-12-28T13:58:57.988950+00:00-dae917b0": "PARTIAL"
+  },
+  "unarchived": [
+    "110527977eff7cc415a11fde91cbcfdac1d8438b28b21ba17707f448d8e73803",
+    "25dd5447aee3d43fd0c0f858e8b40fd4cc0fb9eb0000d2049054ca4407eb5b84",
+    "64c129815d26014cf4a9690cad85f4023439b6696b9e65157b9eae4f9ca71128",
+    "7b22827ab001cdd758368e8c3cc23afcfce0f98bff5cb6b705614bbe9e2063df",
+    "7da838fd31068c178e1b9f15e51f8df39236c084238826489d54c4c4818db32c",
+    "d1f28b90ddf19a2d5e6bc7578b1fe8de43d3600bd7698d1c60bc509b45b51837"
+  ]
+}

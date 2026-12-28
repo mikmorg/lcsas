@@ -50,7 +50,12 @@ it (test_catalogs_across_releases.py).
 catalog as it was before schema v11, with its own copy of the set's
 metadata (``--release`` replaces ``repo/``), kept so a v10 catalog stays
 tested once v1.0's catalog is made again at its tag.  When that happens,
-the ``""`` and ``migrated`` rows of the test's ``KINDS`` become v11.
+the ``""`` and ``migrated`` rows of the test's ``KINDS`` get the schema
+version it has then.
+
+``schema-v12/`` is not made here and never remade either (#1334): the last
+schema whose history was in note text.  Its ``catalog.json`` says what is
+in it.
 """
 from __future__ import annotations
 
