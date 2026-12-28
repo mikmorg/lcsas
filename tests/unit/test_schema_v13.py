@@ -646,6 +646,17 @@ def test_architecture_md_states_the_schema_version_and_every_table():
     assert not missing, f"docs/architecture.md does not list {missing}"
 
 
+def test_the_threat_model_names_the_date_of_a_password_change():
+    """#1302: every disc catalog carries it, readable without a password."""
+    text = (DOCS / "docs" / "DISC_CONFIDENTIALITY.md").read_text(
+        encoding="utf-8")
+    on_a_disc = text[text.index("\n## 1. "):text.index("\n## 2. ")]
+    assert "key_changed_at" in _tables()["repositories"]
+    assert "`key_changed_at`" in on_a_disc
+    no_rotation = text[text.index("\n## 4. "):text.index("\n## 5. ")]
+    assert "when the change was recorded" in no_rotation
+
+
 def test_the_upgrade_table_names_the_format_of_this_release():
     text = (DOCS / "docs" / "guides" / "docker-install.md").read_text(
         encoding="utf-8")
