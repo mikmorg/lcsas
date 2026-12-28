@@ -229,6 +229,22 @@ def test_a_meta_disc_iso_says_how_to_record_the_disc(
     assert "\n    lcsas meta record --location 'Home Shelf'\n" in text
 
 
+def test_a_meta_disc_read_again_is_not_recorded_again(
+    iso: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """``meta record`` adds a disc each time, burned today unless told
+    otherwise: after --verify-only it would add one that does not exist."""
+    with _drive("LCSAS_META") as burn:
+        assert _run(iso, tmp_path, "--label", "LCSAS_META",
+                    "--verify-only") == 0
+    burn.assert_not_called()
+    text = capsys.readouterr().out
+    assert "already in the catalog, there is nothing to record" in text
+    assert "today's date" not in text
+    assert ("\n    lcsas meta record --location <where it is kept> "
+            "--burn-date <YYYY-MM-DD>\n") in text
+
+
 def test_a_data_disc_gets_no_meta_record_line(
     iso: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str],
 ) -> None:
