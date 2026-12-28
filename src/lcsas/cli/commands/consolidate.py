@@ -13,7 +13,7 @@ from lcsas.cli.common import (
     _size_text,
     unknown_location_message,
 )
-from lcsas.config.restage import with_collections
+from lcsas.config.restage import sets_of, with_collections
 from lcsas.log import get_logger
 
 logger = get_logger()
@@ -371,6 +371,8 @@ def _deprecate(conn: Any, merger: Any, args: argparse.Namespace) -> int:
     from lcsas.db.volumes import get_volume_by_id
 
     allow_fewer = getattr(args, "allow_fewer_locations", False)
+    labels = [get_volume_by_id(conn, vid).label for vid in args.volume_ids]
+    sets = sets_of(conn, labels)
     # A refusal comes before the question, not after "yes" (#677): try
     # it, and roll the try back.  Each source is checked as the real run
     # sees it, after the ones before it were deprecated.
@@ -385,10 +387,9 @@ def _deprecate(conn: Any, merger: Any, args: argparse.Namespace) -> int:
                 vid, allow_fewer_locations=allow_fewer)
     except ValueError as e:
         conn.rollback()
-        logger.error("%s Nothing was deprecated.", with_collections(str(e)))
+        logger.error("%s Nothing was deprecated.", with_collections(str(e), sets))
         return 1
     conn.rollback()
-    labels = [get_volume_by_id(conn, vid).label for vid in args.volume_ids]
     discs = [f"{label} at {c.location}"
              for vid, label in zip(args.volume_ids, labels, strict=True)
              for c in sorted(get_copies_for_volume(conn, vid),
@@ -412,7 +413,7 @@ def _deprecate(conn: Any, merger: Any, args: argparse.Namespace) -> int:
             "%s.",
             " and ".join(f"{location} will no longer hold {len(packs)}"
                          for location, packs in sorted(fewer.items())),
-            with_collections(stage_back_text(sorted(fewer))),
+            with_collections(stage_back_text(sorted(fewer)), sets),
         )
     asked = _ask_yes(args, "Nothing was deprecated.")
     if asked is not None:
@@ -421,7 +422,7 @@ def _deprecate(conn: Any, merger: Any, args: argparse.Namespace) -> int:
         merger.deprecate_sources(args.volume_ids,
                                  allow_fewer_locations=allow_fewer)
     except ValueError as e:
-        logger.error("%s Nothing was deprecated.", with_collections(str(e)))
+        logger.error("%s Nothing was deprecated.", with_collections(str(e), sets))
         return 1
     logger.info("Marked %d source volume(s) as DEPRECATED%s.",
                 len(labels),

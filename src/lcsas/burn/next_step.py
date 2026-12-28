@@ -14,11 +14,16 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from lcsas.config.restage import ANY_LOCATION as ANY_LOCATION
-from lcsas.config.restage import restage_command
+from lcsas.config.restage import (
+    restage_command,
+    sets_by_volume,
+    sets_in,
+    sets_of,
+)
 from lcsas.exceptions import BurnError
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Collection, Iterable
 
     from lcsas.db.password_state import SplitDate
 
@@ -604,6 +609,9 @@ class _SplitAfterStage:
     #: #1318: :func:`abort_flag` of the session: what the ``session
     #: abort`` of the fix needs after the session ID to be accepted.
     abort_flag: str = ""
+    #: #1302: the backup sets of each volume named, for the stage command
+    #: (:func:`~lcsas.config.restage.sets_by_volume`).
+    sets: dict[str, frozenset[str]] = field(default_factory=dict)
 
     @property
     def facts(self) -> StagedBeforeSplit:
@@ -671,7 +679,8 @@ def _split_after_stage(
         if since is not None:
             found.append(_SplitAfterStage(
                 session, *since,
-                abort_flag=abort_flag(conn, session.session_id)))
+                abort_flag=abort_flag(conn, session.session_id),
+                sets=sets_by_volume(conn, session.labels)))
     return found
 
 
@@ -731,7 +740,8 @@ def _burned_split_after_stage(
                            *since, burned=True, replacing=replacing,
                            unburned_too=_has_unburned(conn, session_id),
                            stale=stale,
-                           abort_flag=abort_flag(conn, session_id))
+                           abort_flag=abort_flag(conn, session_id),
+                           sets=sets_by_volume(conn, labels))
 
 
 def _stale_discs(
@@ -856,7 +866,8 @@ def _imported_split_after_stage(
                            sorted(names), split_on, burned=True,
                            replacing=labels, unburned_too=bool(unburned),
                            refused=sorted(refused.intersection(unburned)),
-                           abort_flag=abort_flag(conn, session_id))
+                           abort_flag=abort_flag(conn, session_id),
+                           sets=sets_by_volume(conn, labels))
 
 
 def imported_split_warning(
@@ -909,11 +920,12 @@ def _split_after_stage_text(found: _SplitAfterStage) -> str:
     warn of, and ``burn`` refuses (:attr:`_SplitAfterStage.text`)."""
     s = found.session
     head = found.facts.head
+    again = restage_command(s.location, sets_in(found.sets, s.labels))
     if not found.burned:
         return (
             f"{head} Discard it and stage again: 'lcsas session "
             f"abort {s.session_id}{found.abort_flag}', then "
-            f"'{restage_command(s.location)}'."
+            f"'{again}'."
             + (ABORT_FLAG_WHY if found.abort_flag else "")
         )
     # #1144: a burned volume is never discarded; its packs are staged
@@ -925,12 +937,12 @@ def _split_after_stage_text(found: _SplitAfterStage) -> str:
                           for label in found.replacing)
         first = (f"record {'its disc' if one else 'their discs'} at "
                  f"{s.location} as deprecated ({steps}), then ")
-    restage = (f"stage the packs again with '{restage_command(s.location)}' "
+    restage = (f"stage the packs again with '{again}' "
                f"and burn the new volumes.")
     if found.stale:
         # #1159: a disc burned after the split (a receipt imported, #1152)
         # is deprecated where it is, and that location staged again.
-        first, restage = _stale_steps(found.stale, one)
+        first, restage = _stale_steps(found.stale, one, found.sets)
     burned = (
         f"{head} {'That volume was' if one else 'Those volumes were'} "
         f"burned before, so do not burn {'it' if one else 'them'} again "
@@ -989,19 +1001,20 @@ def _receipts_first_text(found: _SplitAfterStage) -> str | None:
         f"first: 'lcsas session abort' deletes such a volume. Then discard "
         f"the session and stage again: 'lcsas session abort "
         f"{s.session_id}{found.abort_flag}', then "
-        f"'{restage_command(s.location)}'."
+        f"'{restage_command(s.location, sets_in(found.sets, s.labels))}'."
         + (ABORT_FLAG_WHY if found.abort_flag else "")
     )
 
 
 def _stale_steps(
     stale: list[tuple[str, str, int | None]], one: bool,
+    sets: dict[str, frozenset[str]] | None = None,
 ) -> tuple[str, str]:
     """The deprecate step and the stage step of a kept session's fix
     (#1159) for its discs in service burned after the split, *stale*
     ``(label, location)``: each disc deprecated where it is, then each
     of those locations staged again.  *one*: the session's text speaks
-    of one volume."""
+    of one volume.  *sets*: the backup sets of each volume."""
     steps = ", ".join(
         f"'lcsas disc deprecate {label} {where}"
         f"{'' if number is None else f' --disc-number {number}'}'"
@@ -1015,12 +1028,16 @@ def _stale_steps(
         disc = f"the disc{many} of {labels[0]}"
     else:
         disc = "their discs"
+    commands = [
+        restage_command(place, sets_in(
+            sets or {}, [label for label, where, _ in stale
+                         if where == place]))
+        for place in places]
     if len(places) == 1:
         return (f"record {disc} at {places[0]} as deprecated ({steps}), "
                 f"then ",
-                f"stage the packs again with '{restage_command(places[0])}' "
+                f"stage the packs again with '{commands[0]}' "
                 f"and burn the new volumes.")
-    commands = [restage_command(place) for place in places]
     quoted = ", ".join(f"'{c}'" for c in commands[:-1])
     if any("--collection" in command for command in commands):
         # #1299: a collection's stage has no --for-location to fill in.
@@ -1094,6 +1111,8 @@ class VolumeStep:
     #: Never burned (STAGING or BURNING): no disc of it is recorded, and
     #: ``session abort`` deletes it.
     never_burned: bool = False
+    #: Its backup sets, for the stage command (None: not known).
+    sets: frozenset[str] | None = None
 
     @property
     def action(self) -> Action:
@@ -1115,7 +1134,7 @@ class VolumeStep:
             # so a stage would not take them: the refusal gives its step.
             again = ("" if self.never_burned else
                      f". Stage it again with "
-                     f"'{restage_command(self.location)}'")
+                     f"'{restage_command(self.location, self.sets)}'")
             return f"  (its ISO is gone: a burn refuses this session{again})"
         return ""
 
@@ -1433,9 +1452,11 @@ def _volume_steps(
             why = Why.ANOTHER_DISC
         resets = vol.status == "BURNING" and not get_copies_for_volume(
             conn, vid, active_only=False)
-        steps.append(VolumeStep(vid, vol.label, vol.media_type, why,
-                                location, iso_here, resets,
-                                never_burned=never))
+        steps.append(VolumeStep(
+            vid, vol.label, vol.media_type, why, location, iso_here, resets,
+            never_burned=never,
+            sets=(sets_of(conn, [vol.label]) if why is Why.ISO_GONE
+                  else None)))
     return tuple(steps)
 
 
@@ -1520,14 +1541,25 @@ def _other_refusal(
             f"computer: the catalog records no ISO path for it (a "
             f"catalog rebuilt from discs has none). Nothing was "
             f"burned.",
-            f"To burn another disc of these volumes, stage them "
-            f"again: {restage_command(location)}, then "
-            f"lcsas burn --session latest --location {location}.",
+            f"To burn another disc of these volumes, stage them again: "
+            f"{_stage_and_burn(conn, not_here, location)}.",
         ),)
     gone = [v for v in to_burn if v.why is Why.ISO_GONE]
     if gone:
         return (_iso_gone_refusal(conn, location, to_burn, gone),)
     return ()
+
+
+def _stage_and_burn(
+    conn: sqlite3.Connection, labels: list[str], location: str,
+) -> str:
+    """The commands that stage the packs of the volumes *labels* again
+    for *location* and burn them; each stage is burned before the next
+    (``--session latest`` is one session)."""
+    burn = f"then lcsas burn --session latest --location {location}"
+    stage = restage_command(location, sets_of(conn, labels),
+                            between=f", {burn}, then ")
+    return f"{stage}, {burn}"
 
 
 def _iso_gone_refusal(
@@ -1562,8 +1594,7 @@ def _iso_gone_refusal(
         hints.append(
             f"To burn a disc of {', '.join(again)}, stage "
             f"{'it' if len(again) == 1 else 'them'} again: "
-            f"{restage_command(location)}, then lcsas burn --session latest "
-            f"--location {location}.")
+            f"{_stage_and_burn(conn, again, location)}.")
     return _refusal(
         RefusalKind.ISO_NOT_HERE,
         f"The ISO of {', '.join(v.label for v in gone)} is not in the "
@@ -1573,7 +1604,9 @@ def _iso_gone_refusal(
     )
 
 
-def restage_hint(location: str) -> str:
+def restage_hint(
+    location: str, sets: Collection[str] | None = None,
+) -> str:
     """The one next step for a disc that failed verification (#671).
 
     It is what `lcsas stage --for-location` (or `--collection`, #1299:
@@ -1581,11 +1614,11 @@ def restage_hint(location: str) -> str:
     volume whose disc failed verification, and whose ISO is gone, count
     as missing at that location
     (``get_unarchived_or_missing_at_location``), so they are staged again
-    on a new volume.
+    on a new volume.  *sets*: the volume's backup sets.
     """
     return (
         f"Stage it again for that location with "
-        f"'{restage_command(location)}', then burn the new volume."
+        f"'{restage_command(location, sets)}', then burn the new volume."
     )
 
 
@@ -1688,7 +1721,10 @@ def _reburn_step(
     replaces the burn command (:attr:`BurnPlan.split_refused`)."""
     plan = reburn_plan(conn, volume_id, location)
     if plan is None:
-        return restage_hint(location)
+        from lcsas.db.volumes import get_volume_by_id
+
+        label = get_volume_by_id(conn, volume_id).label
+        return restage_hint(location, sets_of(conn, [label]))
     # #1147: never a burn that 'burn' refuses (staged before a split;
     # O1 fork 1: any refusal of its plan).
     if plan.split_refused if split_only else plan.refused:

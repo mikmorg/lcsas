@@ -12,7 +12,7 @@ from lcsas.cli.common import (
     _open_catalog,
     _resolve_db_path,
 )
-from lcsas.config.restage import restage_command
+from lcsas.config.restage import restage_command, sets_of
 from lcsas.log import get_logger
 
 if TYPE_CHECKING:
@@ -253,6 +253,9 @@ def cmd_copy(args: argparse.Namespace) -> int:
                 f"reinstate {args.volume_label} {args.location}{flag}"
             )
         now_lost = vol.volume_id in get_lost_volume_ids(conn)
+        again = restage_command(
+            args.location, sets_of(conn, [args.volume_label]),
+            between=", burn it, then run: ")
         if demoted or (now_lost and not was_lost):
             logger.warning(
                 "WARNING: %s is now a lost volume: no disc of it is left in "
@@ -277,7 +280,7 @@ def cmd_copy(args: argparse.Namespace) -> int:
                 logger.info(
                     "  To also bring %s back up to date, run: "
                     "%s",
-                    args.location, restage_command(args.location),
+                    args.location, again,
                 )
         else:
             # #968: another disc keeps the volume in service, so a plain
@@ -297,7 +300,7 @@ def cmd_copy(args: argparse.Namespace) -> int:
                     "bring %s back up to date, run: "
                     "%s",
                     args.location, len(behind), args.location,
-                    restage_command(args.location),
+                    again,
                 )
                 _say_retired_not_burned(conn, behind)
     return 0

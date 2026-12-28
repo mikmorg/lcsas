@@ -33,6 +33,7 @@ from lcsas.cli.common import (
 from lcsas.config.restage import (
     next_stage_command,
     restage_command,
+    sets_of,
     stage_command,
 )
 from lcsas.constants import PACK_WAIT_DAYS, SESSION_CLEANED, SESSION_PARTIAL
@@ -915,6 +916,8 @@ class _LostDiscs(NamedTuple):
     #: #1215: location -> how many more it lacks that never-burned volumes
     #: staged for it hold, and the step for those volumes.
     waiting: dict[str, tuple[int, str]] = {}
+    #: location -> the stage that gives them back.
+    again: dict[str, str] = {}
 
 
 def _lost_discs(
@@ -930,6 +933,7 @@ def _lost_discs(
 
     found = lost_discs(conn)
     by_location: dict[str, list[int]] = {}
+    again: dict[str, str] = {}
     for d in found:
         by_location.setdefault(d.location, []).append(d.volume_id)
     lacking: dict[str, int] = {}
@@ -954,9 +958,12 @@ def _lost_discs(
                                        leave_out=on_way)
         if live:
             lacking[loc] = live
+            again[loc] = restage_command(loc, sets_of(
+                conn, {d.label for d in found if d.location == loc}))
         if volume_packs_missing_at(conn, vids, loc, leave_out=on_way) > live:
             retired_lacking = True
-    return _LostDiscs(list(found), lacking, retired_lacking, waiting)
+    return _LostDiscs(list(found), lacking, retired_lacking, waiting,
+                      again)
 
 
 def _log_lost_discs(lost: _LostDiscs) -> None:
@@ -983,7 +990,7 @@ def _log_lost_discs(lost: _LostDiscs) -> None:
         )
         return
     steps = "; ".join(
-        f"{loc} lacks {n} of their pack(s): run '{restage_command(loc)}' "
+        f"{loc} lacks {n} of their pack(s): run '{lost.again[loc]}' "
         f"and burn the new volume"
         for loc, n in lost.lacking.items()
     )
@@ -1170,6 +1177,10 @@ def _cmd_status(args: argparse.Namespace) -> int:
                     "WHERE volume_id = ?", (vid,),
                 )
             )
+        restage_steps = {
+            (need.label, need.location): restage_command(
+                need.location, sets_of(conn, [need.label]))
+            for need in reburn_needs if need.has_disc}
         # #1207: a re-burn whose new disc failed: the step to try again.
         retry_hints: dict[tuple[str, str], str] = {}
         for need in reburn_needs:
@@ -1584,7 +1595,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
                 "%s %s%s', then stage it again with '%s' and burn the new "
                 "volume.",
                 label, loc, which, label, loc, number, label, loc, number,
-                restage_command(loc),
+                restage_steps[(label, loc)],
             )
         else:
             logger.warning(

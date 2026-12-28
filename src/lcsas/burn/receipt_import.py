@@ -452,7 +452,7 @@ class ReceiptImport:
             replacement_hint,
         )
         from lcsas.burn.orchestrator import SESSION_MANIFEST
-        from lcsas.config.restage import restage_command
+        from lcsas.config.restage import restage_command, sets_of
         from lcsas.db.first_disc import (
             needs_first_disc,
             stage_unfinished,
@@ -868,7 +868,8 @@ class ReceiptImport:
                 f"service at {location} ({which}); 'lcsas status' lists "
                 f"it.  If that disc is bad, record it with 'lcsas disc "
                 f"deprecate {label} {location}', then stage it again with "
-                f"'{restage_command(location)}' and burn the new volume.  "
+                f"'{restage_command(location, sets_of(conn, [label]))}' "
+                f"and burn the new volume.  "
                 f"A receipt does not say which disc was in the drive: if "
                 f"the disc you checked is not the one kept at {location} "
                 f"(a spoiled disc of an earlier attempt that you still "

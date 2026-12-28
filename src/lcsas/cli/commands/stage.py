@@ -263,15 +263,24 @@ def _for_location_check(conn: sqlite3.Connection, location: str) -> str | None:
     return None
 
 
-def _warn_no_collection(config: LCSASConfig, for_location: str | None) -> None:
+def _warn_no_collection(
+    config: LCSASConfig, for_location: str | None,
+    repos: list[str] | None = None,
+) -> None:
     """#1299: a stage without ``--collection`` while the config has
     collections leaves out what the collection sets; say so, with the
     command that applies it.  A location no collection keeps discs at
-    says nothing."""
+    says nothing, nor (#1302) does a stage of *repos* (``--repo``) that
+    none of that location's collections lists: theirs never takes them."""
     where = for_location or config.default_location
     owned = sorted(c.name for c in config.collections.values()
                    if c.location == where)
     if not config.collections or (for_location is not None and not owned):
+        return
+    if (for_location is not None and repos
+            and all(word in config.repositories for word in repos)
+            and not any(set(repos) & set(config.collections[name].repos)
+                        for name in owned)):
         return
     logger.warning(
         "WARNING: this stage uses no collection, so the media type, the "
@@ -399,7 +408,7 @@ def cmd_stage(args: argparse.Namespace) -> int:
                 if location_problem is not None:
                     logger.error("%s", location_problem)
                     return 1
-            _warn_no_collection(config, for_location)
+            _warn_no_collection(config, for_location, args.repo)
             try:
                 repo_ids = _resolve_repo_names_to_ids(
                     conn, args.repo, config,

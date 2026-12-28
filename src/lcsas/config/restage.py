@@ -14,15 +14,23 @@ collections of the config in use are kept here for the process, as
 the CLI sets them each time it loads the config, and clears them when a
 command ends.  With none set (no config, or no collections) the command is
 the ``--for-location`` one, as before.
+
+#1302: a location's discs may hold a backup set that its collection does
+not list (a stage without ``--collection``, or a list made shorter since).
+The collection's stage never takes such a set, so a hint that knows which
+volumes it is about passes their sets (:func:`sets_of`), and the command
+for the sets left out is named too.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    import sqlite3
+
     from lcsas.config.settings import LCSASConfig
 
 #: The location a hint names when it does not know one (#1147).
@@ -34,14 +42,19 @@ _COLLECTIONS: dict[str, list[str]] = {}
 # The names of the collections with a minimum fill.
 _MIN_FILL: set[str] = set()
 
+# The config in use, when it has collections (one item, or none).
+_CONFIG: list[LCSASConfig] = []
+
 
 def use_collections(config: LCSASConfig | None) -> None:
     """Name *config*'s collections in the hints from now on; None: name
     no collection."""
     _COLLECTIONS.clear()
     _MIN_FILL.clear()
-    if config is None:
+    _CONFIG.clear()
+    if config is None or not config.collections:
         return
+    _CONFIG.append(config)
     for name, collection in sorted(config.collections.items()):
         _COLLECTIONS.setdefault(collection.location, []).append(name)
         if collection.min_fill_pct > 0:
@@ -61,6 +74,61 @@ def _names_at(location: str) -> list[str]:
     return _COLLECTIONS.get(location, [])
 
 
+def sets_by_volume(
+    conn: sqlite3.Connection, labels: Iterable[str],
+) -> dict[str, frozenset[str]]:
+    """Each volume of *labels* -> the ``[repos.<name>]`` tables of the
+    repositories its packs belong to, for :func:`restage_command`.
+
+    A retired repository is left out: no stage takes its packs.  A volume
+    is left out when one of its repositories has no table that the catalog
+    alone can tell, and all of them when no collection is in use: the hint
+    then names the location's collection only, as before."""
+    if not _CONFIG:
+        return {}
+    from lcsas.config.table_join import Reads, TableJoin
+    from lcsas.db.repos import REPO_STATUS_RETIRED
+
+    join = TableJoin.of(conn, _CONFIG[0], reads=Reads.NONE)
+    names = join.config_names()
+    retired = {r.repo_id for r in join.repositories
+               if r.status == REPO_STATUS_RETIRED}
+    found = {}
+    for label in labels:
+        repos = {str(r[0]) for r in conn.execute(
+            """SELECT DISTINCT p.repo_id FROM volumes v
+               JOIN volume_packs vp ON vp.volume_id = v.volume_id
+               JOIN packs p ON p.pack_id = vp.pack_id
+               WHERE v.label = ? AND p.is_pruned = 0""", (label,))} - retired
+        if repos and repos <= names.keys():
+            found[label] = frozenset(names[r] for r in repos)
+    return found
+
+
+def sets_in(
+    by_volume: dict[str, frozenset[str]], labels: Iterable[str],
+) -> frozenset[str] | None:
+    """The tables of the volumes *labels* together, from
+    :func:`sets_by_volume`; None when one of them is not known."""
+    wanted = list(labels)
+    if not wanted or any(label not in by_volume for label in wanted):
+        return None
+    return frozenset(name for label in wanted for name in by_volume[label])
+
+
+def sets_of(
+    conn: sqlite3.Connection, labels: Iterable[str],
+) -> frozenset[str] | None:
+    """:func:`sets_in` of the volumes *labels*, read from *conn*."""
+    wanted = list(labels)
+    return sets_in(sets_by_volume(conn, wanted), wanted)
+
+
+def _tables_of(name: str) -> frozenset[str]:
+    """The ``repos`` list of the collection *name*."""
+    return frozenset(_CONFIG[0].collections[name].repos)
+
+
 def stage_command(location: str) -> str:
     """The ``lcsas stage`` command that stages what *location* lacks:
     ``--collection`` with the collection kept there, else
@@ -72,22 +140,54 @@ def stage_command(location: str) -> str:
     return f"lcsas stage --for-location {location}"
 
 
-def restage_command(location: str) -> str:
+def _restage_with(names: Collection[str]) -> str:
+    """The stage of one of the collections *names*, past its minimum
+    fill."""
+    partial = " --partial" if _MIN_FILL.intersection(names) else ""
+    return f"lcsas stage --collection {_collection_word(names)}{partial}"
+
+
+def restage_command(
+    location: str, sets: Collection[str] | None = None,
+    *, between: str = "' and '",
+) -> str:
     """:func:`stage_command` for packs that had a volume or a disc and
     need a new one: with ``--partial`` when the collection has a minimum
     fill.  A replacement is often small; held back, that stage exits 0
     with nothing staged, and the ``burn --session latest`` a hint names
-    next would burn an older session."""
-    partial = " --partial" if _MIN_FILL.intersection(_names_at(location)) else ""
-    return stage_command(location) + partial
+    next would burn an older session.
+
+    *sets* are the tables of the repositories those packs belong to
+    (:func:`sets_of`; None or empty: not known).  #1302: a collection is
+    named for the sets it lists only, and a ``--for-location`` stage for
+    the ones no collection of the location lists, with the media type for
+    the owner to fill in.  Two commands are joined with *between*, which
+    fits a text that has the command in single quotes."""
+    names = _names_at(location)
+    if not names:
+        return stage_command(location)
+    covering = [n for n in names if sets and _tables_of(n) >= set(sets)]
+    if covering or not sets or location == ANY_LOCATION:
+        return _restage_with(covering or names)
+    left = set(sets)
+    commands = []
+    for name in names:
+        if left & _tables_of(name):
+            commands.append(_restage_with([name]))
+            left -= _tables_of(name)
+    if left:
+        commands.append(f"lcsas stage --for-location {location} --repo "
+                        f"{' '.join(sorted(left))} --media <media type>")
+    return between.join(commands)
 
 
-def with_collections(text: str) -> str:
+def with_collections(text: str, sets: Collection[str] | None = None) -> str:
     """*text* with each quoted ``lcsas stage --for-location LOC`` in it as
-    :func:`restage_command` names it.  For the texts of ``lcsas.db``: its
-    source is copied onto every disc, so it does not name the config."""
+    :func:`restage_command` names it for *sets*.  For the texts of
+    ``lcsas.db``: its source is copied onto every disc, so it does not
+    name the config."""
     return re.sub(r"'lcsas stage --for-location ([^' ]+)'",
-                  lambda m: f"'{restage_command(m[1])}'", text)
+                  lambda m: f"'{restage_command(m[1], sets)}'", text)
 
 
 def next_stage_command() -> str:
