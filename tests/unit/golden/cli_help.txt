@@ -251,16 +251,16 @@ options:
                         this run records. `lcsas status --media-batch NAME`
                         lists them.
 ===== lcsas stage --help =====
-usage: lcsas stage [-h] [--media MEDIA] [--for-location FOR_LOCATION]
+usage: lcsas stage [-h] [--media-type TYPE] [--for-location FOR_LOCATION]
                    [--repo [REPO ...]] [--collection NAME] [--min-fill PCT]
                    [--max-volumes N] [--partial] [--fill | --no-fill]
                    [--clean] [--session SESSION] [--dry-run]
                    [--allow-split-drift] [--allow-no-password-hint]
-                   [--allow-low-redundancy] [--allow-unverified-repo-format]
+                   [--allow-low-ecc] [--allow-unverified-repo-format]
 
 options:
   -h, --help            show this help message and exit
-  --media MEDIA         Media type (BD25, MDISC100, TEST_TINY, etc.).
+  --media-type TYPE     Media type (BD25, MDISC100, TEST_TINY, etc.).
   --for-location FOR_LOCATION
                         Stage only packs missing at this location.
   --repo [REPO ...]     Names of the repositories to stage (default: all).
@@ -269,7 +269,7 @@ options:
                         media_type (or its media_types: the last volume on the
                         smallest listed type that holds it), with its
                         min_fill_pct and max_volumes. Not with --repo, --for-
-                        location or --media.
+                        location or --media-type.
   --min-fill PCT        Do not stage a last volume whose packs fill less than
                         PCT% of its pack space (0-100); the full volumes
                         before it are staged. Default: 0, the last volume is
@@ -305,8 +305,7 @@ options:
                         Stage even though [survivability] password_hints is
                         missing, empty or a placeholder. The discs then say no
                         hint was given. Recorded as a volume event.
-  --allow-low-redundancy
-                        Stage a volume even if its RS03 error correction would
+  --allow-low-ecc       Stage a volume even if its RS03 error correction would
                         be below the 5% floor, or its content exceeds the
                         medium's usable bytes. Recorded as a volume event. NOT
                         recommended.
@@ -653,12 +652,14 @@ options:
               against the pack ID in its filename (detects bit-rot; reads the
               full data payload of the disc).
 ===== lcsas catalog reconcile --help =====
-usage: lcsas catalog reconcile [-h] [--fix] [--include-waiting]
+usage: lcsas catalog reconcile [-h] [--dry-run | --fix] [--include-waiting]
                                [--allow-incomplete-location] [--yes]
                                [--older-than-hours OLDER_THAN_HOURS]
 
 options:
   -h, --help            show this help message and exit
+  --dry-run, -n         Report only, and change nothing. This is the default;
+                        the flag only says so.
   --fix                 Delete ghost volumes (never-burned STAGING/BURNING
                         volumes with zero copies whose staged ISO is gone),
                         returning their packs to the unarchived pool. A volume
@@ -795,7 +796,7 @@ options:
                         needed once.
 ===== lcsas consolidate --help =====
 usage: lcsas consolidate [-h] [--all] [--media-type TYPE] [--collection NAME]
-                         [--execute] [--deprecate] [--yes]
+                         [--dry-run | --execute | --deprecate] [--yes]
                          [--location LOCATION] [--allow-no-password-hint]
                          [--allow-unverified-repo-format]
                          [--allow-fewer-locations]
@@ -819,6 +820,8 @@ options:
                         service are all at that location; the others that have
                         a disc there are named. Not with --location or
                         --media-type.
+  --dry-run, -n         Show the plan and change nothing. This is the default;
+                        the flag only says so.
   --execute             Stage the active packs on new volumes (without
                         deprecating the source volumes); burn them with `lcsas
                         burn`.

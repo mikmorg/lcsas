@@ -58,9 +58,6 @@ def cmd_consolidate(args: argparse.Namespace) -> int:
     from lcsas.consolidate.merger import VolumeMerger
     from lcsas.db.volumes import get_volume_by_id
 
-    if args.deprecate and args.execute:
-        logger.error("--deprecate and --execute are mutually exclusive.")
-        return 2
     consolidate_all = getattr(args, "consolidate_all", False)
     if consolidate_all and args.volume_ids:
         logger.error("Give the labels of the volumes to consolidate, or "

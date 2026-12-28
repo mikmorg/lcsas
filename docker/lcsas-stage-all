@@ -67,7 +67,7 @@ fi
 for arg in "$@"; do
     case "$arg" in
         --collection|--collection=*|--for-location|--for-location=*|\
-        --repo|--repo=*|--media|--media=*|--clean|--session|--session=*)
+        --repo|--repo=*|--media|--media=*|--media-type|--media-type=*|--clean|--session|--session=*)
             echo "lcsas-stage-all: ${arg%%=*} is not for every collection;" \
                  "run 'lcsas stage' itself with it." >&2
             exit 2

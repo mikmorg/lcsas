@@ -113,14 +113,18 @@ _RENAMED_FLAGS = {
     "--out": "--output",
     # #1222: a check is skipped with --allow-..., as everywhere else.
     "--no-verify-repo": "--allow-unchecked-password",
+    # #1222: "redundancy" is the count of discs (lcsas status --redundancy).
+    "--allow-low-redundancy": "--allow-low-ecc",
 }
 # Flags renamed on one command only (#1222): command -> {old: new}.
-# --force said nothing of what it forced, and meant five things.
+# --force said nothing of what it forced, and meant five things; the
+# media type had two names.
 _RENAMED_COMMAND_FLAGS: dict[tuple[str, ...], dict[str, str]] = {
     ("repo", "add"): {"--force": "--allow-no-repository"},
     ("repo", "remove"): {"--force": "--with-packs"},
     ("staging", "clean"): {"--force": "--yes"},
     ("catalog", "backup"): {"--force": "--overwrite"},
+    ("stage",): {"--media": "--media-type"},
 }
 # Flags removed before v1.0.0, per command: command -> {flag: line}.
 # Scoped, unlike _RENAMED_FLAGS: --repo and --skip-verify are real
@@ -130,8 +134,8 @@ _REMOVED_FLAGS: dict[tuple[str, ...], dict[str, str]] = {
     # #1210: accepted and ignored before.
     ("burn",): {
         "--media": "a burn session keeps the media type it was staged "
-                   "with; choose it with lcsas stage --media, or with "
-                   "the media_type or media_types of lcsas stage "
+                   "with; choose it with lcsas stage --media-type, or "
+                   "with the media_type or media_types of lcsas stage "
                    "--collection",
         "--repo": "a burn session burns every volume it was staged "
                   "with; choose the repositories with lcsas stage --repo",
@@ -524,7 +528,8 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     stage_p.set_defaults(func=cmd_stage)
-    stage_p.add_argument("--media", type=str, default=None,
+    stage_p.add_argument("--media-type", dest="media", type=str, default=None,
+                         metavar="TYPE",
                          help="Media type (BD25, MDISC100, TEST_TINY, etc.).")
     stage_p.add_argument("--for-location", type=str, default=None,
                          help="Stage only packs missing at this location.")
@@ -539,7 +544,7 @@ def build_parser() -> argparse.ArgumentParser:
                               "smallest listed type that holds it), with "
                               "its min_fill_pct and max_volumes. Not "
                               "with --repo, "
-                              "--for-location or --media.")
+                              "--for-location or --media-type.")
     stage_p.add_argument("--min-fill", type=float, default=None,
                          metavar="PCT",
                          help="Do not stage a last volume whose packs fill "
@@ -597,8 +602,8 @@ def build_parser() -> argparse.ArgumentParser:
                               "password_hints is missing, empty or a "
                               "placeholder. The discs then say no hint was "
                               "given. Recorded as a volume event.")
-    stage_p.add_argument("--allow-low-redundancy", action="store_true",
-                         default=False,
+    stage_p.add_argument("--allow-low-ecc", dest="allow_low_redundancy",
+                         action="store_true", default=False,
                          help="Stage a volume even if its RS03 error "
                               "correction would be below the 5%% floor, or "
                               "its content exceeds the medium's usable "
@@ -930,7 +935,13 @@ def build_parser() -> argparse.ArgumentParser:
              "by a consolidation with no new volume left.",
     )
     cat_reconcile_p.set_defaults(func=cmd_catalog_reconcile)
-    cat_reconcile_p.add_argument(
+    reconcile_mode = cat_reconcile_p.add_mutually_exclusive_group()
+    reconcile_mode.add_argument(
+        "--dry-run", "-n", action="store_true", default=False,
+        help="Report only, and change nothing. This is the default; the "
+             "flag only says so.",
+    )
+    reconcile_mode.add_argument(
         "--fix", action="store_true", default=False,
         help="Delete ghost volumes (never-burned STAGING/BURNING volumes "
              "with zero copies whose staged ISO is gone), returning their "
@@ -1125,11 +1136,15 @@ def build_parser() -> argparse.ArgumentParser:
                              "all at that location; the others that have a "
                              "disc there are named. Not with --location or "
                              "--media-type.")
-    cons_p.add_argument("--execute", action="store_true", default=False,
+    cons_mode = cons_p.add_mutually_exclusive_group()
+    cons_mode.add_argument("--dry-run", "-n", action="store_true", default=False,
+                        help="Show the plan and change nothing. This is the "
+                             "default; the flag only says so.")
+    cons_mode.add_argument("--execute", action="store_true", default=False,
                         help="Stage the active packs on new volumes (without "
                              "deprecating the source volumes); burn them "
                              "with `lcsas burn`.")
-    cons_p.add_argument("--deprecate", action="store_true", default=False,
+    cons_mode.add_argument("--deprecate", action="store_true", default=False,
                         help="Once the new volumes are burned and their "
                              "discs verified: mark the source volumes "
                              "DEPRECATED and their discs in service "

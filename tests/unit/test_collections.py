@@ -437,7 +437,7 @@ class TestStageCollection:
         assert "is not up to date" not in out
 
     @pytest.mark.parametrize("flag", [
-        ["--repo", "work"], ["--for-location", "Bank_Box"], ["--media", "BD25"],
+        ["--repo", "work"], ["--for-location", "Bank_Box"], ["--media-type", "BD25"],
     ])
     def test_flags_the_collection_sets_are_refused(self, tmp_path, capsys, flag):
         cfg, db = _setup(tmp_path, _BANK)
@@ -494,7 +494,7 @@ class TestMinFill:
 
     def test_last_volume_below_min_fill_is_held_back(self, tmp_path, capsys):
         cfg, db = _setup(tmp_path, sizes=self._sizes())
-        assert _stage(cfg, "--media", "TEST_TINY", "--min-fill", "80") == 0
+        assert _stage(cfg, "--media-type", "TEST_TINY", "--min-fill", "80") == 0
         out = capsys.readouterr().out
         [(_label, _m, _loc, _r)] = _volumes(db)
         assert _unstaged(db) == 1
@@ -507,14 +507,14 @@ class TestMinFill:
 
     def test_partial_stages_it(self, tmp_path):
         cfg, db = _setup(tmp_path, sizes=self._sizes())
-        assert _stage(cfg, "--media", "TEST_TINY", "--min-fill", "80",
+        assert _stage(cfg, "--media-type", "TEST_TINY", "--min-fill", "80",
                       "--partial") == 0
         assert len(_volumes(db)) == 2
         assert _unstaged(db) == 0
 
     def test_only_volume_below_min_fill_stages_nothing(self, tmp_path, capsys):
         cfg, db = _setup(tmp_path, sizes={"fam": [_big()], "work": []})
-        assert _stage(cfg, "--media", "TEST_TINY", "--min-fill", "90") == 0
+        assert _stage(cfg, "--media-type", "TEST_TINY", "--min-fill", "90") == 0
         out = capsys.readouterr().out
         assert "Nothing staged" in out
         assert "Session:" not in out
@@ -528,7 +528,7 @@ class TestMinFill:
 
     def test_dry_run_reports_the_hold_back(self, tmp_path, capsys):
         cfg, db = _setup(tmp_path, sizes=self._sizes())
-        assert _stage(cfg, "--media", "TEST_TINY", "--min-fill", "80",
+        assert _stage(cfg, "--media-type", "TEST_TINY", "--min-fill", "80",
                       "--dry-run") == 0
         out = capsys.readouterr().out
         assert "[DRY RUN] Not staging the last volume" in out
@@ -542,7 +542,7 @@ class TestMinFill:
         full = tiny_fill_size(0.47, space=_min_fill_space())
         cfg, db = _setup(tmp_path, sizes={"fam": [full, full],
                                           "work": []})
-        assert _stage(cfg, "--media", "TEST_TINY", "--min-fill", "90") == 0
+        assert _stage(cfg, "--media-type", "TEST_TINY", "--min-fill", "90") == 0
         assert len(_volumes(db)) == 1
 
     def test_collection_min_fill_applies(self, tmp_path, capsys):

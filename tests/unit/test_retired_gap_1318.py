@@ -375,7 +375,7 @@ def test_the_collection_stage_says_what_it_leaves_out(tmp_path, capsys) -> None:
         "the discs up to T_HOME_0001 at Home_Shelf."
     ) in out
     # Not "run this stage again": a collection's stage never takes them.
-    assert ("run 'lcsas stage --for-location Bank_Box --repo work --media "
+    assert ("run 'lcsas stage --for-location Bank_Box --repo work --media-type "
             "<media type>' and burn it") in out
     [new] = [v for v in _volumes(db) if v[0] != "T_HOME_0001"]
     assert new[3] == {"fam"}
@@ -421,7 +421,7 @@ def test_the_collection_stage_is_not_refused_over_a_retired_set(
         "stage never burns a retired repository. Its mirror is still at "
     ) in out
     assert ("run 'lcsas repo activate work', run 'lcsas stage "
-            "--for-location Bank_Box --repo work --media <media type>' and "
+            "--for-location Bank_Box --repo work --media-type <media type>' and "
             "burn, then run 'lcsas repo retire work' and remove the "
             "table.") in out
     assert "its mirror is gone" not in out

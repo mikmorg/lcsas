@@ -133,6 +133,10 @@ RENAMES: tuple[Rename, ...] = (
            "lcsas catalog backup"),
     Rename("--no-verify-repo", "--allow-unchecked-password", "flag",
            "lcsas password split, lcsas password card"),
+    Rename("lcsas stage --media", "--media-type", "flag", "lcsas stage",
+           "the name lcsas consolidate uses"),
+    Rename("--allow-low-redundancy", "--allow-low-ecc", "flag", "lcsas stage",
+           "redundancy is the count of discs"),
 )
 
 

@@ -49,6 +49,12 @@ check of the ISO image alone does not make a volume verified.
 **ISO image**:
 The file a volume is mastered into before it is burned onto discs.
 
+**Error correction** (ECC):
+The extra data written with an ISO image, from which damaged parts of its
+disc can be read again. More of it repairs more damage. It is part of each
+disc, and says nothing of how many discs there are.
+_Avoid_: redundancy (that is the count of discs that hold a pack)
+
 **Label**:
 The unique name of a volume, also written on each of its discs. It ends in
 the year the volume was made and a number that grows with each new volume,

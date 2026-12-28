@@ -198,7 +198,7 @@ lcsas init --db-path /mnt/lcsas-data/blind-test/catalog.db
 lcsas repo add alpha --path .../mirror/alpha --password-file .../alpha.pw
 lcsas repo add bravo --path .../mirror/bravo --password-file .../bravo.pw
 lcsas scan
-lcsas stage --media TEST_TINY --session blind-test
+lcsas stage --media-type TEST_TINY --session blind-test
 lcsas burn  --session blind-test
 ```
 
@@ -501,7 +501,7 @@ tests/e2e/cdemu_blind_restore/
 3. Init two rustic repos under `mirror/`, write password files to
    `secrets/` (mode 600), run `rustic backup` for each.
 4. `lcsas init` + `lcsas repo add` (×2) + `lcsas scan` +
-   `lcsas stage --media TEST_TINY --session blind-test` +
+   `lcsas stage --media-type TEST_TINY --session blind-test` +
    `lcsas burn --session blind-test`.
 5. `lcsas meta build -o meta_stage/ --iso LCSAS_META.iso`.
    **No overlays.**

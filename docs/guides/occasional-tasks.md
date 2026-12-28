@@ -660,7 +660,7 @@ repositories only. To give a location a disc of a retired repository
 while its mirror still exists: put back its table, run
 `lcsas repo activate`, stage and burn, then retire it again. With
 collections, that stage is `lcsas stage --for-location <location> --repo
-photos --media <media type>`, with the media type of the location's
+photos --media-type <media type>`, with the media type of the location's
 discs: a collection's stage takes a repository only while its `repos`
 list names it. When its
 mirror has moved or the catalog was rebuilt from discs, activate it by

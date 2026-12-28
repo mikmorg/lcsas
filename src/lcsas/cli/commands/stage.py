@@ -110,7 +110,7 @@ def _stage_collection_and_fill(
             flag for flag, given in (
                 ("--repo", getattr(args, "repo", None) is not None),
                 ("--for-location", bool(getattr(args, "for_location", None))),
-                ("--media", bool(getattr(args, "media", None))),
+                ("--media-type", bool(getattr(args, "media", None))),
             ) if given
         ]
         if clash:
@@ -177,7 +177,7 @@ def _stage_again_command(
         if getattr(args, "repo", None):
             words.append("--repo " + " ".join(args.repo))
         if getattr(args, "media", None):
-            words.append(f"--media {args.media}")
+            words.append(f"--media-type {args.media}")
     min_fill = getattr(args, "min_fill", None)
     if min_fill is not None:
         words.append(f"--min-fill {min_fill:g}")
@@ -386,7 +386,7 @@ def cmd_stage(args: argparse.Namespace) -> int:
                 return 2
             if config.metadata_reserve_bytes >= media_type.usable_bytes:
                 logger.error(
-                    f"--media {media_type.name}: metadata_reserve_mb "
+                    f"--media-type {media_type.name}: metadata_reserve_mb "
                     f"({config.metadata_reserve_bytes / 1_048_576:g}) leaves "
                     f"no space on it for backups "
                     f"({media_type.usable_bytes:,} bytes). Nothing was "

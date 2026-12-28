@@ -88,6 +88,19 @@ def test_all_preview_names_all_not_every_label(archive, caplog):  # noqa: F811
     assert set(_statuses(db).values()) == {"VERIFIED"}
 
 
+def test_dry_run_is_the_default_said_aloud(archive, caplog):  # noqa: F811
+    """#1222: stage and burn have --dry-run, and here the owner had to
+    know that the plan is what no flag gives."""
+    cfg, db = archive
+    said = []
+    for flag in ([], ["--dry-run"], ["-n"]):
+        caplog.clear()
+        assert _run(cfg, "--all", "--media-type", "TEST_TINY", *flag) == 0
+        said.append([r.getMessage() for r in caplog.records])
+    assert said[0] and said[0] == said[1] == said[2]
+    assert set(_statuses(db).values()) == {"VERIFIED"}
+
+
 @pytest.mark.parametrize("argv, words", [
     (["OLD_0", "--all"], "not both"),
     ([], "or --all"),

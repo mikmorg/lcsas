@@ -61,6 +61,11 @@ from tests.contract.renames import RENAMES, renamed
          "--no-verify-repo", "--allow-unchecked-password"),
         (["password", "card", "--repo", "r", "--no-verify-repo"],
          "--no-verify-repo", "--allow-unchecked-password"),
+        (["stage", "--media", "BD25"], "lcsas stage --media", "--media-type"),
+        (["--config", "x.toml", "stage", "--dry-run", "--media=BD25"],
+         "lcsas stage --media", "--media-type"),
+        (["stage", "--allow-low-redundancy"], "--allow-low-redundancy",
+         "--allow-low-ecc"),
     ],
 )
 def test_old_name_exits_2_naming_the_new(argv, old, new, capsys):
@@ -96,6 +101,7 @@ def test_the_renames_match_the_contract_table():
         ("--catalog-path", "--catalog"),
         ("--out", "--output"),
         ("--no-verify-repo", "--allow-unchecked-password"),
+        ("--allow-low-redundancy", "--allow-low-ecc"),
     ]:
         assert renamed(old).new == new
 
@@ -131,6 +137,8 @@ def test_new_flags_and_commands_parse():
         assert p.parse_args([*cmd, "-o", "o"]).out == Path("o")
     assert p.parse_args(["estate", "card", "-o", "e"]).output == Path("e")
     assert p.parse_args(["catalog", "rebuild", "d", "-o", "c"]).output == Path("c")
+    s = p.parse_args(["stage", "--media-type", "BD25", "--allow-low-ecc"])
+    assert (s.media, s.allow_low_redundancy) == ("BD25", True)
     r = p.parse_args(["repo", "remove", "fam", "--with-packs", "--yes"])
     assert (r.with_packs, r.yes) == (True, True)
     assert p.parse_args(["repo", "add", "f", "/m", "--allow-no-repository"]

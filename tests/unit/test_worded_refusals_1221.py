@@ -211,7 +211,11 @@ def test_one_wrong_repo_name_stops_the_command() -> None:
     ["verify", "V", "--iso", "--mark-verified"],
     ["verify", "V", "--mark-failed", "--mark-verified"],
     ["status", "--json", "--redundancy"],
-    ["status", "--stale-discs", "--redundancy"]])
+    ["status", "--stale-discs", "--redundancy"],
+    ["consolidate", "V", "--execute", "--deprecate"],
+    ["consolidate", "V", "--execute", "--dry-run"],
+    ["consolidate", "V", "--deprecate", "-n"],
+    ["catalog", "reconcile", "--fix", "--dry-run"]])
 def test_two_modes_at_once_are_refused(argv, capsys) -> None:
     with pytest.raises(SystemExit) as stop:
         main(argv)
@@ -223,7 +227,6 @@ def test_two_modes_at_once_are_refused(argv, capsys) -> None:
     (["verify"], "Volume label required"),
     (["verify", "V", "--all"], "Give a label or --all, not both."),
     (["consolidate"], "or --all"),
-    (["consolidate", "V", "--execute", "--deprecate"], "--deprecate"),
     (["stage", "--max-volumes", "0"], "--max-volumes must be 1 or more"),
     (["stage", "--min-fill", "101"], "--min-fill must be between 0 and 100"),
     (["session", "abort", "--yes", "latest"], "by its ID"),

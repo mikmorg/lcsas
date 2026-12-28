@@ -234,7 +234,7 @@ def restage_command(
             left -= _tables_of(name)
     if left:
         commands.append(f"lcsas stage --for-location {location} --repo "
-                        f"{' '.join(sorted(left))} --media <media type>")
+                        f"{' '.join(sorted(left))} --media-type <media type>")
     return between.join(commands)
 
 

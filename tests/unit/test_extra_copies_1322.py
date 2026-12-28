@@ -740,7 +740,7 @@ class TestStage:
         finally:
             conn.close()
         _mirror_pack(cfg.parent / "mirror" / "work" / "data", 70, 4000)
-        assert _stage(cfg, "--media", "TEST_TINY", "--fill") == 0
+        assert _stage(cfg, "--media-type", "TEST_TINY", "--fill") == 0
         assert _sizes_on(db)[1] == [4000]
 
     def test_a_repository_that_fails_the_preflight_gets_none(
@@ -765,7 +765,7 @@ class TestStage:
 
         monkeypatch.setattr(BurnOrchestrator, "_format_preflight", preflight)
         capsys.readouterr()
-        assert _stage(cfg, "--media", "TEST_TINY", "--fill",
+        assert _stage(cfg, "--media-type", "TEST_TINY", "--fill",
                       "--for-location", "Bank_Box") == 0
         assert _sizes_on(db)[1] == [4000]
         assert asked == [(["work"], [4000]), (["fam"], [])]

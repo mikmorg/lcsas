@@ -4,7 +4,7 @@ RS03 pads an ISO to the smallest fitting medium; the padding is the
 parity.  Stage refuses a volume whose redundancy would be below
 MIN_EFFECTIVE_REDUNDANCY_PCT, and refuses before mastering when the
 content (packs + disc metadata) exceeds the medium's usable bytes.
-``--allow-low-redundancy`` proceeds and records the percentage.
+``--allow-low-ecc`` proceeds and records the percentage.
 """
 
 from __future__ import annotations
@@ -78,7 +78,7 @@ def test_thin_redundancy_fails_stage_before_ecc(tmp_path, monkeypatch):
     msg = str(exc.value)
     assert "_0001" in msg  # names the volume
     assert "4.0%" in msg
-    assert "--allow-low-redundancy" in exc.value.recovery_hint
+    assert "--allow-low-ecc" in exc.value.recovery_hint
     dvdisaster.augment_iso.assert_not_called()
     assert list_volumes(conn) == []
     assert len(get_unarchived_packs(conn)) == 2
@@ -94,7 +94,7 @@ def test_override_records_percentage_in_volume_event(tmp_path, monkeypatch):
     [m] = result.manifests
     notes = [e.detail for e in get_events_for_volume(conn, m.volume_id)
              if e.event_type == "NOTE"]
-    assert any("4.0%" in n and "--allow-low-redundancy" in n for n in notes)
+    assert any("4.0%" in n and "--allow-low-ecc" in n for n in notes)
 
 
 def test_ample_redundancy_stages_normally(tmp_path, monkeypatch):
@@ -174,7 +174,7 @@ def test_thin_dvd_iso_on_bd25_is_padded_up_a_rung(
     assert any("#732" in n and "padded" in n
                and "118 of every 255 sectors are RS03 error correction, "
                    "not 9 " in n for n in notes)
-    assert not any("--allow-low-redundancy" in n for n in notes)
+    assert not any("--allow-low-ecc" in n for n in notes)
 
 
 def test_ample_parity_on_bd25_is_not_padded(tmp_path, monkeypatch, _no_hash):

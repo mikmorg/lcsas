@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from lcsas.cli.main import build_parser, main
 
 
@@ -202,21 +204,21 @@ class TestCmdConsolidate:
             conn.close()
 
     def test_consolidate_deprecate_and_execute_mutually_exclusive(
-        self, tmp_path, capsys, caplog
+        self, tmp_path, capsys
     ):
-        """`--deprecate` and `--execute` together exit non-zero."""
+        """`--deprecate` and `--execute` together exit 2 (usage)."""
         db = tmp_path / "test.db"
         vol_ids = _seed_db_with_volumes(db, num_volumes=1, packs_per_volume=1)
-        caplog.clear()
 
-        result = main([
-            "--catalog", str(db), "consolidate",
-            *[str(v) for v in vol_ids],
-            "--media-type", "BDXL100",
-            "--deprecate", "--execute",
-        ])
-        assert result == 2
-        assert "mutually exclusive" in caplog.text
+        with pytest.raises(SystemExit) as stop:
+            main([
+                "--catalog", str(db), "consolidate",
+                *[str(v) for v in vol_ids],
+                "--media-type", "BDXL100",
+                "--deprecate", "--execute",
+            ])
+        assert stop.value.code == 2
+        assert "not allowed with argument" in capsys.readouterr().err
 
     def test_consolidate_execute_requires_config(self, tmp_path, capsys, caplog):
         """`--execute` without `--config` exits non-zero.

@@ -75,14 +75,14 @@ def test_the_full_names_still_parse() -> None:
                       "--media-batch", "LOT-A"])
     assert a.media_batch == "LOT-A"
     assert p.parse_args(["scan", "--yes-prune"]).yes_prune
-    assert p.parse_args(["stage", "--media", "BD25"]).media == "BD25"
+    assert p.parse_args(["stage", "--media-type", "BD25"]).media == "BD25"
     # A value glued with '=' is not an abbreviation.
-    assert p.parse_args(["stage", "--media=BD25"]).media == "BD25"
+    assert p.parse_args(["stage", "--media-type=BD25"]).media == "BD25"
 
 
 _BURN_MEDIA = ("lcsas: lcsas burn --media was removed: a burn session keeps "
                "the media type it was staged with; choose it with lcsas "
-               "stage --media, or with the media_type or media_types of "
+               "stage --media-type, or with the media_type or media_types of "
                "lcsas stage --collection")
 _BURN_REPO = ("lcsas: lcsas burn --repo was removed: a burn session burns "
               "every volume it was staged with; choose the repositories "
@@ -129,7 +129,7 @@ def test_a_removed_flag_exits_2_saying_what_to_do(
     "argv",
     [
         # The same flag names, on the commands that have them.
-        ["stage", "--media", "BD25", "--repo", "family"],
+        ["stage", "--media-type", "BD25", "--repo", "family"],
         ["staging", "clean", "--yes"],
         ["catalog", "backup", "out.db", "--overwrite"],
         ["repo", "add", "family", "/m", "--allow-no-repository"],

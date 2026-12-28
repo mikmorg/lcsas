@@ -33,7 +33,7 @@ bring it back.
 
 It drives the real CLI (``python3 -m lcsas`` from ``--project-root``) the
 way an owner would: rustic init/backup, ``init``, ``repo add``,
-``password split``, ``password card``, ``scan``, ``stage --media CD700``;
+``password split``, ``password card``, ``scan``, ``stage --media-type CD700``;
 ``meta build --iso`` (with its strict check) for the META ISO;
 then a second rustic backup, ``scan`` and ``stage``; ``estate card``; and
 the third rustic backup.
@@ -278,7 +278,7 @@ def main() -> int:
         burned (no disc is written) unless *mark_burned* is False, for a
         real burn.  Returns its ISOs."""
         before = set((work / "staging").rglob("*.iso"))
-        lcsas("stage", "--media", args.media)
+        lcsas("stage", "--media-type", args.media)
         new = sorted(set((work / "staging").rglob("*.iso")) - before,
                      key=lambda p: p.name)
         if not new:

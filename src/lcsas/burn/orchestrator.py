@@ -1102,7 +1102,7 @@ class BurnOrchestrator:
                 f"measured.",
                 recovery_hint=(
                     "Raise metadata_reserve_mb in lcsas.toml and "
-                    "stage again, or pass --allow-low-redundancy "
+                    "stage again, or pass --allow-low-ecc "
                     "to stage it anyway (NOT recommended)."
                 ),
             )
@@ -1282,7 +1282,7 @@ class BurnOrchestrator:
         if pct >= MIN_EFFECTIVE_REDUNDANCY_PCT:
             return
         detail = (
-            f"RS03 effective redundancy {pct:.1f}% is below the "
+            f"RS03 error correction of {pct:.1f}% is below the "
             f"{MIN_EFFECTIVE_REDUNDANCY_PCT:.0f}% floor (ISO {iso_size:,} "
             f"bytes, padded to {padded:,})"
         )
@@ -1292,15 +1292,15 @@ class BurnOrchestrator:
                 f"protection against bit-rot.",
                 recovery_hint=(
                     "Stage fewer packs per volume or use a larger medium. "
-                    "Pass --allow-low-redundancy to stage it anyway (NOT "
+                    "Pass --allow-low-ecc to stage it anyway (NOT "
                     "recommended); the percentage is recorded on the volume."
                 ),
             )
         _logger.warning("Volume %s: %s. Staging anyway "
-                        "(--allow-low-redundancy).", vol_label, detail)
+                        "(--allow-low-ecc).", vol_label, detail)
         add_event(
             self._conn, volume_id, "NOTE",
-            detail=f"{detail}; staged with --allow-low-redundancy",
+            detail=f"{detail}; staged with --allow-low-ecc",
         )
 
     def _format_preflight(
@@ -4298,7 +4298,7 @@ class BurnOrchestrator:
                     "does not take them: a stage never burns a retired "
                     "repository. Its mirror is still at %s. To burn them, "
                     "%s, run 'lcsas repo activate %s', run 'lcsas stage%s "
-                    "--repo %s --media <media type>' and burn, then run "
+                    "--repo %s --media-type <media type>' and burn, then run "
                     "'lcsas repo retire %s' and remove the table.",
                     len(unheld), repo.name, collection, path,
                     retired_table_step(join, repo), join.ref(rid), flag,
@@ -4347,7 +4347,7 @@ class BurnOrchestrator:
                         # active or not: the stage that does is named.
                         again=again if collection is None else (
                             f"run 'lcsas stage{flag} --repo "
-                            f"{join.ref(rid)} --media <media type>' and "
+                            f"{join.ref(rid)} --media-type <media type>' and "
                             f"burn it")),
                 )
         return ([p for p in packs if p.repo_id not in retired],

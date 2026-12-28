@@ -172,7 +172,7 @@ def test_no_order_set_stages_nothing(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("arg", [
     "--collection", "--collection=home", "--for-location", "--repo",
-    "--media=BD25", "--clean", "--session",
+    "--media=BD25", "--media-type", "--media-type=BD25", "--clean", "--session",
 ])
 def test_an_argument_for_one_stage_is_refused(tmp_path: Path, arg: str) -> None:
     result, ran = _run(tmp_path, "offsite home", arg)

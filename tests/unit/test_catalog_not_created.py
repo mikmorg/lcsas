@@ -49,7 +49,7 @@ def upgraded(tmp_path: Path) -> tuple[Path, Path, Path]:
         ["init"],
         ["scan"],
         ["status"],
-        ["stage", "--media", "TEST_TINY", "--dry-run"],
+        ["stage", "--media-type", "TEST_TINY", "--dry-run"],
         ["repo", "add", "--allow-no-repository", "alpha", "MIRROR/alpha"],
         ["session", "list"],
         ["location", "list"],

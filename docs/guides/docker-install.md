@@ -480,6 +480,11 @@ exit code 2 and names the new one:
 | `lcsas repo add` | `--force` | `--allow-no-repository` |
 | `lcsas repo remove` | `--force` | `--with-packs` (it still asks; `--yes` answers) |
 | `lcsas password split`, `card` | `--no-verify-repo` | `--allow-unchecked-password` |
+| `lcsas stage` | `--media` | `--media-type` |
+| `lcsas stage` | `--allow-low-redundancy` | `--allow-low-ecc` |
+
+`lcsas consolidate` and `lcsas catalog reconcile` take `--dry-run` (`-n`), like
+`stage` and `burn`: it shows the plan, which they also do without it.
 
 Exit codes, for scripts and cron jobs (`lcsas --help` ends with the list):
 

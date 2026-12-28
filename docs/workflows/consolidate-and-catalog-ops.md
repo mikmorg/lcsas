@@ -200,8 +200,9 @@ post-verification step.
 **Steps:**
 1. The plan-path steps execute identically — the
    `ConsolidationPlan` is built first (`cmd_consolidate`).
-2. `--deprecate` and `--execute` are mutually exclusive; reject both
-   set (`cmd_consolidate`).
+2. `--dry-run`, `--execute` and `--deprecate` are mutually exclusive;
+   argparse rejects two of them (`build_parser()`). `--dry-run` shows the
+   plan, which is what none of the three does too (#1222).
 3. Confirm config is loaded; abort otherwise (`cmd_consolidate`).
 4. Refuse, before the prompt, any source that is not `VERIFIED`, with
    its status and what to do: a `BURNED` source needs
@@ -310,8 +311,8 @@ that were read back and did not fail since, at every location where a
 source has a disc (#1178, #1179).
 
 **Prerequisites:**
-- `--deprecate` and `--execute` are mutually exclusive
-  (`cmd_consolidate`).
+- `--deprecate`, `--execute` and `--dry-run` are mutually exclusive
+  (`build_parser()`).
 - `--deprecate --all` names every `CONSOLIDATING` volume: the sources
   of every consolidation staged so far. The safety check below refuses
   the whole command while any of them has a pack on no new disc yet
@@ -611,7 +612,7 @@ catalog and physical reality (FMA-01).  Three independent checks:
   or `--yes` to skip it (`cmd_catalog_reconcile`).
 
 **Steps:**
-1. Argparse routes `lcsas catalog reconcile [--fix] [--yes]
+1. Argparse routes `lcsas catalog reconcile [--dry-run | --fix] [--yes]
    [--include-waiting] [--older-than-hours N]` to `cmd_catalog_reconcile`
    (`build_parser()`).  `--older-than-hours` defaults to **24**.
 2. Open a locked catalog connection and ensure schema is current
@@ -629,7 +630,8 @@ catalog and physical reality (FMA-01).  Three independent checks:
 5. For each ghost, tally per-repository pack/byte stats via
    `get_volume_pack_stats_by_repo` and warn
    (`src/lcsas/db/queries.py`).
-6. Without `--fix`: print the `--fix` hint and return **1** (ghosts
+6. Without `--fix` (`--dry-run` only says so): print the `--fix` hint and
+   return **1** (ghosts
    are a non-clean state).
 7. With `--fix`: unless `--yes` is given, prompt for `yes`
    confirmation, which warns that a receipt for a deleted volume can no

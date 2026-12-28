@@ -751,7 +751,7 @@ lcsas status        [--redundancy] [--stale-discs] Show archive status summary
 lcsas burn          --session ID                   Burn staged ISOs to disc
                     [--location LOC] [--device DEV]
                     [--dry-run]
-lcsas stage         [--media TYPE]                  Stage ISOs for deferred burning
+lcsas stage         [--media-type TYPE]            Stage ISOs for deferred burning
 lcsas burn-iso      ISO_PATH [--device DEV]        Burn a pre-built ISO to disc
                     [--emit-receipt PATH]           (cross-machine workflow)
                     [--label LABEL --location LOC]

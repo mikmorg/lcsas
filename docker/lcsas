@@ -11,7 +11,7 @@
 # you type means the same thing in and out.
 #
 #   lcsas scan
-#   lcsas stage --media CD700
+#   lcsas stage --media-type CD700
 #
 # Environment overrides:
 #   LCSAS_IMAGE   container image                      (default: lcsas:host-a)
