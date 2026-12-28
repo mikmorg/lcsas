@@ -167,6 +167,10 @@ Without `--location` it asks for every disc of every location, one location
 after the other. Put in the disc of the place it names: two discs of one
 volume have the same label, and the check is recorded for that one.
 
+When the computer with the catalog has no drive, check the discs on another
+one with their burn receipts:
+[two-media-routine.md](two-media-routine.md#read-the-discs-back).
+
 With no disc in the drive, these commands read nothing and say so.
 `lcsas verify LABEL --iso` checks only the ISO image in the staging area
 and reads no disc.

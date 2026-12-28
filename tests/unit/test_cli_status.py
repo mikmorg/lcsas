@@ -313,12 +313,16 @@ def test_status_stale_copies_report(tmp_path, capsys):
     assert "VOL_OLD" in out and "400 days ago" in out
     assert "VOL_FRESH" not in out, "freshly verified copies are not stale"
     assert "lcsas verify --all --disc" in out
+    # #1216: also for discs read on a computer that has no catalog.
+    elsewhere = "lcsas burn-iso <receipt> --verify-only --emit-receipt <folder>"
+    assert elsewhere in out
 
     # Plain status: one summary line when anything is overdue.
     assert main(["--catalog", str(db), "status"]) == 0
     captured = capsys.readouterr()
     out = captured.out + captured.err
     assert "2 disc(s) not verified in the last 365 days" in out
+    assert elsewhere in out
 
     # Tighter threshold pulls the fresh copy in as well.
     assert main(["--catalog", str(db), "status", "--stale-discs",

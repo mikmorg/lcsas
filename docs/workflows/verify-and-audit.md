@@ -403,7 +403,7 @@ Follow this schedule while you, the owner, maintain the archive.
 
 The commands above need a disc drive on the computer that holds the catalog. When the discs are burned and read on another computer (the writer computer, `burn-iso`), the same checks are done there and only the result is recorded in the catalog:
 
-- **Discs kept at home:** read every one once a year, on the writer computer. Record each with a `burn-iso --verify-only` receipt.
+- **Discs kept at home:** read every one once a year, on the writer computer. Record each with a `burn-iso --verify-only` receipt; the disc's burn receipt stands in for the ISO, which need not be kept.
 - **Discs kept offsite:** read them on each visit, and every one at least once in three years. Take a computer with a drive along (for 100 GB discs, a BDXL drive), or bring some of the discs home and return them on the next visit. `lcsas status` warns about any disc not read for 365 days, so it will list offsite discs that are on this schedule: that is expected.
 - **The monthly test restore:** on the writer computer, from the META disc (`restore.sh` or `restore.bat`), as an heir would.
 - **The META disc:** `lcsas meta verify <MOUNT>` on the writer computer, whenever you read the discs of its location.

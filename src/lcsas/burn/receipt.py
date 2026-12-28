@@ -163,20 +163,30 @@ def receipt_now() -> str:
     return datetime.now(UTC).isoformat()
 
 
-def burn_iso_receipt_path(target: str, label: str, location: str) -> Path:
+def burn_iso_receipt_path(
+    target: str, label: str, location: str, *, checked_date: str | None = None,
+) -> Path:
     """Where ``burn-iso --emit-receipt TARGET`` writes the receipt (#675).
 
     TARGET is a folder when it is one, when it ends in a path separator,
     or when it does not exist and has no file extension: the receipt is
     then ``<label>_<location>.json`` inside it (the folder is created when
     the receipt is written).  Any other TARGET is the receipt file itself.
+
+    With *checked_date* (a disc checked from its receipt, #1216) the name
+    in the folder is ``<label>_<location>_CHECKED_<date>.json``: the
+    folder is likely the one that holds that receipt, and it must stay.
     """
     path = Path(target)
     seps = tuple(s for s in (os.sep, os.altsep) if s)
     if path.is_dir() or target.endswith(seps) or (
         not path.exists() and not path.suffix
     ):
-        return path / f"{file_name_part(label)}_{file_name_part(location)}.json"
+        name = f"{file_name_part(label)}_{file_name_part(location)}"
+        if checked_date is not None:
+            stamp = file_name_part(checked_date.replace(":", "-"))
+            name += f"_CHECKED_{stamp}"
+        return path / f"{name}.json"
     return path
 
 

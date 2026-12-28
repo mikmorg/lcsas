@@ -510,3 +510,31 @@ def test_lost_receipt_is_replaced_by_verify_only(site_a, site_b):
     assert copy["status"] == "ACTIVE"
     assert copy["last_verified_at"] is not None
     assert len(site_a.events("VERIFY_PASS")) == 1
+
+
+def test_yearly_recheck_from_the_receipt_needs_no_iso(site_a, site_b):
+    """#1216: the ISO is deleted after the burn; the disc is checked from
+    its receipt, and the import stamps the same disc."""
+    rc, receipt_path, _burn = site_b.burn(
+        session=site_a.session_id, location=_SITE,
+        disc_id=_pvd_volume_id(site_b.iso),
+    )
+    assert rc == 0 and receipt_path is not None
+    assert site_a.lcsas("catalog", "import-receipts", str(receipt_path)) == 0
+    (first,) = site_a.copies()
+    disc = site_b.root / "disc.img"  # what the drive holds
+    site_b.iso.rename(disc)
+
+    with _drive(disc_id=site_a.label, disc=disc) as burn:
+        assert main([
+            "burn-iso", str(receipt_path), "--device", _FAKE_DEVICE,
+            "--verify-only", "--emit-receipt", str(site_b.receipts),
+        ]) == 0
+    burn.assert_not_called()
+    (checked,) = site_b.receipts.glob("*_CHECKED_*.json")
+
+    assert site_a.lcsas("catalog", "import-receipts", str(checked)) == 0
+    (second,) = site_a.copies()
+    assert second["id"] == first["id"]
+    assert second["burn_date"] == first["burn_date"]
+    assert second["last_verified_at"] > first["last_verified_at"]

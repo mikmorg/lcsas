@@ -60,6 +60,15 @@ _STAGE_REFUSALS = frozenset({RefusalKind.STAGE_INCOMPLETE,
                              RefusalKind.STAGE_UNFINISHED})
 
 
+#: #1216: the yearly check on a computer with a drive and no catalog.
+_CHECK_ELSEWHERE = (
+    "on a computer with a drive and no catalog: 'lcsas burn-iso <receipt> "
+    "--verify-only --emit-receipt <folder>' with each disc's burn receipt, "
+    "then import here the receipts it writes ('lcsas catalog "
+    "import-receipts <receipt files>')."
+)
+
+
 def _print_stale_copies(conn: sqlite3.Connection, older_than_days: int) -> int:
     """Report ACTIVE discs overdue for re-verification (FMA-05)."""
     from datetime import UTC, datetime
@@ -90,6 +99,7 @@ def _print_stale_copies(conn: sqlite3.Connection, older_than_days: int) -> int:
             age = f"{days} days ago ({when.date().isoformat()})"
         logger.info(f"  {label:<25} {location:<15} {age}")
     logger.info("Re-verify with: lcsas verify --all --disc")
+    logger.info(f"Or {_CHECK_ELSEWHERE}")
     return 0
 
 
@@ -1514,8 +1524,8 @@ def _cmd_status(args: argparse.Namespace) -> int:
         logger.warning(
             "WARNING: %d disc(s) not verified in the last %d "
             "days — run 'lcsas status --stale-discs' to list them and "
-            "'lcsas verify --all --disc' to re-verify.",
-            stale_count, args.older_than_days,
+            "'lcsas verify --all --disc' to re-verify. Or %s",
+            stale_count, args.older_than_days, _CHECK_ELSEWHERE,
         )
     # #1184: a table never registered: none of its backups reaches a disc.
     for u in unregistered:

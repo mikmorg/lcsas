@@ -292,8 +292,8 @@ on one disc, on two, and on three or more. With `max_volumes`, a location that i
 than that needs the next round now ([step 3](#3-stage-each-collection-on-the-server)).
 
 Print the estate card, one for each location, and keep it with the discs.
-Delete the ISO images in `~/burn`, or keep them for the yearly read
-([below](#read-the-discs-back)) when you have the room.
+Delete the ISO images in `~/burn`: the yearly read
+([below](#read-the-discs-back)) needs only the receipts in `~/receipts-kept`.
 
 ### 8. Keep a copy off the server
 
@@ -384,27 +384,20 @@ every three years. That page also says how long a disc takes.
    lcsas status --stale-discs --older-than-days 0
    ```
 
-2. On the writer computer, you need the disc's ISO image. When you did not
-   keep it, make it from the disc. Take the size from the disc's burn receipt
-   (`iso_size_bytes`):
+2. On the writer computer, you need the disc's burn receipt, from
+   `~/receipts-kept`. It says the checksum and the size the disc must have, so
+   the ISO image is not needed. When it is gone, copy it from the server: the
+   `receipts` folder beside the catalog keeps one of every disc that was
+   imported. The ISO's `.iso.staged` file does as well.
+
+3. Put the disc in, compare it with that checksum, and write a new receipt:
 
    ```bash
-   SIZE=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["iso_size_bytes"])' ~/receipts-kept/ARCHIVE_BD25_2026_0002_home-shelf.json)
-   dd if=/dev/sr0 of=$HOME/burn/ARCHIVE_BD25_2026_0002.iso bs=1M count=$SIZE iflag=count_bytes,fullblock status=progress
+   lcsas burn-iso ~/receipts-kept/ARCHIVE_BD25_2026_0002_home-shelf.json --verify-only --emit-receipt ~/burn/receipts/
    ```
 
-   When `dd` reports a read error, the disc has failed: go to step 5.
-
-3. Compare the disc with it, and write a receipt:
-
-   ```bash
-   lcsas burn-iso ~/burn/ARCHIVE_BD25_2026_0002.iso --verify-only --location home-shelf --emit-receipt ~/burn/receipts/
-   ```
-
-   It burns nothing, and must end with `Verify: PASS`. An image made from
-   the disc has no `.iso.staged` file, so it warns that the copy cannot be
-   checked against the ISO that was staged, and `--location` must be typed:
-   that is expected here. The import in step 4 does that check.
+   It burns nothing, and must end with `Verify: PASS`. The new receipt has
+   `CHECKED` and the date in its name; the one you gave stays as it is.
 
    `Verify: NOT DONE`, after `The drive /dev/sr0 shows no disc`, is no
    result: the tray was empty, or the drive has not noticed the disc.
@@ -412,11 +405,8 @@ every three years. That page also says how long a disc takes.
    in, open and close the tray, wait until the drive is quiet, and run the
    same command again. Do not discard the disc for it.
 
-4. Send the receipt to the server and import it, as in
-   [step 6](#6-record-the-discs-on-the-server). The import compares the hash
-   with the one recorded when the volume was staged, so an image made from a
-   disc that has changed is refused: `does not match the ISO staged`. That
-   disc has failed too.
+4. Send the new receipt to the server and import it, as in
+   [step 6](#6-record-the-discs-on-the-server).
 
    The import records the check on the disc in service at that location:
    its disc number, burn date and media batch stay as they are.
@@ -434,9 +424,8 @@ every three years. That page also says how long a disc takes.
    and 4 with the disc that is kept there: a check that passes clears the
    failed one.
 
-   When there is no receipt (`dd` could not read the disc, or no drive
-   shows the disc at all with the disc in it), or the import refused it in
-   step 4, record the failure by hand on the server:
+   When there is no receipt (no drive shows the disc at all with the disc in
+   it), record the failure by hand on the server:
 
    ```bash
    lcsas verify ARCHIVE_BD25_2026_0002 --mark-failed --location home-shelf --detail "read error on the writer computer"

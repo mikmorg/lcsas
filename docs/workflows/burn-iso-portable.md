@@ -165,6 +165,24 @@ written for it with `verify_only: true`. Use it when a receipt was lost
 yearly read-back of a disc the catalog records. It cannot be combined
 with `--no-verify`. The tray is never opened: the owner loaded the disc.
 
+**Yearly re-check without the ISO** (#1216): with `--verify-only` the
+first argument may also be a burn receipt of the disc or the ISO's
+`.iso.staged` file. Both record the label, the location, the SHA-256 and
+the size, so the ISO need not be kept:
+
+```
+lcsas burn-iso receipts/<label>_<location>.json --verify-only \
+    --emit-receipt <receipts-dir>/
+```
+
+An `.iso` path whose file is gone works too while its `.iso.staged` file
+is still there. In a folder the new receipt is named
+`<label>_<location>_CHECKED_<date>.json`, and the file the disc is checked
+against is never overwritten. A file without a label, a checksum or a size
+is refused, and so is a receipt or `.iso.staged` file without
+`--verify-only`: nothing can be burned from it. Import the new receipt on
+the computer with the catalog as below.
+
 A drive that shows no disc at all (no volume ID: an empty tray, a drive
 that has not noticed the disc) has checked nothing (#1318): `burn-iso`
 says so, prints `Verify: NOT DONE`, writes **no** receipt and exits 1.
@@ -284,7 +302,10 @@ command.
   the receipt; a disc with part of the image zeroed, or shorter than the
   ISO, fails with `verify_passed: false`; exactly the ISO's length is
   read; an unreadable or wrong disc is not read back. `TestVerifyOnly`
-  covers `--verify-only` (#673).
+  covers `--verify-only` (#673). `test_iso_sidecar_1299.py` covers a
+  check against a receipt or an `.iso.staged` file, and
+  `test_portable_burn_loop.py::test_yearly_recheck_from_the_receipt_needs_no_iso`
+  its import (#1216).
 - `tests/integration/test_portable_burn_loop.py::test_disc_that_differs_from_the_iso_fails_the_readback`
   and `::test_lost_receipt_is_replaced_by_verify_only` — the same through
   stage, burn-iso and import.
@@ -922,7 +943,8 @@ and how the code responds today.
   1. Re-fetch the receipt from B (still on disk unless deleted).
   2. Check the burned disc against the ISO and write a new receipt,
      without burning again (#673). Put the disc in the drive on a
-     machine that has the ISO and run:
+     machine that has the ISO, or only its `.iso.staged` file, and run
+     (with that file in place of the ISO when the ISO is gone):
 
      ```
      lcsas burn-iso <volume_label>.iso --verify-only --device /dev/srN \
