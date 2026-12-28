@@ -142,8 +142,10 @@ def test_config_check_is_not_valid_for_a_repository_with_no_table(
 def test_the_old_config_key_names_the_flag(tmp_path, caplog):
     """#1302: a lasting switch in lcsas.toml turned the check off for
     good, and 'config check' then called the config valid."""
-    inst = _install(tmp_path,
-                    defaults="allow_unverified_repo_format = true\n")
+    inst = _install(tmp_path)
+    cfg = inst["cfg"]
+    cfg.write_text(cfg.read_text().replace(
+        "[defaults]\n", "[defaults]\nallow_unverified_repo_format = true\n"))
     for argv in (["config", "check"], ["stage"]):
         caplog.clear()
         assert main(["--config", str(inst["cfg"]), *argv]) == 1

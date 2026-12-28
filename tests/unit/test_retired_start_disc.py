@@ -167,14 +167,14 @@ def test_no_lost_volume_is_named(cat: sqlite3.Connection) -> None:
     """#1217: every disc of the set is lost, so no location holds one.
     The sentence named the highest lost volume as the disc to start from;
     it says none is in service, and RETIRED_SETS.txt has "-"."""
-    from lcsas.db.volume_copies import list_volume_copies
+    from lcsas.db.volume_copies import get_copies_for_volume
     from lcsas.staging.metadata import render_retired_sets_file
 
     for label in (L1, L2):
         vid = _volume(cat, label, ["a1"], "Home_Shelf", status="DEPRECATED")
         cat.execute("UPDATE volume_copies SET status = 'DESTROYED' "
                     "WHERE volume_id = ?", (vid,))
-        assert list_volume_copies(cat, vid)
+        assert get_copies_for_volume(cat, vid)
     rs = _retire(cat)
     assert rs.last_label is None and rs.last_date is None
     said = "alpha: retired.  None of its discs is in service."

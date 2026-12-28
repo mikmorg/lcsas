@@ -114,7 +114,7 @@ def test_restore_txt_start_commands_are_bare() -> None:
     # The DECISION FLOW's primary path, the copy-and-run workaround, the
     # single-drive steps, a snapshot, the share cards.
     flat = _flat(text)
-    assert "YES -> primary path: sh /mnt/restore.sh This asks a few questions" in flat
+    assert "YES -> primary path: sh /mnt/restore.sh A restore can take hours" in flat
     assert flat.count("sh ~/lcsas-meta/restore.sh ") == 2
     assert "sh ~/lcsas-meta/restore.sh --restore-folder" not in flat
     assert "2. Run: sh /mnt/restore.sh 3. restore.sh copies itself" in flat

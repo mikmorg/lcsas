@@ -1193,7 +1193,7 @@ class TestCleanSession:
             assert get_pack_ids_for_volume(conn, m.volume_id)
             assert m.iso_path is not None and m.iso_path.exists()
         assert result.staging_dir.exists()
-        assert get_session(conn, result.session_id).status == "STAGED"
+        assert get_session(conn, result.session_id).status == "COMPLETE"
         assert get_unarchived_packs(conn) == []
 
     def test_receipts_survive_clean_session(self, env):

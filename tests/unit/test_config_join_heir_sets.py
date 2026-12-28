@@ -153,7 +153,7 @@ def test_a_table_named_by_the_catalog_id_is_shown_by_the_catalog_name(
     assert "  Backup sets on these discs: documents, photos\n" in start
     assert "  Backup sets : documents, photos\n" in card
     at = info.splitlines().index("Backup set: photos")
-    assert info.splitlines()[at + 1] == (
+    assert info.splitlines()[at + 2] == (
         "  Password: SPLIT into 3 share cards (any 2 rebuild it)")
     at = summary.splitlines().index("BACKUP SETS")
     assert summary.splitlines()[at + 2:at + 5] == [

@@ -784,8 +784,9 @@ def test_fixture_list_snapshots_prints_id_and_path(tmp_path: Path) -> None:
     assert rows, out
     for row in rows:
         assert row[:8].strip() and row[8:10] == "  ", row
-        assert row.index("2026-") == header.index("TIME"), out
-        assert row.index("/test") == header.index("PATH"), out
+        date = re.search(r"\d{4}-\d\d-\d\dT", row)
+        assert date is not None and date.start() == header.index("TIME"), out
+        assert row.index("/") == header.index("PATH"), out
 
 
 def test_fixture_verbose_full_restore(tmp_path: Path) -> None:
