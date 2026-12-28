@@ -2859,9 +2859,8 @@ class BurnOrchestrator:
         maxed.  On ECC media (ecc_overhead_pct > 0) dvdisaster's RS03
         augmented mode pads each ISO up to a full medium (a 1 GB ISO
         becomes a 4.7 GB DVD image; #732 padding may move a thin one up
-        a rung, which rs03_staged_image_bytes counts), and augment_iso
-        additionally duplicates the ISO while augmenting — budget one
-        extra copy of the largest padded ISO.  The packs themselves count
+        a rung, which rs03_staged_image_bytes counts), in place, so no
+        copy is budgeted (#1228).  The packs themselves count
         only when they are copied, not hardlinked (#965).  Returns the
         bytes and whether the packs are copied.  No side effect.
 
@@ -2870,7 +2869,6 @@ class BurnOrchestrator:
         """
         copied = self._packs_copied(volume_plans)
         required = 0
-        max_padded_iso = 0  # of the volumes dvdisaster augments
         for (_packs, vol_bytes), on in zip(volume_plans, media, strict=True):
             mt, reserve = on.media_type, on.reserve
             apply_ecc = mt.ecc_overhead_pct > 0
@@ -2881,9 +2879,6 @@ class BurnOrchestrator:
                 if apply_ecc else est_iso
             )
             required += (vol_bytes if copied else 0) + reserve + padded_iso
-            if apply_ecc:
-                max_padded_iso = max(max_padded_iso, padded_iso)
-        required += max_padded_iso  # augment_iso temp copy
         return required, copied
 
     def _mirror_preflight(

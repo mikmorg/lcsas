@@ -8,6 +8,7 @@ after the ISO data.  A runner that exits 0 without writing the parity
 
 from __future__ import annotations
 
+import subprocess
 from collections import namedtuple
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -148,3 +149,32 @@ def test_stage_fails_when_the_runner_added_no_ecc(cd700):
         orch.stage()
     assert list_volumes(conn) == []
     assert not list(config.staging_path.rglob("*.iso"))
+
+
+def test_a_failed_augment_leaves_no_image(cd700, monkeypatch):
+    """#1228: dvdisaster works on the unfinished image itself, so a run
+    that fails leaves it half done: the stage removes it, and there is
+    never a <label>.iso."""
+    config, conn, xorriso = cd700
+    images = []
+
+    def _half_done(cmd, **_kw):
+        image = Path(cmd[cmd.index("-i") + 1])
+        images.append(image)
+        with open(image, "ab") as fh:
+            fh.write(b"x" * 4096)
+        assert not image.with_suffix(".iso").exists()
+        raise subprocess.CalledProcessError(1, cmd)
+
+    monkeypatch.setattr("lcsas.ecc.dvdisaster.subprocess.run", _half_done)
+    orch = BurnOrchestrator(config, conn, xorriso,
+                            SubprocessDVDisasterRunner(),
+                            prompt=NullOperatorPrompt())
+    with pytest.raises(subprocess.CalledProcessError):
+        orch.stage()
+    [image] = images
+    assert image.suffix == ".unfinished"
+    left = [p for p in config.staging_path.rglob("*")
+            if p.suffix in (".iso", ".unfinished", ".tmp")]
+    assert left == []
+    assert conn.execute("SELECT COUNT(*) FROM volumes").fetchone()[0] == 0

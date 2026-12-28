@@ -198,7 +198,7 @@ def rs03_staged_image_bytes(iso_bytes: int, capacity_bytes: int) -> int:
 #: limit it had).
 AUGMENT_TIMEOUT_FLOOR_S = 7200
 # The slowest machine the limit allows for.  Storage: the image is read
-# and its full-medium copy written at 5 MB/s.  Encoding: every data byte
+# and written to a full medium at 5 MB/s.  Encoding: every data byte
 # goes into each parity root of its codeword, so the work is data bytes
 # times roots, at 75 million of those a second.  Neither rate is
 # measured (#1303 times a real volume): they are set so that a full
@@ -312,9 +312,9 @@ def _augment_timed_out(
 def _require_augment_space(iso_path: Path) -> int:
     """Pre-flight for ``augment_iso``.
 
-    The augmented temp image is padded up to a full medium, so budget the
-    padded size (not the raw ISO) plus a 1 MiB margin.  The raw-ISO budget
-    passed for a part-filled disc and then hit ENOSPC mid-augment (#485).
+    dvdisaster pads the image itself up to a full medium (#1228: no copy
+    is made), so what it adds must fit, plus a 1 MiB margin.  A part-filled
+    disc's image grows by far more than its own size (#485).
 
     Returns:
         The raw ISO size, for the caller's redundancy log line.
@@ -327,13 +327,13 @@ def _require_augment_space(iso_path: Path) -> int:
         padded_size = smallest_fitting_medium_bytes(iso_size)
     except ValueError as exc:
         raise OSError(str(exc)) from exc
-    needed = padded_size + 1_048_576
+    needed = padded_size - iso_size + 1_048_576
     disk_free = shutil.disk_usage(iso_path.parent).free
     if disk_free < needed:
         raise OSError(
             f"Insufficient disk space to augment '{iso_path.name}': "
-            f"{disk_free:,} bytes free, {needed:,} bytes needed for the "
-            f"RS03 full-medium image."
+            f"{disk_free:,} bytes free, {needed:,} bytes needed to pad it "
+            f"to the RS03 full-medium size."
         )
     return iso_size
 
@@ -369,9 +369,11 @@ class SubprocessDVDisasterRunner(SubprocessRunnerBase):
     ) -> None:
         """Augment an ISO image with RS03 error correction data.
 
-        Operates on a temporary copy to avoid corrupting the ISO if the
-        process is interrupted.  On success the augmented copy replaces
-        the original atomically via ``os.rename``.
+        Works on *iso_path* itself: a failed or interrupted run leaves it
+        half done, and the caller must throw it away.  ``stage`` gives it
+        the unfinished working image, which it removes on any failure and
+        gives its final name only afterwards (#665), so a copy would only
+        cost the space and the writing of a whole disc (#1228).
 
         *timeout* defaults to :func:`rs03_augment_timeout` of the image
         (#1318).  No thread option is passed: dvdisaster runs as it does
@@ -389,33 +391,24 @@ class SubprocessDVDisasterRunner(SubprocessRunnerBase):
         if timeout is None:
             timeout = rs03_augment_timeout(iso_size)
 
-        tmp = iso_path.with_suffix(".iso.ecc.tmp")
         started = _log_augment_start(iso_path, iso_size, timeout)
+        # No -n: RS03 augmented images reject a redundancy setting and
+        # pad to the smallest fitting medium (man dvdisaster).
+        cmd = [
+            self._binary,
+            "-i", str(iso_path),
+            "-mRS03",
+            "-c",
+        ]
         try:
-            shutil.copy2(str(iso_path), str(tmp))
-            # No -n: RS03 augmented images reject a redundancy setting and
-            # pad to the smallest fitting medium (man dvdisaster).
-            cmd = [
-                self._binary,
-                "-i", str(tmp),
-                "-mRS03",
-                "-c",
-            ]
-            try:
-                subprocess.run(
-                    cmd, capture_output=True, text=True, check=True,
-                    env=self._env(), timeout=timeout,
-                )
-            except subprocess.TimeoutExpired as exc:
-                _augment_timed_out(iso_path, exc)
-            except subprocess.CalledProcessError as exc:
-                self._log_stderr("dvdisaster", exc)
-                raise
-            # Atomic replace on success
-            os.rename(tmp, iso_path)
-        except BaseException:
-            if tmp.exists():
-                tmp.unlink()
+            subprocess.run(
+                cmd, capture_output=True, text=True, check=True,
+                env=self._env(), timeout=timeout,
+            )
+        except subprocess.TimeoutExpired as exc:
+            _augment_timed_out(iso_path, exc)
+        except subprocess.CalledProcessError as exc:
+            self._log_stderr("dvdisaster", exc)
             raise
 
         _logger.info("RS03 error correction added to %s in %s.",

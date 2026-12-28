@@ -78,9 +78,9 @@ class TestDVDisasterMocked:
         # best (and would mean *roots*, not a percentage, in ECC-file mode).
         # Re-adding it must be a deliberate act.
         assert "-n" not in args
-        # augment_iso now works on a temp copy then renames; verify the
-        # original path is not passed (temp copy is).
-        # Just verify dvdisaster was called.
+        # #1228: the image itself, no copy of it.
+        assert args[args.index("-i") + 1] == str(iso)
+        assert list(tmp_path.iterdir()) == [iso]
 
     @patch("lcsas.ecc.dvdisaster.subprocess.run")
     def test_verify_success(self, mock_run, tmp_path):
@@ -184,24 +184,29 @@ class TestDVDisasterMocked:
         self, mock_run, tmp_path,
     ):
         """#485: free space between the raw ISO and the padded RS03 image
-        must be refused up front, before the temp copy or dvdisaster."""
+        must be refused up front, before dvdisaster.  #1228: only what the
+        image grows by is needed, as no copy is made."""
         from lcsas.ecc.dvdisaster import smallest_fitting_medium_bytes
 
         iso = tmp_path / "part-filled.iso"
         iso.write_bytes(b"\x00" * 1024)
         padded = smallest_fitting_medium_bytes(1024)
-        free = 1024 + 2 * 1_048_576          # plenty for a raw-size copy
-        assert free < padded                 # but far short of the pad
+        needed = padded - 1024 + 1_048_576
         with (
             patch(
                 "lcsas.ecc.dvdisaster.shutil.disk_usage",
-                return_value=MagicMock(free=free),
+                return_value=MagicMock(free=needed - 1),
             ),
-            pytest.raises(OSError, match=f"{padded + 1_048_576:,} bytes needed"),
+            pytest.raises(OSError, match=f"{needed:,} bytes needed"),
         ):
             SubprocessDVDisasterRunner().augment_iso(iso)
         mock_run.assert_not_called()
-        assert not iso.with_suffix(".iso.ecc.tmp").exists()
+        with patch(
+            "lcsas.ecc.dvdisaster.shutil.disk_usage",
+            return_value=MagicMock(free=needed),
+        ):
+            SubprocessDVDisasterRunner().augment_iso(iso)
+        mock_run.assert_called_once()
 
     def test_augment_iso_beyond_every_medium_is_refused(self, tmp_path):
         iso = tmp_path / "huge.iso"
@@ -250,9 +255,6 @@ class TestDVDisasterMocked:
         ):
             runner.augment_iso(iso)
 
-        # Temp file must be cleaned up on failure
-        assert not iso.with_suffix(".iso.ecc.tmp").exists()
-
     @patch("lcsas.ecc.dvdisaster.subprocess.run")
     def test_augment_timeout_raises(self, mock_run, tmp_path):
         """augment_iso raises RuntimeError when dvdisaster times out."""
@@ -270,9 +272,6 @@ class TestDVDisasterMocked:
             pytest.raises(RuntimeError, match="timed out"),
         ):
             runner.augment_iso(iso, timeout=1)
-
-        # Temp file must be cleaned up on timeout
-        assert not iso.with_suffix(".iso.ecc.tmp").exists()
 
     @patch("lcsas.ecc.dvdisaster.subprocess.run")
     def test_verify_timeout_raises(self, mock_run, tmp_path):
@@ -518,8 +517,7 @@ class TestAugmentTimeLimit:
         iso.write_bytes(b"\x00" * 4096)
         SubprocessDVDisasterRunner().augment_iso(iso)
         cmd = mock_run.call_args[0][0]
-        assert cmd[1:] == ["-i", str(iso.with_suffix(".iso.ecc.tmp")),
-                           "-mRS03", "-c"]
+        assert cmd[1:] == ["-i", str(iso), "-mRS03", "-c"]
 
     @patch("lcsas.ecc.dvdisaster._require_augment_space", return_value=4096)
     @patch("lcsas.ecc.dvdisaster.subprocess.run")
@@ -569,7 +567,6 @@ class TestAugmentTimeLimit:
         assert "Then run the same 'lcsas stage' again: it plans this " \
                "volume again." in text
         assert "consider a higher timeout" not in text
-        assert not iso.with_suffix(".iso.ecc.tmp").exists()
 
 
 class TestLcsasEccRunner:

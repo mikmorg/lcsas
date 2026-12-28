@@ -103,8 +103,7 @@ The end-to-end flow inside a single session:
    because they can never fit on the chosen media.
 3. **Disk-space pre-flight** — `stage()` refuses when `staging_path`
    has less free space than the session needs: per volume its metadata
-   reserve and its image (on ECC media padded to a full medium), plus
-   one more padded image for `augment_iso`'s working copy, plus the
+   reserve and its image (on ECC media padded to a full medium), plus the
    packs themselves when the staging area is not on the file system of
    every mirror (then they are copied, not hardlinked; #965)
    (`BurnOrchestrator._staging_space_needed`). See
@@ -148,8 +147,8 @@ The end-to-end flow inside a single session:
      working name `<label>.unfinished` and keeps it until the last step
      below (#665).
    - If the media type carries non-zero `ecc_overhead_pct` (i.e. all
-     production media), `dvdisaster -mRS03 -c` augments the ISO
-     in-place via a temporary copy + atomic rename
+     production media), `dvdisaster -mRS03 -c` augments that
+     unfinished ISO in place
      (`SubprocessDVDisasterRunner.augment_iso`; dvdisaster is required:
      no command stages with `lcsas-ecc`, #1098). Test media
      (`TEST_TINY`) is implicitly skipped — see
@@ -452,8 +451,7 @@ and disc-catalog model.
 burned, and the images stay in the staging area until they are burned.
 For each volume staged in one run it needs free space for the volume's
 image (on BD and M-DISC media padded by the error correction to a whole
-disc), its copy of the disc metadata, and one more image while the error
-correction is added. When the staging area is on the same file system as
+disc) and its copy of the disc metadata. When the staging area is on the same file system as
 the mirrors, the packs are hardlinked and take no new space; on another
 file system they are copied and count in full.
 
@@ -461,9 +459,9 @@ Roughly, with full discs:
 
 | Volumes staged in one run | BD25, same file system | BD25, other file system | MDISC100, same file system | MDISC100, other file system |
 |---|---|---|---|---|
-| 1 | 49 GB | 70 GB | 194 GB | 279 GB |
-| 2 | 73 GB | 115 GB | 291 GB | 461 GB |
-| 5 | 146 GB | 252 GB | 582 GB | 1,007 GB |
+| 1 | 24 GB | 46 GB | 97 GB | 182 GB |
+| 2 | 49 GB | 91 GB | 194 GB | 364 GB |
+| 5 | 122 GB | 228 GB | 485 GB | 910 GB |
 
 A first backup of 500 GB is about 24 BD25 discs, and staging all of
 them at once needs about 0.6 TB free (1.1 TB on another file system).
@@ -1054,7 +1052,7 @@ The DVDisaster step is **always applied** to production media (any
 to bypass it — production archives without ECC cannot survive a single
 read error and were judged a vestigial misfeature (see GH-36).
 
-`dvdisaster -mRS03 -c` is run on the ISO via a temp copy + atomic rename
+`dvdisaster -mRS03 -c` is run on the unfinished ISO itself, with no copy
 (`SubprocessDVDisasterRunner.augment_iso`). dvdisaster is required to
 stage production media: the stage, burn, session and consolidate
 commands always use it, and the stage's tool pre-flight refuses a missing
@@ -1073,8 +1071,7 @@ that a forced size can make a damaged image harder to recover; so
 LCSAS pads the ISO instead (#732, above). The `[defaults]
 ecc_redundancy_pct` config key is ignored, and the staging disk-space pre-flight
 budgets the augmented size per volume, after any #732 padding
-(`rs03_staged_image_bytes`, which follows dvdisaster's own rule), plus one temp copy for
-augmentation.
+(`rs03_staged_image_bytes`, which follows dvdisaster's own rule).
 
 Test media (`TEST_TINY`, `ecc_overhead_pct == 0`) is **implicitly
 skipped**: `_stage_single_volume` only
