@@ -80,6 +80,14 @@ as C5 ("never run tier 2 against a metadata-only set") wants (#631; up
 to rc9 the check sat inside the tier-1 step and the script went to tier
 2). A set with its own `data\` still goes to tier 2.
 
+A `lcsas-restore.exe` that is there but does not start counts as missing
+(#1219): `:t1_check` runs it with `--help` before the newest-disc
+question, under the banner, and once more after the password (`T1_HERE`;
+`T1_BAD` when it is there and does not start), twice with two seconds
+between when the first try fails. `:tier1_missing` then says "is there
+but does not start" and names antivirus, Smart App Control and a Windows
+that cannot run it.
+
 Since rc16 (#1231, the owner's "small junction version") both stops
 give way to tier 2 when ONE place already holds every pack of the set's
 pack list (`metadata\<id>\LCSAS_PACKS.txt`, first line exactly
@@ -609,7 +617,7 @@ passed too, and searched once the META disc is out.
 | 3  | `--check-disc` only: no image, no `lcsas-ecc.exe`, or a read error. |
 | 4  | The restore finished, but some items could not be restored: they are listed in `RESTORE_FAILURES.txt` in the restore folder. |
 | 5  | `--check-disc` only: no ECC data `lcsas-ecc` can use (no RS03 layer, or one too damaged to trust); the image is unchanged. |
-| 64 | `lcsas-restore.exe` is missing, so a set with no `data\` cannot be read from the discs. |
+| 64 | `lcsas-restore.exe` is missing, or does not start, so a set with no `data\` cannot be read from the discs. |
 | 65 | The reader typed Q at a question `restore.bat` asked (the newest data disc, the backup set, another data disc for one that lists no backup of the set, the folder), or did not type YES at the non-empty-folder warning. |
 | 74 | The disk is full. Free some space, then carry on with the launcher. |
 | 75 | The reader typed q at tier 1's disc box. Carry on with the launcher. |

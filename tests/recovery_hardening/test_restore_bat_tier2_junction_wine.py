@@ -428,6 +428,64 @@ def test_a_set_spread_over_two_discs_has_no_tier2(
     assert _packs_intact(disc_f, (0, 1)) == [] and _packs_intact(disc_g, (2, 3)) == []
 
 
+BAD = "ERROR: the restore program is there but does not start:"
+
+
+def _does_not_start(meta: _Meta, when: str = "help") -> None:
+    """lcsas-restore.exe is there, but its start check fails (5, as a
+    blocked program; see STUB_C): from the beginning, or
+    ("help-later") once it has tried the password."""
+    (meta.bindir / f"lcsas-restore.{when}").write_text("5\n")
+
+
+def test_a_restore_program_that_does_not_start_stops_at_once(
+        rig: _Rig, tmp_path: Path) -> None:
+    """#1219 (restore-bat-2): lcsas-restore.exe is on the disc, but Windows
+    does not start it (antivirus, Smart App Control, a Windows that
+    cannot run it).  The run asked for the folder and the password and
+    then said "The restore stopped before it finished".  Now it stops at
+    the banner, exit 64, and names the causes."""
+    meta = _meta(tmp_path, rig, tier1_rc=0)
+    _does_not_start(meta)
+    disc_f = _data_disc(tmp_path / "disc_f", (0, 1))
+    ran = _run(rig, meta, {"f": disc_f})
+    out = ran.out
+    assert ran.rc == 64, f"rc={ran.rc}\n{out}"
+    assert BAD in out, out
+    assert "Smart App Control" in out and "MANUAL PYTHON RESTORE" in out, out
+    for never in ("the restore program is missing", "Restore to which folder?",
+                  "[tier 1]", "[tier 2]"):
+        assert never not in out, f"{never!r}\n{out}"
+
+
+def test_a_restore_program_that_does_not_start_gives_way_to_tier2(
+        rig: _Rig, tmp_path: Path) -> None:
+    """#1219: the same program, and a set with its own data\\: tier 2 reads
+    it at once, as when the program is missing."""
+    meta = _meta(tmp_path, rig, tier1_rc=1)
+    _put_packs(meta.repo, (0, 1, 2, 3))
+    _does_not_start(meta)
+    ran = _run(rig, meta, {})
+    assert ran.rc == 0, f"rc={ran.rc}\n{ran.out}"
+    assert "[tier 1]" not in ran.out and NEXT_TIER_RAN in ran.out, ran.out
+
+
+def test_a_restore_program_blocked_after_the_password_is_said(
+        rig: _Rig, tmp_path: Path) -> None:
+    """#1219: antivirus takes the program away once it has run, to try the
+    password.  Up to rc17 that ended in a generic stop; now it is the
+    stop of a program that does not start, exit 64."""
+    meta = _meta(tmp_path, rig, tier1_rc=0)
+    _does_not_start(meta, "help-later")
+    disc_f = _data_disc(tmp_path / "disc_f", (0, 1))
+    ran = _run(rig, meta, {"f": disc_f})
+    out = ran.out
+    assert "checking the password" in out, out
+    assert ran.rc == 64, f"rc={ran.rc}\n{out}"
+    assert BAD in out, out
+    assert "[tier 1]" not in out and "Restore complete" not in out, out
+
+
 _NO_USE = {
     # name: (the list's text, or None for none; the reason said, or None)
     "no list": (None, None),

@@ -128,7 +128,11 @@ seconds to copy from a Blu-ray and up to about half a minute from a
 slow CD drive; see "TIER 2 ON WINDOWS" below), this guide, and the
 index of each backup set (the metadata folder).  If rustic-static.exe
 cannot be copied (antivirus may hold it), the script says so and
-goes on without it.  The script names each file as it copies it:
+goes on without it.  If one of the three restore programs cannot be
+copied, it says that it stays on the disc: the META disc must then
+stay in its drive, so with only one disc drive press Ctrl-C, free
+some space on drive C: or allow the program (or set LCSAS_TOOLS_DIR,
+below), and run restore.bat again.  The script names each file as it copies it:
 
      [lcsas-restore] copying the restore programs for this computer to
                      C:\Users\<you>\AppData\Local\lcsas-tools
@@ -1043,20 +1047,27 @@ CASE D.  The restore seems stuck: nothing new appears in the window
          data disc into the pack cache, can each take minutes with
          only a line at the start and one at the end.
 
-CASE E.  "ERROR: the restore program is missing" (exit code 64).
-         lcsas-restore.exe is not in recovery\bin\x86_64-pc-windows-gnu\
-         (or in the copy in the tools folder).  Antivirus software
-         may have removed it: restore it from the antivirus
-         program's quarantine list, or allow it (see "SMARTSCREEN
-         WARNING" above), then run restore.bat again from the META
-         disc.  Only that program can ask for the data discs one by
+CASE E.  "ERROR: the restore program is missing" or "ERROR: the
+         restore program is there but does not start" (exit code 64).
+         Missing: lcsas-restore.exe is not in
+         recovery\bin\x86_64-pc-windows-gnu\ (or in the copy in the
+         tools folder).  Antivirus software may have removed it:
+         restore it from the antivirus program's quarantine list, or
+         allow it (see "SMARTSCREEN WARNING" above), then run
+         restore.bat again from the META disc.
+         Does not start: antivirus software or Smart App Control may
+         be blocking it (see "SMART APP CONTROL" above), or this
+         Windows cannot run it: it needs a 64-bit Windows.  Use
+         another Windows computer then, or the Python reader.
+         Only that program can ask for the data discs one by
          one.  rustic-static.exe (tier 2) can restore a backup set
          read from the discs only when the pack cache, or one data
          disc in a drive, already holds every pack of the set (since
          rc16; see "TIER 2 ON WINDOWS" below): restore.bat then says
          "lcsas-restore.exe is missing, so rustic-static.exe restores
-         this backup set" and goes on.  Otherwise it stops before it
-         asks for the folder and the password, and the line
+         this backup set" (or "does not start, so") and goes on.
+         Otherwise it stops before it asks for the folder and the
+         password, and the line
          "rustic-static.exe cannot restore this backup set either"
          says why.  When rustic-static.exe ran and did not restore
          the set, or could not be run for it, the same message says
@@ -1072,7 +1083,8 @@ CASE F.  The restore completes but some files appear truncated.
          certainly means a bug in the tool.
 
 TIER 2 ON WINDOWS (rustic-static.exe, since rc16)
-         When lcsas-restore.exe fails (or is missing), restore.bat
+         When lcsas-restore.exe fails (or is missing, or does not
+         start), restore.bat
          tries rustic-static.exe, a second program that reads the
          same backup, but only when ONE place already holds every
          pack the backup set needs: the pack cache in the tools
@@ -1311,7 +1323,8 @@ same as for restore.sh; see RESTORE.txt):
         from this disc anyway: what cannot be read is listed in
         RESTORE_FAILURES.txt
     64  lcsas-restore.exe is missing (antivirus may have removed
-        it), so the backup set cannot be read from the discs; see
+        it) or does not start, so the backup set cannot be read from
+        the discs; see
         "WHAT IF restore.bat DOES NOT RUN?", CASE E
     65  you typed Q at a question restore.bat asked (the newest data
         disc, the backup set, another data disc for one that lists no

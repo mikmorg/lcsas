@@ -1104,7 +1104,7 @@ def test_restore_bat_tier1_missing_stops_a_set_read_from_the_discs():
     # to tier 2 too (:t2_place), after a line that says so; not for
     # --list-snapshots, which only lcsas-restore.exe can do (64 still).
     guard = [
-        'if exist "%RECOVERY%\\bin\\%ARCH%\\lcsas-restore.exe" goto :tier1_present',
+        "if defined T1_HERE goto :tier1_present",
         'if exist "%REPO%\\data\\" goto :tier1_present',
         "if defined LIST_SNAPSHOTS goto :tier1_missing",
         "call :t2_place",
@@ -1112,10 +1112,13 @@ def test_restore_bat_tier1_missing_stops_a_set_read_from_the_discs():
     ]
     at = code.index(guard[0])
     assert code[at:at + 5] == guard, code[at:at + 5]
-    assert code.index(":tier1_present") - at == 8, code[at:at + 9]
-    # The tier-2 state starts empty for each set.
-    assert code[at - 5:at] == ['set "T2_PLACE="', 'set "T2_WHY="', 'set "T2_SPREAD="',
-                               'set "T2_TRIED="', 'set "T2_RAN="'], code[at - 5:at]
+    # #1219: nine, with the line for a program that does not start.
+    assert code.index(":tier1_present") - at == 9, code[at:at + 10]
+    # The tier-2 state starts empty for each set, and the program is
+    # looked at again.
+    assert code[at - 6:at] == ["call :t1_check",
+                               'set "T2_PLACE="', 'set "T2_WHY="', 'set "T2_SPREAD="',
+                               'set "T2_TRIED="', 'set "T2_RAN="'], code[at - 6:at]
     assert code.index(":repo_selected") < at < code.index(":ask_target")
     save = next(i for i, ln in enumerate(code) if ln.endswith("call :save_resume"))
     assert at < code.index(":pw_next") and at < save
@@ -1130,6 +1133,55 @@ def test_restore_bat_tier1_missing_stops_a_set_read_from_the_discs():
         assert want in text, want
     # Static: only real cmd.exe drops an exit code given inside a block.
     assert code.index(":tier1_missing") > code.index(":wrong_password"), "top level"
+
+
+def test_restore_bat_checks_that_the_restore_program_starts():
+    """#1219 (restore-bat-2): only the file's presence was looked at, so a
+    lcsas-restore.exe that antivirus or Smart App Control blocks, or that
+    this Windows cannot run, was found out after the folder and the
+    password, in a stop that named no cause.  Now :t1_check starts it
+    (--help) before the newest-disc question, at the banner, and once
+    more after the password, and every later step goes by T1_HERE, never
+    by the file alone.  Functional proof (wine, a stub):
+    test_restore_bat_tier2_junction_wine.py."""
+    content = RESTORE_BAT.read_text()
+    code = _code(content)
+    check = _label_body(content, ":t1_check")
+    run = '"%T1_EXE%" --help >nul 2>nul <nul'
+    first = check.index(run)
+    # An exit code left from before never counts as the program's.
+    assert check[first - 1] == "cmd /c exit 99 <nul", check
+    assert check[first + 1] == 'if "%ERRORLEVEL%"=="0" goto :t1_starts', check
+    calls = [i for i, ln in enumerate(code) if ln == "call :t1_check"]
+    assert len(calls) == 3, calls
+    assert calls[0] < code.index(":newest_ask")
+    assert code.index(":repo_selected") < calls[1] < code.index(":ask_target")
+    assert code[calls[2] - 1] == ":pw_ok"
+    # After the first check nothing asks for the file itself.
+    by_file = [ln for ln in code[calls[0]:]
+               if re.search(r"if (not )?exist \"[^\"]*lcsas-restore\.exe\"", ln)]
+    assert by_file == [], by_file
+    assert "if defined T1_HERE (" in code
+    # The stop says which of the two it is, and what else to use.
+    body = "\n".join(_label_body(content, ":tier1_missing"))
+    for want in ("does not start:", "SMART APP CONTROL", "ARM computer",
+                 "another Windows computer", "MANUAL PYTHON RESTORE"):
+        assert want in body, want
+
+
+def test_restore_bat_says_why_it_stays_on_the_disc():
+    """#1219: when the copy off the disc fails, a computer with one disc
+    drive cannot go on: the data discs need the drive.  Both places say
+    the likely causes and what to do."""
+    content = RESTORE_BAT.read_text()
+    code = _code(content)
+    stays = [i for i, ln in enumerate(code) if ln.endswith("-- staying on disc.")]
+    assert len(stays) == 2, stays
+    for i in stays:
+        assert code[i + 2] == "call :say_stay_why", code[i:i + 3]
+    why = "\n".join(_label_body(content, ":say_stay_why"))
+    for want in ("may be full", "antivirus", "another disc drive", "LCSAS_TOOLS_DIR"):
+        assert want in why, want
 
 
 def test_restore_bat_shares_dir_leaves_out_a_bad_card():
