@@ -236,7 +236,7 @@ PROMPTS: tuple[Phrase, ...] = (
            bat=r"ENTER, O, S or Q: "),
     Phrase("which set",
            sh=r"Choose a backup set \(number or name\): ",
-           bat=r"Which one do you want to restore\? \[1\]: "),
+           bat=r"Which one do you want to restore\? \[\d+\]: "),
     # The second line of sh: the folder for another backup set (#953).
     # Both scripts ask it after the set menu (owner, #984).
     Phrase("folder",
@@ -366,10 +366,11 @@ DIFFERENCES: dict[str, Difference] = {
     ),
     "empty at the menu": Difference(
         what=("ENTER with nothing typed at the set menu: restore.sh asks "
-              "again; restore.bat takes set 1, its default"),
+              "again; restore.bat takes its default, the first set "
+              "not restored yet"),
         why=("kept (#966): restore.bat shows its default in brackets "
-             "([1]), and cmd cannot tell an empty answer from the end of "
-             "its input"),
+             "([1], then the next one: #476), and cmd cannot tell an "
+             "empty answer from the end of its input"),
         deliberate=True,
     ),
     "password shown": Difference(

@@ -389,7 +389,8 @@ layout) or several.
    Which one do you want to restore? [1]:
    ```
 
-   It takes a number (ENTER means 1). `Q` stops with exit 65
+   It takes a number.  ENTER takes the one in brackets: the first set not
+   restored in this run (`PICK_DEF`). `Q` stops with exit 65
    (`:menu_quit`). `LCSAS_BACKUP_SET` picks a set without the menu, by its
    id or `name_cmd` (`:match_set`), else by its `name=` line
    (`:match_name`, case-blind); no match exits 1 with the list.
@@ -856,7 +857,7 @@ owner's #627 decisions):
 
 | Topic | restore.bat | restore.sh |
 |---|---|---|
-| Set menu | `[1] name`, a number only, ENTER means 1 | `  1) name`, "Choose a backup set (number or name):", number, name, `name_cmd` or id; no default |
+| Set menu | `[1] name`, a number only, ENTER means the first set not restored yet | `  1) name`, "Choose a backup set (number or name):", number, name, `name_cmd` or id; no default |
 | `LCSAS_PASSWORD` / `LCSAS_PASSWORD_FILE` / `LCSAS_SHARES_DIR` for the next set | reused (each is checked first) | dropped: the next set's password is asked |
 | `LCSAS_INTERACTIVE` | passed to tier 1 only; the script's own questions are always asked (cmd cannot test for a console) | also decides whether the script's own questions are asked |
 | Newest-disc step, end of input | five ENTERs go on with the META copies | quits 65 |
