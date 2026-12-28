@@ -267,17 +267,19 @@ class TestScanPersistsRealSnapshots:
         assert now == all_ids
         assert first < now  # the two original rows are still there
 
-    def test_scan_removes_the_empty_id_row_an_older_scan_left(self, world, capsys):
-        """#536: scans before the parser fix stored one row keyed ''."""
+    def test_the_catalog_refuses_a_row_with_an_empty_id(self, world):
+        """#536: scans before the parser fix stored one row keyed ''.  The
+        upgrade to v13 deletes it, and the catalog takes no new one (#1334)."""
         (repo,) = world.query("SELECT repo_id FROM repositories")
         conn = get_connection(world.db)
         try:
-            conn.execute(
-                "INSERT INTO snapshots (snapshot_id, repo_id, hostname, timestamp,"
-                " paths, tags, description) VALUES ('', ?, '', '', '[]', '[]', '')",
-                (repo["repo_id"],),
-            )
-            conn.commit()
+            with pytest.raises(sqlite3.IntegrityError, match="CHECK"):
+                conn.execute(
+                    "INSERT INTO snapshots (snapshot_id, repo_id, hostname,"
+                    " timestamp, paths, tags, description)"
+                    " VALUES ('', ?, '', '', '[]', '[]', '')",
+                    (repo["repo_id"],),
+                )
         finally:
             conn.close()
 
@@ -285,7 +287,6 @@ class TestScanPersistsRealSnapshots:
 
         ids = {r["snapshot_id"] for r in world.query("SELECT snapshot_id FROM snapshots")}
         assert ids == {s["id"] for s in world.rustic_snapshots()}
-        assert "Removed 1 snapshot row(s) with an empty id" in capsys.readouterr().out
 
     def test_scan_after_rustic_forget_reconciles_the_row(self, world, capsys):
         """#824 against real rustic: a forgotten snapshot loses its row when
