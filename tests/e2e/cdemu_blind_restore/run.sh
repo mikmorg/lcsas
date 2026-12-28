@@ -26,7 +26,7 @@ if ! flock -n 9; then
     exit 1
 fi
 
-# Select the agent prompt by variant.  Key-escrow Phase 3 (K3.2): the
+# Select the agent prompt by variant.  Password split: the
 # split-key-2of5 variant ships a self-contained prompt that reconstructs
 # the password from share cards before restoring.  Every other variant
 # (and the unset/default case) uses agent_prompt.txt byte-identically.

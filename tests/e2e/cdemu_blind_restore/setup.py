@@ -5,7 +5,7 @@ Must be run as root (uses sudo internally for install steps that need it
 if invoked as an unprivileged user). Idempotent where practical — each
 step wipes its own prior state before rebuilding.
 
-Responsibilities (see PLAN.md § setup.py responsibilities):
+Responsibilities:
 
   1. Pre-flight: required binaries on PATH.
   2. Generate alpha + bravo synthetic data (alpha's tree with folders, a
@@ -1552,11 +1552,11 @@ def _create_agent_user(labels: list[str]) -> None:
 
     (AGENT_HOME / "restored").mkdir()
 
-    # Key-escrow Phase 3 (K3.2): the split-key-2of5 variant stages the
+    # Password split: the split-key-2of5 variant stages the
     # alpha password as 5 SLIP-0039 share cards instead of a plaintext
     # ~/tenant-alpha.pw.  The agent must reconstruct any 2 of 5 with
     # /mnt/combine_shares.py before it can answer the Password: prompt.
-    # All OTHER variants (including the single-key K3.1 alias of default)
+    # All OTHER variants (including the single-key alias of default)
     # stage tenant-alpha.pw exactly as before.
     #
     # KEY-04: the split-key-docs variant is the docs-driven acceptance gate.
