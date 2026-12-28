@@ -151,7 +151,7 @@ def _share_card_text(
         "",
         "HOW TO USE IT",
         f"  You need ANY {threshold} of the {count} shares to rebuild the",
-        "  password.  Fewer than that reveal NOTHING about it.",
+        "  password.  Fewer than that do not reveal it.",
         "",
         "  Start the restore as the estate card says (or as START_HERE.txt",
         "  on the META disc says).  When it asks for a share card, type",
@@ -529,7 +529,7 @@ def _estate_card_text(
                 for line in _card_lines(
                     f"{name}: an ordinary password (not split)", "  ", "    ")
             ],
-            "  Fewer cards reveal nothing.  Share holders (and backup set):",
+            "  Fewer cards do not reveal it.  Share holders (and backup set):",
             *holders,
             "  For a split backup set, when the restore gets to the",
             "  password it asks for the share cards instead: type the words",
@@ -541,7 +541,7 @@ def _estate_card_text(
             "",
             "THE PASSWORD IS SPLIT INTO SHARE CARDS",
             f"  Any {key_threshold} of {key_shares} share cards reconstruct the",
-            "  password; fewer reveal nothing.  Share holders:",
+            "  password; fewer do not reveal it.  Share holders:",
             *holders,
             "  When the restore gets to the password, it asks for the share",
             "  cards instead: type the words of one card at each question",

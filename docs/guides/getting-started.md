@@ -347,8 +347,8 @@ the paper is right; `MISMATCH` means a writing or typing mistake.
 ### B. Split the password into share cards
 
 A split password is safer against loss and against one card being found:
-any 2 of the 5 cards rebuild the password, and one card alone tells nothing.
-(2 and 5 are what `lcsas password split` makes unless told otherwise. For
+any 2 of the 5 cards rebuild the password, and one card alone does not
+reveal it. (2 and 5 are what `lcsas password split` makes unless told otherwise. For
 other numbers add `--threshold K --shares N` to the command, and put the
 same numbers in `split_threshold` and `split_shares` in the config.)
 

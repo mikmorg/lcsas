@@ -1436,7 +1436,7 @@ def cmd_key_split(args: argparse.Namespace) -> int:
         )
     print(
         "SECURITY: the password was never printed. Store shares apart; any "
-        f"{threshold} of {shares} reconstruct it, fewer reveal nothing.",
+        f"{threshold} of {shares} reconstruct it, fewer do not reveal it.",
         file=sys.stderr,
     )
     # #1032 Q7: the estate card shows how each set's password is kept.

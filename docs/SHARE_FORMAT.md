@@ -19,7 +19,9 @@ the data, permanently** — there is no way back in through the ciphertext.
 
 To remove that single point of failure, the password may be split with **Shamir
 Secret Sharing (SSS)** into **N shares** such that **any K reconstruct it** and
-**any K−1 reveal nothing**. The default is **2-of-5**. The shares are encoded
+**any K−1 reveal nothing about it except roughly how long it is** (the number
+of words, see "How many words a card has" below). The default is **2-of-5**.
+The shares are encoded
 using **SLIP-0039** (SatoshiLabs Improvement Proposal 39), a published,
 checksummed, word-mnemonic share format.
 

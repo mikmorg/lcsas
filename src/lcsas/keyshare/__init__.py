@@ -2,7 +2,8 @@
 
 Pure-Python, stdlib-only.  Splits a master secret (in LCSAS, a repository's
 password) into ``N`` checksummed word-mnemonic shares with a ``K``-of-``N``
-threshold; any ``K`` shares reconstruct the secret, ``K-1`` reveal nothing.
+threshold; any ``K`` shares reconstruct the secret, ``K-1`` reveal nothing about
+it but roughly how long it is (the number of words).
 
 Public API:
 

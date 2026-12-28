@@ -730,7 +730,7 @@ class TestSplitRecordedUnderRepoId:
         info = (root / "PASSWORD_INFO.txt").read_text(encoding="utf-8")
         assert "password is SPLIT into 4 share cards." in info
         # One text for both files since #819 (START_HERE's "ANY").
-        assert "You need ANY 3 of them.  Fewer than 3 cards reveal nothing." in info
+        assert "You need ANY 3 of them.  Fewer than 3 cards do not reveal it." in info
 
     def test_recorded_kn_reaches_disc_text_over_config(
         self, tmp_path: Path
@@ -752,7 +752,7 @@ class TestSplitRecordedUnderRepoId:
         info = (root / "PASSWORD_INFO.txt").read_text(encoding="utf-8")
         assert "password is SPLIT into 4 share cards." in info
         # One text for both files since #819 (START_HERE's "ANY").
-        assert "You need ANY 3 of them.  Fewer than 3 cards reveal nothing." in info
+        assert "You need ANY 3 of them.  Fewer than 3 cards do not reveal it." in info
         for name, text in (("START_HERE.txt", start_here),
                            ("PASSWORD_INFO.txt", info)):
             assert "split into 5" not in text.lower(), name

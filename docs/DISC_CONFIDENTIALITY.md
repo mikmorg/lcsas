@@ -299,9 +299,11 @@ repository has its own password (#491).
 
 ### 8.2 Shamir share cards and discs
 
-SLIP-0039 is Shamir sharing: any **K−1 cards reveal nothing** about the
-password. A disc adds only the wrapped key, which still needs that password.
-So K−1 cards plus any number of discs leave an attacker exactly where §3 puts
+SLIP-0039 is Shamir sharing: any **K−1 cards reveal nothing about
+the password except roughly how long it is**: the number of words on a card
+gives its length (`SHARE_FORMAT.md` §1, "How many words a card has"), which
+helps nobody against a strong password (§3). A disc adds only the wrapped
+key, which still needs that password. So K−1 cards plus any number of discs leave an attacker exactly where §3 puts
 them. `SHARE_FORMAT.md` on the META disc documents a public standard, and
 knowing the format weakens nothing. The one real risk is a card stored *with* a
 disc; §5 and `ESTATE_PLANNING.md` already forbid that.

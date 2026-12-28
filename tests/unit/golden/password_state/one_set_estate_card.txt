@@ -38,7 +38,7 @@ FIRST STEP — start the restore
 
 THE PASSWORD IS SPLIT INTO SHARE CARDS
   Any 2 of 3 share cards reconstruct the
-  password; fewer reveal nothing.  Share holders:
+  password; fewer do not reveal it.  Share holders:
     1. ______________________   2. ______________________
     3. ______________________
   When the restore gets to the password, it asks for the share

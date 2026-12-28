@@ -573,7 +573,7 @@ def _split_intro(
         )
         return heading, [
             f"This archive's password is SPLIT into {n} share cards.",
-            f"You need ANY {k} of them.  Fewer than {k} cards reveal nothing.",
+            f"You need ANY {k} of them.  Fewer than {k} cards do not reveal it.",
         ]
     heading = (
         "SOME PASSWORDS ARE SPLIT INTO SHARE CARDS" if start_here
@@ -595,7 +595,7 @@ def _split_intro(
     intro += [
         "Each share card names its backup set: use the cards of the",
         "backup set you are restoring.  Fewer cards than it needs",
-        "reveal nothing.",
+        "do not reveal the password.",
     ]
     return heading, intro
 

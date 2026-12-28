@@ -41,7 +41,7 @@ FIRST STEP — start the restore
 EVERY PASSWORD IS SPLIT INTO SHARE CARDS
   documents: any 2 of 3 share cards rebuild its password
   photos: any 2 of 3 share cards rebuild its password
-  Fewer cards reveal nothing.  Share holders (and backup set):
+  Fewer cards do not reveal it.  Share holders (and backup set):
     1. ______________________   2. ______________________
     3. ______________________   4. ______________________
     5. ______________________   6. ______________________

@@ -1073,8 +1073,8 @@ each in turn; you only need ONE valid password.
 SHARE CARDS (SPLIT PASSWORDS)
 
 Some archives split a backup set's password into N shares, each on
-its own share card (any K of them rebuild it; fewer than K reveal
-nothing).  An archive may split some backup sets' passwords and not
+its own share card (any K of them rebuild it; fewer than K do not
+reveal it).  An archive may split some backup sets' passwords and not
 others.  PASSWORD_INFO.txt on your highest-numbered data disc states,
 for each backup set, whether its password was split and the K and N
 in effect.

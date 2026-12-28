@@ -39,7 +39,7 @@ FIRST STEP — start the restore
 SOME PASSWORDS ARE SPLIT INTO SHARE CARDS
   photos: any 3 of 5 share cards rebuild its password
   documents: an ordinary password (not split)
-  Fewer cards reveal nothing.  Share holders (and backup set):
+  Fewer cards do not reveal it.  Share holders (and backup set):
     1. ______________________   2. ______________________
     3. ______________________   4. ______________________
     5. ______________________

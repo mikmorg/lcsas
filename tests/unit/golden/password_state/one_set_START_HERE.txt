@@ -33,7 +33,7 @@ YOUR PASSWORD IS SPLIT INTO 3 SHARE CARDS
 -----------------------------------------
 
   This archive's password is SPLIT into 3 share cards.
-  You need ANY 2 of them.  Fewer than 2 cards reveal nothing.
+  You need ANY 2 of them.  Fewer than 2 cards do not reveal it.
 
   The restore (restore.sh or restore.bat, on the META disc)
   asks for the share cards itself.  Only if it asks for a

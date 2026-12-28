@@ -243,3 +243,32 @@ def test_password_card_template_names_the_meta_disc_s_start_here() -> None:
             "on the META disc says), choose the backup set named above, and "
             "type this password when the restore asks for it.") in flat
     assert "any disc" not in flat
+
+
+# ── #1220 security-8: what fewer cards than K tell a finder ──────────
+
+
+def test_no_heir_page_says_that_too_few_cards_reveal_nothing() -> None:
+    """The number of words on one card gives the password's length, so
+    "reveal nothing" was not true.  The technical pages, which say what
+    a card does give away, say "nothing about it except"."""
+    import glob
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2]
+    pages = dict(_all_cards())
+    for path in ("recovery/docs/RESTORE.txt", "recovery/docs/RESTORE_WINDOWS.txt",
+                 "src/lcsas/cli/main.py", "src/lcsas/cli/commands/key.py",
+                 "src/lcsas/staging/metadata.py", "src/lcsas/meta/builder.py",
+                 "docs/guides/getting-started.md",
+                 *glob.glob("tests/unit/golden/password_state/*.txt",
+                            root_dir=root)):
+        pages[path] = (root / path).read_text(encoding="utf-8")
+    for name, text in pages.items():
+        flat = " ".join(text.split()).lower()
+        assert "reveal nothing" not in flat, name
+        assert "tells nothing" not in flat, name
+    for path in ("docs/SHARE_FORMAT.md", "docs/ESTATE_PLANNING.md",
+                 "docs/DISC_CONFIDENTIALITY.md"):
+        flat = " ".join((root / path).read_text(encoding="utf-8").split())
+        assert "except roughly how long it is" in flat, path

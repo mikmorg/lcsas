@@ -99,7 +99,9 @@ This document provides a checklist and templates to make that possible.
 A single copy of the password is a single point of failure: lose it and the
 archive is gone forever; let the wrong person find it and the archive is
 exposed. LCSAS can instead **split the password into N share cards such that
-any K reconstruct it and any K−1 reveal nothing** (default **2-of-5**). This
+any K reconstruct it and any K−1 reveal nothing about it except roughly how
+long it is** (the number of words on a card; see `SHARE_FORMAT.md`, "How many
+words a card has"). The default is **2-of-5**. This
 biases toward restorability — the dominant risk for a backup is *loss*, not
 theft.
 
