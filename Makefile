@@ -11,12 +11,13 @@ dev:
 lint:
 	ruff check src/ tests/ scripts/
 
-# shellcheck lint for the recovery scripts an heir runs (#484).  The meta
-# disc's only restore driver is recovery/scripts/restore.sh since #689.  A
-# ratchet: fails on any finding not in scripts/shellcheck_baseline.txt, and
-# on a baseline entry that no longer matches (lower it when you fix one).
+# shellcheck lint for the recovery scripts an heir runs (#484), and for the
+# release gates, which no CI job runs (#1223).  The meta disc's only restore
+# driver is recovery/scripts/restore.sh since #689.  A ratchet: fails on any
+# finding not in scripts/shellcheck_baseline.txt, and on a baseline entry
+# that no longer matches (lower it when you fix one).
 shellcheck:
-	python3 scripts/shellcheck_gate.py recovery/scripts/*.sh
+	python3 scripts/shellcheck_gate.py recovery/scripts/*.sh scripts/release_gate.sh
 
 lint-fix:
 	ruff check --fix src/ tests/ scripts/

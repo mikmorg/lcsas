@@ -250,7 +250,7 @@ jobs:
             --require "tests/integration/test_collections_cycles_1302.py::test_a_location_alone_restores_the_newest_backup_it_lists[Offsite-beta-tier1]" \
             --require tests/integration/test_rustic_runner_real.py::test_restore_writes_the_files_back
 
-      - name: shellcheck ratchet (recovery/scripts/*.sh)
+      - name: shellcheck ratchet (make shellcheck)
         run: |
           shellcheck --version
           make shellcheck

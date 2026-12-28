@@ -55,8 +55,17 @@ def test_committed_baseline_matches_the_tree(monkeypatch):
                       for p in (REPO_ROOT / "recovery" / "scripts").glob("*.sh"))
     assert recovery, "derived file list must not be empty"
     monkeypatch.chdir(REPO_ROOT)
-    found = gate.run_shellcheck(recovery)
+    # The release gates run by hand only, so a lint is the one check of the
+    # whole script in CI (#1223).
+    found = gate.run_shellcheck([*recovery, "scripts/release_gate.sh"])
     assert gate.compare(found, gate.load_baseline(gate.BASELINE)) == []
+
+
+def test_make_shellcheck_lints_the_release_gates():
+    makefile = (REPO_ROOT / "Makefile").read_text(encoding="utf-8")
+    recipe = makefile.split("\nshellcheck:\n", 1)[1].split("\n\n", 1)[0]
+    assert "recovery/scripts/*.sh" in recipe
+    assert "scripts/release_gate.sh" in recipe
 
 
 def test_shell_dialect_follows_the_shebang(tmp_path):
