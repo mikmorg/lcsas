@@ -391,6 +391,23 @@ class TestSplitCombineRoundTrip:
         assert "can never be rebuilt" in card
 
 
+    @pytest.mark.parametrize("k,n,warned", [(3, 3, 1), (2, 3, 0)])
+    def test_split_with_no_spare_card_warns_once(
+        self, tmp_path: Path, capsys, k: int, n: int, warned: int,
+    ) -> None:
+        """#1220: K = N is allowed, but losing one card loses the password."""
+        pw_file = _write_pw_file(tmp_path / "pw")
+        out = tmp_path / "shares"
+        main([
+            "password", "split", "--repo", "alpha",
+            "--threshold", str(k), "--shares", str(n),
+            "--password-file", str(pw_file), "--output", str(out),
+        ])
+        said = capsys.readouterr()
+        assert (said.out + said.err).count("has no spare card") == warned
+        assert len(_share_card_files(out)) == n
+
+
 # --------------------------------------------------------------------------
 # FUP-03: weak-password advisory (warn, never block).
 # --------------------------------------------------------------------------

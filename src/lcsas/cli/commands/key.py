@@ -1197,6 +1197,14 @@ def cmd_key_split(args: argparse.Namespace) -> int:
         )
         return 1
 
+    if threshold == shares:
+        # #1220: allowed, but the owner should know before cards exist.
+        logger.warning(
+            "A %d-of-%d split has no spare card: if any one card is lost, "
+            "the password can never be rebuilt. For a spare, make --shares "
+            "higher than --threshold.", threshold, shares,
+        )
+
     # Resolve the password source.
     if repo_pw_file is None:
         if config is None:

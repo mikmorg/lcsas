@@ -110,6 +110,14 @@ def _share_word_rows(mnemonic: str) -> list[str]:
     ]
 
 
+def _card_files(threshold: int) -> str:
+    """The card files a by-hand combiner command takes, for a split any
+    *threshold* cards of which rebuild the password (#1220)."""
+    if threshold <= 3:
+        return " ".join(f"<card{i}>" for i in range(1, threshold + 1))
+    return f"<card1> ... <card{threshold}>"
+
+
 def _share_card_text(
     repo: str,
     index: int,
@@ -136,6 +144,7 @@ def _share_card_text(
     START_HERE.txt, the one that says how to start.
     """
     words = mnemonic.split()
+    files = _card_files(threshold)
     lines = [
         "=============== LCSAS SHARE CARD ===============",
         f"Backup set : {repo}",
@@ -163,16 +172,22 @@ def _share_card_text(
         "  If the restore does not ask for the share cards, rebuild the",
         "  password by hand: put each card's words in a text file, then",
         "  on the LCSAS_META disc run",
-        "      recovery/bin/<machine>/lcsas-shares <card1> <card2>",
+        f"      recovery/bin/<machine>/lcsas-shares {files}",
         "  or, if that will not run,",
-        "      python3 combine_shares.py <card1> <card2>",
+        f"      python3 combine_shares.py {files}",
         "  RESTORE.txt (RESTORE_WINDOWS.txt on Windows), \"SHARE CARDS\",",
         "  names the <machine> folder for your computer.  Type the",
         "  password it prints when the restore asks for the password.",
+        "  If it asks for a share card instead, type P and then the",
+        "  password.",
         "",
         "  Other people each hold one of the remaining shares.  Losing",
-        f"  more than {count - threshold} of the {count} shares means the password",
-        "  can never be rebuilt.",
+        # #1220: not "more than 0 of the 3", for a split with no spare.
+        *(["  ANY one card means the password can never be rebuilt."]
+          if count == threshold else [
+              f"  more than {count - threshold} of the {count} shares means "
+              "the password",
+              "  can never be rebuilt."]),
         "",
         f"THE SHARE WORDS ({len(words)} words; keep every word, in order)",
         *_share_word_rows(mnemonic),
@@ -490,16 +505,24 @@ def _estate_card_text(
         "  lists them): the newest data disc, the backup set, the folder",
         "  to restore into, then the password.",
     ]
+    # #1220: with several split sets, each may need another number.
+    if split_repos and len(split_repos) > 1:
+        files = "<one file for each card>"
+    elif split_repos:
+        files = _card_files(next(iter(split_repos.values()))[0])
+    else:
+        files = _card_files(key_threshold)
     by_hand = [
         "  If the restore does not ask for the cards, rebuild the",
         "  password by hand: put each card's words in a text file,",
         "  then on the LCSAS_META disc run",
-        "      recovery/bin/<machine>/lcsas-shares <card1> <card2>",
+        f"      recovery/bin/<machine>/lcsas-shares {files}",
         "  or, if that will not run,",
-        "      python3 combine_shares.py <card1> <card2>",
+        f"      python3 combine_shares.py {files}",
         "  (RESTORE.txt or RESTORE_WINDOWS.txt names <machine>).",
-        "  If you rebuilt the password by hand, type P at the",
-        "  share-card question and then the password.",
+        "  Type the password it prints when the restore asks for the",
+        "  password.  If it asks for a share card instead, type P and",
+        "  then the password.",
     ]
     # One line for each share card (#1010 pre-tag): five lines whatever
     # the number of cards left a 3-of-5 and a 2-of-3 split three short.
@@ -539,7 +562,7 @@ def _estate_card_text(
         lines += [
             "",
             "THE PASSWORD IS SPLIT INTO SHARE CARDS",
-            f"  Any {key_threshold} of {key_shares} share cards reconstruct the",
+            f"  Any {key_threshold} of {key_shares} share cards rebuild the",
             "  password; fewer do not reveal it.  Share holders:",
             *holders,
             "  When the restore gets to the password, it asks for the share",

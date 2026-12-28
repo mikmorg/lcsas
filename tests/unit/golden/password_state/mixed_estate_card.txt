@@ -53,12 +53,13 @@ SOME PASSWORDS ARE SPLIT INTO SHARE CARDS
   If the restore does not ask for the cards, rebuild the
   password by hand: put each card's words in a text file,
   then on the LCSAS_META disc run
-      recovery/bin/<machine>/lcsas-shares <card1> <card2>
+      recovery/bin/<machine>/lcsas-shares <one file for each card>
   or, if that will not run,
-      python3 combine_shares.py <card1> <card2>
+      python3 combine_shares.py <one file for each card>
   (RESTORE.txt or RESTORE_WINDOWS.txt names <machine>).
-  If you rebuilt the password by hand, type P at the
-  share-card question and then the password.
+  Type the password it prints when the restore asks for the
+  password.  If it asks for a share card instead, type P and
+  then the password.
 
 IF YOU GET STUCK
   A disc that will not read can often be repaired: see

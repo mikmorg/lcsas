@@ -146,8 +146,9 @@ def test_estate_card_starts_the_restore_first_and_says_p() -> None:
         first = flat.find("FIRST STEP")
         shares = flat.lower().find("it asks for the share cards")
         assert 0 <= first < shares, card
-        assert ("if you rebuilt the password by hand, type p at the share-card "
-                "question and then the password") in flat.lower()
+        assert ("type the password it prints when the restore asks for the "
+                "password. if it asks for a share card instead, type p and "
+                "then the password.") in flat.lower()
     # Not split: nothing about share cards.
     plain = _estate(key_split=False)
     assert "share card" not in plain.lower()
@@ -328,3 +329,51 @@ def test_the_template_one_liner_gives_the_code_of_the_card(
     out = subprocess.run([sys.executable, *argv[1:-1], str(typed)],
                          capture_output=True, text=True, check=True).stdout
     assert out.strip() == _check_code(password_from_file_bytes(data))
+
+
+# ── #1220 cli-keys-estate-cmds-11: what the by-hand steps say ────────
+
+
+@pytest.mark.parametrize("k,n,files", [
+    (2, 3, "<card1> <card2>"), (2, 2, "<card1> <card2>"),
+    (3, 5, "<card1> <card2> <card3>"), (4, 5, "<card1> ... <card4>"),
+    (9, 16, "<card1> ... <card9>")])
+def test_the_combiner_commands_take_as_many_cards_as_needed(
+    k: int, n: int, files: str,
+) -> None:
+    """They named two card files whatever the split needed."""
+    one_set = _estate(key_threshold=k, key_shares=n)
+    mixed = _estate(key_split=False, split_repos={"Family documents": (k, n)},
+                    unsplit_repos=("Holiday photos",))
+    for card in (_share_card(k=k, n=n)[0], one_set, mixed):
+        lines = [ln.strip() for ln in card.splitlines()]
+        assert f"recovery/bin/<machine>/lcsas-shares {files}" in lines, card
+        assert f"python3 combine_shares.py {files}" in lines, card
+        assert max(map(len, card.splitlines())) <= WIDTH
+
+
+def test_an_estate_card_with_several_splits_names_no_number_of_files() -> None:
+    card = _estate(key_split=False, split_repos={
+        "Family documents": (2, 5), "Holiday photos": (3, 5)})
+    assert "lcsas-shares <one file for each card>" in card
+    assert "combine_shares.py <one file for each card>" in card
+    assert "<card1>" not in card
+
+
+def test_the_share_card_says_p_too() -> None:
+    flat = " ".join(_share_card()[0].split())
+    assert ("Type the password it prints when the restore asks for the "
+            "password. If it asks for a share card instead, type P and then "
+            "the password.") in flat
+
+
+@pytest.mark.parametrize("k,n", [(2, 2), (3, 3)])
+def test_a_split_with_no_spare_card_says_so(k: int, n: int) -> None:
+    """It said "Losing more than 0 of the 3 shares"."""
+    card = " ".join(_share_card(k=k, n=n)[0].split())
+    assert ("Losing ANY one card means the password can never be "
+            "rebuilt.") in card
+    assert "more than 0" not in card
+    spare = " ".join(_share_card(k=2, n=5)[0].split())
+    assert ("Losing more than 3 of the 5 shares means the password can never "
+            "be rebuilt.") in spare
