@@ -71,6 +71,16 @@ def test_multi_disc_page_tells_the_two_newest_disc_questions_apart() -> None:
     assert "-ge" not in ask
 
 
+def test_physical_drill_gives_the_space_for_its_restores() -> None:
+    """Docs sweep, doc-14: with --fill each restore of photos needs almost
+    the disc's size twice; the prerequisites gave space for images only."""
+    text = (RECOVERY_DOCS / "PHYSICAL_DISC_VALIDATION.txt").read_text(
+        encoding="utf-8")
+    need = _flat(text.split("\nPREREQUISITES", 1)[1].split("\nPROCEDURE\n", 1)[0])
+    assert "Free space for the restores, in the home folder." in need
+    assert "three times the disc's size on drive C:" in need
+
+
 def test_restore_txt_says_what_becomes_of_a_file_with_the_lists_name() -> None:
     """#1226 (restore-python-13): the list replaces a restored file of the
     same name, and a run with nothing to list deletes one that starts as

@@ -46,11 +46,19 @@ PREREQUISITES (the human running this needs)
   - Free space for the staged image and for the disc images of steps
     4 and 5: each is as big as the disc, and a repair needs room for
     one more copy (RESTORE.txt, "REPAIRING A DAMAGED DISC").
+  - Free space for the restores, in the home folder.  With --fill 92
+    (STEP 1) the photos set fills the disc: each restore of it takes
+    nearly the disc's size, and its pack cache as much again while it
+    runs.  Steps 3 to 5 keep four restores of photos: about five times
+    the disc's size.  About twice is enough when you delete each
+    restore folder once its verify_restore.py has passed (in STEP 5,
+    once its result is in the run log).
   - Optional: GNU ddrescue, for the second image in step 4.
   - For STEP 4W: a Windows 10 or 11 computer that reads the disc
     (the same drive will do), with a disc-imaging program (ImgBurn
     is one: free, not open-source), Python 3, and free space of
-    twice the disc's size on one drive.
+    three times the disc's size on drive C: (the image, the restored
+    files and the pack cache).
 
 PROCEDURE
 
