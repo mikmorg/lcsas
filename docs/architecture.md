@@ -33,15 +33,21 @@ Discs           Optical media (permanent archive)
 
 ### Supported Media Types
 
-| Media | Capacity | ECC Overhead | Usable | Type |
-|-------|----------|-------------|--------|------|
-| BD-R 25 GB | 25 GB | 15% | ~21 GB | Optical |
-| BD-R 50 GB | 50 GB | 15% | ~42 GB | Optical |
-| BDXL 100 GB | 100 GB | 15% | ~85 GB | Optical |
-| M-DISC 25 GB | 25 GB | 15% | ~21 GB | Optical |
-| M-DISC 100 GB | 100 GB | 15% | ~85 GB | Optical |
-| TEST_TINY | 2 MB | 0% | 2 MB | Test |
-| TEST_SMALL | 4 MB | 0% | 4 MB | Test |
+| Media type | Disc | Capacity | Kept free for ECC | For packs and catalog |
+|---|---|---|---|---|
+| `CD700` | CD-R, 700 MB (small collections and tests only) | 737 MB | 15% | ~627 MB |
+| `BD25` | BD-R | 25 GB | 15% | ~21 GB |
+| `BD50` | BD-R DL | 50 GB | 15% | ~42 GB |
+| `BDXL100` | BD-R XL | 100 GB | 15% | ~85 GB |
+| `MDISC25` | M-DISC | 25 GB | 15% | ~21 GB |
+| `MDISC50` | M-DISC DL | 50 GB | 15% | ~42 GB |
+| `MDISC100` | M-DISC XL | 100 GB | 15% | ~85 GB |
+| `TEST_TINY` | none: tests | 2 MB | 0% | 2 MB |
+| `TEST_SMALL` | none: tests | 4 MB | 0% | 4 MB |
+
+The planner keeps the 15% free. The parity that then fills it is about 12% of
+a disc planned full (see [Error Correction](#error-correction)). The list is
+`MediaType` in `src/lcsas/config/media.py`.
 
 ---
 
@@ -593,7 +599,9 @@ staged, burned or verified after the snapshot was taken. That row is
 kept, and its `description` starts with `LCSAS: not in the mirror`.
 An empty listing leaves every row as it is.
 
+---
 
+## 9. Source Layout
 
 The Python source lives under `src/lcsas/` and is organised into
 packages and a few top-level modules:
@@ -623,7 +631,7 @@ lcsas/
 
 > Two of these — `recovery/` and `keyshare/` — back the durability story
 > beyond the burn pipeline. `recovery/` drives the build of the
-> META disc's three-tier restore cascade (see §9.10); `keyshare/`
+> META disc's three-tier restore cascade (see §9.1); `keyshare/`
 > implements the SLIP-0039 K-of-N password split whose ledger is the
 > `key_escrow` table (see §3). The in-tree C89 recovery tools live
 > separately under the repo-root `recovery/src/` tree (`lcsas-restore`,
@@ -643,7 +651,7 @@ lcsas/
 
 ---
 
-## 9.10 Design Decision: Rustic vs Restic
+## 9.1 Design Decision: Rustic vs Restic
 
 ### Background
 
@@ -734,10 +742,9 @@ interpreter, even without rustic, restic, or the META disc.
 
 ## 10. CLI Commands
 
-The `lcsas` entry point (`src/lcsas/cli/main.py`) exposes **22 top-level
-subcommands and 33 nested subcommands**. The selection below is
-representative, not exhaustive — run `lcsas --help` (or read
-`cli/parser.py`) for the authoritative, current command surface.
+These are the main commands of `lcsas` (`src/lcsas/cli/parser.py`), not
+all of them: `lcsas --help` lists every one, and
+[WORKFLOWS.md](WORKFLOWS.md) says which page describes it.
 
 ```
 lcsas init          [--catalog PATH]               Initialize the catalog
@@ -777,11 +784,14 @@ lcsas catalog import-receipts RECEIPT_FILES...     Import burn receipts
 | Type | Capacity | ECC | Purpose |
 |------|----------|-----|---------|
 | `TEST_TINY` | 2 MB | 0% | Unit + integration tests — fast, fits in RAM |
+| `TEST_SMALL` | 4 MB | 0% | Tests of a stage on two disc sizes |
 
 ### Test Categories
 
 - **Unit tests** (`tests/unit/`): All modules tested in isolation with in-memory SQLite and mocked subprocesses
 - **Integration tests** (`tests/integration/`): End-to-end pipeline with real filesystem operations, requires `rustic`/`xorriso`/`dvdisaster` on PATH
+- **End-to-end tests** (`tests/e2e/`): whole drills, such as a burn, a read-back and a restore
+- **Recovery hardening** (`tests/recovery_hardening/`): one test for each bug that once passed the levels above
 - **Fixtures**: `conftest.py` provides `memory_db`, `populated_db` (20 packs across 5 volumes), `test_config`, `tmp_mirror` (fake Rustic repo layout)
 
 ### Running Tests
@@ -789,7 +799,7 @@ lcsas catalog import-receipts RECEIPT_FILES...     Import burn receipts
 ```bash
 make test-unit          # Fast, no external tools needed
 make test-integration   # Requires rustic, xorriso, dvdisaster
-make test-all           # Both
+make test-all           # All four levels; a test whose tool is missing is skipped
 make coverage           # With coverage report
 ```
 
