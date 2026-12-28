@@ -150,6 +150,13 @@ def test_build_txt_sends_the_reader_to_the_recipe(
     for name in ("TOOLCHAIN", "scripts/bin_parity.py", *programs):
         assert name in text, name
     assert not re.search(r"\bPhase\b", text)
+    # It said the macOS and Windows programs are not compared, so a reader
+    # would have put down a changed one to the compiler.
+    parity.EXEMPT_FILE = REPO_ROOT / "recovery" / "BIN_PARITY_EXEMPT"
+    assert parity.load_exempt() == {}, "BUILD.txt says all are compared"
+    assert ("All of them, for Linux, macOS and Windows, come out the same "
+            "byte for byte.") in " ".join(text.split())
+    assert "not compared" not in " ".join(text.split())
     for word in ("sqlite", "zstd"):
         readme = (REPO_ROOT / "recovery" / "vendored" / word
                   / "README.txt").read_text(encoding="utf-8")

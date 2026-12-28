@@ -114,14 +114,14 @@ TARGETS: list[Target] = [
     Target("armv7", "lcsas-restore", "arm-linux-musleabihf", static=True),
     Target("armv7", "lcsas-shares", "arm-linux-musleabihf", static=True),
     Target("armv7", "lcsas-ecc", "arm-linux-musleabihf", static=True),
-    # ── macOS Mach-O (exempt; see BIN_PARITY_EXEMPT) ──
+    # ── macOS Mach-O (compared since #320) ──
     Target("x86_64-macos", "lcsas-restore", "x86_64-macos", static=False),
     Target("x86_64-macos", "lcsas-shares", "x86_64-macos", static=False),
     Target("x86_64-macos", "lcsas-ecc", "x86_64-macos", static=False),
     Target("aarch64-macos", "lcsas-restore", "aarch64-macos", static=False),
     Target("aarch64-macos", "lcsas-shares", "aarch64-macos", static=False),
     Target("aarch64-macos", "lcsas-ecc", "aarch64-macos", static=False),
-    # ── Windows PE (exempt; see BIN_PARITY_EXEMPT) ──
+    # ── Windows PE (compared since #320) ──
     Target(
         "x86_64-windows", "lcsas-restore.exe", "x86_64-windows-gnu",
         static=False, bin_ext=".exe",

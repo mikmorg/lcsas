@@ -40,10 +40,9 @@ each with the one that shipped, you need Python 3 and make:
   python3 scripts/bin_parity.py
 
 The table TARGETS in scripts/bin_parity.py is the list of programs,
-platforms and compiler flags; there is no other.  The Linux programs
-come out the same byte for byte.  The macOS and Windows ones are built
-again but not compared, because that compiler's output for them changes
-from run to run (BIN_PARITY_EXEMPT lists them).
+platforms and compiler flags; there is no other.  All of them, for
+Linux, macOS and Windows, come out the same byte for byte.  A program
+reported as STALE is not the one this source gives.
 
 THE SOURCE
 
