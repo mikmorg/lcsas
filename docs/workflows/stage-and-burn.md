@@ -184,17 +184,21 @@ The end-to-end flow inside a single session:
      padding is the parity. dvdisaster moves an image up a rung once the
      smaller medium would leave it fewer than 8 parity roots (about
      96.5 % full), so the parity on a rung never drops below about 3.7 %.
-   - A part-filled last volume can still land in the thin band just
-     under a smaller rung (a 4.5 GB ISO on a BD25 volume gets about 4.4 %
-     on the DVD rung). Stage then masters the ISO again with zero padding
-     inside the ISO volume (xorriso `-padding`), just enough that
-     dvdisaster moves it up one rung (4.5 GB becomes 4.53 GB and lands on
-     DVD9 with about 88 % parity), as long as that rung still fits the
-     medium. The padding is recorded as a `NOTE` event on the volume
-     (#732). It pads to the next rung only, not to the medium's own rung:
-     the parity there is already far above the floor, and a full pad
+   - A full Blu-ray volume gets 30 parity roots of 255: at most 30 of
+     every 255 sectors (about 12 %) may be lost. A part-filled last volume
+     can land just under a smaller rung and get fewer (a 4.5 GB ISO on a
+     BD25 volume gets 9 on the DVD rung). When it would get fewer than 30
+     (`RS03_PAD_BELOW_ROOTS`, #1224), stage masters the ISO again with
+     zero padding inside the ISO volume (xorriso `-padding`), just enough
+     that dvdisaster moves it up one rung (4.5 GB becomes 4.53 GB and
+     lands on DVD9 with 118 roots), as long as that rung still fits the
+     medium. The padding is recorded as a `NOTE` event on the volume, with
+     the roots before and after (#732). ISOs of about 0.65-0.71, 4.13-4.53
+     and 7.50-8.24 GB are padded, and on larger discs also those of
+     21.3-23.4 and 42.6-46.7 GB. It pads to the next rung only, not to the
+     medium's own rung: the parity there is already ample, and a full pad
      would turn a tiny last volume into a 24 GB image.
-   - When no rung that fits the medium clears 5 %
+   - When the parity is still below 5 %
      (`MIN_EFFECTIVE_REDUNDANCY_PCT`), the stage fails and names the
      volume and the percentage (#674). That happens only on the medium's
      own rung (an over-full volume).

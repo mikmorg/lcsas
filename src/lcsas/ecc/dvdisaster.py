@@ -28,6 +28,13 @@ _NO_ECC_DATA = ".ecc: not present"
 # (pack fewer packs per volume) or move up to a larger medium.
 MIN_EFFECTIVE_REDUNDANCY_PCT: float = 5.0
 
+#: An image that would get fewer parity roots than this (of 255) is padded
+#: up to the next medium that still fits the disc (#1224).  30 is what a
+#: full volume of every Blu-ray type gets (85% of the disc is data), so a
+#: part-filled disc is never protected less than a full one.  It is no
+#: floor to refuse at: a full volume is within a few MB of 29.
+RS03_PAD_BELOW_ROOTS = 30
+
 
 def _log_effective_redundancy(padded_size: int, iso_size: int) -> None:
     """Report post-augment effective redundancy; warn when it is thin."""
@@ -36,17 +43,19 @@ def _log_effective_redundancy(padded_size: int, iso_size: int) -> None:
     )
     if effective_pct < MIN_EFFECTIVE_REDUNDANCY_PCT:
         _logger.warning(
-            "RS03 ECC: image padded to %s bytes but only ~%.1f%% effective "
+            "RS03 ECC: image padded to %s bytes but only %d of every 255 "
+            "sectors are error correction, ~%.1f%% effective "
             "redundancy (below the %.0f%% floor) -- this disc has thin "
             "bit-rot protection. Pack fewer packs per volume to leave "
             "headroom below the medium size, or use a larger medium.",
-            f"{padded_size:,}", effective_pct,
+            f"{padded_size:,}", rs03_roots(iso_size), effective_pct,
             MIN_EFFECTIVE_REDUNDANCY_PCT,
         )
     else:
         _logger.info(
-            "RS03 ECC: image padded to %s bytes (~%.0f%% effective redundancy)",
-            f"{padded_size:,}", effective_pct,
+            "RS03 ECC: image padded to %s bytes: %d of every 255 sectors are "
+            "error correction (~%.0f%% effective redundancy)",
+            f"{padded_size:,}", rs03_roots(iso_size), effective_pct,
         )
 
 
@@ -132,6 +141,17 @@ def smallest_fitting_medium_bytes(image_bytes: int) -> int:
     return _rs03_augmented_bytes_for_rung(_rs03_rung(sectors))
 
 
+def rs03_roots(image_bytes: int) -> int:
+    """Parity sectors in every group of 255 on the augmented image of an
+    image of ``image_bytes`` bytes: how many of the 255 may be lost.
+
+    Raises:
+        ValueError: if the image is too large for any RS03 medium.
+    """
+    sectors = -(-image_bytes // RS03_SECTOR_BYTES)
+    return _rs03_roots(sectors, RS03_MEDIUM_SECTORS[_rs03_rung(sectors)])
+
+
 def rs03_redundancy_pct(image_bytes: int) -> float:
     """Effective RS03 redundancy, as logged after augmenting."""
     if image_bytes <= 0:
@@ -141,26 +161,25 @@ def rs03_redundancy_pct(image_bytes: int) -> float:
 
 
 def rs03_pad_target_bytes(image_bytes: int, capacity_bytes: int) -> int | None:
-    """Size to pad an ISO to so its RS03 parity clears the floor (#732).
+    """Size to pad an ISO to so it gets at least the RS03 parity of a full
+    Blu-ray volume (#732, #1224): :data:`RS03_PAD_BELOW_ROOTS` roots.
 
     A part-filled last volume can land just under a lower rung of the
     ladder (say 4.5 GB on a BD25 volume, just under the DVD rung) and get
-    only about 4% parity.  Making the ISO a little bigger moves it up a
-    rung, where the parity is large.  This returns:
+    only 8 roots, about 4% parity.  Making the ISO a little bigger moves
+    it up a rung, where the parity is large.  This returns:
 
-    - ``image_bytes`` when the image already clears the floor on a medium
+    - ``image_bytes`` when the image already has the roots on a medium
       that fits ``capacity_bytes`` (no padding);
     - the smallest larger size that dvdisaster puts on the next rung up,
-      when that rung's image still fits ``capacity_bytes`` and clears the
-      floor;
+      when that rung's image still fits ``capacity_bytes``;
     - ``None`` when no padding helps: the image is thin on the highest
       rung that fits ``capacity_bytes``, or its rung does not fit at all.
       Padding is then not the answer; the redundancy check and the
       post-ECC size check decide.
 
     Padding goes to the next rung only, not straight to the medium's own
-    rung: the parity there is already far above the floor (DVD to DVD9
-    gives about 88%), and a full-medium pad would turn a tiny last volume
+    rung: the parity there is already ample (at least 118 roots), and a full-medium pad would turn a tiny last volume
     into a 24 GB image for no real gain.
 
     Raises:
@@ -180,16 +199,15 @@ def rs03_pad_target_bytes(image_bytes: int, capacity_bytes: int) -> int | None:
         )
     for size_sectors in candidates:
         size = size_sectors * RS03_SECTOR_BYTES
-        padded = smallest_fitting_medium_bytes(size)
-        if padded > capacity_bytes:
+        if smallest_fitting_medium_bytes(size) > capacity_bytes:
             return None
-        if (padded - size) / size * 100 >= MIN_EFFECTIVE_REDUNDANCY_PCT:
+        if rs03_roots(size) >= RS03_PAD_BELOW_ROOTS:
             return image_bytes if size_sectors == sectors else size
     return None
 
 
 def rs03_staged_image_bytes(iso_bytes: int, capacity_bytes: int) -> int:
-    """Augmented size of a volume's ISO, after any #732 padding."""
+    """Augmented size of a volume's ISO, after any padding (#732)."""
     target = rs03_pad_target_bytes(iso_bytes, capacity_bytes)
     return smallest_fitting_medium_bytes(target or iso_bytes)
 

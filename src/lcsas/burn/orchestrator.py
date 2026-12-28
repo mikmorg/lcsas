@@ -99,7 +99,7 @@ from lcsas.ecc.dvdisaster import (
     MIN_EFFECTIVE_REDUNDANCY_PCT,
     DVDisasterRunner,
     rs03_pad_target_bytes,
-    rs03_redundancy_pct,
+    rs03_roots,
     rs03_staged_image_bytes,
     smallest_fitting_medium_bytes,
 )
@@ -1505,13 +1505,14 @@ class BurnOrchestrator:
         self, staging_root: Path, iso: Path, vol_label: str,
         volume_id: int, media_type: MediaType,
     ) -> None:
-        """Pad a part-filled ISO so its RS03 parity clears the floor (#732).
+        """Pad a part-filled ISO so it gets the parity of a full volume at
+        least (#732, #1224: :data:`~lcsas.ecc.dvdisaster.RS03_PAD_BELOW_ROOTS`).
 
         An ISO just under a lower rung of dvdisaster's ladder (say 4.5 GB
         on a BD25 volume) would get only a few percent of parity.  Master
         it again with enough zero padding inside the ISO volume that
         dvdisaster moves it up a rung, where the parity is large.  Nothing
-        changes when the ISO already clears the floor, or when no rung
+        changes when the ISO already has that much, or when no rung
         that fits the medium would (then _check_redundancy decides).
         """
         iso_size = iso.stat().st_size
@@ -1534,9 +1535,9 @@ class BurnOrchestrator:
                 f"{padded:,} bytes, short of the {target:,} needed."
             )
         detail = (
-            f"ISO padded from {iso_size:,} to {padded:,} bytes so RS03 "
-            f"parity is {rs03_redundancy_pct(padded):.0f}%, not "
-            f"{rs03_redundancy_pct(iso_size):.1f}% (#732)"
+            f"ISO padded from {iso_size:,} to {padded:,} bytes so that "
+            f"{rs03_roots(padded)} of every 255 sectors are RS03 error "
+            f"correction, not {rs03_roots(iso_size)} (#732)"
         )
         _logger.info("Volume %s: %s.", vol_label, detail)
         add_event(self._conn, volume_id, "NOTE", detail=detail)

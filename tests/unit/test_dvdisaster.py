@@ -12,6 +12,7 @@ from lcsas.ecc.dvdisaster import (
     MIN_EFFECTIVE_REDUNDANCY_PCT,
     RS03_MEDIUM_LADDER_BYTES,
     RS03_MEDIUM_SECTORS,
+    RS03_PAD_BELOW_ROOTS,
     LcsasEccRunner,
     SubprocessDVDisasterRunner,
     _log_effective_redundancy,
@@ -19,6 +20,7 @@ from lcsas.ecc.dvdisaster import (
     rs03_check_timeout,
     rs03_pad_target_bytes,
     rs03_redundancy_pct,
+    rs03_roots,
     rs03_staged_image_bytes,
     smallest_fitting_medium_bytes,
 )
@@ -47,6 +49,8 @@ class TestEffectiveRedundancyWarning:
         assert not [r for r in caplog.records if r.levelname == "WARNING"]
         infos = [r for r in caplog.records if r.levelname == "INFO"]
         assert infos and "effective redundancy" in infos[0].getMessage()
+        assert (f"{rs03_roots(iso)} of every 255 sectors are error correction"
+                in infos[0].getMessage())
 
     def test_floor_boundary_at_exactly_floor_is_info(self, caplog):
         iso = 100_000_000
@@ -371,7 +375,8 @@ class TestSmallestFittingMedium:
 
 
 class TestPadTarget:
-    """#732: pad a part-filled ISO so its RS03 parity clears the floor."""
+    """#732: pad a part-filled ISO so its RS03 parity is ample.  #1224:
+    ample is what a full Blu-ray volume gets, 30 roots of 255."""
 
     S = 2048
     BD25 = MediaType.BD25.capacity_bytes
@@ -381,9 +386,51 @@ class TestPadTarget:
         return int(n_bytes) // self.S * self.S
 
     def test_no_padding_when_parity_is_already_ample(self):
-        for size in (self._sectors(1e8), self._sectors(4.4e9),
+        for size in (self._sectors(1e8), self._sectors(4.1e9),
                      self._sectors(21e9)):
             assert rs03_pad_target_bytes(size, self.BD25) == size
+
+    def test_an_iso_over_five_percent_with_few_roots_is_padded(self):
+        """#1224: the padded bytes were 5.0% of this ISO, so it was staged
+        with 11 roots of 255, about a third of a full volume's."""
+        iso = 4_476_342_272
+        assert rs03_redundancy_pct(iso) >= MIN_EFFECTIVE_REDUNDANCY_PCT
+        assert rs03_roots(iso) == 11
+        target = rs03_pad_target_bytes(iso, self.BD25)
+        assert target is not None
+        assert smallest_fitting_medium_bytes(target) == 8_543_324_160
+        assert rs03_roots(target) == 118
+
+    @pytest.mark.parametrize("media", [m for m in MediaType if not m.is_test],
+                             ids=lambda m: m.name)
+    def test_thirty_roots_whenever_a_larger_rung_fits(self, media):
+        """Every size: padded to 30 roots or more, or no rung above fits."""
+        fits = [255 * (s // 255) * self.S for s in RS03_MEDIUM_SECTORS
+                if 255 * (s // 255) * self.S <= media.capacity_bytes]
+        padded_some = False
+        step = self._sectors(media.usable_bytes / 997)
+        for size in range(step, media.usable_bytes, step):
+            target = rs03_pad_target_bytes(size, media.capacity_bytes)
+            if target is None:
+                assert smallest_fitting_medium_bytes(size) == fits[-1]
+                continue
+            assert rs03_roots(target) >= RS03_PAD_BELOW_ROOTS == 30
+            assert smallest_fitting_medium_bytes(target) <= fits[-1]
+            padded_some |= target > size
+        assert padded_some or media is MediaType.CD700
+
+    @pytest.mark.parametrize("media", [m for m in MediaType if not m.is_test],
+                             ids=lambda m: m.name)
+    def test_a_full_volume_is_not_padded_and_has_its_thirty(self, media):
+        """The pad rule must not reach a full volume, nor the refusal: its
+        parity stays far over the 5% floor."""
+        full = media.usable_bytes
+        assert rs03_pad_target_bytes(full, media.capacity_bytes) == full
+        assert rs03_roots(full) == (36 if media is MediaType.CD700 else 30)
+        assert rs03_redundancy_pct(full) > 2 * MIN_EFFECTIVE_REDUNDANCY_PCT
+        # A few MB more is 29 roots; still no refusal (#1224).
+        more = 20_000_000 if media is MediaType.CD700 else 200_000_000
+        assert rs03_redundancy_pct(full + more) > MIN_EFFECTIVE_REDUNDANCY_PCT
 
     def test_thin_dvd_image_moves_up_to_dvd9(self):
         iso = self._sectors(4.5e9)
@@ -428,7 +475,7 @@ class TestPadTarget:
         assert rs03_staged_image_bytes(
             self._sectors(4.5e9), self.BD25) == 8_543_324_160
         assert rs03_staged_image_bytes(
-            self._sectors(4.4e9), self.BD25) == 4_700_160_000
+            self._sectors(4.1e9), self.BD25) == 4_700_160_000
         # No padding possible: the unpadded image's size.
         assert rs03_staged_image_bytes(
             self._sectors(23.1e9), self.BD25) == 24_219_924_480

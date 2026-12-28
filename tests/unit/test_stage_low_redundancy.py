@@ -171,14 +171,16 @@ def test_thin_dvd_iso_on_bd25_is_padded_up_a_rung(
     assert m.iso_path.stat().st_size == target
     notes = [e.detail for e in get_events_for_volume(conn, m.volume_id)
              if e.event_type == "NOTE"]
-    assert any("#732" in n and "padded" in n for n in notes)
+    assert any("#732" in n and "padded" in n
+               and "118 of every 255 sectors are RS03 error correction, "
+                   "not 9 " in n for n in notes)
     assert not any("--allow-low-redundancy" in n for n in notes)
 
 
 def test_ample_parity_on_bd25_is_not_padded(tmp_path, monkeypatch, _no_hash):
     orch, _conn, xorriso, dvdisaster, _c = _env(
         tmp_path, monkeypatch, media=MediaType.BD25,
-        iso_bytes=4_400_000_000 // 2048 * 2048,    # ~6.8% on DVD
+        iso_bytes=4_100_000_000 // 2048 * 2048,    # 31 roots on DVD
     )
     orch.stage()
     assert xorriso.create_iso.call_count == 1
