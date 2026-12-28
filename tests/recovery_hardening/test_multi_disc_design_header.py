@@ -1,28 +1,14 @@
-"""Static guard: MULTI_DISC_DESIGN.txt is marked a design-intent document (#110).
+"""Static guard: MULTI_DISC_DESIGN.txt says what a restore does now.
 
-test_multi_disc_design_header.py -- static regression guard ensuring
-MULTI_DISC_DESIGN.txt is clearly marked as a design-intent document and
-cross-references the operator guide in RESTORE.txt (closes #110).
-
-FAILURE MODE CAUGHT
--------------------
-MULTI_DISC_DESIGN.txt contains detailed UX mockups and C API stubs for
-features that have NOT all shipped.  Without a prominent design-intent
-header an operator landing on this file could mistake unimplemented UX
-sketches for current behavior, follow the wrong procedure, and fail to
-recover their archive.
-
-These tests guard against:
-  * The design-intent banner ("DESIGN DOCUMENT") being removed.
-  * The cross-reference to RESTORE.txt being removed.
-  * The "WHAT HAS SHIPPED" section (shipped-feature inventory) being removed.
-  * LCSAS_PACK_CACHE_DIR — the most critical shipped env var — being
-    absent from the shipped-features section.
-
-Tests are intentionally static (Path.read_text assertions only) — zero
-runtime cost and survive in environments with no optical hardware.
+The page was a design from before the disc swaps were built.  It began
+with a banner that called it "intended future UX, not current behavior"
+(#110), and then mixed old sketches, dropped plans (a disc_index.txt that
+is on no disc) and notes on what each release changed.  The design is now
+a dated record in docs/development/recovery/history/, and this page
+describes the current behaviour only.
 """
 
+import re
 from pathlib import Path
 
 import pytest
@@ -30,48 +16,48 @@ import pytest
 pytestmark = pytest.mark.integration
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-_DESIGN_TXT = REPO_ROOT / "recovery" / "docs" / "MULTI_DISC_DESIGN.txt"
-
-_DESIGN_TEXT = _DESIGN_TXT.read_text(encoding="utf-8")
-
-
-def test_design_doc_has_banner():
-    """MULTI_DISC_DESIGN.txt must contain the DESIGN DOCUMENT banner so
-    operators know it describes intended future UX, not current behavior."""
-    assert "DESIGN DOCUMENT" in _DESIGN_TEXT, (
-        "MULTI_DISC_DESIGN.txt is missing the 'DESIGN DOCUMENT' banner. "
-        "Without it, operators may mistake unimplemented UX mockups for "
-        "current behavior and follow the wrong recovery procedure."
-    )
+_DOCS = REPO_ROOT / "recovery" / "docs"
+_TEXT = (_DOCS / "MULTI_DISC_DESIGN.txt").read_text(encoding="utf-8")
+_FLAT = " ".join(_TEXT.split())
 
 
-def test_design_doc_cross_references_recover_txt():
-    """MULTI_DISC_DESIGN.txt must reference RESTORE.txt so operators are
-    directed to the actual operator guide rather than the design doc."""
-    assert "RESTORE.txt" in _DESIGN_TEXT, (
-        "MULTI_DISC_DESIGN.txt does not reference RESTORE.txt. "
-        "Operators need to be directed to the current procedure documented "
-        "in RESTORE.txt (MULTI-DISC RESTORE section)."
-    )
+def test_page_describes_the_programs_as_they_are():
+    assert "DESIGN DOCUMENT" not in _TEXT
+    assert "It describes what the restore scripts and programs do now" in _FLAT
+    for plan in ("disc_index.txt", ".lcsas_volume_info", "EFFORT ESTIMATE",
+                 "NOT BUILT", "INTENDED DESIGN"):
+        assert plan not in _TEXT, plan
 
 
-def test_design_doc_has_what_has_shipped_section():
-    """MULTI_DISC_DESIGN.txt must contain a WHAT HAS SHIPPED section so
-    readers can quickly distinguish implemented features from design intent."""
-    assert "WHAT HAS SHIPPED" in _DESIGN_TEXT, (
-        "MULTI_DISC_DESIGN.txt is missing the 'WHAT HAS SHIPPED' section. "
-        "Without it the document gives no indication of which parts of the "
-        "design are live and which are still unimplemented."
-    )
+def test_page_has_no_release_or_issue_notes():
+    found = re.findall(r"\brc\d+\b|#\d{2,}|\bPhase \d+", _TEXT)
+    assert not found, found
 
 
-def test_design_doc_mentions_pack_cache_dir():
-    """MULTI_DISC_DESIGN.txt must mention LCSAS_PACK_CACHE_DIR to reflect
-    that the opportunistic pack cache has shipped (3-16x swap-frequency
-    improvement proven in the v3 blind run)."""
-    assert "LCSAS_PACK_CACHE_DIR" in _DESIGN_TEXT, (
-        "MULTI_DISC_DESIGN.txt does not mention LCSAS_PACK_CACHE_DIR. "
-        "This shipped env var is one of the most impactful improvements "
-        "since the original design; its absence suggests the 'WHAT HAS "
-        "SHIPPED' section is incomplete or has been removed."
-    )
+def test_page_sends_the_reader_to_the_guides():
+    for guide in ("RESTORE.txt", "RESTORE_WINDOWS.txt", "ENV_VARS.txt"):
+        assert guide in _TEXT, guide
+
+
+def test_page_names_the_pack_cache_and_the_tools_folder_rule():
+    assert "LCSAS_PACK_CACHE_DIR" in _TEXT
+    assert ('After exit 4 it stays only when a data disc was not there '
+            '("pack not found" in RESTORE_FAILURES.txt).') in _FLAT
+
+
+def test_every_name_in_the_code_comments_is_there():
+    """main.c and disc_locator.c send a programmer here; main.c names the
+    heading."""
+    source = REPO_ROOT / "recovery" / "src" / "lcsas-restore"
+    main_c = (source / "main.c").read_text(encoding="utf-8")
+    heading = re.search(r'MULTI_DISC_DESIGN\.txt §"([^"]+)"', main_c)
+    assert heading, "main.c no longer names a heading of this page"
+    assert f"\n{heading.group(1)}\n" in _TEXT
+    # The default mount parents, as main.c has them.
+    table = main_c.split("DEFAULT_MOUNT_PARENTS[] = {", 1)[1].split("};", 1)[0]
+    parents = [path + ("$USER" if user == "1" else "")
+               for path, user in re.findall(r'\{ "([^"]+)", ([01]) \}', table)]
+    assert len(parents) == 6
+    section = _FLAT.split(heading.group(1), 1)[1]
+    listed = section.split("The default is ", 1)[1].split(". ", 1)[0]
+    assert re.findall(r"/[\w/$]+", listed) == parents

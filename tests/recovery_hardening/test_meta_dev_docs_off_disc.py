@@ -33,6 +33,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 DEV_RECORDS = (
     "WINDOWS_RECOVERY_PLAN.txt",
+    "MULTI_DISC_DESIGN_2026.txt",
     "AUDIT.md",
     "EXEMPTIONS.md",
     "STATUS_LEDGER.md",
@@ -42,7 +43,9 @@ DEV_RECORDS = (
     "DEFERRED_WORK.txt",
     "AUDIT_FINDINGS.md",
 )
-MOVED = ("WINDOWS_RECOVERY_PLAN.txt", "UX_CONCERNS.txt", "READINESS_CHECKLIST.txt")
+MOVED = ("UX_CONCERNS.txt", "READINESS_CHECKLIST.txt")
+#: Early designs, kept as written: they are dated, and not current.
+HISTORY = ("WINDOWS_RECOVERY_PLAN.txt", "MULTI_DISC_DESIGN_2026.txt")
 DELETED = ("DEFERRED_WORK.txt", "AUDIT_FINDINGS.md")
 
 
@@ -106,6 +109,13 @@ def test_records_live_where_the_references_point() -> None:
     for name in MOVED:
         assert (dev_dir / name).is_file(), name
         assert not (REPO_ROOT / "recovery" / "docs" / name).exists(), name
+    for name in HISTORY:
+        # docs/history/ goes on the META disc with the rest of docs/, so
+        # these two are not there.
+        text = (dev_dir / "history" / name).read_text(encoding="utf-8")
+        assert text.startswith("Kept as written: a dated record"), name
+        assert not (REPO_ROOT / "recovery" / "docs" / name).exists(), name
+        assert not (dev_dir / name).exists(), name
     for name in DELETED:
         assert not (REPO_ROOT / "recovery" / "docs" / name).exists(), name
     # The audit-gate family stays where the audit gate reads it.
@@ -113,4 +123,4 @@ def test_records_live_where_the_references_point() -> None:
         assert (REPO_ROOT / "recovery" / rel).is_file(), rel
     assert {r.rsplit("/", 1)[-1] for r in DEV_ONLY_RECOVERY_FILES} | set(
         MOVED
-    ) | set(DELETED) == set(DEV_RECORDS)
+    ) | set(HISTORY) | set(DELETED) == set(DEV_RECORDS)

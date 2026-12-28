@@ -1,3 +1,7 @@
+Kept as written: a dated record, last changed in 2026-12 and not
+current.  What restore.bat does now is in docs/workflows/restore-windows.md
+and recovery/docs/RESTORE_WINDOWS.txt.
+
 LCSAS RECOVERY -- WINDOWS RESTORE PATH (PLAN)
 =============================================
 
