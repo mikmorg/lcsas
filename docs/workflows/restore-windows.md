@@ -500,9 +500,10 @@ layout) or several.
       `%TEMP%\lcsas-shares-*` folder and is checked alone with
       `lcsas-shares.exe <file>`: exit 3 names the mistyped word and
       asks for that card again; any code but 0, 1 and 3 means the
-      combiner does not work here (`:keyshare_broken`), and the rebuilt
-      password is asked for instead. Then the K cards are combined;
-      cards that do not fit together are asked for again. `P` types
+      combiner does not work here (`:keyshare_broken`): the script asks
+      for the password, and says to quit, rebuild it into a file and
+      start again with `--password-file` (`:say_rebuild`). Then the K
+      cards are combined; cards that do not fit together are asked for again. `P` types
       the rebuilt password instead.
     - **`LCSAS_SHARES_DIR`**: every file in the folder is a card (more
       than K is fine). A file with a mistake (exit 3) is named and left

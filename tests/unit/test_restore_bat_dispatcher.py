@@ -1261,6 +1261,27 @@ def test_restore_bat_a_combiner_that_does_not_work_asks_for_the_password():
     assert code.count("goto :keyshare_broken") == 3
 
 
+def test_restore_bat_sends_a_rebuilt_password_in_as_a_file():
+    """#1062: the guide's share steps write the password to a file and
+    show nothing, but four messages told the reader to rebuild it and
+    then type it at a "Password:" that was already waiting.  Each says to
+    quit first and to start again with --password-file."""
+    content = RESTORE_BAT.read_text()
+    code = _code(content)
+    assert "ype the rebuilt password" not in "\n".join(code)
+    assert code.count("call :say_rebuild") == 3
+    for said in ("lcsas-shares.exe is missing, so", "folder for the share cards in",
+                 "lcsas-shares.exe does not work on this computer"):
+        at = next(i for i, ln in enumerate(code) if said in ln)
+        assert "call :say_rebuild" in code[at:at + 3], code[at:at + 3]
+    ask = code[code.index(":pw_ask"):code.index(":pw_prompt")]
+    for lines in (_label_body(content, ":say_rebuild"), ask):
+        said = " ".join(" ".join(re.sub(r"^echo\b", "", ln) for ln in lines).split())
+        at = [said.find(w) for w in ("Q then ENTER to quit", "into a file",
+                                     "restore.bat --password-file")]
+        assert -1 not in at and at == sorted(at), said
+
+
 def test_restore_bat_lcsas_repo_refuses_a_name_two_sets_share():
     """#627 item 8: LCSAS_BACKUP_SET naming two sets by their name took the
     first; restore.sh refuses.  An id still picks at once; a name or
@@ -1453,7 +1474,6 @@ def test_restore_bat_says_again_what_the_cleared_window_still_needed():
     test_restore_bat_tier2_junction_wine.py (the crash)."""
     content = RESTORE_BAT.read_text()
     code = _code(content)
-    # Not cut at the subroutine's first plain "goto :eof" by accident.
     body = _label_body(content, ":clear_typed")
     after = body[body.index("cls"):]
     at = after.index("if not defined STAYING_ON_DISC goto :ct_disc_said")

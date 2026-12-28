@@ -101,6 +101,14 @@ def test_recover_windows_sends_the_rebuilt_password_to_a_file():
     assert steps.count("> C:\\Users\\me\\password.txt") == 2, steps
     assert "restore.bat --password-file C:\\Users\\me\\password.txt" in steps
     assert "del C:\\Users\\me\\password.txt" in steps
+    # A run already waiting is ended first, and the file stays until the
+    # restore is done: a stopped one needs it to carry on.
+    order = ['waiting at "Password:", type Q', "restore.bat --password-file",
+             "Keep the file until", "del C:\\Users\\me\\password.txt",
+             "set LCSAS_PASSWORD_FILE=C:\\Users\\me\\password.txt",
+             'lcsas-tools\\Resume LCSAS restore.bat"']
+    at = [steps.find(w) for w in order]
+    assert -1 not in at and at == sorted(at), (at, steps)
     assert "not PowerShell" in steps
 
 

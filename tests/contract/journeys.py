@@ -1740,9 +1740,9 @@ JOURNEYS: tuple[Journey, ...] = (
                             _CLOSING),
                       # rc13 final review: the set's marker says one
                       # password, so restore.bat does not point at the
-                      # share combiner ("rebuild it first").
+                      # share combiner ("Rebuild it into a file").
                       never_says=(r"OLDER backup", r"You chose an older disc",
-                                  r"rebuild it first", r"SPLIT into share cards")),
+                                  r"Rebuild it into a file", r"SPLIT into share cards")),
         differs={"bat": Differs(
             because=("password shown",),
             says=(rf"Restoring the backup of {_DATE}, the newest on "

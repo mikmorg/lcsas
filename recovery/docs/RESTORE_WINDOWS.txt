@@ -674,10 +674,26 @@ rebuild the password into a file and give restore.bat that file:
            letter outside A to Z may show as another one, and typed
            as shown it is wrong.
 
-  STEP 3.  Run restore.bat with that file, then delete the file:
+  STEP 3.  If restore.bat is still waiting at "Password:", type Q and
+           press ENTER there first.  Then run it with that file:
 
                D:\restore.bat --password-file C:\Users\me\password.txt
+
+  STEP 4.  Keep the file until restore.bat has said "Restore
+           complete".  Then delete it:
+
                del C:\Users\me\password.txt
+
+           If the restore stops before that, do not double-click
+           "Resume LCSAS restore.bat": it would ask you to type the
+           password.  Carry on from a Command Prompt, which gives it
+           the file:
+
+               set LCSAS_PASSWORD_FILE=C:\Users\me\password.txt
+               "C:\Users\me\AppData\Local\lcsas-tools\Resume LCSAS restore.bat"
+
+           (The last line is the command the script showed when it
+           stopped.)
 
 If lcsas-shares.exe will not run on your host, install Python 3
 (see "MANUAL PYTHON RESTORE" below for the python.org steps) and
@@ -687,7 +703,7 @@ use the pure-Python fallback at the META disc root:
                    C:\Users\me\card1.txt C:\Users\me\card2.txt ^
                    > C:\Users\me\password.txt
 
-then STEP 3 above.
+then STEP 3 and STEP 4 above.
 
 Format + re-implementation details: source/docs/SHARE_FORMAT.md on
 the META disc.
@@ -1241,8 +1257,10 @@ TROUBLESHOOTING -- error messages
 "lcsas-shares.exe does not work on this computer"
    -> The program that rebuilds the password from the cards gave an
       answer it never gives for a card, so the cards are not to
-      blame.  Rebuild the password another way (see "SHARE CARDS
-      (SPLIT PASSWORDS)") and type it at the password question.
+      blame.  Type Q then ENTER at the password question, rebuild
+      the password into a file with combine_shares.py, and run
+      restore.bat again with that file: see STEP 1 to STEP 4 under
+      "SHARE CARDS (SPLIT PASSWORDS)".
 
 "leaving out <file>: it has a mistake"
    -> A file in the LCSAS_SHARES_DIR folder holds a card with a word

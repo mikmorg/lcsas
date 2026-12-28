@@ -1800,8 +1800,10 @@ REM disc) gets the pointer to the share combiner (rc13 final review).
 if defined SPLIT_K goto :pw_prompt
 if defined SPLIT_NONE goto :pw_prompt
 echo If PASSWORD_INFO.txt says the password is SPLIT into share cards,
-echo rebuild it first with bin\%ARCH%\lcsas-shares.exe -- see
-echo recovery\docs\RESTORE_WINDOWS.txt, "SHARE CARDS (SPLIT PASSWORDS)".
+echo type Q then ENTER to quit.  Rebuild it into a file with
+echo bin\%ARCH%\lcsas-shares.exe, as "SHARE CARDS (SPLIT PASSWORDS)" in
+echo recovery\docs\RESTORE_WINDOWS.txt shows, then start again with
+echo restore.bat --password-file and the name of that file.
 :pw_prompt
 echo.
 REM Cleared first: `set /p` keeps the old value on an empty answer.
@@ -1932,14 +1934,15 @@ REM mistyped word (exit 3), so only that card is asked again.  Then all
 REM K are combined into PWFILE, and the folder goes.
 if not exist "%KS_EXE%" (
     echo [lcsas-restore] lcsas-shares.exe is missing, so the share cards
-    echo                 cannot be used here: type the rebuilt password.
+    echo                 cannot be used here.
+    call :say_rebuild
     set "PW_OWN=1"
     goto :pw_next
 )
 call :new_shares_dir
 if not defined SH_DIR (
-    echo [lcsas-restore] cannot make a folder for the share cards in %%TEMP%%:
-    echo                 type the rebuilt password instead.
+    echo [lcsas-restore] cannot make a folder for the share cards in %%TEMP%%.
+    call :say_rebuild
     set "PW_OWN=1"
     goto :pw_next
 )
@@ -2182,11 +2185,10 @@ goto :pw_gave_up
 :keyshare_broken
 REM lcsas-shares.exe answered with a code it never gives for a card
 REM (KRC): it does not work on this computer.  The cards are not to
-REM blame, so the rebuilt password is asked for instead.
+REM blame, so the password is asked for instead.
 echo [lcsas-restore] lcsas-shares.exe does not work on this computer
-echo                 ^(exit %KRC%^); the cards are not to blame.  Rebuild the
-echo                 password as RESTORE_WINDOWS.txt "SHARE CARDS" says,
-echo                 then type it.
+echo                 ^(exit %KRC%^); the cards are not to blame.
+call :say_rebuild
 set "PW_OWN=1"
 goto :pw_next
 
@@ -4772,6 +4774,18 @@ if not defined CACHE_OK echo [lcsas-restore] there is no pack cache folder, so a
 if not defined CACHE_OK echo                 more than once.
 if not defined CATALOG_PICK goto :eof
 if not defined CATALOG_ARG echo [lcsas-restore] the disc prompts will not name the discs.
+goto :eof
+
+:say_rebuild
+REM The share cards cannot be combined by this run.  The steps of the
+REM guide write the password to a file and show nothing (#1062), so there
+REM is nothing to type at the "Password:" that comes next: quit first,
+REM as one restore runs at a time.
+echo                 If you know the password, type it below.  If not, type
+echo                 Q then ENTER to quit.  Rebuild the password into a file
+echo                 as RESTORE_WINDOWS.txt "SHARE CARDS" says, then start
+echo                 again with restore.bat --password-file and the name of
+echo                 that file.
 goto :eof
 
 :say_stay_why
