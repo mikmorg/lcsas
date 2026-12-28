@@ -270,22 +270,14 @@ assembling required packs into a local cache and running
 - *Multi-copy*: alternates are pulled via `generate_pick_list_v2()` and
   retried automatically when a pack fails its check
   (alternates map + retry calls in `run_restore()`).
-- *ECC*: `restore exec` wires an ECC runner into the executor:
-  `RestoreExecutor(runner, ecc_runner=select_ecc_runner())` (FMT-01 —
-  real dvdisaster if installed, else the in-house decode-only
-  `lcsas-ecc`, else `None` → SHA-256-only)
-  (`run_restore()`; `select_ecc_runner()` in
-  [`src/lcsas/ecc/dvdisaster.py`](../../src/lcsas/ecc/dvdisaster.py)).
-  An ISO whose SHA-256 is the recorded one needs no ECC run; one that
-  differs, or has no hash on record, is verified and repaired. An image
-  with no ECC data, or a tool that times out, does not stop the restore
-  when there is no recorded hash: each pack is checked after the copy
-  (#1216).
-  ISO-level verify/repair only fires when the ISO file itself is
-  reachable — a sibling `<label>.iso` next to the extracted tree in
-  `--volume-dir`, or `--iso-dir` for interactive runs; packs read
-  from a bare mounted directory are checked per pack by SHA-256 only
-  (`RestoreExecutor.ingest_volume()`).
+- *ECC*: not used. The packs come from the mounted disc or the
+  extracted folder, and each one is checked by its own SHA-256 after the
+  copy, so `restore exec` neither reads nor checks an ISO image that lies
+  beside them (#1219). When packs of a volume fail and its `<label>.iso`
+  is at hand (in `--volume-dir`, or in `--iso-dir` when you mount the
+  discs), the log names the image and the command that repairs it, then
+  the other copies are tried. If no copy has the packs, repair the image,
+  extract it again and run the same command again.
 - *Storage stage*: the mirror and the discs — host alive, catalog
   alive, mirrors online.
 
@@ -317,9 +309,6 @@ assembling required packs into a local cache and running
   - No test verifies the `ShutdownManager` cleans the temp cache on
     SIGINT mid-ingest (`ShutdownManager` itself is covered by
     `tests/unit/test_shutdown.py`; the `restore exec` wiring is not).
-  - No CLI-level test covers the `select_ecc_runner()` wiring inside
-    `restore exec` (the selector itself is unit-tested in
-    `tests/unit/test_dvdisaster.py`).
 
 **Source refs:**
 - CLI handler: `cmd_restore_exec()` in [`src/lcsas/cli/commands/restore.py`](../../src/lcsas/cli/commands/restore.py)
@@ -693,19 +682,10 @@ must still be readable.
   Decided against (#491): rustic run against that cache already
   restores one path (see
   [partial restore](#workflow-partial-restore-single-file--subtree)).
-- **ECC verification in `restore exec` needs an ISO file handle
-  (intentional: RS03 verify/repair operates on a raw image, which a bare
-  mounted directory does not provide).**
-  The CLI wires `RestoreExecutor(runner,
-  ecc_runner=select_ecc_runner())` (FMT-01,
-  `run_restore()` in
-  [`src/lcsas/restore/orchestrator.py`](../../src/lcsas/restore/orchestrator.py)), but ECC
-  verify/repair only fires when a `<label>.iso` is reachable — a
-  sibling file under `--volume-dir`, or `--iso-dir` for interactive
-  runs (`RestoreExecutor.ingest_volume()` in
-  [`src/lcsas/restore/executor.py`](../../src/lcsas/restore/executor.py)).
-  Packs ingested from a bare mounted directory get only the per-pack
-  SHA-256 check.
+- **`restore exec` repairs no ISO image (intentional).** RS03 works on a
+  whole image, and the packs do not come from one. It only names the
+  image to repair when packs fail (`run_restore()` in
+  [`src/lcsas/restore/orchestrator.py`](../../src/lcsas/restore/orchestrator.py)).
 - **Missing-disc + missing-catalog combination** is out of scope here
   (intentional) and handled by `lcsas restore from-disc` — see
   [`restore-disc-only.md`](restore-disc-only.md).

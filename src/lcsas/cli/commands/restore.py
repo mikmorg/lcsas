@@ -229,7 +229,7 @@ def cmd_restore_exec(args: argparse.Namespace) -> int:
             password_file=password_file,
             cache_dir=args.cache_dir,
             volume_dir=args.volume_dir,
-            # Only the interactive path reads --iso-dir.
+            # Only the interactive path uses --iso-dir, for the repair hint.
             iso_dir=getattr(args, "iso_dir", None),
             skip_verify=args.skip_verify,
             prompt=_disc_checking_prompt(),

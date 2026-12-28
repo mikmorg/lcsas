@@ -53,10 +53,7 @@ def _run(
     tmp_path: Path, planned: PlannedRestore, **kwargs: Any,
 ) -> tuple[int, MagicMock]:
     """run_restore with the executor class replaced; returns (rc, instance)."""
-    with (
-        patch("lcsas.restore.executor.RestoreExecutor") as exec_cls,
-        patch("lcsas.ecc.dvdisaster.select_ecc_runner", return_value=None),
-    ):
+    with patch("lcsas.restore.executor.RestoreExecutor") as exec_cls:
         exec_cls.verify_cache_completeness.return_value = []
         executor = exec_cls.return_value
         executor.ingest_volume.return_value = IngestionResult(1, [])

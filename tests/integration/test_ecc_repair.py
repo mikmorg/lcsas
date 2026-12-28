@@ -271,9 +271,8 @@ def test_rs03_fails_loud_when_damage_exceeds_capacity(tmp_path: Path) -> None:
 
     The companion test proves recoverable damage round-trips byte-identical.
     This proves the other half of the contract: when damage exceeds what RS03
-    can correct, repair_iso() must report **failure** (return False), so the
-    recovery path (restore/executor.py:82) aborts / falls back to another disc
-    copy rather than silently proceeding with un-repaired, corrupt data.
+    can correct, repair_iso() must report **failure** (return False), so
+    that nobody takes corrupt data for repaired data.
 
     It also real-binary-validates the unrecoverable->False branch of the #305
     fix (repair_iso confirms via re-verify): the unit tests mock that branch;

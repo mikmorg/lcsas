@@ -23,7 +23,7 @@ from lcsas.db.schema import create_all
 from lcsas.db.volume_copies import add_volume_copy
 from lcsas.db.volume_packs import bulk_link_packs
 from lcsas.db.volumes import create_volume
-from lcsas.restore.executor import IngestionResult, RestoreError, RestoreExecutor
+from lcsas.restore.executor import IngestionResult, RestoreExecutor
 from lcsas.rustic.types import RestorePlan
 from lcsas.rustic.wrapper import SubprocessRusticRunner
 from lcsas.utils.labels import generate_uuid
@@ -1028,93 +1028,30 @@ class TestRetryFromAlternatesBatch:
         ]
         assert not missing_warnings
 
-    def test_iso_sha_passed_when_sibling_present(self, tmp_path):
-        """Phase 21.7: when iso_shas is supplied AND a sibling .iso
-        exists, the retry call passes both iso_path and
-        expected_sha256 to ingest_volume."""
+    def test_a_failed_pack_names_the_iso_image_to_repair(self, tmp_path, caplog):
+        """#1219: the first other copy fails too and its ISO image lies
+        beside it: the log says how to repair that image, and the pack is
+        still taken from the next copy."""
         from lcsas.restore.orchestrator import retry_from_alternates_batch
 
-        vol_dir = tmp_path / "volumes"
-        alt_dir = vol_dir / "ALT_VOL"
-        alt_dir.mkdir(parents=True)
-        sibling_iso = vol_dir / "ALT_VOL.iso"
-        sibling_iso.write_bytes(b"fake iso bytes")
+        pack = b"the pack's real bytes"
+        sha = hashlib.sha256(pack).hexdigest()
+        vol_dir = tmp_path / "my volumes"
+        for label, data in (("ALT_BAD", b"damaged"), ("ALT_GOOD", pack)):
+            (vol_dir / label / "data").mkdir(parents=True)
+            (vol_dir / label / "data" / sha).write_bytes(data)
+        iso = vol_dir / "ALT_BAD.iso"
+        iso.write_bytes(b"iso")
+        (vol_dir / "ALT_GOOD.iso").write_bytes(b"iso")
 
-        mock_executor = MagicMock()
-        mock_executor.ingest_volume.return_value = IngestionResult(1, [])
-        alternates_map = {"deadbeef" * 8: ["ALT_VOL"]}
-        iso_shas = {"ALT_VOL": "a" * 64}
-
-        retry_from_alternates_batch(
-            mock_executor,
-            tmp_path / "cache",
-            vol_dir,
-            ["deadbeef" * 8],
-            alternates_map,
-            iso_shas=iso_shas,
+        remaining = retry_from_alternates_batch(
+            RestoreExecutor(MagicMock()), tmp_path / "cache", vol_dir,
+            [sha], {sha: ["ALT_BAD", "ALT_GOOD"]},
         )
 
-        mock_executor.ingest_volume.assert_called_once()
-        kwargs = mock_executor.ingest_volume.call_args.kwargs
-        assert kwargs.get("iso_path") == sibling_iso
-        assert kwargs.get("expected_sha256") == "a" * 64
-
-    def test_iso_sha_omitted_when_no_sibling(self, tmp_path):
-        """No sibling .iso → iso_path is None even if iso_shas has the
-        hash.  Avoids feeding a None iso_path with a non-None SHA to
-        the executor (which the verify branch would reject)."""
-        from lcsas.restore.orchestrator import retry_from_alternates_batch
-
-        vol_dir = tmp_path / "volumes"
-        alt_dir = vol_dir / "ALT_VOL"
-        alt_dir.mkdir(parents=True)
-        # No sibling ALT_VOL.iso file.
-
-        mock_executor = MagicMock()
-        mock_executor.ingest_volume.return_value = IngestionResult(1, [])
-        alternates_map = {"deadbeef" * 8: ["ALT_VOL"]}
-        iso_shas = {"ALT_VOL": "a" * 64}
-
-        retry_from_alternates_batch(
-            mock_executor,
-            tmp_path / "cache",
-            vol_dir,
-            ["deadbeef" * 8],
-            alternates_map,
-            iso_shas=iso_shas,
-        )
-
-        kwargs = mock_executor.ingest_volume.call_args.kwargs
-        assert kwargs.get("iso_path") is None
-        # The SHA is still passed; the executor's guard means it's a
-        # no-op without iso_path, but threading it costs nothing.
-        assert kwargs.get("expected_sha256") == "a" * 64
-
-    def test_default_iso_shas_omitted(self, tmp_path):
-        """Backward-compat: iso_shas defaults to None and the call still
-        works exactly as before Phase 21.7 — no iso_path, no SHA."""
-        from lcsas.restore.orchestrator import retry_from_alternates_batch
-
-        vol_dir = tmp_path / "volumes"
-        alt_dir = vol_dir / "ALT_VOL"
-        alt_dir.mkdir(parents=True)
-
-        mock_executor = MagicMock()
-        mock_executor.ingest_volume.return_value = IngestionResult(0, [])
-        alternates_map = {"deadbeef" * 8: ["ALT_VOL"]}
-
-        retry_from_alternates_batch(
-            mock_executor,
-            tmp_path / "cache",
-            vol_dir,
-            ["deadbeef" * 8],
-            alternates_map,
-            # iso_shas omitted on purpose
-        )
-
-        kwargs = mock_executor.ingest_volume.call_args.kwargs
-        assert kwargs.get("iso_path") is None
-        assert kwargs.get("expected_sha256") is None
+        assert remaining == []
+        assert f"lcsas-ecc fix '{iso}'" in caplog.text
+        assert "ALT_GOOD.iso" not in caplog.text
 
 
 # ---------------------------------------------------------------------------
@@ -1123,71 +1060,33 @@ class TestRetryFromAlternatesBatch:
 
 
 class TestRetryFromAlternatesInteractive:
-    """Phase 21.9: interactive alt-retry should also pass iso_path +
-    expected_sha256 to ingest_volume when --iso-dir is supplied."""
+    """The retry that asks for each other disc."""
 
-    def test_iso_passed_when_iso_dir_and_sibling_present(
-        self, tmp_path, monkeypatch,
+    @pytest.mark.parametrize("failed", [True, False])
+    def test_the_iso_dir_is_named_only_for_a_failed_pack(
+        self, tmp_path, monkeypatch, caplog, failed,
     ):
-        """Operator types a mount path; iso_dir holds a sibling .iso;
-        both iso_path and expected_sha256 land on ingest_volume."""
+        """#1219: ``--iso-dir`` is used for the repair hint alone."""
         from lcsas.restore.orchestrator import retry_from_alternates_interactive
 
-        # Synthesize a real mount path the user "types in".
         mount_path = tmp_path / "mounted_alt"
         mount_path.mkdir()
-
-        # Sibling ISO + matching catalog SHA.
         iso_dir = tmp_path / "isos"
         iso_dir.mkdir()
-        sibling_iso = iso_dir / "ALT_VOL.iso"
-        sibling_iso.write_bytes(b"alt iso bytes")
-
+        (iso_dir / "ALT_VOL.iso").write_bytes(b"alt iso bytes")
         monkeypatch.setattr("builtins.input", lambda _prompt="": str(mount_path))
-
+        pack = "deadbeef" * 8
         mock_executor = MagicMock()
-        mock_executor.ingest_volume.return_value = IngestionResult(1, [])
-        alternates_map = {"deadbeef" * 8: ["ALT_VOL"]}
-        iso_shas = {"ALT_VOL": "b" * 64}
+        mock_executor.ingest_volume.return_value = IngestionResult(
+            0 if failed else 1, [pack] if failed else [])
 
-        retry_from_alternates_interactive(
-            mock_executor,
-            tmp_path / "cache",
-            ["deadbeef" * 8],
-            alternates_map,
+        remaining = retry_from_alternates_interactive(
+            mock_executor, tmp_path / "cache", [pack], {pack: ["ALT_VOL"]},
             iso_dir=iso_dir,
-            iso_shas=iso_shas,
         )
 
-        kwargs = mock_executor.ingest_volume.call_args.kwargs
-        assert kwargs.get("iso_path") == sibling_iso
-        assert kwargs.get("expected_sha256") == "b" * 64
-
-    def test_iso_none_without_iso_dir(self, tmp_path, monkeypatch):
-        """No --iso-dir → iso_path is None even though iso_shas has a
-        hash (matches Phase 21.6 invariant: SHA without iso_path is
-        a no-op in the executor's verify guard)."""
-        from lcsas.restore.orchestrator import retry_from_alternates_interactive
-
-        mount_path = tmp_path / "mounted_alt"
-        mount_path.mkdir()
-        monkeypatch.setattr("builtins.input", lambda _prompt="": str(mount_path))
-
-        mock_executor = MagicMock()
-        mock_executor.ingest_volume.return_value = IngestionResult(1, [])
-
-        retry_from_alternates_interactive(
-            mock_executor,
-            tmp_path / "cache",
-            ["deadbeef" * 8],
-            {"deadbeef" * 8: ["ALT_VOL"]},
-            # iso_dir omitted
-            iso_shas={"ALT_VOL": "b" * 64},
-        )
-
-        kwargs = mock_executor.ingest_volume.call_args.kwargs
-        assert kwargs.get("iso_path") is None
-        assert kwargs.get("expected_sha256") == "b" * 64
+        assert remaining == ([pack] if failed else [])
+        assert (f"lcsas-ecc fix {iso_dir / 'ALT_VOL.iso'}" in caplog.text) is failed
 
     def test_skip_response_doesnt_ingest(self, tmp_path, monkeypatch):
         """User typing 'skip' bypasses ingest_volume entirely."""
@@ -1206,31 +1105,6 @@ class TestRetryFromAlternatesInteractive:
         mock_executor.ingest_volume.assert_not_called()
         # Skipped → pack stays in the unrecovered set.
         assert "deadbeef" * 8 in remaining
-
-    def test_backward_compat_default_kwargs(self, tmp_path, monkeypatch):
-        """Phase 21.9 added two kwargs with None defaults — direct
-        callers that don't know about them must continue to work
-        with no iso_path / no expected_sha256."""
-        from lcsas.restore.orchestrator import retry_from_alternates_interactive
-
-        mount_path = tmp_path / "mounted_alt"
-        mount_path.mkdir()
-        monkeypatch.setattr("builtins.input", lambda _prompt="": str(mount_path))
-
-        mock_executor = MagicMock()
-        mock_executor.ingest_volume.return_value = IngestionResult(0, [])
-
-        retry_from_alternates_interactive(
-            mock_executor,
-            tmp_path / "cache",
-            ["deadbeef" * 8],
-            {"deadbeef" * 8: ["ALT_VOL"]},
-            # neither iso_dir nor iso_shas supplied
-        )
-
-        kwargs = mock_executor.ingest_volume.call_args.kwargs
-        assert kwargs.get("iso_path") is None
-        assert kwargs.get("expected_sha256") is None
 
 
 class TestFindSiblingIso:
@@ -1278,7 +1152,7 @@ class TestFindSiblingIso:
 # ---------------------------------------------------------------------------
 # Gap tests for ``lcsas restore exec`` (issue #517).
 #
-# Pins the two ``restore exec`` Gaps bullets in
+# Pins the ``restore exec`` Gaps bullet in
 # ``docs/workflows/restore-host-linux.md``:
 #
 # * "No test verifies the ``ShutdownManager`` cleans the temp cache on SIGINT
@@ -1288,11 +1162,8 @@ class TestFindSiblingIso:
 #   SIGINT / SIGTERM delivered mid-ingest runs the registered cleanup *before*
 #   the signal is re-raised -- for SIGTERM that is the only thing that removes the
 #   cache, because the re-raised default action kills the process without ever
-#   reaching the ``finally:``;
-# * "No CLI-level test covers the ``select_ecc_runner()`` wiring inside
-#   ``restore exec``" -- (b) the runner ``select_ecc_runner()`` returns is the one
-#   the executor uses to verify (and, on failure, repair) the volume's ISO, and
-#   its verdict decides whether the restore proceeds.
+#   reaching the ``finally:``,
+# and that an ISO image beside the volume never stops a restore (#1219).
 #
 # Everything runs against fakes (no rustic, xorriso, dvdisaster or optical
 # device), the same way ``test_cli_restore.py`` drives ``cmd_restore_exec``.
@@ -1303,9 +1174,6 @@ _LABEL = "VOL_001"
 
 
 _PACK = "aa" * 32
-
-
-_SELECT_ECC = "lcsas.ecc.dvdisaster.select_ecc_runner"
 
 
 class _Env:
@@ -1328,7 +1196,6 @@ class _Env:
         self.key = tmp / "key"
         self.key.write_bytes(b"secret")
 
-        self.select = MagicMock()
         self.conn = get_memory_connection()
         create_all(self.conn)
         register_repo(self.conn, "family", "family", str(mirror), "")
@@ -1361,15 +1228,7 @@ class _Env:
         ns.update(overrides)
         return argparse.Namespace(**ns)
 
-    def run(self, args: argparse.Namespace, ecc: object | None = None) -> int:
-        """Run ``cmd_restore_exec``; ``select_ecc_runner()`` yields ``ecc``.
-
-        ``self.select`` is the mock standing in for ``select_ecc_runner`` so a
-        test can assert it was consulted.  The default (``None``) is the
-        "no ECC tool on this host" answer, which keeps the signal tests from
-        probing for real dvdisaster / lcsas-ecc binaries.
-        """
-        self.select = MagicMock(return_value=ecc)
+    def run(self, args: argparse.Namespace) -> int:
         with (
             patch("lcsas.config.settings.load_config", return_value=self.config),
             patch("lcsas.db.connection.get_connection", return_value=self.conn),
@@ -1377,7 +1236,6 @@ class _Env:
                   return_value=self.runner),
             _packs(self.plan),
             patch("lcsas.utils.subprocess.check_binary_version"),
-            patch(_SELECT_ECC, self.select),
         ):
             return cmd_restore_exec(args)
 
@@ -1526,94 +1384,41 @@ class TestInterruptCleanup:
         env.runner.restore.assert_called_once()
 
 
-class _FakeEcc:
-    """An ECCRunner whose verdicts the test dictates and whose calls it records."""
+class TestIsoImageBesideTheVolume:
+    """The packs come from the folder, so the ISO image beside it is not
+    looked at until one of them fails (#1219)."""
 
-    def __init__(self, *, verify: bool = True, repair: bool = True) -> None:
-        self._verify, self._repair = verify, repair
-        self.verified: list[Path] = []
-        self.repaired: list[Path] = []
-
-    def verify_iso(self, iso_path: Path) -> bool:
-        self.verified.append(iso_path)
-        return self._verify
-
-    def repair_iso(self, iso_path: Path) -> bool:
-        self.repaired.append(iso_path)
-        return self._repair
-
-
-class TestSelectEccRunnerWiring:
     @pytest.fixture(autouse=True)
     def _iso_beside_the_volume(self, env: _Env) -> None:
         env.iso.write_bytes(b"pretend this is an RS03-augmented ISO")
-
-    def test_the_selected_runner_verifies_the_volumes_iso(self, env):
-        ecc = _FakeEcc()
-
-        rc = env.run(env.args(), ecc=ecc)
-
-        assert rc == 0
-        env.select.assert_called_once_with()
-        assert ecc.verified == [env.iso]
-        assert ecc.repaired == []  # verify passed: no repair attempted
-        env.runner.restore.assert_called_once()
-
-    def test_a_failed_verify_is_repaired_by_the_same_runner_and_restore_goes_on(
-        self, env,
-    ):
-        ecc = _FakeEcc(verify=False, repair=True)
-
-        rc = env.run(env.args(), ecc=ecc)
-
-        assert rc == 0
-        assert ecc.verified == [env.iso]
-        assert ecc.repaired == [env.iso]
-        env.runner.restore.assert_called_once()
-
-    def test_when_verify_and_repair_both_fail_the_restore_is_refused(self, env):
-        ecc = _FakeEcc(verify=False, repair=False)
-
-        with pytest.raises(RestoreError, match="ECC verification and repair both failed"):
-            env.run(env.args(), ecc=ecc)
-
-        assert ecc.repaired == [env.iso]
-        env.runner.restore.assert_not_called()
-        assert env.temp_caches() == []  # and the refused run cleaned up after itself
-
-    def test_no_runner_available_falls_back_to_the_recorded_iso_sha256(self, env):
-        """``select_ecc_runner()`` -> ``None``: no ECC call is possible, but the
-        catalog-recorded ISO hash still guards the volume (detect-only)."""
-        ensure_location(env.conn, "Home_Shelf")
-        good = hashlib.sha256(env.iso.read_bytes()).hexdigest()
-        add_volume_copy(
-            env.conn, env.volume.volume_id, "Home_Shelf", iso_sha256=good,
-        )
-
-        rc = env.run(env.args(), ecc=None)
-
-        env.select.assert_called_once_with()
-        assert rc == 0
-        env.runner.restore.assert_called_once()
-
-    def test_no_runner_and_a_wrong_recorded_hash_refuses_the_restore(self, env):
         ensure_location(env.conn, "Home_Shelf")
         add_volume_copy(
             env.conn, env.volume.volume_id, "Home_Shelf", iso_sha256="0" * 64,
         )
 
-        with pytest.raises(RestoreError, match="ISO SHA-256 mismatch"):
-            env.run(env.args(), ecc=None)
-
-        env.runner.restore.assert_not_called()
-
-    def test_no_sibling_iso_means_no_ecc_call_even_with_a_runner(self, env):
-        """Documented limit: packs read from a bare directory get per-pack
-        SHA-256 only; ECC needs a reachable ``<label>.iso``."""
-        env.iso.unlink()
-        ecc = _FakeEcc(verify=False, repair=False)  # would refuse if it were asked
-
-        rc = env.run(env.args(), ecc=ecc)
+    def test_a_damaged_iso_does_not_stop_the_restore(self, env, caplog):
+        """It has not the recorded hash and no error correction: this
+        ended the restore, or ran the ECC tool over it for hours first."""
+        with patch(
+            "lcsas.ecc.dvdisaster.select_ecc_runner",
+            side_effect=AssertionError("no ECC run in a restore"),
+        ):
+            rc = env.run(env.args())
 
         assert rc == 0
-        assert ecc.verified == [] and ecc.repaired == []
+        env.runner.restore.assert_called_once()
+        assert "lcsas-ecc" not in caplog.text
+
+    def test_a_damaged_pack_names_the_iso_to_repair(self, env, caplog):
+        rc = env.run(env.args(skip_verify=False))  # pack-bytes is not _PACK
+
+        assert rc == 1
+        env.runner.restore.assert_not_called()
+        assert f"lcsas-ecc fix {env.iso}" in caplog.text
+        assert f"dvdisaster -i {env.iso} -f" in caplog.text
+
+    def test_without_an_iso_there_is_no_hint(self, env, caplog):
+        env.iso.unlink()
+
+        assert env.run(env.args(skip_verify=False)) == 1
+        assert "lcsas-ecc" not in caplog.text
