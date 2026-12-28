@@ -60,7 +60,6 @@ def _config(tmp_path: Path) -> LCSASConfig:
         staging_path=staging,
         db_path=tmp_path / "catalog.db",
         default_media_type=MediaType.TEST_TINY,
-        default_ecc_redundancy_pct=0,
         metadata_reserve_bytes=100,
         label_prefix="TEST",
         repositories={"family": RepositoryConfig(name="family",

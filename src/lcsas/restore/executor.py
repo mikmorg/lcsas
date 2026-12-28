@@ -5,7 +5,7 @@ from __future__ import annotations
 import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING
 
 from lcsas.exceptions import RestoreError, ToolError
 from lcsas.log import get_logger
@@ -16,15 +16,9 @@ from lcsas.utils.pack_layout import METADATA_SUBDIRS, find_pack_file, pack_dest_
 
 if TYPE_CHECKING:
     from lcsas.config.media import MediaType
+    from lcsas.ecc.dvdisaster import ECCRunner
 
 logger = get_logger()
-
-
-class ECCRunner(Protocol):
-    """Optional ECC verification interface."""
-
-    def verify_iso(self, iso_path: Path) -> bool: ...
-    def repair_iso(self, iso_path: Path) -> bool: ...
 
 
 class PackCorruptionError(Exception):

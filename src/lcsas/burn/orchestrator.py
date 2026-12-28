@@ -1414,9 +1414,7 @@ class BurnOrchestrator:
             )
             # After any #732 padding: the image dvdisaster augments.
             data_bytes = work_iso.stat().st_size
-            self._dvdisaster.augment_iso(
-                work_iso, self._config.default_ecc_redundancy_pct,
-            )
+            self._dvdisaster.augment_iso(work_iso)
             self._check_ecc_added(work_iso, data_bytes, vol_label)
 
         # 7. Validate ISO size against media capacity  [O4]

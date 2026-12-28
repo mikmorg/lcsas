@@ -151,7 +151,7 @@ The end-to-end flow inside a single session:
      production media), `dvdisaster -mRS03 -c` augments the ISO
      in-place via a temporary copy + atomic rename
      (`SubprocessDVDisasterRunner.augment_iso`; dvdisaster is required:
-     no command stages with `LcsasEccRunner`, #1098). Test media
+     no command stages with `lcsas-ecc`, #1098). Test media
      (`TEST_TINY`) is implicitly skipped — see
      `MediaType.ecc_overhead_pct`. After augmenting, the ISO must be
      exactly the size RS03 gives its pre-ECC image
@@ -1060,8 +1060,7 @@ stage production media: the stage, burn, session and consolidate
 commands always use it, and the stage's tool pre-flight refuses a missing
 or too-old dvdisaster (#731). The in-house `lcsas-ecc` binary can also
 write a bidirectionally dvdisaster-compatible RS03 image
-(`LcsasEccRunner.augment_iso`, FMT-01), but no command stages with it;
-it serves the owner-side verify/repair paths (#1098). See
+(`lcsas-ecc augment`, FMT-01), but no command stages with it (#1098). See
 [`docs/DVDISASTER_RS03_FORMAT.md`](../DVDISASTER_RS03_FORMAT.md) for the
 on-disc RS03 layout. No `-n` is passed (BURN-07): RS03
 augmented images cannot take a redundancy setting — dvdisaster pads the
@@ -1071,15 +1070,15 @@ the effective redundancy (logged per volume after augmentation).
 dvdisaster 0.79.10 does take `--debug -n <sectors>` to force a medium
 size, but `lcsas-ecc augment` has no such option, and dvdisaster warns
 that a forced size can make a damaged image harder to recover; so
-LCSAS pads the ISO instead (#732, above). The `default_ecc_redundancy_pct`
-config knob is deprecated/ignored, and the staging disk-space pre-flight
+LCSAS pads the ISO instead (#732, above). The `[defaults]
+ecc_redundancy_pct` config key is ignored, and the staging disk-space pre-flight
 budgets the augmented size per volume, after any #732 padding
 (`rs03_staged_image_bytes`, which follows dvdisaster's own rule), plus one temp copy for
 augmentation.
 
 Test media (`TEST_TINY`, `ecc_overhead_pct == 0`) is **implicitly
 skipped**: `_stage_single_volume` only
-invoke `DvdisasterRunner.augment_iso` when
+invokes `DVDisasterRunner.augment_iso` when
 `media_type.ecc_overhead_pct > 0`. RS03 has a minimum image size that
 the 1 MB test ISO cannot meet, so the implicit skip prevents test runs
 from hitting a `dvdisaster` failure.
@@ -1389,7 +1388,7 @@ Refs are by symbol name (line numbers drift); grep the file for the symbol.
 | `StagingBuilder` | `src/lcsas/staging/builder.py` | `StagingBuilder` |
 | `HolographicInjector.inject_metadata` / `inject_catalog` | `src/lcsas/staging/metadata.py` | `HolographicInjector` |
 | `SubprocessXorrisoRunner.create_iso` / `burn_iso` / `verify_disc` | `src/lcsas/iso/xorriso.py` | `SubprocessXorrisoRunner` |
-| `SubprocessDVDisasterRunner.augment_iso` (+ `LcsasEccRunner` fallback) | `src/lcsas/ecc/dvdisaster.py` | `augment_iso` |
+| `SubprocessDVDisasterRunner.augment_iso` | `src/lcsas/ecc/dvdisaster.py` | `augment_iso` |
 | `MediaType` enum / `usable_bytes` | `src/lcsas/config/media.py` | `MediaType` |
 | Re-burn (`VERIFIED`) + ISO cleanup | `src/lcsas/burn/orchestrator.py` | `burn_session` |
 | PARTIAL/COMPLETE of a burn session | `src/lcsas/db/sessions.py` | `get_session` / `list_sessions` |

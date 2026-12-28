@@ -103,7 +103,6 @@ def test_stage_passes_format_preflight_real_rustic(tmp_path):
         staging_path=staging,
         db_path=db_path,
         default_media_type=MediaType.TEST_TINY,
-        default_ecc_redundancy_pct=0,
         label_prefix="FMTLIVE",
         metadata_reserve_bytes=50_000,
         repositories={

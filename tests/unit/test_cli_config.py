@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from lcsas.cli.main import main
 
 
@@ -104,8 +106,11 @@ family = "/x"
         assert main(["--config", str(cfg), "config", "check"]) == 0
         assert "No repositories configured yet" in capsys.readouterr().out
 
-    def test_ignored_ecc_redundancy_stops_nothing(self, tmp_path, capsys):
-        cfg = _write_config(tmp_path, "ecc_redundancy_pct = 200")
+    @pytest.mark.parametrize("value", ["200", '"15"'])
+    def test_ignored_ecc_redundancy_stops_nothing(self, tmp_path, capsys,
+                                                  value):
+        """#1228: not even a value of the wrong type."""
+        cfg = _write_config(tmp_path, f"ecc_redundancy_pct = {value}")
         result = main(["--config", str(cfg), "config", "check"])
         assert result == 0
         assert "ecc_redundancy_pct" in capsys.readouterr().out

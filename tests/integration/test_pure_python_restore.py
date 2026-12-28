@@ -326,7 +326,6 @@ class TestPurePythonFallbackRestore:
             staging_path=self.staging,
             db_path=self.db_path,
             default_media_type=mt,
-            default_ecc_redundancy_pct=0,
             label_prefix="PYFALL",
             metadata_reserve_bytes=50_000,
             repositories={

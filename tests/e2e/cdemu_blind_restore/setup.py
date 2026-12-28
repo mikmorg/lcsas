@@ -590,7 +590,6 @@ def _fixture_config():
         staging_path=STAGING,
         db_path=DB_PATH,
         default_media_type=MediaType.TEST_TINY,
-        default_ecc_redundancy_pct=0,
         label_prefix="LCSAS",
         metadata_reserve_bytes=0,
         repositories=repos,
@@ -647,7 +646,7 @@ def _orchestrator(conn) -> Any:
     from lcsas.iso.xorriso import SubprocessXorrisoRunner
 
     class NoOpEcc:
-        def augment_iso(self, iso_path, redundancy_pct=15):
+        def augment_iso(self, iso_path):
             pass
         def verify_iso(self, iso_path):
             return True

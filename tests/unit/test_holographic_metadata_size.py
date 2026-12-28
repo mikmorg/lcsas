@@ -126,7 +126,6 @@ def _build_representative_staging(
         staging_path=tmp_path / "staging",
         db_path=catalog_db,
         default_media_type=MediaType.TEST_TINY,
-        default_ecc_redundancy_pct=0,
         label_prefix="TEST",
         metadata_reserve_bytes=MIN_HOLOGRAPHIC_RESERVE_BYTES,
         repositories={

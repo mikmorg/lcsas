@@ -24,18 +24,13 @@ from pathlib import Path
 
 import pytest
 
-from lcsas.config.settings import LCSASConfig
-
 pytestmark = pytest.mark.integration
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 RECOVER_TXT = REPO_ROOT / "recovery" / "docs" / "RESTORE.txt"
 READINESS_TXT = REPO_ROOT / "docs" / "development" / "recovery" / "READINESS_CHECKLIST.txt"
 
-# The configured redundancy is the source of truth the docs must track.
-# LCSASConfig is a frozen dataclass; read the field default directly.
-CONFIGURED_PCT = LCSASConfig.__dataclass_fields__["default_ecc_redundancy_pct"].default
-assert isinstance(CONFIGURED_PCT, int)
+CONFIGURED_PCT = 15
 
 _DOCS = pytest.mark.parametrize(
     "doc_path",

@@ -96,7 +96,7 @@ class _Dvdisaster(SubprocessDVDisasterRunner):
         self.add_ecc = add_ecc
         self.sizes: list[int] = []
 
-    def augment_iso(self, iso_path, redundancy_pct=15, timeout=7200):
+    def augment_iso(self, iso_path, timeout=7200):
         data = Path(iso_path).stat().st_size
         self.sizes.append(data)
         if self.add_ecc:  # else: exits 0 having written nothing

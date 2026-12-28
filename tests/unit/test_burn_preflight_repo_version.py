@@ -374,7 +374,6 @@ def _orch_env(tmp_path, *, version, password_file, bad_compression=False,
         staging_path=staging,
         db_path=db_path,
         default_media_type=MediaType.TEST_TINY,
-        default_ecc_redundancy_pct=0,
         metadata_reserve_bytes=1000,
         label_prefix="TEST",
         repositories={

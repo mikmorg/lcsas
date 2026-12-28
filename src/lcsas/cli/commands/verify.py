@@ -19,7 +19,7 @@ from lcsas.exceptions import EccImageError, ToolError
 from lcsas.log import get_logger
 
 if TYPE_CHECKING:
-    from lcsas.ecc.dvdisaster import DVDisasterRunner
+    from lcsas.ecc.dvdisaster import ECCRunner
 
 logger = get_logger()
 
@@ -774,7 +774,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
 
 def _check_iso_image(
     conn: sqlite3.Connection, label: str, iso_path: Path,
-    ecc_runner: DVDisasterRunner | None,
+    ecc_runner: ECCRunner | None,
 ) -> tuple[bool | None, str, str]:
     """Check the ISO image of volume *label*, for one volume and for
     ``--all`` alike (#1216): (verdict, how it was checked, what to say).

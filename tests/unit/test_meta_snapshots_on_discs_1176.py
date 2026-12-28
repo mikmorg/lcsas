@@ -89,7 +89,6 @@ def _config(tmp_path: Path, mirror: Path, password_file: Path | None) -> LCSASCo
         staging_path=tmp_path / "staging",
         db_path=tmp_path / "catalog.db",
         default_media_type=MediaType.TEST_TINY,
-        default_ecc_redundancy_pct=0,
         metadata_reserve_bytes=1000,
         label_prefix="LCSAS",
         repositories={

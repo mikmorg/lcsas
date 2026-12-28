@@ -29,27 +29,24 @@ _NO_ECC_DATA = ".ecc: not present"
 MIN_EFFECTIVE_REDUNDANCY_PCT: float = 5.0
 
 
-def _log_effective_redundancy(
-    padded_size: int, iso_size: int, tool: str = ""
-) -> None:
+def _log_effective_redundancy(padded_size: int, iso_size: int) -> None:
     """Report post-augment effective redundancy; warn when it is thin."""
-    prefix = f"RS03 ECC{tool}"
     effective_pct = (
         (padded_size - iso_size) / iso_size * 100 if iso_size else 0.0
     )
     if effective_pct < MIN_EFFECTIVE_REDUNDANCY_PCT:
         _logger.warning(
-            "%s: image padded to %s bytes but only ~%.1f%% effective "
+            "RS03 ECC: image padded to %s bytes but only ~%.1f%% effective "
             "redundancy (below the %.0f%% floor) -- this disc has thin "
             "bit-rot protection. Pack fewer packs per volume to leave "
             "headroom below the medium size, or use a larger medium.",
-            prefix, f"{padded_size:,}", effective_pct,
+            f"{padded_size:,}", effective_pct,
             MIN_EFFECTIVE_REDUNDANCY_PCT,
         )
     else:
         _logger.info(
-            "%s: image padded to %s bytes (~%.0f%% effective redundancy)",
-            prefix, f"{padded_size:,}", effective_pct,
+            "RS03 ECC: image padded to %s bytes (~%.0f%% effective redundancy)",
+            f"{padded_size:,}", effective_pct,
         )
 
 
@@ -288,24 +285,24 @@ def _log_augment_start(iso_path: Path, iso_size: int, timeout: int) -> float:
 
 
 def _augment_timed_out(
-    tool: str, iso_path: Path, exc: subprocess.TimeoutExpired,
+    iso_path: Path, exc: subprocess.TimeoutExpired,
 ) -> NoReturn:
     """Stop a stage whose RS03 step ran into its limit, and say what to
     do (#1318).  The limit is generous (:func:`rs03_augment_timeout`), so
     this is a hang or a machine far too slow, not a large image."""
     limit = _duration_text(float(exc.timeout))
     _logger.error(
-        "%s timed out: it had not finished adding RS03 error correction "
+        "dvdisaster timed out: it had not finished adding RS03 error correction "
         "to %s after %s, and was stopped. That limit is far above what an "
         "image of this size needs, so something held it up: look for "
         "another heavy job on this computer, a failing or very slow disk "
         "under the staging area, or too little memory. Then run the same "
         "'lcsas stage' again: it plans this volume again. If it stops "
         "here once more, report it with this message.",
-        tool, iso_path.stem, limit,
+        iso_path.stem, limit,
     )
     raise ToolError(
-        f"{tool} timed out after {limit} during ECC augmentation of "
+        f"dvdisaster timed out after {limit} during ECC augmentation of "
         f"{iso_path.stem}. The process was killed. Find what held it up "
         f"(another heavy job, a failing disk, too little memory), then "
         f"run the same 'lcsas stage' again."
@@ -313,7 +310,7 @@ def _augment_timed_out(
 
 
 def _require_augment_space(iso_path: Path) -> int:
-    """Pre-flight for both runners' ``augment_iso``.
+    """Pre-flight for ``augment_iso``.
 
     The augmented temp image is padded up to a full medium, so budget the
     padded size (not the raw ISO) plus a 1 MiB margin.  The raw-ISO budget
@@ -341,24 +338,18 @@ def _require_augment_space(iso_path: Path) -> int:
     return iso_size
 
 
-class DVDisasterRunner(Protocol):
-    """Abstract interface for error correction code operations."""
+class ECCRunner(Protocol):
+    """Checks and repairs an image that carries RS03 error correction."""
 
-    def augment_iso(
-        self,
-        iso_path: Path,
-        redundancy_pct: int = 15,
-    ) -> None: ...
+    def verify_iso(self, iso_path: Path) -> bool: ...
 
-    def verify_iso(
-        self,
-        iso_path: Path,
-    ) -> bool: ...
+    def repair_iso(self, iso_path: Path) -> bool: ...
 
-    def repair_iso(
-        self,
-        iso_path: Path,
-    ) -> bool: ...
+
+class DVDisasterRunner(ECCRunner, Protocol):
+    """An :class:`ECCRunner` that also adds the error correction."""
+
+    def augment_iso(self, iso_path: Path) -> None: ...
 
 
 class SubprocessDVDisasterRunner(SubprocessRunnerBase):
@@ -374,7 +365,6 @@ class SubprocessDVDisasterRunner(SubprocessRunnerBase):
     def augment_iso(
         self,
         iso_path: Path,
-        redundancy_pct: int = 15,
         timeout: int | None = None,
     ) -> None:
         """Augment an ISO image with RS03 error correction data.
@@ -387,12 +377,10 @@ class SubprocessDVDisasterRunner(SubprocessRunnerBase):
         (#1318).  No thread option is passed: dvdisaster runs as it does
         by default.
 
-        ``redundancy_pct`` is deprecated and **ignored**: RS03 augmented
-        images cannot take a redundancy setting — dvdisaster pads the
-        image to the smallest fitting medium (see
-        :func:`smallest_fitting_medium_bytes`) and the padding *is* the
-        effective redundancy.  The parameter is kept for signature
-        stability only.
+        RS03 augmented images take no redundancy setting: dvdisaster pads
+        the image to the smallest fitting medium
+        (:func:`smallest_fitting_medium_bytes`) and the padding is the
+        parity.
         """
         if not iso_path.exists():
             raise FileNotFoundError(f"ISO file not found: {iso_path}")
@@ -419,7 +407,7 @@ class SubprocessDVDisasterRunner(SubprocessRunnerBase):
                     env=self._env(), timeout=timeout,
                 )
             except subprocess.TimeoutExpired as exc:
-                _augment_timed_out("dvdisaster", iso_path, exc)
+                _augment_timed_out(iso_path, exc)
             except subprocess.CalledProcessError as exc:
                 self._log_stderr("dvdisaster", exc)
                 raise
@@ -523,25 +511,20 @@ class SubprocessDVDisasterRunner(SubprocessRunnerBase):
 class LcsasEccRunner(SubprocessRunnerBase):
     """In-house RS03 verify/repair via the bundled ``lcsas-ecc`` binary.
 
-    Implements the :class:`DVDisasterRunner` protocol so owner-side
-    ``lcsas verify`` / ``restore exec`` keep working when no dvdisaster is
-    installed — the same C89 RS03 codec that ships on the meta disc's
-    tier-1 path (FMT-01).  As of FMT-01 phase 2 it *also* encodes
-    (``augment_iso``), but no command augments with it: ``lcsas stage``
-    (and the burn, session and consolidate commands) always use
-    :class:`SubprocessDVDisasterRunner`, so staging production media needs
-    dvdisaster (#1098).  The format is identical to dvdisaster's, so this reads/repairs/writes any
-    dvdisaster-compatible RS03 image (bidirectionally conformant: real
-    ``dvdisaster -t`` recognises and repairs ``lcsas-ecc``-augmented
-    output, and vice versa).
+    An :class:`ECCRunner`, so ``lcsas verify`` can check an ISO image on a
+    computer with no dvdisaster: the same C89 RS03 codec that ships on the
+    META disc (FMT-01).  It reads and repairs any dvdisaster RS03 image.
+    ``lcsas-ecc augment`` also makes one, which dvdisaster reads and
+    repairs in turn (tests/integration/test_ecc_repair.py), but no lcsas
+    command uses it: staging production media needs dvdisaster (#1098).
 
     ``lcsas-ecc`` exit-code contract (see recovery/src/lcsas-ecc/main.c):
-      0  success (verify: no damage; fix/augment: succeeded / no repair needed)
+      0  success (verify: no damage; fix: succeeded / no repair needed)
       1  damage found (verify) / damage remains (fix: every position it
          could repair and check against the CRCs is written, the rest are
          left as they were; with none, nothing is written, #1188)
       2  no RS03 ECC header (not an augmented image)
-      3  usage / I/O / structural / encode error; fix: a repaired copy that
+      3  usage / I/O / structural error; fix: a repaired copy that
          does not verify where it was repaired (nothing written)
     """
 
@@ -551,64 +534,6 @@ class LcsasEccRunner(SubprocessRunnerBase):
         tmpdir: Path | None = None,
     ) -> None:
         super().__init__(ecc_binary, tmpdir)
-
-    def augment_iso(
-        self,
-        iso_path: Path,
-        redundancy_pct: int = 15,
-        timeout: int | None = None,
-    ) -> None:
-        """Augment an ISO with RS03 ECC using the in-house ``lcsas-ecc``.
-
-        *timeout* defaults to :func:`rs03_augment_timeout` of the image,
-        as for dvdisaster (#1318).
-
-        Writes a dvdisaster-compatible RS03-augmented full-medium image
-        (FMT-01 phase 2): the data sectors, the RS03 ECC header, the CRC
-        layer, and the Reed-Solomon parity layers, padded to the smallest
-        fitting medium on dvdisaster's ladder.  The result is recognised
-        and repairable by real ``dvdisaster -t``/``-f`` as well as by
-        ``lcsas-ecc verify``/``fix``, so the burn pipeline no longer needs
-        dvdisaster installed.
-
-        Operates on a temporary copy and atomically replaces the original
-        on success, mirroring :meth:`SubprocessDVDisasterRunner.augment_iso`.
-
-        ``redundancy_pct`` is deprecated and **ignored**: RS03 augmented
-        images cannot take a redundancy setting — the codec pads to the
-        smallest fitting medium and the padding *is* the effective
-        redundancy.  The parameter is kept for signature stability only.
-        """
-        if not iso_path.exists():
-            raise FileNotFoundError(f"ISO file not found: {iso_path}")
-
-        iso_size = _require_augment_space(iso_path)
-        if timeout is None:
-            timeout = rs03_augment_timeout(iso_size)
-
-        tmp = iso_path.with_suffix(".iso.ecc.tmp")
-        cmd = [self._binary, "augment", str(iso_path), "--out", str(tmp)]
-        started = _log_augment_start(iso_path, iso_size, timeout)
-        try:
-            try:
-                result = subprocess.run(
-                    cmd, capture_output=True, text=True, check=False,
-                    env=self._env(), timeout=timeout,
-                )
-            except subprocess.TimeoutExpired as exc:
-                _augment_timed_out("lcsas-ecc", iso_path, exc)
-            if result.returncode != 0:
-                self._raise_for_ecc_error("augment", iso_path, result)
-            os.rename(tmp, iso_path)
-        except BaseException:
-            if tmp.exists():
-                tmp.unlink()
-            raise
-
-        _logger.info("RS03 error correction added to %s in %s.",
-                     iso_path.stem, _duration_text(time.monotonic() - started))
-        final_size = iso_path.stat().st_size
-        _log_effective_redundancy(final_size, iso_size, tool=" (lcsas-ecc)")
 
     def verify_iso(
         self,
@@ -706,59 +631,26 @@ class LcsasEccRunner(SubprocessRunnerBase):
         )
 
 
-def select_ecc_runner(
-    *,
-    require_augment: bool = False,
-    tmpdir: Path | None = None,
-) -> DVDisasterRunner | None:
-    """Pick the ECC runner for an owner-side verify/repair path (FMT-01).
+def select_ecc_runner(tmpdir: Path | None = None) -> ECCRunner | None:
+    """Pick the tool that checks an owner's ISO image (FMT-01).
 
-    Selection order:
+    1. The real ``dvdisaster`` when it is on ``PATH``: the tool that wrote
+       the parity.
+    2. Otherwise the in-house ``lcsas-ecc``, the C89 RS03 codec that ships
+       on the META disc, so that checking a disc's parity does not depend
+       on an abandoned, externally installed tool.
+    3. ``None`` when neither is there: the caller says so.
 
-    1. The real ``dvdisaster`` binary if it is on ``PATH`` — it covers
-       encode *and* decode and is the byte-exact tool that wrote the
-       parity, so prefer it whenever present.
-    2. Otherwise the in-house ``lcsas-ecc`` binary if it is on ``PATH`` —
-       the same C89 RS03 codec that ships on the meta disc.  As of
-       FMT-01 phase 2 it covers *both* encode (``augment``) and decode
-       (verify/repair), so a host without dvdisaster can still write *and*
-       spend RS03 parity instead of skipping ECC entirely.  This is the
-       whole point of FMT-01: neither half of the disc-integrity layer may
-       depend on an abandoned, externally-installed tool.
-    3. ``None`` when neither is available — the caller then degrades to a
-       portable SHA-256 compare (detect-only) or logs "not verified".
-
-    ``require_augment=True`` restricts the choice to runners that can
-    *write* parity (encode).  Both dvdisaster and ``lcsas-ecc`` now
-    qualify (the latter since FMT-01 phase 2).  ``None`` is returned only
-    when neither encoder is on ``PATH``.
-
-    The burn pipeline does NOT use this selection and is not
-    dvdisaster-free (#1098): the stage, burn, session and consolidate
-    commands always build a :class:`SubprocessDVDisasterRunner`, the
-    stage's tool pre-flight requires dvdisaster
-    (``DVDISASTER_MIN_VERSION``, #731) and the RS03 ECC on every
-    production disc comes from it.  This selection serves the owner-side
-    verify/repair paths (``lcsas verify``, ``restore exec``).
-
-    Criticality asymmetry (why ``lcsas-ecc augment`` is *not* perf-tuned):
-    encode runs at WRITE time, on the owner's machine, which must have
-    dvdisaster (the encoder the stage uses); the in-house augment is
-    defence-in-depth that no command selects today, not on the
-    durability-critical path.  Only DECODE (verify/repair) is durability-critical -- it runs at
-    the heir's RESTORE time, decades out, on a bare machine with no
-    dvdisaster -- so that is the half that must be in-house and is the half
-    we optimise.  ``lcsas-ecc augment`` is intentionally left slow (it fills
-    parity via the erasure decoder rather than a dedicated RS encoder);
-    deliberately not optimised because it is off the critical path.
-
-    The returned object satisfies the :class:`DVDisasterRunner` protocol;
-    callers use ``verify_iso`` / ``repair_iso`` / ``augment_iso``.
+    Staging does not use this selection (#1098): the stage, burn, session
+    and consolidate commands always build a
+    :class:`SubprocessDVDisasterRunner`, the stage's tool pre-flight
+    requires dvdisaster (``DVDISASTER_MIN_VERSION``, #731), and the RS03
+    data on every production disc comes from it.  ``lcsas-ecc augment`` is
+    left slow for that reason: only checking and repairing must be fast on
+    an heir's computer.
     """
     if shutil.which("dvdisaster") is not None:
         return SubprocessDVDisasterRunner(tmpdir=tmpdir)
     if shutil.which("lcsas-ecc") is not None:
-        # lcsas-ecc now encodes as well as decodes, so it satisfies the
-        # augment path too (require_augment no longer excludes it).
         return LcsasEccRunner(tmpdir=tmpdir)
     return None

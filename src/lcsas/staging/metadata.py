@@ -2462,7 +2462,6 @@ source/docs/RESTIC_FORMAT_SPEC.md on the LCSAS META disc.
             "===========================",
             "",
             f"Media type:      {shown.name}",
-            # Not default_ecc_redundancy_pct: that key is ignored (#699).
             "ECC:             dvdisaster RS03, filling the disc",
             f"Label prefix:    {config.label_prefix}",
             "",

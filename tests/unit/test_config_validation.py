@@ -81,23 +81,6 @@ class TestDbPath:
 
 
 class TestEccRedundancy:
-    @pytest.mark.parametrize("pct", [101, -1])
-    def test_a_value_of_the_ignored_key_is_never_wrong(self, tmp_path, pct):
-        """#1222: load_config says the key is ignored, so no value of it
-        can stop a command."""
-        cfg = _with(_base_config(tmp_path), default_ecc_redundancy_pct=pct)
-        assert validate_config(cfg) == []
-
-    def test_ecc_zero_ok(self, tmp_path):
-        cfg = _base_config(tmp_path)
-        cfg = LCSASConfig(**{**cfg.__dict__, "default_ecc_redundancy_pct": 0})
-        assert validate_config(cfg) == []
-
-    def test_ecc_100_ok(self, tmp_path):
-        cfg = _base_config(tmp_path)
-        cfg = LCSASConfig(**{**cfg.__dict__, "default_ecc_redundancy_pct": 100})
-        assert validate_config(cfg) == []
-
     def _toml(self, tmp_path, defaults: str) -> Path:
         for sub in ("mirror", "staging"):
             (tmp_path / sub).mkdir(exist_ok=True)
@@ -121,11 +104,12 @@ class TestEccRedundancy:
 
         from lcsas.config.settings import load_config, unknown_toml_keys
 
-        for value in (15, 30):
+        # #1228: whatever the value: no range, no type.
+        for value in (15, 0, 150, -1, '"15"'):
             caplog.clear()
             path = self._toml(tmp_path, f"ecc_redundancy_pct = {value}\n")
             with caplog.at_level(logging.WARNING, logger="lcsas"):
-                load_config(path)
+                assert validate_config(load_config(path)) == []
             hits = [r for r in caplog.records
                     if "ecc_redundancy_pct" in r.getMessage()]
             assert len(hits) == 1, caplog.text
@@ -221,7 +205,7 @@ class TestRepositoryValidation:
             **{
                 **cfg.__dict__,
                 "mirror_base_path": tmp_path / "no_mirror",
-                "default_ecc_redundancy_pct": 999,
+                "metadata_reserve_bytes": -1,
             }
         )
         errors = validate_config(cfg)

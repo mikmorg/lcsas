@@ -18,7 +18,7 @@ is gated behind ``LCSAS_ECC_REPAIR=1`` so it never runs in the default suite::
 
     LCSAS_ECC_REPAIR=1 pytest tests/integration/test_ecc_repair.py -v -m integration
 
-Validated manually 2026-05-29: augment(15%) → overwrite 20 data sectors →
+Validated manually 2026-05-29: augment → overwrite 20 data sectors →
 repair → extract recovered all 20 files byte-identical.
 """
 
@@ -60,12 +60,8 @@ pytestmark = [
 SECTOR = 2048
 RNG_SEED = 20260529
 NUM_FILES = 20
-# Deprecated and ignored since BURN-07 (RS03 augmented mode cannot take a
-# redundancy setting; it pads to the smallest fitting medium) — still passed
-# through the production wrapper to pin the signature-stability contract.
-REDUNDANCY_PCT = 15
 # Damage well within ECC capacity: 20 sectors out of a multi-hundred-sector
-# data region, far below the configured redundancy.
+# data region, far below the parity a small image gets.
 DAMAGE_SECTORS = 20
 DAMAGE_START_SECTOR = 100
 
@@ -124,7 +120,7 @@ def test_rs03_repairs_bitrot_byte_identical(tmp_path: Path) -> None:
     iso = tmp_path / "vol.iso"
     _make_iso(src, iso)
     base_size = iso.stat().st_size
-    runner.augment_iso(iso, redundancy_pct=REDUNDANCY_PCT)
+    runner.augment_iso(iso)
     padded_size = iso.stat().st_size
     assert padded_size > base_size, "augment must grow the image with ECC"
     # BURN-07 / #732: smallest_fitting_medium_bytes mirrors dvdisaster's
@@ -295,7 +291,7 @@ def test_rs03_fails_loud_when_damage_exceeds_capacity(tmp_path: Path) -> None:
 
     iso = tmp_path / "vol.iso"
     _make_iso(src, iso)
-    runner.augment_iso(iso, redundancy_pct=REDUNDANCY_PCT)
+    runner.augment_iso(iso)
 
     # Obliterate the LAST 80% of the medium's sectors — far beyond any RS03
     # redundancy. (RS03 pads a small image up to a full medium, so the
@@ -387,7 +383,7 @@ def test_lcsas_ecc_repairs_dvdisaster_augmented_image(tmp_path: Path) -> None:
     # Augment with the REAL dvdisaster, then verify with the IN-HOUSE tool.
     iso = tmp_path / "vol.iso"
     _make_iso(src, iso)
-    dvd.augment_iso(iso, redundancy_pct=REDUNDANCY_PCT)
+    dvd.augment_iso(iso)
     assert ecc.verify_iso(iso) is True, (
         "lcsas-ecc must verify a freshly dvdisaster-augmented image clean"
     )
@@ -437,14 +433,11 @@ def test_dvdisaster_repairs_lcsas_ecc_augmented_image(tmp_path: Path) -> None:
     Opt-in via LCSAS_ECC_REPAIR=1 (augment pads to a full ~700 MB medium)
     and requires a runnable lcsas-ecc binary.
     """
-    from lcsas.ecc.dvdisaster import LcsasEccRunner
-
     ecc_bin = _resolve_lcsas_ecc()
     if ecc_bin is None:
         pytest.skip("no runnable lcsas-ecc (build: make -C recovery ecc-arches)")
 
     dvd = SubprocessDVDisasterRunner()
-    ecc = LcsasEccRunner(ecc_binary=ecc_bin)
 
     src = tmp_path / "src"
     src.mkdir()
@@ -457,9 +450,14 @@ def test_dvdisaster_repairs_lcsas_ecc_augmented_image(tmp_path: Path) -> None:
         manifest[name] = hashlib.sha256(data).hexdigest()
 
     # Augment with the IN-HOUSE tool, then verify with the REAL dvdisaster.
+    # No lcsas command encodes with lcsas-ecc, so run it as a person would.
+    plain = tmp_path / "plain.iso"
+    _make_iso(src, plain)
     iso = tmp_path / "vol.iso"
-    _make_iso(src, iso)
-    ecc.augment_iso(iso, redundancy_pct=REDUNDANCY_PCT)
+    subprocess.run([ecc_bin, "augment", str(plain), "--out", str(iso)],
+                   check=True, capture_output=True, text=True)
+    assert iso.stat().st_size == smallest_fitting_medium_bytes(
+        plain.stat().st_size)
     assert dvd.verify_iso(iso) is True, (
         "real dvdisaster must recognise + verify the lcsas-ecc-augmented "
         "image clean (not 'medium.ecc: not present')"
@@ -516,7 +514,7 @@ def test_lcsas_ecc_repairs_crc_layer_damage(tmp_path: Path) -> None:
 
     iso = tmp_path / "vol.iso"
     _make_iso(src, iso)
-    dvd.augment_iso(iso, redundancy_pct=REDUNDANCY_PCT)
+    dvd.augment_iso(iso)
 
     with open(iso, "rb") as f:
         f.seek(16 * SECTOR + 80)
@@ -566,7 +564,7 @@ def _augmented_fixture(tmp_path: Path, seed: int) -> tuple[Path, bytes]:
         )
     iso = tmp_path / "vol.iso"
     _make_iso(src, iso)
-    SubprocessDVDisasterRunner().augment_iso(iso, redundancy_pct=REDUNDANCY_PCT)
+    SubprocessDVDisasterRunner().augment_iso(iso)
     return iso, iso.read_bytes()
 
 

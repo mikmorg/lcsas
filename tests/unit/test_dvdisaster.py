@@ -56,12 +56,6 @@ class TestEffectiveRedundancyWarning:
         # exactly-at-floor is acceptable (>= floor) → INFO, not WARNING.
         assert not [r for r in caplog.records if r.levelname == "WARNING"]
 
-    def test_lcsas_ecc_tool_label_in_message(self, caplog):
-        iso = 100_000_000
-        with caplog.at_level(logging.INFO, logger="lcsas.ecc.dvdisaster"):
-            _log_effective_redundancy(int(iso * 1.20), iso, tool=" (lcsas-ecc)")
-        assert any("(lcsas-ecc)" in r.getMessage() for r in caplog.records)
-
 
 class TestDVDisasterMocked:
     @patch("lcsas.ecc.dvdisaster.subprocess.run")
@@ -71,7 +65,7 @@ class TestDVDisasterMocked:
         iso = tmp_path / "test.iso"
         iso.write_bytes(b"\x00" * 1024)  # dummy ISO file
 
-        runner.augment_iso(iso, redundancy_pct=20)
+        runner.augment_iso(iso)
 
         args = mock_run.call_args[0][0]
         assert "dvdisaster" in args[0]
@@ -81,10 +75,9 @@ class TestDVDisasterMocked:
         # dvdisaster manual, "Setting the redundancy is not possible due to
         # constraints in the format. The codec will automatically choose the
         # size of the smallest fitting medium." — a -n here is a placebo at
-        # best (and would mean 20 *roots*, not 20%, in ECC-file mode).
+        # best (and would mean *roots*, not a percentage, in ECC-file mode).
         # Re-adding it must be a deliberate act.
         assert "-n" not in args
-        assert "20" not in args
         # augment_iso now works on a temp copy then renames; verify the
         # original path is not passed (temp copy is).
         # Just verify dvdisaster was called.
@@ -480,26 +473,18 @@ class TestAugmentTimeLimit:
         """The augment itself refuses it; the limit does not raise."""
         assert rs03_augment_timeout(101_000_000_000) == 7200
 
-    @pytest.mark.parametrize("runner_cls",
-                             [SubprocessDVDisasterRunner, LcsasEccRunner])
-    def test_the_runner_uses_the_limit_of_its_image(self, tmp_path, runner_cls):
+    def test_the_runner_uses_the_limit_of_its_image(self, tmp_path):
         iso = tmp_path / "VOL_HALF.unfinished"
         iso.write_bytes(b"\x00" * 4096)
         size = 50_000_000_000
 
-        def _run(cmd, **kw):
-            if "--out" in cmd:  # lcsas-ecc writes the copy itself
-                with open(cmd[cmd.index("--out") + 1], "wb") as fh:
-                    fh.write(b"\x00" * 4096)
-            return MagicMock(returncode=0)
-
         with (
             patch("lcsas.ecc.dvdisaster.subprocess.run",
-                  side_effect=_run) as run,
+                  return_value=MagicMock(returncode=0)) as run,
             patch("lcsas.ecc.dvdisaster._require_augment_space",
                   return_value=size),
         ):
-            runner_cls().augment_iso(iso)
+            SubprocessDVDisasterRunner().augment_iso(iso)
         assert run.call_args.kwargs["timeout"] == rs03_augment_timeout(size)
         assert run.call_args.kwargs["timeout"] > 24 * 3600
 
@@ -556,35 +541,29 @@ class TestAugmentTimeLimit:
             "RS03 error correction added to ARCHIVE_MD100_2026_0007 in ")]
         assert after > before
 
-    @pytest.mark.parametrize(("runner_cls", "tool"), [
-        (SubprocessDVDisasterRunner, "dvdisaster"),
-        (LcsasEccRunner, "lcsas-ecc"),
-    ])
-    def test_the_time_out_says_what_to_do(
-        self, tmp_path, caplog, runner_cls, tool,
-    ):
+    def test_the_time_out_says_what_to_do(self, tmp_path, caplog):
         import subprocess as sp
 
         iso = tmp_path / "VOL_SLOW.unfinished"
         iso.write_bytes(b"\x00" * 4096)
         with (
             patch("lcsas.ecc.dvdisaster.subprocess.run",
-                  side_effect=sp.TimeoutExpired(tool, 101_079)),
+                  side_effect=sp.TimeoutExpired("dvdisaster", 101_079)),
             patch("lcsas.ecc.dvdisaster._require_augment_space",
                   return_value=4096),
             caplog.at_level(logging.INFO, logger="lcsas.ecc.dvdisaster"),
             pytest.raises(RuntimeError) as raised,
         ):
-            runner_cls().augment_iso(iso)
+            SubprocessDVDisasterRunner().augment_iso(iso)
         assert str(raised.value) == (
-            f"{tool} timed out after 28 h 04 min during ECC augmentation "
+            "dvdisaster timed out after 28 h 04 min during ECC augmentation "
             "of VOL_SLOW. The process was killed. Find what held it up "
             "(another heavy job, a failing disk, too little memory), then "
             "run the same 'lcsas stage' again."
         )
         text = " ".join(caplog.text.split())
         assert (
-            f"{tool} timed out: it had not finished adding RS03 error "
+            "dvdisaster timed out: it had not finished adding RS03 error "
             "correction to VOL_SLOW after 28 h 04 min, and was stopped."
         ) in text
         assert "Then run the same 'lcsas stage' again: it plans this " \
@@ -663,116 +642,15 @@ class TestLcsasEccRunner:
         with pytest.raises(RuntimeError, match="no RS03 ECC header"):
             runner.repair_iso(self._iso(tmp_path))
 
-    def test_augment_invokes_lcsas_ecc(self, tmp_path):
-        """FMT-01 phase 2: augment_iso is now implemented (was a decode-only
-        NotImplementedError) -- it shells out to ``lcsas-ecc augment`` and
-        atomically replaces the original with the augmented image."""
-        iso = self._iso(tmp_path)
-
-        def _fake_run(cmd, **kw):
-            # The encoder writes the --out path; create it so the atomic
-            # rename onto the original succeeds under the mock.
-            out = cmd[cmd.index("--out") + 1]
-            with open(out, "wb") as fh:
-                fh.write(b"\x00" * 4096)
-            return MagicMock(returncode=0)
-
-        with (
-            patch("lcsas.ecc.dvdisaster.subprocess.run",
-                  side_effect=_fake_run) as mock_run,
-            patch("lcsas.ecc.dvdisaster.shutil.disk_usage",
-                  return_value=MagicMock(free=1_073_741_824)),
-        ):
-            LcsasEccRunner().augment_iso(iso)  # must not raise
-        cmd = mock_run.call_args[0][0]
-        assert "augment" in cmd and "--out" in cmd
-
     def test_lcsas_runner_verify_missing_file_raises(self, tmp_path):
         runner = LcsasEccRunner()
         with pytest.raises(FileNotFoundError):
             runner.verify_iso(tmp_path / "absent.iso")
 
-    def test_lcsas_runner_augment_missing_file_raises(self, tmp_path):
-        runner = LcsasEccRunner()
-        with pytest.raises(FileNotFoundError, match="ISO file not found"):
-            runner.augment_iso(tmp_path / "absent.iso")
-
     def test_lcsas_runner_repair_missing_file_raises(self, tmp_path):
         runner = LcsasEccRunner()
         with pytest.raises(FileNotFoundError, match="ISO file not found"):
             runner.repair_iso(tmp_path / "absent.iso")
-
-    def test_augment_image_too_large_raises_oserror(self, tmp_path):
-        """An ISO larger than the biggest RS03 medium → ValueError inside
-        smallest_fitting_medium_bytes, re-raised as OSError so the burn
-        pre-flight surfaces it as a disk/IO problem."""
-        iso = self._iso(tmp_path)
-        runner = LcsasEccRunner()
-        with (
-            patch(
-                "lcsas.ecc.dvdisaster.smallest_fitting_medium_bytes",
-                side_effect=ValueError("image exceeds the largest RS03 medium"),
-            ),
-            pytest.raises(OSError, match="largest RS03 medium"),
-        ):
-            runner.augment_iso(iso)
-
-    def test_augment_insufficient_disk_space_raises(self, tmp_path):
-        """augment_iso budgets the *padded* full-medium size; too little free
-        space → OSError before the subprocess is ever launched."""
-        iso = self._iso(tmp_path)
-        runner = LcsasEccRunner()
-        with (
-            patch(
-                "lcsas.ecc.dvdisaster.shutil.disk_usage",
-                return_value=MagicMock(free=512),
-            ),
-            pytest.raises(OSError, match="Insufficient disk space to augment"),
-        ):
-            runner.augment_iso(iso)
-
-    @patch("lcsas.ecc.dvdisaster.subprocess.run")
-    def test_lcsas_runner_augment_timeout_raises(self, mock_run, tmp_path):
-        """augment_iso raises RuntimeError when lcsas-ecc times out, and
-        cleans up the temp file."""
-        import subprocess as sp
-
-        mock_run.side_effect = sp.TimeoutExpired(cmd="lcsas-ecc", timeout=1)
-        iso = self._iso(tmp_path)
-        runner = LcsasEccRunner()
-        with (
-            patch(
-                "lcsas.ecc.dvdisaster.shutil.disk_usage",
-                return_value=MagicMock(free=1_073_741_824),
-            ),
-            pytest.raises(RuntimeError, match="timed out"),
-        ):
-            runner.augment_iso(iso, timeout=1)
-        assert not iso.with_suffix(".iso.ecc.tmp").exists()
-
-    @patch("lcsas.ecc.dvdisaster.subprocess.run")
-    def test_augment_nonzero_exit_raises_and_cleans_up(self, mock_run, tmp_path):
-        """A non-zero lcsas-ecc augment exit is surfaced via
-        _raise_for_ecc_error, and the partial temp file is removed."""
-        iso = self._iso(tmp_path)
-
-        def _fake_run(cmd, **kw):
-            out = cmd[cmd.index("--out") + 1]
-            with open(out, "wb") as fh:
-                fh.write(b"\x00" * 4096)
-            return MagicMock(returncode=3, stderr="encode error")
-
-        runner = LcsasEccRunner()
-        with (
-            patch("lcsas.ecc.dvdisaster.subprocess.run", side_effect=_fake_run),
-            patch(
-                "lcsas.ecc.dvdisaster.shutil.disk_usage",
-                return_value=MagicMock(free=1_073_741_824),
-            ),
-            pytest.raises(RuntimeError, match="lcsas-ecc augment failed"),
-        ):
-            runner.augment_iso(iso)
-        assert not iso.with_suffix(".iso.ecc.tmp").exists()
 
     @patch("lcsas.ecc.dvdisaster.subprocess.run")
     def test_lcsas_runner_repair_timeout_raises(self, mock_run, tmp_path):
@@ -792,11 +670,14 @@ class TestLcsasEccRunner:
         with pytest.raises(RuntimeError, match="timed out"):
             runner.verify_iso(self._iso(tmp_path))
 
-    def test_satisfies_dvdisaster_protocol(self):
-        from lcsas.ecc.dvdisaster import DVDisasterRunner
+    def test_checks_and_repairs_but_does_not_encode(self):
+        """#1228: no command augments with lcsas-ecc, so the runner has
+        no such method (``lcsas-ecc augment`` itself stays, and
+        tests/integration/test_ecc_repair.py runs it)."""
+        from lcsas.ecc.dvdisaster import ECCRunner
 
-        runner: DVDisasterRunner = LcsasEccRunner()
-        assert hasattr(runner, "augment_iso")
+        runner: ECCRunner = LcsasEccRunner()
+        assert not hasattr(runner, "augment_iso")
         assert hasattr(runner, "verify_iso")
         assert hasattr(runner, "repair_iso")
 
@@ -831,29 +712,6 @@ class TestSelectEccRunner:
 
         mock_which.return_value = None
         assert select_ecc_runner() is None
-
-    @patch("lcsas.ecc.dvdisaster.shutil.which")
-    def test_require_augment_accepts_lcsas_ecc(self, mock_which):
-        from lcsas.ecc.dvdisaster import select_ecc_runner
-
-        # FMT-01 phase 2: lcsas-ecc can now ENCODE (augment), so with only
-        # lcsas-ecc present require_augment=True returns the in-house runner
-        # (was None pre-phase-2, when the in-house tool was decode-only).
-        mock_which.side_effect = lambda name: (
-            "/opt/lcsas/lcsas-ecc" if name == "lcsas-ecc" else None
-        )
-        runner = select_ecc_runner(require_augment=True)
-        assert isinstance(runner, LcsasEccRunner)
-
-    @patch("lcsas.ecc.dvdisaster.shutil.which")
-    def test_require_augment_accepts_dvdisaster(self, mock_which):
-        from lcsas.ecc.dvdisaster import select_ecc_runner
-
-        mock_which.side_effect = lambda name: (
-            "/usr/bin/dvdisaster" if name == "dvdisaster" else None
-        )
-        runner = select_ecc_runner(require_augment=True)
-        assert isinstance(runner, SubprocessDVDisasterRunner)
 
 
 def test_lcsas_ecc_failure_leaves_out_the_progress_lines(tmp_path) -> None:

@@ -116,7 +116,7 @@ def test_rs03_header_matches_binary(tmp_path: Path) -> None:
     (src / "payload.bin").write_bytes(os.urandom(3_000_000))
     iso = tmp_path / "vol.iso"
     _make_iso(src, iso)
-    runner.augment_iso(iso, redundancy_pct=15)
+    runner.augment_iso(iso)
 
     # 2. Parse the header using ONLY the spec's documented offsets.
     offsets = _spec_offsets()
