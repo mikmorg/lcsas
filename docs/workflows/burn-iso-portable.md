@@ -464,6 +464,9 @@ B.
   and `iso_size_bytes`. The `session_id` picks the burn session that the
   receipt's copy beside the catalog names, when that session holds the
   volume (else the volume's newest).
+- The dates of a receipt are recorded as it gives them. One dated before
+  its volume was staged gives a warning (#1334): the clock of the
+  computer that burned the disc was wrong.
 - (Resolved, #968) An import leaves what a local `lcsas burn` leaves. The
   burn session's status follows from its volumes, as after a local burn
   (#1216): `PARTIAL` while some of them have no disc yet, `COMPLETE` once

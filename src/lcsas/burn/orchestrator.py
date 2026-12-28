@@ -88,7 +88,7 @@ from lcsas.db.sessions import (
     update_session_status,
     update_session_volume_iso,
 )
-from lcsas.db.volume_events import add_event
+from lcsas.db.volume_events import add_event, event_now
 from lcsas.db.volume_packs import bulk_link_packs
 from lcsas.db.volumes import (
     create_volume,
@@ -154,7 +154,6 @@ from lcsas.utils.labels import (
     generate_uuid,
     generate_volume_label,
 )
-from lcsas.utils.timestamps import utc_now
 
 if TYPE_CHECKING:
     from lcsas.burn.next_step import BurnPlan
@@ -3883,8 +3882,9 @@ class BurnOrchestrator:
                 # #727: one burn date for this disc.  The disc record, the
                 # verify events and the burn receipt all carry it, so
                 # 'catalog import-receipts' of this receipt on this
-                # catalog sees it was already recorded.
-                burn_date = utc_now()
+                # catalog sees it was already recorded.  Never before what
+                # the catalog holds of the volume (#1216).
+                burn_date = event_now(self._conn, sv.volume_id)
 
                 # Post-burn verification  [S1][BURN-04][FMA-03]
                 # Step 1: PVD Volume ID must match the volume label
@@ -3905,7 +3905,7 @@ class BurnOrchestrator:
                         event_date=burn_date,
                     )
                     if verify_passed:
-                        verified_at = utc_now()
+                        verified_at = event_now(self._conn, sv.volume_id)
 
                 if verify_passed:
                     # VERIFIED (a re-burn already is) in the same

@@ -182,7 +182,7 @@ def _status_before_burning(conn: sqlite3.Connection, volume_id: int) -> str:
         """SELECT detail FROM volume_events
            WHERE volume_id = ? AND event_type = 'NOTE'
              AND detail LIKE 'Status changed: % → BURNING'
-           ORDER BY event_id DESC LIMIT 1""",
+           ORDER BY julianday(event_date) DESC, event_id DESC LIMIT 1""",
         (volume_id,),
     ).fetchone()
     if row is not None and str(row[0]).startswith(

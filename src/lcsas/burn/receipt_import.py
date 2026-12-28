@@ -44,6 +44,7 @@ import json
 import re
 import sqlite3
 from dataclasses import dataclass
+from datetime import timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -133,7 +134,8 @@ def _failed_check_date(
     when a disc was last read and passed: only when that is after
     *checked_at* for every disc is a later-dated pass really later.
     """
-    from lcsas.utils.timestamps import parse_utc, utc_now
+    from lcsas.db.volume_events import event_now
+    from lcsas.utils.timestamps import parse_utc
 
     when = parse_utc(checked_at)
     if when is None:
@@ -152,7 +154,8 @@ def _failed_check_date(
         "ORDER BY julianday(event_date) DESC LIMIT 1",
         (volume_id, location)).fetchone()
     newest = parse_utc(row[0]) if row is not None else None
-    return utc_now() if newest is not None and newest >= when else checked_at
+    return (event_now(conn, volume_id)
+            if newest is not None and newest >= when else checked_at)
 
 
 def _passed_check_date(
@@ -164,11 +167,12 @@ def _passed_check_date(
 
     A failure is as old as its event, or as the "(checked DATE)" in its
     detail when :func:`_failed_check_date` had to date it later."""
-    from lcsas.utils.timestamps import parse_utc, utc_now
+    from lcsas.db.volume_events import event_now
+    from lcsas.utils.timestamps import parse_utc
 
     when = parse_utc(checked_at)
     if when is None:
-        return utc_now()
+        return event_now(conn, disc.volume_id)
     for row in conn.execute(
             "SELECT event_date, detail FROM volume_events "
             "WHERE volume_id = ? AND event_type = 'VERIFY_FAIL' "
@@ -179,7 +183,26 @@ def _passed_check_date(
         failed = parse_utc(said.group(1) if said else row["event_date"])
         if failed is not None and failed > when:
             return checked_at
-    return utc_now()
+    return event_now(conn, disc.volume_id)
+
+
+def _burned_before_stage(burn_date: object, staged_at: object) -> str:
+    """The warning for a receipt whose *burn_date* is before its volume
+    was staged, *staged_at* (#1334): the clock of the computer that
+    burned the disc was behind.  "" otherwise.  The dates of a receipt
+    are recorded as it gives them, so an older check may look newer."""
+    from lcsas.utils.timestamps import parse_utc
+
+    burned, staged = parse_utc(burn_date), parse_utc(staged_at)
+    if burned is None or staged is None or staged - burned < timedelta(
+            minutes=1):
+        return ""
+    return (
+        f"it is dated {burned.isoformat()[:19].replace('T', ' ')}, before "
+        f"its volume was staged "
+        f"({staged.isoformat()[:19].replace('T', ' ')}). The clock of the "
+        f"computer that burned the disc was wrong then: set it before the "
+        f"next burn. The date was recorded as the receipt gives it.")
 
 
 def _receipt_verified_at(burn_date: object) -> str:
@@ -863,6 +886,9 @@ class ReceiptImport:
             commit=False,
         )
         conn.commit()
+        early = _burned_before_stage(burn_date, vol.created_at)
+        if early:
+            logger.warning(f"Receipt '{receipt_file}': {early}")
         # No new disc was recorded, whatever the receipt's date says.
         rechecked = bool(checked) and verify_passed
         self._recorded.append((vol.volume_id, Path(receipt_file), receipt,

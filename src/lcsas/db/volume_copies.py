@@ -635,7 +635,9 @@ def touch_last_verified(
         )
     except DiscChoiceError:
         return False
-    now = utc_now()
+    from lcsas.db.volume_events import event_now
+
+    now = event_now(conn, volume_id)
     conn.execute(
         "UPDATE volume_copies SET last_verified_at = ? WHERE id = ?",
         (now, disc.id),

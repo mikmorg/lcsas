@@ -414,7 +414,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
     """
     from lcsas.db.lifecycle import VolumeLifecycle
     from lcsas.db.sessions import get_staged_iso_path
-    from lcsas.db.volume_events import add_event, iso_check_detail
+    from lcsas.db.volume_events import add_event, event_now, iso_check_detail
     from lcsas.db.volumes import get_volume_by_label
 
     config = _load_config_opt(args)
@@ -533,7 +533,6 @@ def cmd_verify(args: argparse.Namespace) -> int:
                 set_media_batch,
                 touch_last_verified,
             )
-            from lcsas.utils.timestamps import utc_now
 
             # FMA-05: resolve which disc this IS before touching
             # the device — with several ACTIVE discs the owner must
@@ -673,7 +672,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
                             "recorded by 'lcsas verify'; the burn "
                             "date is the date it was recorded"
                         ),
-                        last_verified_at=utc_now(),
+                        last_verified_at=event_now(conn, vol.volume_id),
                         media_serial=media_batch,
                         commit=False,
                     ).id
