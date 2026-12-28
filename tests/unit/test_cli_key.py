@@ -904,7 +904,7 @@ class TestSplitRecordedUnderRepoId:
         db = (tmp_path / "catalog.db").resolve()
         damage = "Catalog integrity check failed (test)"
 
-        def _damaged(db_path: object) -> object:
+        def _damaged(db_path: object, **_kwargs: object) -> object:
             raise RuntimeError(damage)
 
         monkeypatch.setattr(connection, "get_connection", _damaged)

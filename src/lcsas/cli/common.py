@@ -317,7 +317,9 @@ def _refuse_beside_old_catalog(db_path: Path | str) -> None:
         )
 
 
-def _open_existing_catalog(db_path: Path | str) -> sqlite3.Connection:
+def _open_existing_catalog(
+    db_path: Path | str, *, reading: bool = False,
+) -> sqlite3.Connection:
     """Open a catalog read-only-ish, failing if it does not yet exist.
 
     Read-only commands must NOT create the catalog as a side effect (that
@@ -325,7 +327,8 @@ def _open_existing_catalog(db_path: Path | str) -> sqlite3.Connection:
     an existing catalog and verifies its schema without migrating it; an
     uninitialized path raises :class:`CatalogError` with the two ways
     out: ``lcsas init`` for a new archive, ``lcsas catalog rebuild`` for
-    one that has burned discs (:func:`_no_catalog_hint`).
+    one that has burned discs (:func:`_no_catalog_hint`).  *reading* also
+    opens a file that cannot be written, as on a mounted disc (#1222).
     """
     from lcsas.db.connection import get_connection
     from lcsas.db.schema import get_schema_version
@@ -337,7 +340,7 @@ def _open_existing_catalog(db_path: Path | str) -> sqlite3.Connection:
             f"No catalog at {db_path}.",
             recovery_hint=_missing_catalog_hint(Path(db_str)),
         )
-    conn = get_connection(db_path)
+    conn = get_connection(db_path, reading=reading)
     if get_schema_version(conn) == 0:
         conn.close()
         raise CatalogError(
@@ -407,7 +410,8 @@ def _open_catalog(
         Take the catalog lock (waiting up to ``--lock-timeout``) and bring
         the schema up to date.  The two are the same since #964.
     ``read``
-        No lock.  The catalog is not migrated
+        No lock.  The catalog is not migrated, and may be a file that
+        cannot be written, as on a mounted disc
         (:func:`_open_existing_catalog`).
     ``unlocked``
         As ``read``.  Only ``session list`` opens it this way, as it did
@@ -437,7 +441,7 @@ def _open_catalog(
             yield conn
         return
     # _open_existing_catalog refuses a catalog too old to read (#968).
-    conn = _open_existing_catalog(db_path)
+    conn = _open_existing_catalog(db_path, reading=True)
     try:
         _note_newer_catalog(conn, db_path)
         yield conn

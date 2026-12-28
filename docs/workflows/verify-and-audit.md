@@ -460,7 +460,7 @@ For the owner, re-burning all the data is `lcsas consolidate --all --execute`, t
 
 **Steps:**
 
-`lcsas volume show LABEL` prints one volume's events, the newest first, after its status and its discs (#1222; `cmd_volume_show` in `src/lcsas/cli/commands/volume.py`). It only reads the catalog, and needs no config with `--catalog FILE`, so it works on a disc catalog too. The rest is for code and sqlite3:
+`lcsas volume show LABEL` prints one volume's events, the newest first, after its status and its discs (#1222; `cmd_volume_show` in `src/lcsas/cli/commands/volume.py`). It only reads the catalog, and needs no config with `--catalog FILE`, so it works on a disc catalog too, on the mounted disc itself (`lcsas --catalog <disc folder>/catalog.db volume show LABEL`). The rest is for code and sqlite3:
 
 1. The valid event vocabulary is fixed at module load in `VALID_EVENT_TYPES`: `VERIFY_PASS`, `VERIFY_FAIL`, `VERIFY_FAIL_REBURN`, `ECC_REPAIR`, `LOCATION_MOVE`, `CONDITION_CHECK`, `NOTE`, `BURN_RECEIPT_IMPORTED` (`src/lcsas/db/volume_events.py`). The schema enforces this with a `CHECK` constraint.
 2. Append events via `add_event(conn, volume_id, event_type, location=None, detail="", event_date=None, disc_id=None)` — invalid event types raise `ValueError`. `disc_id` (schema v12, #1183) is the disc the event is about (`volume_copies.id`, its disc number), when one is known: a burn's check names the disc it recorded, a disc check the disc it read, a receipt import the disc it recorded, a disc's fate note and move that disc. A burn whose new disc failed names none: no disc of it was recorded. With no `event_date` the event is dated now (`event_now`, #1216): never before the volume's newest event or disc check, so that a computer whose clock is behind cannot hide a failed check. It warns once when its clock is more than a minute behind. Readers order by `event_date`, then `event_id`.
@@ -484,7 +484,7 @@ There is no query for one event type across all volumes; use sqlite3 (`SELECT * 
 **Test coverage:**
 - Existing: `tests/unit/test_db_volume_events.py` is the most-complete test module in this area — every function in `volume_events.py` is covered, including invalid-type rejection (`tests/unit/test_db_volume_events.py:44-50`), every valid type (`tests/unit/test_db_volume_events.py:52-59`), custom event dates (`tests/unit/test_db_volume_events.py:61-68`), and the global cross-volume query with a `limit` (`tests/unit/test_db_volume_events.py:181-190`).
 - Gaps:
-  - No public CLI surface — there is no `lcsas events <label>` or `lcsas events --recent` command, so owners have to drop to sqlite3 or a Python REPL. Worth adding.
+  - No command lists the events of all volumes, such as every recent `VERIFY_FAIL`: that needs sqlite3, as above.
   - `VERIFY_FAIL_REBURN` is written by a burn whose new disc failed its check while the volume already has a disc recorded: a re-burn, or a disc in service at that location (`burn_failed`, `src/lcsas/db/lifecycle.py`; a failing receipt, `failing_receipt_imported`). It, and the read-back's `VERIFY_FAIL` of the same date, say nothing about a recorded disc (#1207); `CONDITION_CHECK` by every ISO image check (`verify LABEL --iso`, `verify --all --iso`). `ECC_REPAIR` is written by no command.
   - There is no "delete-event" or "amend" function — by design, events are append-only — but neither is this constraint documented anywhere visible to the owner.
 

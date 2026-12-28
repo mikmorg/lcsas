@@ -7,6 +7,7 @@ the events: the owner needed sqlite3 to read them.
 from __future__ import annotations
 
 import gzip
+import os
 import sqlite3
 from pathlib import Path
 
@@ -136,3 +137,38 @@ def test_a_catalog_of_an_older_release(tmp_path, capsys) -> None:
     assert "1 in service Home_Shelf 2026-11-23 never -" in flat
     assert ("2026-11-23 18:25 NOTE: Status changed: BURNING \u2192 VERIFIED"
             in flat)
+
+
+@pytest.fixture
+def mounted(tmp_path: Path):
+    """The v10 disc catalog as on a mounted disc: neither the file nor its
+    folder can be written."""
+    disc = tmp_path / "disc"
+    disc.mkdir()
+    db = disc / "catalog.db"
+    db.write_bytes(gzip.decompress(V10.read_bytes()))
+    db.chmod(0o444)
+    disc.chmod(0o555)
+    if os.access(db, os.W_OK):
+        disc.chmod(0o755)
+        pytest.skip("root can write a read-only file")
+    yield db
+    disc.chmod(0o755)
+
+
+def test_the_catalog_on_a_mounted_disc(mounted, capsys) -> None:
+    """The switch to write-ahead logging stopped it: "attempt to write a
+    readonly database", with a hint about free space."""
+    before = mounted.read_bytes()
+    rc, lines = _show(mounted, "LCSAS_TEST_TINY_2026_0001", capsys)
+    assert rc == 0
+    assert "Events, the newest first (times in UTC):" in lines
+    assert mounted.read_bytes() == before
+    assert [p.name for p in mounted.parent.iterdir()] == ["catalog.db"]
+
+
+def test_a_command_that_writes_still_refuses_it(mounted) -> None:
+    """Only a reader passes *reading*: a writer stops at the open, before
+    it has done any work."""
+    with pytest.raises(sqlite3.OperationalError, match="readonly"):
+        get_connection(mounted)

@@ -57,7 +57,9 @@ def _unreadable(db_path: Path | str, why: str) -> CatalogUnreadableError:
     )
 
 
-def get_connection(db_path: Path | str) -> sqlite3.Connection:
+def get_connection(
+    db_path: Path | str, *, reading: bool = False,
+) -> sqlite3.Connection:
     """Open a connection to the archive catalog.
 
     Enables WAL mode, foreign keys, busy_timeout, and uses Row factory
@@ -67,6 +69,11 @@ def get_connection(db_path: Path | str) -> sqlite3.Connection:
     Catalog files are created with owner-only permissions atomically
     by using ``os.open()`` with ``O_CREAT | O_EXCL`` so the file is
     never world-readable even for an instant.
+
+    *reading* is for a command that only reads the catalog.  A file that
+    cannot be written, such as the catalog on a mounted disc, then keeps
+    its journal mode and is read as it is (#1222); without *reading* it
+    is refused with SQLite's "attempt to write a readonly database".
     """
     db_str = str(db_path)
     # The in-memory sentinel is NOT a filesystem path: Path(":memory:") plus
@@ -100,7 +107,11 @@ def get_connection(db_path: Path | str) -> sqlite3.Connection:
         except sqlite3.DatabaseError as exc:
             raise _unreadable(db_path, str(exc)) from exc
         if version <= CURRENT_SCHEMA_VERSION:
-            conn.execute("PRAGMA journal_mode=WAL;")
+            try:
+                conn.execute("PRAGMA journal_mode=WAL;")
+            except sqlite3.OperationalError as exc:
+                if not reading or "readonly" not in str(exc).lower():
+                    raise
         conn.execute("PRAGMA wal_autocheckpoint=1000;")  # explicit: checkpoint every 1000 pages
         conn.execute("PRAGMA foreign_keys=ON;")
         conn.execute("PRAGMA busy_timeout=30000;")
