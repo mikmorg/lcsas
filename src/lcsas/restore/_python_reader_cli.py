@@ -239,7 +239,7 @@ def _run(args: argparse.Namespace) -> int:
 
         if args.list_snapshots:
             snaps = restorer.list_snapshots()
-            if not snaps:
+            if not snaps and not restorer.unreadable_snapshots:
                 print("No snapshots found.", file=sys.stderr)
                 return 0
             for snap in snaps:

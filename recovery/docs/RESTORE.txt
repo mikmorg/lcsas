@@ -512,9 +512,9 @@ Then list that set's snapshots (the password file holds the password;
 
 Output:
 
-  ID        TIME                          PATH
-  a1b2c3d4  2026-01-15T10:30:00.000Z      /home/alice
-  e5f6g7h8  2026-02-12T08:15:00.000Z      /home/alice
+  ID        TIME                                 PATH
+  a1b2c3d4  2026-01-15T10:30:00.123456789+01:00  /home/alice
+  e5f6a7b8  2026-02-12T08:15:00.123456789+01:00  /home/alice
 
 A META disc's copy lists the snapshots made before the META disc was
 burned.  A data disc carries no recovery/bin/, and with one drive the
@@ -994,11 +994,11 @@ If the disc returns I/O errors:
      read, and step 2 can use it.
 
   2. Repair the image with the BUNDLED in-house ECC tool.  Every disc
-     is augmented with DVDisaster RS03 parity (~15% of capacity), and
-     the META disc ships its own RS03 repair tool -- lcsas-ecc -- so
-     you do NOT need to install dvdisaster or anything else.  The
-     easiest path is the one-shot helper, which scans the image and
-     offers to repair it:
+     carries DVDisaster RS03 error-correction data (about 12% of a
+     full disc, more on a part-filled one), and the META disc ships
+     its own RS03 repair tool -- lcsas-ecc -- so you do NOT need to
+     install dvdisaster or anything else.  The easiest path is the
+     one-shot helper, which scans the image and offers to repair it:
 
          sh /mnt/restore.sh --check-disc /media/$USER/USBDISK/disc.iso
 
@@ -1032,22 +1032,23 @@ If the disc returns I/O errors:
      refuses a file that is not exactly a ddrescue map, and says why;
      the image is not touched.
 
-     With the default 15% redundancy, roughly 13-15% of unreadable
-     sectors can be repaired.  Higher configured redundancy raises
-     this proportionally (augmented mode may exceed the configured
-     figure, so treat 13-15% as a conservative floor).  The parity is
-     spread over the disc in small groups of sectors, and each group
-     can lose only so many.  Where a group has lost more, lcsas-ecc
-     still repairs every other group.  It writes a group back only
-     when the parity rebuilds it and the disc's own checksums agree
-     with what it rebuilt; a group it cannot repair, or cannot check
-     because the checksums for it are lost too, is left as it was.
-     It then says how many sectors it repaired (perhaps none) and how
-     many are still damaged, and exits 1.  Use another disc with the
-     same label if you have one.  Without one, go on to step 3 with
-     the image: the restore reads what it can, and lists what it
-     could not in RESTORE_FAILURES.txt.  Treat ANY read error as a
-     signal to re-burn -- do not wait.
+     How much can be repaired: the disc's sectors belong to groups of
+     255, spread over the whole disc.  On a full Blu-ray disc each
+     group can lose at most 30 of its 255 sectors, about 12%; on a
+     part-filled disc it can lose more.  A wrong sector that nothing
+     marks as damaged counts as two.  For your disc's number, run
+        lcsas-ecc info IMAGE
+     and read its line "nroots".  Where a group has
+     lost more, lcsas-ecc still repairs every other group.  It writes
+     a group back only when the parity rebuilds it and the disc's own
+     checksums agree with what it rebuilt; a group it cannot repair,
+     or cannot check because the checksums for it are lost too, is
+     left as it was.  It then says how many sectors it repaired
+     (perhaps none) and how many are still damaged, and exits 1.  Use
+     another disc with the same label if you have one.  Without one,
+     go on to step 3 with the image: the restore reads what it can,
+     and lists what it could not in RESTORE_FAILURES.txt.  Treat ANY
+     read error as a signal to re-burn -- do not wait.
 
      The repair writes the repaired image next to the old one (as
      disc.iso.part) and only then replaces it, so it needs free space
@@ -1224,15 +1225,18 @@ data disc in reach.  Three things can go wrong, and the script says so:
     script names it and asks for another data disc (see question 2
     of "WHAT restore.sh ASKS").
   * A disc of ANOTHER LCSAS archive (none of its backup sets is this
-    archive's): it is refused, its backup sets are not listed and its
+    archive's, and its metadata/RETIRED_SETS.txt names none that is):
+    it is refused, its backup sets are not listed and its
     catalog is not used.  Take it out and put in a disc of this
-    archive.  Discs of different archives (a real one, a drill) are
+    archive.  If every data disc you have is refused so, it is the
+    META disc that is another archive's: use the one that was kept
+    with these discs.  Discs of different archives (a real one, a drill) are
     told apart by their label's first word when the owner gave each
     archive its own label prefix.
     A disc whose backup sets were all retired later (the META disc's
-    metadata/RETIRED_SETS.txt names them) is this archive's: it is
-    used, and the script says which disc each retired set is
-    restored from:
+    metadata/RETIRED_SETS.txt, or a newer data disc's, names them)
+    is this archive's: it is used, and the script says which disc
+    each retired set is restored from:
         photos: retired after 2026-03-02.  Its backups are on the discs
         up to LCSAS_BD25_2026_0010.  To restore it,
         use LCSAS_BD25_2026_0010 as the newest data disc, or, if you do not
@@ -1446,8 +1450,8 @@ WHICH DISC DO I START WITH?
 
 Run the tools from the META disc — the one labelled LCSAS_META.  It
 carries the recovery binaries (bin/<arch>/) and restore.sh.  It holds
-no catalog.  If you have more than one META disc, use the newest one.
-If it fails, try another.
+no catalog.  If you have more than one META disc, use the newest one
+that was kept with these data discs.  If it fails, try another.
 
 For the first DATA disc, insert a disc with the NEWEST label: the
 latest year in the label, then the highest number (for example,
@@ -1620,7 +1624,9 @@ REDUCING SWAP FREQUENCY WITH THE PACK CACHE
 By default restore.sh keeps an opportunistic pack cache in its tools
 folder (LCSAS_PACK_CACHE_DIR=auto; see "THE TOOLS FOLDER").  The first
 time lcsas-restore sees a DATA disc, it copies that disc's packs of the
-backup set into the cache, and says how many MB it copies.  When the
+backup set into the cache, and says so: which folder on this computer,
+and how many MB.  restore.sh deletes that folder once the restore has
+finished (not a folder you named yourself).  When the
 disk has room to spare it copies the disc's packs of the other backup
 sets as well, so that "Restore another backup set?" needs no disc
 again; when it has not, it says so once.  The Python reader (tier 3)

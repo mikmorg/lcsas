@@ -103,21 +103,13 @@ def visible_text(text: str) -> str:
 # ── Progress reporting tunables ──────────────────────────────────
 #
 # Tier-3 restore is slow (a few MB/s at best).  An heir watching a quiet
-# terminal can't tell "frozen" from "still working", so we emit a
-# periodic status line whenever EITHER threshold is reached:
-#
-#   * _PROGRESS_FILES_INTERVAL files have been restored since last emit, OR
-#   * _PROGRESS_BYTES_INTERVAL bytes have been written since last emit.
-#
-# These are module-level so tests can monkeypatch them down to fire
-# on a tiny synthetic repository.  Set environment variable LCSAS_PROGRESS=0
-# to silence progress output entirely.
-_PROGRESS_FILES_INTERVAL = 50
-_PROGRESS_BYTES_INTERVAL = 64 * 1024 * 1024  # 64 MiB
-# #967: and by time, checked after every blob, so a slow restore is
-# never silent (the reviewer saw 9 MB in 75 s with no line): the first
-# line once _PROGRESS_FIRST_SECONDS have passed, then one every
-# _PROGRESS_SECONDS, each with the time left at the rate so far.
+# terminal can't tell "frozen" from "still working", so a status line is
+# printed by time (#967), checked after every blob and file: the first
+# once _PROGRESS_FIRST_SECONDS have passed, then one every
+# _PROGRESS_SECONDS, each with the time left at the rate so far.  Tier 1
+# has the same times (tree.c).  (#1303: not also for every 50 files or
+# 64 MB, which filled the screen of a fast restore.)  Set environment
+# variable LCSAS_PROGRESS=0 to silence progress output entirely.
 _PROGRESS_FIRST_SECONDS = 5.0
 _PROGRESS_SECONDS = 30.0
 #: The pure-Python AES's speed, for the estimate said before the
@@ -305,7 +297,7 @@ except ImportError:
 
     def _decompress_zstd(data: bytes, max_output_size: int = 0) -> bytes:  # noqa: F811
         global _warned_pure_zstd
-        if not _warned_pure_zstd:
+        if not _warned_pure_zstd and not _QUIET:
             _warned_pure_zstd = True
             _log(
                 "zstd: using the slow built-in zstd decoder (about "
@@ -401,8 +393,8 @@ class IntegrityError(Exception):
 
 
 class SnapshotChoiceError(ValueError):
-    """#1064: "latest" was not restored because a snapshot file could
-    not be read (the message is tier 1's)."""
+    """#1064: "latest" was not restored because a snapshot file, or
+    every one of them, could not be read (the message is tier 1's)."""
 
 
 class SnapshotNotFoundError(ValueError):
@@ -977,7 +969,10 @@ def _link_target(node: dict[str, Any]) -> tuple[bytes, str | None]:
         text = node.get("linktarget")
         if not isinstance(text, str):
             return b"", "the link has no target"
-        data = text.encode("utf-8", "surrogatepass")
+        try:
+            data = text.encode("utf-8")
+        except UnicodeEncodeError:  # half a surrogate pair: no character
+            return b"", "the link target cannot be decoded"
     if len(data) > _LINK_TARGET_MAX:
         return b"", "the link target is too long"
     if not data:
@@ -2234,8 +2229,6 @@ class PurePythonRestorer:
         self._progress_total_files: int = 0
         self._progress_done_files: int = 0
         self._progress_done_bytes: int = 0
-        self._progress_last_emit_files: int = 0
-        self._progress_last_emit_bytes: int = 0
         # #967: the bytes of the files to restore (from the count pass),
         # when the restore pass started, and when a line was last said.
         self._progress_total_bytes: int = 0
@@ -2282,6 +2275,12 @@ class PurePythonRestorer:
         self._skipped = {_NR_SPECIAL: 0, _NR_LINK: 0}
         self._files_done = 0
 
+        if not self._snapshots and self._unreadable_snapshots:
+            # #1227: not an empty set (tier 1's words, main.c).
+            raise SnapshotChoiceError(
+                "ERROR: no snapshot file could be read "
+                f"({len(self._unreadable_snapshots)} of them; see the "
+                "warnings above).  Use another copy of the disc.")
         if snapshot_id is not None:
             snap = self._find_snapshot(snapshot_id)
         else:
@@ -2311,8 +2310,6 @@ class PurePythonRestorer:
         # blobs, so the cost is negligible relative to the restore.
         self._progress_done_files = 0
         self._progress_done_bytes = 0
-        self._progress_last_emit_files = 0
-        self._progress_last_emit_bytes = 0
         self._progress_total_files = 0
         self._progress_total_bytes = 0
         self._progress_emitted = False
@@ -2681,15 +2678,15 @@ class PurePythonRestorer:
             if snap.snapshot_id == snapshot_id:
                 return snap
         # Try prefix match
+        # #967: an empty id starts every id, but names no snapshot.
         matches = [
             s for s in self._snapshots
-            if s.snapshot_id.startswith(snapshot_id)
+            if snapshot_id and s.snapshot_id.startswith(snapshot_id)
         ]
         if len(matches) == 1:
             return matches[0]
-        # #967: an empty id starts every id, but names no snapshot.
         many = (f" ({len(matches)} snapshots start with it)"
-                if matches and snapshot_id else "")
+                if matches else "")
         raise SnapshotNotFoundError(
             f"snapshot not found: {snapshot_id}{many}")
 
@@ -3384,12 +3381,12 @@ class PurePythonRestorer:
         return [(snap, tree_missing(snap.tree)) for snap in self._snapshots]
 
     def _emit_progress(self, *, force: bool = False) -> None:
-        """Emit a progress line to stderr if a threshold has been hit.
+        """Emit a progress line to stderr if one is due.
 
         No-op when ``LCSAS_PROGRESS=0`` is set in the environment.
 
         Args:
-            force: Bypass the threshold check (used for the final
+            force: Whether or not one is due (used for the final
                 100% line at end of restore).
         """
         if not self._progress_enabled:
@@ -3397,17 +3394,10 @@ class PurePythonRestorer:
 
         done_files = self._progress_done_files
         done_bytes = self._progress_done_bytes
-        delta_files = done_files - self._progress_last_emit_files
-        delta_bytes = done_bytes - self._progress_last_emit_bytes
         now = time.monotonic()
         wait = (_PROGRESS_SECONDS if self._progress_emitted
                 else _PROGRESS_FIRST_SECONDS)
-        timed = (delta_files > 0 or delta_bytes > 0) and (
-            now - self._progress_last_emit_time >= wait)
-        if not force and not timed and (
-            delta_files < _PROGRESS_FILES_INTERVAL
-            and delta_bytes < _PROGRESS_BYTES_INTERVAL
-        ):
+        if not force and now - self._progress_last_emit_time < wait:
             return
 
         # Skip the force-emit if no files have been restored yet — no
@@ -3417,12 +3407,12 @@ class PurePythonRestorer:
             return
 
         total = self._progress_total_files
-        mb = done_bytes / (1024 * 1024)
+        mb = done_bytes / 1e6
         # #967: of how much, and (not on the last line) the time left at
         # the rate so far.
         of = ""
         if self._progress_total_bytes > 0:
-            of = f" of {self._progress_total_bytes / (1024 * 1024):.1f} MB"
+            of = f" of {self._progress_total_bytes / 1e6:.1f} MB"
             left = self._progress_total_bytes - done_bytes
             elapsed = now - self._progress_started
             if not force and left > 0 and done_bytes > 0 and elapsed >= 1.0:
@@ -3433,8 +3423,6 @@ class PurePythonRestorer:
         else:
             _log(f"Progress: {done_files} files restored, {mb:.1f} MB{of}.")
 
-        self._progress_last_emit_files = done_files
-        self._progress_last_emit_bytes = done_bytes
         self._progress_last_emit_time = now
         self._progress_emitted = True
 
@@ -3447,7 +3435,7 @@ class PurePythonRestorer:
         if total <= 0 or _aes_ctr_fast().backend.name != "pure":
             return
         _log(
-            f"This snapshot holds {total / (1024 * 1024):.1f} MB in "
+            f"This snapshot holds {total / 1e6:.1f} MB in "
             f"{self._progress_total_files} file(s). At about 0.15 MB/s "
             "(the slow built-in AES) that takes about "
             f"{_duration_words(total / _PURE_AES_BYTES_PER_SECOND)}."
@@ -3775,6 +3763,12 @@ def other_sources(
 def _snapshot_sort_key(snap: SnapshotMeta) -> tuple[int, float]:
     """Sort key for snapshots: :func:`time_sort_key` of ``snap.time``."""
     return time_sort_key(snap.time)
+
+
+def has_fast_zstd() -> bool:
+    """Whether zstd data is read with the ``zstandard`` package, not with
+    the slow built-in decoder."""
+    return _HAS_ZSTD
 
 
 _QUIET = False

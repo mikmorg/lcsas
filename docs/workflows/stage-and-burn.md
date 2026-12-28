@@ -10,7 +10,7 @@ crosses through them.
 The pipeline is implemented as a single orchestrator
 (`src/lcsas/burn/orchestrator.py::BurnOrchestrator`) with two entry points.
 `stage()` plans volumes via First-Fit-Decreasing bin-packing
-(`first_fit_decreasing` in `src/lcsas/binpack/algorithm.py`), builds a
+(`fill_volumes` in `src/lcsas/binpack/algorithm.py`), builds a
 hardlinked staging tree (`StagingBuilder.stage_packs` in
 `src/lcsas/staging/builder.py`), injects the **disc catalog** (a copy of
 the SQLite catalog) and the repository metadata of each repository onto every disc
@@ -90,21 +90,26 @@ The end-to-end flow inside a single session:
    ISO: the catalog's used pages plus the rows this stage adds, each file
    rounded up to whole sectors with its directory records, and xorriso's
    fixed overhead.  The reserve kept free on each volume is
-   `max(metadata_reserve_mb, measured + 10 %)`; `lcsas stage` prints it.
+   `max(metadata_reserve_mb, measured + 10 %)`; `lcsas --verbose stage`
+   prints it.  When the metadata takes more than 2% of a disc's space,
+   every stage says how much (#1302).
    When one disc cannot hold the reserve and the smallest pack, the
    stage stops with `DiscMetadataTooLargeError` before anything is
    staged, naming the size and the media type.  The planner
    (`plan_volumes` in `src/lcsas/burn/planning.py`, pure: it reads and
    writes nothing, the reserve is measured by the orchestrator) then
-   wraps `first_fit_decreasing` (`src/lcsas/binpack/algorithm.py`),
+   wraps `fill_volumes` (`src/lcsas/binpack/algorithm.py`),
    producing one volume plan per disc until all packs are placed; each
-   pack counts with its own ISO overhead (`pack_disc_bytes`).  Oversize
+   pack counts with its own ISO overhead (`pack_disc_bytes`).  The packs
+   of one repository are kept together, the repository with the fewest
+   bytes first, so that a restore of one needs few discs (#1302).  That
+   never costs a disc: when it would, the packs are placed by size alone,
+   which fills the discs best but mixes the repositories.  Oversize
    packs (larger than `usable_bytes` less the reserve) raise `ValueError`
    because they can never fit on the chosen media.
 3. **Disk-space pre-flight** — `stage()` refuses when `staging_path`
    has less free space than the session needs: per volume its metadata
-   reserve and its image (on ECC media padded to a full medium), plus
-   one more padded image for `augment_iso`'s working copy, plus the
+   reserve and its image (on ECC media padded to a full medium), plus the
    packs themselves when the staging area is not on the file system of
    every mirror (then they are copied, not hardlinked; #965)
    (`BurnOrchestrator._staging_space_needed`). See
@@ -148,10 +153,10 @@ The end-to-end flow inside a single session:
      working name `<label>.unfinished` and keeps it until the last step
      below (#665).
    - If the media type carries non-zero `ecc_overhead_pct` (i.e. all
-     production media), `dvdisaster -mRS03 -c` augments the ISO
-     in-place via a temporary copy + atomic rename
+     production media), `dvdisaster -mRS03 -c` augments that
+     unfinished ISO in place
      (`SubprocessDVDisasterRunner.augment_iso`; dvdisaster is required:
-     no command stages with `LcsasEccRunner`, #1098). Test media
+     no command stages with `lcsas-ecc`, #1098). Test media
      (`TEST_TINY`) is implicitly skipped — see
      `MediaType.ecc_overhead_pct`. After augmenting, the ISO must be
      exactly the size RS03 gives its pre-ECC image
@@ -185,17 +190,21 @@ The end-to-end flow inside a single session:
      padding is the parity. dvdisaster moves an image up a rung once the
      smaller medium would leave it fewer than 8 parity roots (about
      96.5 % full), so the parity on a rung never drops below about 3.7 %.
-   - A part-filled last volume can still land in the thin band just
-     under a smaller rung (a 4.5 GB ISO on a BD25 volume gets about 4.4 %
-     on the DVD rung). Stage then masters the ISO again with zero padding
-     inside the ISO volume (xorriso `-padding`), just enough that
-     dvdisaster moves it up one rung (4.5 GB becomes 4.53 GB and lands on
-     DVD9 with about 88 % parity), as long as that rung still fits the
-     medium. The padding is recorded as a `NOTE` event on the volume
-     (#732). It pads to the next rung only, not to the medium's own rung:
-     the parity there is already far above the floor, and a full pad
+   - A full Blu-ray volume gets 30 parity roots of 255: at most 30 of
+     every 255 sectors (about 12 %) may be lost. A part-filled last volume
+     can land just under a smaller rung and get fewer (a 4.5 GB ISO on a
+     BD25 volume gets 9 on the DVD rung). When it would get fewer than 30
+     (`RS03_PAD_BELOW_ROOTS`, #1224), stage masters the ISO again with
+     zero padding inside the ISO volume (xorriso `-padding`), just enough
+     that dvdisaster moves it up one rung (4.5 GB becomes 4.53 GB and
+     lands on DVD9 with 118 roots), as long as that rung still fits the
+     medium. The padding is recorded as a `NOTE` event on the volume, with
+     the roots before and after (#732). ISOs of about 0.65-0.71, 4.13-4.53
+     and 7.50-8.24 GB are padded, and on larger discs also those of
+     21.3-23.4 and 42.6-46.7 GB. It pads to the next rung only, not to the
+     medium's own rung: the parity there is already ample, and a full pad
      would turn a tiny last volume into a 24 GB image.
-   - When no rung that fits the medium clears 5 %
+   - When the parity is still below 5 %
      (`MIN_EFFECTIVE_REDUNDANCY_PCT`), the stage fails and names the
      volume and the percentage (#674). That happens only on the medium's
      own rung (an over-full volume).
@@ -435,7 +444,7 @@ labels (`<prefix>_<media_label>_<seq>`) generated via
 **Source refs:** `build_parser()` (`stage` subparser) and `cmd_stage` in
 `src/lcsas/cli/commands/stage.py` and `src/lcsas/cli/parser.py`; `BurnOrchestrator.stage` and
 `BurnOrchestrator._stage_single_volume` in `src/lcsas/burn/orchestrator.py`;
-`first_fit_decreasing` in `src/lcsas/binpack/algorithm.py`;
+`fill_volumes` in `src/lcsas/binpack/algorithm.py`;
 `StagingBuilder` in `src/lcsas/staging/builder.py`;
 `HolographicInjector` in `src/lcsas/staging/metadata.py`;
 `SubprocessXorrisoRunner.create_iso` in `src/lcsas/iso/xorriso.py`;
@@ -452,8 +461,7 @@ and disc-catalog model.
 burned, and the images stay in the staging area until they are burned.
 For each volume staged in one run it needs free space for the volume's
 image (on BD and M-DISC media padded by the error correction to a whole
-disc), its copy of the disc metadata, and one more image while the error
-correction is added. When the staging area is on the same file system as
+disc) and its copy of the disc metadata. When the staging area is on the same file system as
 the mirrors, the packs are hardlinked and take no new space; on another
 file system they are copied and count in full.
 
@@ -461,9 +469,9 @@ Roughly, with full discs:
 
 | Volumes staged in one run | BD25, same file system | BD25, other file system | MDISC100, same file system | MDISC100, other file system |
 |---|---|---|---|---|
-| 1 | 49 GB | 70 GB | 194 GB | 279 GB |
-| 2 | 73 GB | 115 GB | 291 GB | 461 GB |
-| 5 | 146 GB | 252 GB | 582 GB | 1,007 GB |
+| 1 | 24 GB | 46 GB | 97 GB | 182 GB |
+| 2 | 49 GB | 91 GB | 194 GB | 364 GB |
+| 5 | 122 GB | 228 GB | 485 GB | 910 GB |
 
 A first backup of 500 GB is about 24 BD25 discs, and staging all of
 them at once needs about 0.6 TB free (1.1 TB on another file system).
@@ -599,7 +607,8 @@ mirror held when the stage began is copied, and `lcsas stage` says so.
 The check is fast
 when the Python `zstandard` module is installed (the
 `docker/Dockerfile.host-a` image has it); without it LCSAS uses its own
-slower decoder.
+slower decoder, and `stage` warns of that. Before it reads the snapshots
+of a repository, `stage` names it and how many there are.
 
 ## `lcsas burn --session <id>` — burn a previously staged session
 
@@ -1054,14 +1063,13 @@ The DVDisaster step is **always applied** to production media (any
 to bypass it — production archives without ECC cannot survive a single
 read error and were judged a vestigial misfeature (see GH-36).
 
-`dvdisaster -mRS03 -c` is run on the ISO via a temp copy + atomic rename
+`dvdisaster -mRS03 -c` is run on the unfinished ISO itself, with no copy
 (`SubprocessDVDisasterRunner.augment_iso`). dvdisaster is required to
 stage production media: the stage, burn, session and consolidate
 commands always use it, and the stage's tool pre-flight refuses a missing
 or too-old dvdisaster (#731). The in-house `lcsas-ecc` binary can also
 write a bidirectionally dvdisaster-compatible RS03 image
-(`LcsasEccRunner.augment_iso`, FMT-01), but no command stages with it;
-it serves the owner-side verify/repair paths (#1098). See
+(`lcsas-ecc augment`, FMT-01), but no command stages with it (#1098). See
 [`docs/DVDISASTER_RS03_FORMAT.md`](../DVDISASTER_RS03_FORMAT.md) for the
 on-disc RS03 layout. No `-n` is passed (BURN-07): RS03
 augmented images cannot take a redundancy setting — dvdisaster pads the
@@ -1071,15 +1079,14 @@ the effective redundancy (logged per volume after augmentation).
 dvdisaster 0.79.10 does take `--debug -n <sectors>` to force a medium
 size, but `lcsas-ecc augment` has no such option, and dvdisaster warns
 that a forced size can make a damaged image harder to recover; so
-LCSAS pads the ISO instead (#732, above). The `default_ecc_redundancy_pct`
-config knob is deprecated/ignored, and the staging disk-space pre-flight
+LCSAS pads the ISO instead (#732, above). The `[defaults]
+ecc_redundancy_pct` config key is ignored, and the staging disk-space pre-flight
 budgets the augmented size per volume, after any #732 padding
-(`rs03_staged_image_bytes`, which follows dvdisaster's own rule), plus one temp copy for
-augmentation.
+(`rs03_staged_image_bytes`, which follows dvdisaster's own rule).
 
 Test media (`TEST_TINY`, `ecc_overhead_pct == 0`) is **implicitly
 skipped**: `_stage_single_volume` only
-invoke `DvdisasterRunner.augment_iso` when
+invokes `DVDisasterRunner.augment_iso` when
 `media_type.ecc_overhead_pct > 0`. RS03 has a minimum image size that
 the 1 MB test ISO cannot meet, so the implicit skip prevents test runs
 from hitting a `dvdisaster` failure.
@@ -1115,7 +1122,7 @@ older stored counts as `STAGED`.
   a disc of one of those failed its check. `lcsas status` names each such
   volume with its step; the session itself gets no line.
 - **`CLEANED`** — `clean_session` removed ISOs and the staging directory
-  (`BurnOrchestrator.clean_session`).
+  (`SessionCleaner.clean_session`).
 
 Volume statuses (set by the `VolumeLifecycle` events in
 `src/lcsas/db/lifecycle.py`):
@@ -1163,7 +1170,7 @@ The pipeline is interrupt-safe in three places:
    session. There is no "resume this session" command. Either burn the
    waiting volumes with `lcsas burn --session <id>`, or discard the
    session with `lcsas session abort <id>` (`cmd_session_abort`,
-   `BurnOrchestrator.abort_session`) and stage again. An INCOMPLETE
+   `SessionCleaner.abort_session`) and stage again. An INCOMPLETE
    volume must always be discarded this way, and so must a session whose
    stage was killed hard (no `session.json`, #862): `stage` then names
    it as a session whose stage did not finish and gives only the abort
@@ -1227,7 +1234,7 @@ the location is burned. So `session abort` (the session, `--volume`,
 `--dry-run`) refuses with "Not deleting <labels>: staged for <location>
 in burn session <id> together with <labels>, which has a disc in service
 there. ...", and `catalog reconcile` keeps such a ghost and exits 1
-(`half_burned`, `half_burned_refusal` in `src/lcsas/burn/orchestrator.py`).
+(`half_burned`, `half_burned_refusal` in `src/lcsas/burn/clean.py`).
 The refusal says to burn the volume if its ISO is still there, or to
 import the receipt of a disc burned on another computer. Only when it
 cannot be burned any more: `--allow-incomplete-location` on the same
@@ -1255,7 +1262,7 @@ refusal does not name the burn: it names `lcsas burn --session <id>
 
 `lcsas stage --clean --session <id|latest>` deletes the staged ISOs and
 the staging directory, marks the session `CLEANED` and prints its id
-(`cmd_stage`, `BurnOrchestrator.clean_session`). `lcsas burn --session
+(`cmd_stage`, `SessionCleaner.clean_session`). `lcsas burn --session
 <id> --dry-run` of a cleaned session marks each volume a real burn would
 stop on because its ISO is gone (#968). `stage --clean` refuses a session
 with a volume that has no verified disc. The refusal names the burn,
@@ -1316,6 +1323,8 @@ Primary unit tests for this pipeline:
 
 - `tests/unit/test_binpack.py` — FFD correctness, oversize-item handling,
   capacity edge cases, multi-volume layout (1 reference to `TEST_TINY`).
+- `tests/unit/test_sets_kept_together_1302.py` — each repository's packs
+  on few volumes, never at the cost of a disc.
 - `tests/unit/test_burn_orchestrator.py` — one-volume `stage()`,
   oversize-pack rejection, post-burn verify, burn failure rollback,
   key-split drift, and the operator burn protocol.
@@ -1379,17 +1388,17 @@ Refs are by symbol name (line numbers drift); grep the file for the symbol.
 | `BurnOrchestrator._stage_single_volume` | `src/lcsas/burn/orchestrator.py` | `_stage_single_volume` |
 | `BurnOrchestrator.stage` | `src/lcsas/burn/orchestrator.py` | `stage` |
 | `BurnOrchestrator.burn_session` | `src/lcsas/burn/orchestrator.py` | `burn_session` |
-| `BurnOrchestrator.clean_session` | `src/lcsas/burn/orchestrator.py` | `clean_session` |
+| `SessionCleaner.clean_session` | `src/lcsas/burn/clean.py` | `clean_session` |
 | `BurnOrchestrator._gather_packs_for_staging` | `src/lcsas/burn/orchestrator.py` | `_gather_packs_for_staging` |
 | Planning: metadata reserve, bin-packing, minimum fill | `src/lcsas/burn/planning.py` | `metadata_reserve` / `plan_volumes` |
 | Tool version check (injected, #731) | `src/lcsas/burn/tool_versions.py` | `check_tool_versions` |
 | Disc check after a burn (shared with `burn-iso` and `verify`) | `src/lcsas/burn/disc_check.py` | `check_disc` |
 | Burn receipt: shape, file, reading | `src/lcsas/burn/receipt.py` | `BurnReceipt` / `read_receipt` |
-| `first_fit_decreasing` / `estimate_volumes_needed` | `src/lcsas/binpack/algorithm.py` | `first_fit_decreasing` |
+| `fill_volumes` / `estimate_volumes_needed` | `src/lcsas/binpack/algorithm.py` | `fill_volumes` |
 | `StagingBuilder` | `src/lcsas/staging/builder.py` | `StagingBuilder` |
 | `HolographicInjector.inject_metadata` / `inject_catalog` | `src/lcsas/staging/metadata.py` | `HolographicInjector` |
 | `SubprocessXorrisoRunner.create_iso` / `burn_iso` / `verify_disc` | `src/lcsas/iso/xorriso.py` | `SubprocessXorrisoRunner` |
-| `SubprocessDVDisasterRunner.augment_iso` (+ `LcsasEccRunner` fallback) | `src/lcsas/ecc/dvdisaster.py` | `augment_iso` |
+| `SubprocessDVDisasterRunner.augment_iso` | `src/lcsas/ecc/dvdisaster.py` | `augment_iso` |
 | `MediaType` enum / `usable_bytes` | `src/lcsas/config/media.py` | `MediaType` |
 | Re-burn (`VERIFIED`) + ISO cleanup | `src/lcsas/burn/orchestrator.py` | `burn_session` |
 | PARTIAL/COMPLETE of a burn session | `src/lcsas/db/sessions.py` | `get_session` / `list_sessions` |

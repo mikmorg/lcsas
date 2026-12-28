@@ -364,11 +364,12 @@ def test_three_cycles_of_two_collections(archive: _Archive) -> None:
             "not restore the newest backup: burn these discs, then run "
             "'lcsas stage --collection home' again for the next ones."
             ) in text
-    # Each set still has the backups of cycles 1 and 2 at home.
+    # Each set still has the backups of cycles 1 and 2 at home.  The
+    # smaller set goes first (#1302), so it has its newest one too.
     assert "no backup at all" not in text
-    for name in SETS:
+    for name, cycles in (("family", 2), ("personal", 3)):
         listed = _disc_snapshots(first.manifests[0].staging_path, name)
-        assert listed == {_snap(1), _snap(2)}
+        assert listed == {_snap(n) for n in range(1, cycles + 1)}
     _check_restores_alone(a, HOME, first, _held_at(a, HOME))
 
     with _said() as said:

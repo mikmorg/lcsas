@@ -200,7 +200,6 @@ class TestInteractiveRestore:
             staging_path=staging,
             db_path=db_path,
             default_media_type=mt,
-            default_ecc_redundancy_pct=0,
             label_prefix="ITEST",
             # The metadata every TEST_TINY disc carries (#778); 150 KB
             # overflowed the disc once the tier-3 reader grew.

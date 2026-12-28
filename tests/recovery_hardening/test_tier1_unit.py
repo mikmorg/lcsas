@@ -25,6 +25,7 @@ blind test doesn't have to.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -443,6 +444,42 @@ def test_too_many_mount_parents_fails(tmp_path: Path) -> None:
     assert "too many" in err and "mount-parent" in err, err
 
 
+@pytest.mark.parametrize("user, want", [
+    ("alice", 6), (None, 4), ("", 4), ("..", 4), ("a/b", 4), ("x" * 400, 4),
+])
+def test_default_mount_parents_have_the_users_folders(
+        tmp_path: Path, user: str | None, want: int) -> None:
+    """#1227: run by itself, tier 1 looks where the desktop mounts discs
+    (/media/$USER, /run/media/$USER) too, as restore.sh does.  A $USER
+    that is no folder name leaves the two out."""
+    repo = _fixture_repo()
+    if repo is None:
+        pytest.skip("fixture repo not generated; run gen_fixture.py")
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("USER", "LCSAS_MOUNT_DIRS")}
+    if user is not None:
+        env["USER"] = user
+    res = subprocess.run(
+        [str(_find_bin()), "--repo", str(repo), "--password-file",
+         str(_make_pwfile(tmp_path)), "--list-snapshots", "--verbose"],
+        capture_output=True, text=True, env=env, timeout=30)
+    assert res.returncode == 0, res.stderr
+    assert f"mount-parents={want} " in res.stderr, res.stderr
+
+
+def test_default_mount_parents_are_restore_shs() -> None:
+    """#1227: the folders and their order, in tier 1 and in restore.sh."""
+    main_c = (REPO_ROOT / "recovery/src/lcsas-restore/main.c").read_text()
+    table = main_c.split("DEFAULT_MOUNT_PARENTS[] = {")[1].split("};")[0]
+    parents = [path + ("USER" if per_user == "1" else "") for path, per_user
+               in re.findall(r'\{ "([^"]+)", ([01]) \}', table)]
+    sh = (REPO_ROOT / "recovery/scripts/restore.sh").read_text()
+    m = re.search(r'^LCSAS_MOUNT_DIRS_DEFAULT="(.*)"$', sh, re.M)
+    assert m is not None
+    assert m[1].replace("$(id -un 2>/dev/null)", "USER").split(":") == parents
+    assert len(parents) == 6
+
+
 def test_too_many_pack_search_fails(tmp_path: Path) -> None:
     """Sibling of test_too_many_mount_parents: --pack-search has the same
     MAX_PACK_SEARCH cap (64) and must fail loud, not silently truncate.
@@ -544,7 +581,7 @@ def test_list_pending_packs_repo_id_filter(tmp_path: Path) -> None:
 
     res = pending()
     assert res.returncode == 0, res.stderr
-    assert "Total: 3 packs, 21.0 MB. They are on 2 discs.\n" in res.stdout
+    assert "Total: 3 packs, 22.0 MB. They are on 2 discs.\n" in res.stdout
 
     res = pending("--repo-id", "small")
     assert res.returncode == 0, res.stderr
@@ -553,7 +590,7 @@ def test_list_pending_packs_repo_id_filter(tmp_path: Path) -> None:
     assert "vol-b" not in res.stdout
 
     res = pending("--repo-id", "big")
-    assert "Total: 2 packs, 20.0 MB. They are on 2 discs.\n" in res.stdout
+    assert "Total: 2 packs, 21.0 MB. They are on 2 discs.\n" in res.stdout
 
     res = pending("--repo-id", "absent")
     assert res.returncode == 0, res.stderr
@@ -594,9 +631,9 @@ def test_list_pending_packs_counts_a_pack_once(tmp_path: Path) -> None:
                "--catalog", str(db_path), "--list-pending-packs",
                "--repo-id", "s", timeout=5)
     assert res.returncode == 0, res.stderr
-    assert "  HOME_0001: 2 packs (2.0 MB)\n" in res.stdout
-    assert "  AWAY_0002: 2 packs (2.0 MB)\n" in res.stdout
-    assert ("Total: 2 packs, 2.0 MB. They are on 2 discs; some hold the "
+    assert "  HOME_0001: 2 packs (2.1 MB)\n" in res.stdout
+    assert "  AWAY_0002: 2 packs (2.1 MB)\n" in res.stdout
+    assert ("Total: 2 packs, 2.1 MB. They are on 2 discs; some hold the "
             "same packs.\n") in res.stdout, res.stdout
 
 
@@ -740,6 +777,16 @@ def test_fixture_list_snapshots_prints_id_and_path(tmp_path: Path) -> None:
     out = res.stdout
     assert "/test" in out, out
     assert "2026-05-21" in out, out
+    # #1227: the header stands over the columns, as RESTORE.txt shows it.
+    header, *rows = out.splitlines()
+    shown = (REPO_ROOT / "recovery" / "docs" / "RESTORE.txt").read_text()
+    assert f"\n  {header}\n" in shown, header
+    assert rows, out
+    for row in rows:
+        assert row[:8].strip() and row[8:10] == "  ", row
+        date = re.search(r"\d{4}-\d\d-\d\dT", row)
+        assert date is not None and date.start() == header.index("TIME"), out
+        assert row.index("/") == header.index("PATH"), out
 
 
 def test_fixture_verbose_full_restore(tmp_path: Path) -> None:
@@ -774,8 +821,6 @@ def test_fixture_backup_date_lines(tmp_path: Path) -> None:
     and at the end; an older backup with the newest beside it.  (Here,
     in the coverage-c run's list, for main.c's date lines; the readers'
     agreement is test_readers_backup_date.py, with real rustic.)"""
-    import re
-
     repo = _fixture_repo()
     if repo is None:
         pytest.skip("fixture repo not generated; run gen_fixture.py")

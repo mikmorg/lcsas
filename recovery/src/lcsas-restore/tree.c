@@ -52,8 +52,9 @@
 #  define LCSAS_HAS_XATTR 0
 #endif
 
-#define LCSAS_PROGRESS_DEFAULT_BLOBS_PER_TICK 16ULL
-#define LCSAS_PROGRESS_DEFAULT_BYTES_PER_TICK (1024ULL * 1024ULL)
+/* Seconds to the first timed progress line, then between two. */
+#define PROGRESS_FIRST_SECONDS 5
+#define PROGRESS_SECONDS 30
 
 /* T1C-04: hard cap on tree-walk recursion depth.  Each recursion frame
  * costs ~6 KB of stack (fixed name/type/path buffers) plus the live
@@ -338,7 +339,12 @@ decode_node_name(const char *src, const lcsas_json_tok *tok,
                                      sizeof g_stored_name);
     }
     if (n < 0) {
-        why = "the name is too long or badly stored";
+        /* Text that fits the buffer failed to decode (half a surrogate
+         * pair): tier 3 gives the same two reasons. */
+        why = tok && tok->type == LCSAS_JSON_STRING
+                  && tok->end - tok->start < sizeof g_stored_name
+            ? "the name cannot be decoded"
+            : "the name is too long or badly stored";
         if (tok) {
             shown = src + tok->start;
             shown_len = tok->end > tok->start ? tok->end - tok->start : 0;
@@ -766,11 +772,10 @@ lcsas_progress_init(lcsas_progress *p)
     p->enabled = 1;
     p->blobs_done = 0;
     p->bytes_done = 0;
-    p->last_tick_blobs = 0;
-    p->last_tick_bytes = 0;
-    p->blobs_per_tick = LCSAS_PROGRESS_DEFAULT_BLOBS_PER_TICK;
-    p->bytes_per_tick = LCSAS_PROGRESS_DEFAULT_BYTES_PER_TICK;
+    p->last_line = time(NULL);
+    p->timed = 0;
     p->files_done = 0;
+    p->files_kept = 0;
     p->files_total = -1;
     p->bytes_total = -1;
     p->items_failed = 0;
@@ -781,15 +786,15 @@ lcsas_progress_init(lcsas_progress *p)
 static void
 emit_progress_line(const lcsas_progress *p)
 {
-    /* Bytes as whole MB (no decimal point in the number).  The totals
+    /* Bytes as whole MB of 1000000 (no decimal point in the number).  The totals
      * are the snapshot's own (#1008): see lcsas_progress in tree.h. */
-    unsigned long long mb = p->bytes_done / (1024ULL * 1024ULL);
+    unsigned long long mb = p->bytes_done / 1000000ULL;
     if (p->files_total > 0 && p->bytes_total >= 0) {
         fprintf(stderr,
                 "[lcsas-restore] progress: %llu of %lld files, "
                 "%llu of %lld MB\n",
                 p->files_done, p->files_total, mb,
-                p->bytes_total / (1024LL * 1024LL));
+                p->bytes_total / 1000000LL);
     } else {
         fprintf(stderr,
                 "[lcsas-restore] progress: %llu files, %llu MB\n",
@@ -804,6 +809,22 @@ lcsas_progress_start(const lcsas_progress *p)
     emit_progress_line(p);
 }
 
+/* #1303: the line between the first and the last, when one is due. */
+static void
+progress_timed(lcsas_progress *p)
+{
+    time_t now;
+    if (!p->enabled) return;
+    now = time(NULL);
+    if (now < p->last_line) p->last_line = now;  /* the clock was set back */
+    if (now - p->last_line
+            < (p->timed ? PROGRESS_SECONDS : PROGRESS_FIRST_SECONDS))
+        return;
+    emit_progress_line(p);
+    p->last_line = now;
+    p->timed = 1;
+}
+
 /* #1008: one item made that is not a folder.  `bytes` is the size of a
  * file whose data was not read (a file an earlier run finished, a
  * hardlink), so a finished restore ends at the snapshot's total. */
@@ -813,6 +834,7 @@ progress_item(lcsas_progress *p, unsigned long long bytes)
     if (!p) return;
     p->files_done++;
     p->bytes_done += bytes;
+    progress_timed(p);
 }
 
 /* #1008: the "size" of the node at toks[node_idx], or 0. */
@@ -876,30 +898,18 @@ file_node_malformed(const char *src, const lcsas_json_tok *toks,
 void
 lcsas_progress_tick(lcsas_progress *p, unsigned long long blob_len)
 {
-    unsigned long long d_blobs;
-    unsigned long long d_bytes;
-
     if (!p) return;
     /* #1008: counted with the lines off too (the closing count). */
     p->blobs_done++;
     p->bytes_done += blob_len;
-    if (!p->enabled) return;
-
-    d_blobs = p->blobs_done - p->last_tick_blobs;
-    d_bytes = p->bytes_done - p->last_tick_bytes;
-    if (d_blobs >= p->blobs_per_tick || d_bytes >= p->bytes_per_tick) {
-        emit_progress_line(p);
-        p->last_tick_blobs = p->blobs_done;
-        p->last_tick_bytes = p->bytes_done;
-    }
+    progress_timed(p);
 }
 
 void
 lcsas_progress_finish(const lcsas_progress *p)
 {
     if (!p || !p->enabled) return;
-    /* Always emit a final line so the heir sees the closing count
-     * even if the last tick already fired exactly at completion. */
+    /* Always: the heir sees the closing count. */
     emit_progress_line(p);
 }
 
@@ -1189,14 +1199,18 @@ restore_file_node(const char *repo_path,
                 }
                 if (same) {
                     int pk = lcsas_entry_kind(partial);
-                    fprintf(stderr,
-                            "[lcsas-restore] skipping already-restored: %s\n",
-                            target_path);
+                    /* main says how many, once (#1227). */
+                    if (lcsas_verbose)
+                        fprintf(stderr, "[lcsas-restore] skipping "
+                                        "already-restored: %s\n",
+                                target_path);
                     /* #1008: its bytes count as done (the walk counts
                      * the file). */
-                    if (progress)
+                    if (progress) {
+                        progress->files_kept++;
                         progress->bytes_done +=
                             (unsigned long long)expected_size;
+                    }
                     /* #909: a partial file a later, stopped run left
                      * is not needed (tier 3 removes it too). */
                     if (pk == LCSAS_ENTRY_FILE || pk == LCSAS_ENTRY_LINK) {
@@ -1313,9 +1327,9 @@ restore_file_node(const char *repo_path,
         int saved_errno = errno;
         if (saved_errno == ENOSPC || saved_errno == EDQUOT) {
             fprintf(stderr,
-                    "ERROR: target directory out of space "
-                    "(path=%s, errno=%d)\n",
-                    target_path, saved_errno);
+                    "ERROR: target directory out of space: "
+                    "%s (%s)\n",
+                    target_path, strerror(saved_errno));
             errno = saved_errno;
             return LCSAS_TREE_DISK_FULL;
         }
@@ -1397,12 +1411,12 @@ restore_file_node(const char *repo_path,
                     if (saved_errno == ENOSPC || saved_errno == EDQUOT) {
                         off_t cur = lseek(fd, 0, SEEK_CUR);
                         fprintf(stderr,
-                                "ERROR: target directory out of space "
-                                "(path=%s, bytes_written=%lld, "
-                                "errno=%d)\n",
+                                "ERROR: target directory out of space: "
+                                "%s (%s; "
+                                "%lld bytes of it written)\n",
                                 target_path,
-                                (long long)(cur >= 0 ? (long long)cur : -1),
-                                saved_errno);
+                                strerror(saved_errno),
+                                (long long)(cur >= 0 ? (long long)cur : -1));
                         errno = saved_errno;
                         free(blob); rc = LCSAS_TREE_DISK_FULL; break;
                     }
@@ -1448,9 +1462,9 @@ restore_file_node(const char *repo_path,
             int saved_errno = errno;
             if (saved_errno == ENOSPC || saved_errno == EDQUOT) {
                 fprintf(stderr,
-                        "ERROR: target directory out of space "
-                        "(path=%s, errno=%d)\n",
-                        target_path, saved_errno);
+                        "ERROR: target directory out of space: "
+                        "%s (%s)\n",
+                        target_path, strerror(saved_errno));
                 errno = saved_errno;
                 rc = LCSAS_TREE_DISK_FULL;
             } else {
@@ -2088,9 +2102,9 @@ tree_restore_recurse(const char *repo_path,
                     if (saved_errno == ENOSPC
                             || saved_errno == EDQUOT) {
                         fprintf(stderr,
-                                "ERROR: target directory out of space "
-                                "(mkdir path=%s, errno=%d)\n",
-                                node_path, saved_errno);
+                                "ERROR: target directory out of space: "
+                                "%s (%s)\n",
+                                node_path, strerror(saved_errno));
                         rc = LCSAS_TREE_DISK_FULL;
                         goto out;
                     }
@@ -2193,9 +2207,9 @@ tree_restore_recurse(const char *repo_path,
                             || saved_errno == EDQUOT) {
                         /* Issue #221 — out-of-space classifier. */
                         fprintf(stderr,
-                                "ERROR: target directory out of space "
-                                "(symlink path=%s, errno=%d)\n",
-                                node_path, saved_errno);
+                                "ERROR: target directory out of space: "
+                                "%s (%s)\n",
+                                node_path, strerror(saved_errno));
                         rc = LCSAS_TREE_DISK_FULL;
                         goto out;
                     } else if (saved_errno == EPERM

@@ -981,8 +981,9 @@ class TestOrphanedStagingCleanup:
         assert result == []
 
     def test_unmanaged_entries_are_reported(self, tmp_path):
-        """#486: stray ISOs, legacy single-volume dirs and leftover ECC temp
-        files inside a tracked session are listed; session dirs aren't."""
+        """#486: stray files and legacy single-volume dirs are listed;
+        session dirs, and what is in them, aren't (#1228: the ECC step
+        leaves no file of its own there any more)."""
         from lcsas.config.settings import LCSASConfig
         from lcsas.staging.cleanup import detect_unmanaged_staging
 
@@ -996,7 +997,7 @@ class TestOrphanedStagingCleanup:
         active = staging / "2025-02-02T00-00-00.000000+00-00-cafef00d"
         (active / "sub").mkdir(parents=True)
         (active / "V1.iso").write_bytes(b"iso")
-        (active / "sub" / "V2.iso.ecc.tmp").write_bytes(b"killed augment")
+        (active / "sub" / "V2.unfinished").write_bytes(b"killed augment")
         cfg = LCSASConfig(
             mirror_base_path=tmp_path, staging_path=staging, db_path=staging / "catalog.db",
         )
@@ -1015,7 +1016,6 @@ class TestOrphanedStagingCleanup:
             "LCSAS-TINY-0003",
             "LCSAS-TINY-0003.iso",
             "LCSAS-TINY-0003.iso.ecc.tmp",
-            f"{active.name}/sub/V2.iso.ecc.tmp",
         }
 
     def test_clean_orphaned(self, tmp_path):

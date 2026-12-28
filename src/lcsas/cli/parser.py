@@ -964,11 +964,10 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Directory containing extracted volume data "
                              "(skips interactive disc prompts).")
     exec_p.add_argument("--iso-dir", type=Path, default=None,
-                        help="Directory holding original <label>.iso files alongside the "
-                             "mounted discs.  When supplied, each volume's ISO is "
-                             "SHA-256-verified against the catalog before its packs are "
-                             "read.  Applies to interactive restore where "
-                             "--volume-dir is not used.")
+                        help="Directory with the discs' <label>.iso images, if you "
+                             "still have them. When packs on a disc are damaged, "
+                             "the message names its image and says how to repair "
+                             "it. Only for a restore without --volume-dir.")
     exec_p.add_argument("--skip-verify", action="store_true", default=False,
                         help="Skip SHA-256 verification of ingested packs.")
 

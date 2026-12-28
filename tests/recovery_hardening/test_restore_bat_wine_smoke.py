@@ -242,34 +242,37 @@ def _run_bat(
 
 def test_happy_path_discovers_repo_and_invokes_tier1(tmp_path: Path) -> None:
     """With a well-formed meta tree, restore.bat should find the repo and
-    reach the tier-1 invocation (printing the `[tier 1] running` banner).
+    reach the tier-1 invocation (printing the `[tier 1] running` banner):
+    the step the broken-discovery dead-end (UX-01) fails at.
 
-    We do NOT assert a successful restore — the stub repo cannot decrypt
-    anything — only that the script got *past* discovery to the binary,
-    which is the step the broken-discovery dead-end (UX-01) fails at.
+    The fixture repo, as tier 1 checks the password before that banner;
+    the folder on the one stdin line and the password in the environment,
+    as wine's ``set /p`` takes the whole pipe as one answer.
     """
+    fixture_repo = REPO_ROOT / "recovery" / "tests" / "fixtures" / "repo"
+    if not RESTORE_EXE.is_file():
+        pytest.skip(f"{RESTORE_EXE} not present")
+    if not (fixture_repo / "keys").is_dir():
+        pytest.skip("fixture repo not generated; run gen_fixture.py")
+
     prefix = tmp_path / "wineprefix"
     env = _init_prefix(prefix)
 
     meta = tmp_path / "meta"
-    _make_meta_tree(meta)
+    _make_meta_tree(meta, repo_src=fixture_repo)
     _map_drive(prefix, "e", meta)
 
-    target = tmp_path / "restored"
-    target.mkdir()
-
-    # answers.txt equivalent via stdin: target dir, password, plus padding
-    # so any stray `pause`/`set /p` read on an error branch never blocks.
-    stdin_data = f"{target}\nhunter2\n\n\n\n\n"
-    res = _run_bat(env, "e", stdin_data=stdin_data)
+    res = _run_bat(env, "e", stdin_data="E:\\restored\n",
+                   extra_env={"LCSAS_PASSWORD": "test"})
 
     out = res.stdout + res.stderr
-    # Coarse outcome: discovery succeeded far enough to print the recovery
-    # root + repo banner and reach the tier-1 binary invocation.
-    assert "Repo:" in out or "[tier 1]" in out, (
-        "restore.bat did not reach repo discovery / tier-1 under wine; "
-        f"rc={res.returncode}\n--- output ---\n{out}"
-    )
+    # Coarse outcome: discovery succeeded (the banner names the backup
+    # set) and the tier-1 program was started.
+    for said in ("Backup set:", "[tier 1] running"):
+        assert said in out, (
+            f"restore.bat did not get as far as {said!r} under wine; "
+            f"rc={res.returncode}\n--- output ---\n{out}"
+        )
 
 
 def test_wrong_password_is_terminal_no_tier2_fallthrough(

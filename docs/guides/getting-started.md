@@ -26,7 +26,7 @@ You need:
 - A printer, for the cards.
 - Free space on one filesystem for the mirrors (about the size of your
   backed-up data) and for the staging area (the size of one blank disc for
-  each volume you stage in one go, and one more).
+  each volume you stage in one go).
 
 The words this page uses:
 

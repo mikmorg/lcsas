@@ -3,8 +3,8 @@
  *
  * Strict C89.  Allocates 128 * r * (N + p + 3) bytes at entry (V, B and
  * three scratch blocks), bounded by lcsas_scrypt_params_ok(); freed on
- * exit.  For restic defaults (N=32768, r=8, p=1) this is ~32 MiB --
- * acceptable for a recovery binary that runs once.
+ * exit.  That is about 128 MiB for the key files rustic 0.11 writes
+ * (N=2^17, r=8, p=1) and 32 MiB for restic's (N=2^15).
  *
  * Reference: RFC 7914 sections 3 (Salsa20/8), 4 (BlockMix), 5 (SMix),
  * 6 (scrypt).

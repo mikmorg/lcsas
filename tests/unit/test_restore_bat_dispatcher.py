@@ -463,6 +463,61 @@ def _label_body(content: str, label: str) -> list[str]:
     return body
 
 
+#: The line that leads every run but --check-disc past its section.
+_CHECK_DISC = 'if /i not "%~1"=="--check-disc" goto :check_disc_done'
+
+
+def _exits_in_blocks(content: str) -> list[str]:
+    """The ``exit /b`` lines of a .bat that stand inside a ( ) block.  The
+    script opens a block at the end of a line and closes it at the start
+    of one; a bracket opened and closed on one line counts too."""
+    depth = 0
+    found = []
+    for ln in _code(content):
+        bare = re.sub(r"\^.", "", ln)
+        if bare.startswith(")"):
+            depth -= 1
+        printed = re.match(r"(?:>>?\S+\s+)?echo\b", bare)
+        inline = re.search(r"\([^)]*\bexit /b", bare)
+        if re.search(r"\bexit /b", bare) and not printed and (depth or inline):
+            found.append(ln)
+        if not printed and bare.endswith("("):
+            depth += 1
+    assert depth == 0, f"unbalanced: {depth}"
+    return found
+
+
+def test_restore_bat_never_exits_inside_a_block():
+    """#1227 (restore-bat-13): on real Windows an exit code given inside a
+    ( ) block may not reach ``cmd /c``, which then returns 0 (#384).
+    Fourteen exits still stood in one, all of --check-disc's among them:
+    0 for "image not found" would read as "no damage"."""
+    content = RESTORE_BAT.read_text()
+    assert content.count("exit /b") > 30
+    assert _exits_in_blocks(content) == []
+
+
+def test_the_block_check_sees_an_exit_in_a_block():
+    """The check above is not vacuous."""
+    assert _exits_in_blocks(
+        'if "%A%"=="" (\n    echo no ^(A^)\n    if x==y (\n'
+        "        exit /b 3\n    ) else (\n        exit /b 4\n    )\n)\n"
+        "if x==y (echo a & exit /b 5)\necho exit /b 6\nexit /b 7\n") == [
+            "exit /b 3", "exit /b 4", "if x==y (echo a & exit /b 5)"]
+
+
+def test_restore_bat_check_disc_exit_codes():
+    """#1227: each end of --check-disc, by its label.  Run under wine in
+    test_restore_bat_ecc_dispatch_wine.py; on real cmd, windows-e2e."""
+    content = RESTORE_BAT.read_text()
+    assert _CHECK_DISC in _code(content)
+    for label, code in (("intact", 0), ("fixed", 0), ("part_fixed", 1),
+                        ("unread", 3), ("no_arg", 3), ("no_image", 3),
+                        ("folder", 3), ("no_tool", 3), ("no_ecc", 5)):
+        body = _label_body(content, f":check_disc_{label}")
+        assert body[-2:] == ["pause", f"exit /b {code}"], body
+
+
 def test_restore_bat_write_probes_send_errors_away_first():
     """#611: the write probe printed "Access is denied." on every start
     from a disc.  cmd reports a redirect it cannot open itself.  Real cmd
@@ -802,13 +857,15 @@ def test_restore_bat_newest_disc_step_comes_before_the_menu():
     step = code.index(":meta_known")
     ask = code.index('set /p "TARGET=Restore to which folder? [%DEFAULT_TARGET%]: "')
     assert step < code.index(":choose_set") < ask
-    assert code.index('if /i "%~1"=="--check-disc" (') < step
+    assert code.index(_CHECK_DISC) < step
     for line in (
         # rc14 Q7a: the same words as the question with a data disc in.
         "echo  Take the META disc out and put in your NEWEST data disc: the",
         "echo  highest-numbered one you have.  It knows every backup set.  File",
         "echo  Explorer shows only the first 16 characters of the label; the full",
         "echo  label is printed on the disc.",
+        # #1227: run from a copy, no META disc is to come out.
+        "echo  Put your NEWEST data disc in the drive: the highest-numbered one",
         "echo  Press ENTER when it is in; S then ENTER to skip ^(use the copies",
         "echo  on the META disc^); Q then ENTER to quit.",
     ):
@@ -820,6 +877,31 @@ def test_restore_bat_newest_disc_step_comes_before_the_menu():
     read = _label_body(content, ":read_label")
     assert any('"%%A"=="Label:"' in ln and "if not defined RL_LABEL" in ln
                for ln in read), read
+
+
+def test_restore_bat_says_what_happens_1227():
+    """#1227 (restore-bat-15).  Run from a writable copy of the META disc,
+    the newest-disc box told the reader to take a META disc out.  The
+    line after the copy said to wait with the eject until "the binary
+    prompts", though the box right after it asks for it.  The banner
+    showed three lines of paths and a target triple.  The warning about a
+    folder an unknown set was restored into began a sentence at "of"."""
+    code = _code(RESTORE_BAT.read_text())
+    text = "\n".join(code)
+    box = code.index("if not defined LCSAS_RELOCATED goto :newest_box_copy")
+    first = code.index("echo  Take the META disc out and put in your NEWEST data disc: the")
+    second = code.index("echo  Put your NEWEST data disc in the drive: the highest-numbered one")
+    assert box < first < code.index(":newest_box_copy") < second
+    assert "goto :newest_box_said" in code[first:second]
+    assert "echo [lcsas-restore] The META disc can come out of the drive now." in code
+    assert "when the binary" not in text
+    title = code.index("echo                 LCSAS Restore (Windows)")
+    assert code[title:title + 5] == [
+        code[title], "echo ============================================================",
+        "echo.", "echo Backup set:    !SET_NAME!", "echo."], code[title:title + 8]
+    warn = code.index(":target_warn_unknown")
+    assert code[warn + 2].endswith("it may be ANOTHER backup set.  Files")
+    assert code[warn + 5] == "echo   of !SET_NAME! with the same names as that set's"
 
 
 def test_restore_bat_merges_only_index_and_snapshots_from_the_newest_disc():
@@ -976,7 +1058,7 @@ def test_restore_bat_runs_that_do_not_relocate_use_in_place():
     code = _code(content)
     top = code.index('set "TOOLS_TOP=%TOOLS%"')
     assert code[top + 1] == 'if not defined LCSAS_RELOCATED set "TOOLS=%TOOLS%\\in-place"'
-    assert code.index('if /i "%~1"=="--check-disc" (') < top < code.index(":meta_known")
+    assert code.index(_CHECK_DISC) < top < code.index(":meta_known")
     # Made before the first file goes in.
     assert code.index("call :use_tools") < code.index('set "CACHE_OK="')
     merge = _label_body(content, ":merge_fresh")
@@ -1078,8 +1160,7 @@ def test_restore_bat_disc_text_never_breaks_out_of_quotes():
     assert marker[sp + 1] == 'set "_T=!_T:"=#!"' and '("%_T%")' in marker[sp + 2]
     sid = marker.index('if defined MK_SID set "MK_SID=!MK_SID:"=#!"')
     assert sid < marker.index('call :to_number "%MK_SID%" MK_SID_OK')
-    # The banner: the set's folder (a name on a disc) never with %...%.
-    assert "echo Repo:          !REPO!" in code
+    # The set's folder (a name on a disc) is never printed with %...%.
     assert not [ln for ln in code if ln.startswith("echo") and "%REPO%" in ln]
 
 
@@ -1399,11 +1480,15 @@ def test_restore_bat_check_disc_drive_and_part_repair_words():
     the heir is told that, and to use another disc or restore from the
     image."""
     code = "\n".join(_code(RESTORE_BAT.read_text()))
-    guard = code.index('if exist "!CHECK_IMG!\\*" (')
+    guard = code.index('if exist "!CHECK_IMG!\\*" goto :check_disc_folder')
     assert guard < code.index('"!ECC_BIN!" verify "!CHECK_IMG!"')
-    assert "is a drive or a folder, not an image file" in code[guard:]
-    part = code[code.index("if !FRC! equ 1 ("):]
-    part = part[:part.index("exit /b 1")]
+    folder = _label_body(RESTORE_BAT.read_text(), ":check_disc_folder")
+    assert "is a drive or a folder, not an image file" in folder[1]
+    assert folder[-1] == "exit /b 3"
+    assert "if !FRC! equ 1 goto :check_disc_part_fixed" in code
+    body = _label_body(RESTORE_BAT.read_text(), ":check_disc_part_fixed")
+    assert body[-1] == "exit /b 1"
+    part = "\n".join(body)
     for words in ("uncorrectable",
                   "lcsas-ecc repaired in !CHECK_IMG! what it could repair",
                   "another disc with the same label",
@@ -1446,6 +1531,27 @@ def test_restore_bat_marker_names_the_set_and_guards_another_set():
     assert code[i + 2] == 'set "TG_OTHER=1"'
     assert 'if "%~1"=="%SET_ID%" set "MR_SAME=1"' in code
     assert "already holds the restore of ANOTHER backup set.  Files" in "\n".join(code)
+
+
+def test_restore_bat_says_when_the_tools_folder_goes():
+    """#1227 (restore-bat-14): the last lines said that the tools folder
+    "is removed when this script ends", but the relaunch line removes it
+    only after the pause under them: a window closed there leaves it.
+    They now say what each does, only when the relaunch line is to delete
+    it.  Static: wine runs no relaunch line, so it never gets there."""
+    code = _code(RESTORE_BAT.read_text())
+    assert "when this script ends" not in "\n".join(code)
+    says = code.index('set "CLOSE_SAYS=is removed once you press a key here"')
+    assert code[says + 1] == 'set "CLOSE_ELSE=1"'
+    assert code.count('set "CLOSE_ELSE=1"') == 1
+    # Relocated only, with .done written for the relaunch line.
+    assert code.index('(2>nul > "%TOOLS%\\.done" echo.) 2>nul') < says
+    assert (code.index('set "CLOSE_ELSE="')
+            < code.index("if not defined LCSAS_RELOCATED goto :all_done_in_place") < says)
+    line = code.index("if defined CLOSE_ELSE echo If you close the window "
+                      "instead, you may delete that folder yourself.")
+    assert code[line - 1].endswith("!CLOSE_SAYS!.")
+    assert code[line + 1:line + 3] == [":all_done_said", "pause"]
 
 
 def test_restore_bat_names_only_sections_its_guide_has():
@@ -1562,6 +1668,7 @@ def test_restore_bat_refuses_a_disc_of_another_archive_and_asks_about_an_older_o
     assert text.count('call :disc_foreign "%1:\\"') == 3
     assert 'call :say_foreign "!FOREIGN_ROOT!"' in code
     assert "different LCSAS archive ^(it has none of this archive's backup" in text
+    assert "echo  Or this META disc was made for another archive: use the META disc" in code
     # The older-disc question before the merge, and S keeps the copy.
     i = code.index(":merge_fresh")
     assert code[i + 1] == "call :older_check"
@@ -1713,6 +1820,36 @@ def test_restore_bat_s_after_the_disc_came_out_reads_the_drives_again():
     assert code[i + 3] == "if not defined NEWEST_ROOT goto :eof", code[i:i + 5]
     w = code.index('(2>nul > "%TOOLS%\\merged-from.txt" echo !NEWEST_LABEL!) 2>nul')
     assert code[w - 1] == "if not defined NEWEST_LABEL goto :eof"
+
+
+def test_restore_bat_keeps_the_retired_sets_a_newer_disc_names():
+    """#1218: a set retired after the META disc was built is still offered
+    from its copy, and the META disc's list cannot say it was retired.
+    The newest data disc's list is kept in a file of its own and read
+    after the META disc's.  A run that does not relocate reads it only
+    when it wrote it: in-place\\ may hold another run's.  Rows: "a set
+    retired since the META disc was built"."""
+    content = RESTORE_BAT.read_text()
+    code = _code(content)
+    i = code.index("call :merge_newest")
+    assert code[i - 1:i + 3] == [
+        "call :take_retired", "call :merge_newest",
+        "if defined OC_QUIT goto :newest_quit", "call :take_retired"]
+    take = _label_body(content, ":take_retired")
+    assert take[1:4] == ["if not defined NEWEST_ROOT goto :eof",
+                         'call :df_retires "!NEWEST_ROOT!"',
+                         "if not defined DR_OURS goto :eof"]
+    assert take[-2:] == ['set "RT_DISC=1"', "goto :eof"]
+    read = _label_body(content, ":retired_line")
+    first = read.index("call :retired_file")
+    kept = read.index('if defined RT_DISC if exist "%TOOLS%\\retired-from-disc.txt" '
+                      'set "RT_FILE=%TOOLS%\\retired-from-disc.txt"')
+    assert first < kept
+    assert read[kept - 1] == 'if defined LCSAS_RELOCATED set "RT_DISC=1"'
+    # A fresh tools folder has none, nor does the caller's environment.
+    fresh = code[code.index(":tools_cleared"):code.index('call :claim_tools "%TOOLS%"')]
+    assert any(ln.startswith("del ") and "retired-from-disc.txt" in ln for ln in fresh)
+    assert any(" RT_DISC)" in ln for ln in code)
 
 
 def test_restore_bat_no_disc_at_the_older_disc_question_gives_up_aloud():
@@ -1974,9 +2111,10 @@ def test_restore_bat_never_deletes_through_the_tier2_junction():
     # this run is (an earlier run of the other kind may have left one).
     done = _label_body(content, ":restore_done")
     clear_at = done.index('call :t2_clear "%TOOLS_TOP%"')
-    assert done[clear_at + 1:clear_at + 5] == [
+    assert done[clear_at + 1:clear_at + 6] == [
         'call :t2_clear "%TOOLS_TOP%\\in-place"',
         'set "T2_LEFT="',
+        'set "CLOSE_ELSE="',
         'if exist "%TOOLS_TOP%\\tier2-repo\\" set "T2_LEFT=1"',
         'if exist "%TOOLS_TOP%\\in-place\\tier2-repo\\" set "T2_LEFT=1"'], done[clear_at:]
     write = done.index('(2>nul > "%TOOLS%\\.done" echo.) 2>nul')
@@ -2011,11 +2149,16 @@ def test_restore_bat_two_locations_and_a_disc_that_lists_no_backup_1313():
         "echo  RESTORE_WINDOWS.txt.",
     ], say
     assert code.count("call :say_two_locations") == 2
+    # Both forms of the box (a META disc in the drive, or a copy of it in
+    # a folder) go on to the sentence.
     box = code.index("echo  label is printed on the disc.")
-    assert code[box + 1] == "call :say_two_locations"
+    assert code[box + 1:box + 3] == ["goto :newest_box_said", ":newest_box_copy"]
+    said = code.index(":newest_box_said")
+    assert code[said - 1] == "echo  disc." and said > box
+    assert code[said + 1] == "call :say_two_locations"
     newest_in = code.index(":newest_in")
     asked = code.index(":newest_in_ask")
-    assert newest_in < code.index("call :say_two_locations", box + 2) < asked
+    assert newest_in < code.index("call :say_two_locations", said + 2) < asked
     assert "With discs from two locations, the other location's highest-numbered" in restore_sh
 
     # The older-disc note.

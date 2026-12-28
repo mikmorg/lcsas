@@ -271,7 +271,9 @@ records.
 volume map. It also carries every repository's wrapped keys and encrypted
 metadata. So whoever holds one data disc sees every repository's metadata,
 and can brute-force any repository's password offline (§3). Repositories
-share volumes, so no binpack setting changes that.
+share volumes, so no binpack setting changes that. A stage keeps each
+repository's packs together on few discs (#1302), so that a restore needs
+few of them; the metadata is on every disc all the same.
 
 **Collections** (`stage --collection`, #701) do not change it either. A
 collection chooses which repositories' packs go to its location, but each

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import logging
 
-from lcsas.binpack.algorithm import first_fit_decreasing
+from lcsas.binpack.algorithm import fill_volumes, log_unfit
 from lcsas.config.media import ISO_MAX_FILE_BYTES, MediaType
 
 
@@ -23,9 +23,10 @@ def test_warns_on_multiextent_item_that_fits_media(caplog):
 
     items = [("bigpack", five_gib), ("small", 1000)]
     with caplog.at_level(logging.WARNING, logger="lcsas.binpack.algorithm"):
-        selected, remaining = first_fit_decreasing(items, capacity=bdxl)
+        log_unfit(items, bdxl)
+    [volume], _too_large = fill_volumes([items], bdxl)
 
-    assert ("bigpack", five_gib) in selected  # it still gets packed
+    assert ("bigpack", five_gib) in volume  # it still gets packed
     warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
     assert any("multi-extent" in r.getMessage() for r in warnings)
     assert any("bigpack" in r.getMessage() for r in warnings)
@@ -35,7 +36,7 @@ def test_no_warning_for_item_at_limit(caplog):
     """An item of exactly the single-extent limit must not warn."""
     items = [("ok", ISO_MAX_FILE_BYTES)]
     with caplog.at_level(logging.WARNING, logger="lcsas.binpack.algorithm"):
-        first_fit_decreasing(items, capacity=MediaType.BDXL100.usable_bytes)
+        log_unfit(items, MediaType.BDXL100.usable_bytes)
     assert not any(
         "multi-extent" in r.getMessage() for r in caplog.records
     )

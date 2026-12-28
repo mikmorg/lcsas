@@ -227,7 +227,7 @@ def on_their_way_steps(
     the receipts, else ``catalog reconcile --fix``; waiting: the burn
     (or, when ``burn`` refuses it, that refusal's fix), the receipts,
     or the abort."""
-    from lcsas.burn.orchestrator import half_burned
+    from lcsas.burn.clean import half_burned
 
     receipts = "lcsas catalog import-receipts <receipt files>"
     parts = []
@@ -763,14 +763,14 @@ def abort_flag(conn: sqlite3.Connection, session_id: str) -> str:
     the abort is not refused (#1318): " --allow-incomplete-location"
     when a never-burned volume of the session was staged for a location
     where a volume of the same session has a disc in service
-    (:func:`~lcsas.burn.orchestrator.half_burned`), else "".
+    (:func:`~lcsas.burn.clean.half_burned`), else "".
 
     A hint gives the abort as the fix only where the session cannot be
     burned any more (staged before a password split): the volumes are
     then deleted on purpose, and the stage the hint names next completes
     the location.
     """
-    from lcsas.burn.orchestrator import ALLOW_INCOMPLETE_LOCATION, half_burned
+    from lcsas.burn.clean import ALLOW_INCOMPLETE_LOCATION, half_burned
 
     ids = [int(row[0]) for row in conn.execute(
         """SELECT v.volume_id FROM session_volumes sv

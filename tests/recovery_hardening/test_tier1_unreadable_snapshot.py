@@ -15,6 +15,7 @@ snapshot file is damaged in a copy, then:
   3. ``--interactive on`` answering "n": non-zero exit, nothing restored.
   4. ``--interactive on`` answering "y": the older snapshot is chosen.
   5. ``--snapshot <older id>``: chosen without asking.
+  6. No snapshot file can be read: it says so, not "empty repository".
 """
 from __future__ import annotations
 
@@ -120,3 +121,16 @@ def test_latest_with_unreadable_snapshot(tmp_path: Path) -> None:
     assert f"] snapshot {older}" in res.stderr, res.stderr
     assert "could not be read" not in res.stderr.split("Restoring to")[1]
     assert "newest on this disc" not in res.stderr, res.stderr
+
+    # 6. #1227: no snapshot file can be read.
+    for snap in (repo / "snapshots").iterdir():
+        snap.write_bytes(snap.read_bytes()[:20])
+    for choice in ([], ["--snapshot", "latest"], ["--snapshot", older]):
+        t = tmp_path / "t-none"
+        res = run("--restore-folder", str(t), "--interactive", "off", *choice)
+        assert res.returncode == 1, res.stderr
+        assert (f"ERROR: no snapshot file could be read ({len(ids)} of them; "
+                "see the warnings above).  Use another copy of the disc.\n"
+                ) in res.stderr, res.stderr
+        assert "empty repository" not in res.stderr, res.stderr
+        assert _files(t) == []

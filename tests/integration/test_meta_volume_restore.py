@@ -185,7 +185,6 @@ class TestMetaVolumeRestore:
             staging_path=staging,
             db_path=db_path,
             default_media_type=mt,
-            default_ecc_redundancy_pct=0,
             label_prefix="META",
             metadata_reserve_bytes=50_000,
             repositories=repo_configs,

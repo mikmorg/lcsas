@@ -218,6 +218,8 @@ copy_valid_indexes(const char *fixture_repo, const char *dst_repo)
 
 #define L1072_A "LCSAS_TEST_TINY_2026_0001"
 #define L1072_B "LCSAS_TEST_TINY_2026_0002"
+/* #1227: the box for a disc whose copy could not be read. */
+#define SAID_1227 "| A disc in the drive has it, but it could not be read.    |"
 
 /* Write <dir>/data/<xx>/<hex> holding `pack` (`n` bytes) with the byte
  * at `flip` flipped (-1: none), and, with a `label`, the disc's
@@ -317,6 +319,67 @@ read_1072(const char *repo, const lcsas_master_key *mk,
     }
     free(blob);
     return rc;
+}
+
+/* #1227: a pack shorter than the index says is told in words, with its
+ * path; the numbers show only with --verbose. */
+static void
+test_short_pack_words_1227(void)
+{
+    char tmp[] = "/tmp/lcsas_1227_short_XXXXXX";
+    char dir[1200], path[1400], hexname[65], out[4096];
+    lcsas_master_key mk;
+    lcsas_blob_loc bloc;
+    int v;
+    FILE *f;
+    memset(&mk, 0, sizeof mk);
+    memset(&bloc, 0, sizeof bloc);
+    if (mkdtemp(tmp) == NULL) {
+        fprintf(stderr, "FAIL: 1227 mkdtemp\n");
+        fails++;
+        return;
+    }
+    memset(hexname, 'd', 64);
+    hexname[64] = '\0';
+    lcsas_hex_decode(hexname, 32, bloc.pack_id);
+    bloc.length = 64;
+    bloc.uncompressed_length = -1;
+    snprintf(dir, sizeof dir, "%s/data", tmp);
+    mkdir(dir, 0700);
+    snprintf(dir, sizeof dir, "%s/data/dd", tmp);
+    mkdir(dir, 0700);
+    snprintf(path, sizeof path, "%s/data/dd/%s", tmp, hexname);
+    f = fopen(path, "wb");
+    if (f) {
+        fwrite("short", 1, 5, f);
+        fclose(f);
+    }
+    for (v = 0; v < 2; v++) {
+        FILE *log = NULL;
+        size_t n = 0;
+        int rc;
+        lcsas_verbose = v;
+        rc = read_1072(tmp, &mk, &bloc, NULL, NULL, "", &log);
+        lcsas_verbose = 0;
+        if (log) {
+            rewind(log);
+            n = fread(out, 1, sizeof out - 1, log);
+            fclose(log);
+        }
+        out[n] = '\0';
+        if (rc != LCSAS_REPO_ERR_DAMAGED
+                || strstr(out, "ERROR: pack truncated: ") == NULL
+                || strstr(out, path) == NULL
+                || strstr(out, "shorter than it should be") == NULL
+                || (strstr(out, "it has 5 bytes, and needs 64") != NULL)
+                   != v) {
+            fprintf(stderr, "FAIL: 1227 short pack (verbose %d): rc=%d, "
+                    "said:\n%s\n", v, rc, out);
+            fails++;
+        }
+    }
+    snprintf(path, sizeof path, "rm -rf %s", tmp);
+    (void)system(path);
 }
 
 /* A catalog at `path` holding pack `hex` on L1072_A and, when `two`,
@@ -1361,6 +1424,7 @@ test_copy_retry_1072(void)
         if (!cat || rc != LCSAS_REPO_ERR_DAMAGED || !l.reader_quit
                 || lines_with_1072(log, "is required for the next file") != 1
                 || lines_with_1072(log, "|   " L1072_B) != 1
+                || lines_with_1072(log, SAID_1227) != 1
                 || lines_with_1072(log, "|   " L1072_A) != 0) {
             fprintf(stderr, "FAIL: 1134 (15) prompt names the shut disc: "
                             "rc %d\n", rc);
@@ -1401,6 +1465,8 @@ test_copy_retry_1072(void)
                 || lines_with_1072(log, "is required for the next file") != 2
                 || lines_with_1072(log, "|   " L1072_B) != 2
                 || lines_with_1072(log, "|   " L1072_A) != 2
+                || lines_with_1072(log, SAID_1227) != 2
+                || lines_with_1072(log, "errno") != 0
                 || lines_with_1072(log, "pack not found") != 0) {
             fprintf(stderr, "FAIL: 1134 (16) ENTER reads it again: rc %d\n",
                     rc);
@@ -1832,6 +1898,16 @@ main(void)
                 fails++;
             }
         }
+        /* #1227: an empty id names no snapshot, even in a set of one. */
+        {
+            lcsas_snapshot_list one = snaps;
+            one.count = 1;
+            if (lcsas_snapshot_find(&one, "") != -1
+                    || lcsas_snapshot_find(&snaps, "") != -1) {
+                fprintf(stderr, "FAIL: snapshot_find took an empty id\n");
+                fails++;
+            }
+        }
         /* snapshot_find missing returns -1 */
         if (lcsas_snapshot_find(&snaps, "deadbeefdeadbeef") != -1) {
             fprintf(stderr, "FAIL: snapshot_find missing returned !=-1\n");
@@ -2088,13 +2164,15 @@ main(void)
         }
 
         /* Re-run tree_restore: should be idempotent (Issue #92 resume).
-         * The "already restored, skipping" code path in tree.c
-         * (lines 114-119) must trigger because the target file exists
-         * with the expected size. */
+         * The "skipping already-restored" code path in tree.c must
+         * trigger because the target file exists with the expected
+         * size; each such file is named with --verbose only (#1227). */
+        lcsas_verbose = 1;
         rc = lcsas_tree_restore(
             repo, &mk, &ix, FIXTURE_TREE_BLOB_HEX, target, target,
             NULL, NULL
         );
+        lcsas_verbose = 0;
         if (rc != 0) {
             fprintf(stderr, "FAIL: tree_restore re-run rc=%d\n", rc);
             fails++;
@@ -3382,6 +3460,8 @@ main(void)
             (void)system(path);
         }
     }
+
+    test_short_pack_words_1227();
 
     /* #1072: after #909, so the fault sweep's first-100 window is
      * unchanged. */

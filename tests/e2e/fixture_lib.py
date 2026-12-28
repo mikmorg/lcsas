@@ -757,14 +757,13 @@ def build_windows_fixture(
         staging_path=staging,
         db_path=db_path,
         default_media_type=MediaType.TEST_TINY,
-        default_ecc_redundancy_pct=0,
         label_prefix="LCSAS",
         metadata_reserve_bytes=0,
         repositories=repos,
     )
 
     class _NoOpEcc:
-        def augment_iso(self, iso_path: Path, redundancy_pct: int = 15) -> None:
+        def augment_iso(self, iso_path: Path) -> None:
             pass
 
         def verify_iso(self, iso_path: Path) -> bool:

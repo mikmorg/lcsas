@@ -74,6 +74,28 @@ def test_snapshot_flag_restores_that_snapshot(tmp_path: Path) -> None:
     assert "proof.txt" in {p.name for p in non_marker_files(meta / "restored")}, out
 
 
+def test_the_end_counts_the_restored_files_only(tmp_path: Path) -> None:
+    """#1303: one file and one pipe, which Windows cannot make: the
+    restore ends well with a RESTORE_FAILURES.txt, and the end said "2
+    files": it counted that list."""
+    from tests.unit.tier3_repo_builder import PASSWORD, RawNode, build_repo
+
+    if not RESTORE_EXE.is_file():
+        pytest.skip(f"{RESTORE_EXE} not present")
+    repo = build_repo(tmp_path, {"proof.txt": b"count proof\n",
+                                 "pipe": RawNode({"type": "fifo", "mode": 0o644})})
+    prefix = tmp_path / "wineprefix"
+    env = _init_prefix(prefix)
+    meta = tmp_path / "meta"
+    _make_meta_tree(meta, repo_src=repo)
+    _map_drive(prefix, "e", meta)
+    res = _run(env, [], "E:\\restored\n", LCSAS_PASSWORD=PASSWORD.decode())
+    out = res.stdout + res.stderr
+    assert res.returncode == 0, out
+    assert (meta / "restored" / "RESTORE_FAILURES.txt").is_file(), out
+    assert "Restore complete.  1 file restored to:" in out, out
+
+
 def test_snapshot_flag_of_no_snapshot_is_said_before_tier_1(tmp_path: Path) -> None:
     """An id the set has no snapshot for: up to rc11 tier 1 was asked for
     it and failed, and the way to carry on carried the same id.  Since

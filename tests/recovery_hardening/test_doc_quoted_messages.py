@@ -39,8 +39,6 @@ NOT_OURS = {
     "Windows protected your PC": "Windows SmartScreen",
     "show extensions for known file types": "Windows Explorer option",
     "Windows Command Processor": "Windows",
-    "lcsas-restore.exe is not recognized as an internal or external "
-    "command.": "cmd.exe",
     "Add Python to PATH": "the Python installer",
     "No suitable key found": "rustic",
     "wrong password or no key found": "restic",

@@ -9,7 +9,13 @@
  * usage; the lcsas-restore code calling it remains strict C89.
  */
 #include "zstd_dec.h"
+#include <limits.h>
 #include "../../vendored/zstd/zstd.h"
+
+/* zstd.h declares this one only under ZSTD_STATIC_LINKING_ONLY.  With no
+ * declaration, C89 took it to return int: a bound of 2 GiB or more came
+ * back wrong. */
+unsigned long long ZSTD_decompressBound(const void *src, size_t srcSize);
 
 /*
  * Decode-or-probe.  When `out == NULL` we return the upper bound on
@@ -42,8 +48,8 @@ lcsas_zstd_decode(const void *src, size_t src_len,
         if (s == ZSTD_CONTENTSIZE_UNKNOWN) {
             /* Restic v2 index frames omit the content-size hint;
              * derive a safe upper bound from block headers. */
-            size_t bound = ZSTD_decompressBound(src, src_len);
-            if (ZSTD_isError(bound)) return -1;
+            unsigned long long bound = ZSTD_decompressBound(src, src_len);
+            if (bound == ZSTD_CONTENTSIZE_ERROR || bound > (unsigned long)LONG_MAX) return -1;
             return (long)bound;
         }
         return (long)s;
@@ -62,9 +68,9 @@ lcsas_zstd_frame_size(const void *src, size_t src_len)
         return 0;
     }
     if (s == ZSTD_CONTENTSIZE_UNKNOWN) {
-        size_t bound = ZSTD_decompressBound(src, src_len);
-        if (ZSTD_isError(bound)) return 0;
-        return (unsigned long long)bound;
+        unsigned long long bound = ZSTD_decompressBound(src, src_len);
+        if (bound == ZSTD_CONTENTSIZE_ERROR) return 0;
+        return bound;
     }
     return s;
 }

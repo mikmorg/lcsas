@@ -1,49 +1,12 @@
 /*
- * test_path.c -- path-traversal safety.  Mirrors
- * tests/unit/test_restic_fallback_path_traversal.py.
+ * test_path.c -- decoding and checking the names of restored items.  The
+ * Python twin is tests/unit/test_restic_fallback_node_names.py.
  */
 #include "path.h"
 #include <stdio.h>
 #include <string.h>
 
 static int fails = 0;
-
-static void
-expect_safe(const char *label, const char *name, int want_ok)
-{
-    int rc = lcsas_path_safe_name(name);
-    int got_ok = (rc == 0);
-    if (got_ok != want_ok) {
-        fprintf(stderr, "FAIL %s name='%s' rc=%d (want %s)\n",
-                label, name, rc, want_ok ? "OK" : "REJECT");
-        fails++;
-    }
-}
-
-static void
-expect_win(const char *label, const char *name, int want_ok)
-{
-    int rc = lcsas_path_safe_name_windows(name);
-    int got_ok = (rc == 0);
-    if (got_ok != want_ok) {
-        fprintf(stderr, "FAIL %s name='%s' rc=%d (want %s)\n",
-                label, name, rc, want_ok ? "OK" : "REJECT");
-        fails++;
-    }
-}
-
-static void
-expect_sym(const char *label, const char *root, const char *from,
-           const char *target, int want_ok)
-{
-    int rc = lcsas_path_safe_symlink(root, from, target);
-    int got_ok = (rc == 0);
-    if (got_ok != want_ok) {
-        fprintf(stderr, "FAIL %s root=%s from=%s tgt=%s rc=%d (want %s)\n",
-                label, root, from, target, rc, want_ok ? "OK" : "REJECT");
-        fails++;
-    }
-}
 
 /* Issue #781: `in` (escaped text, in_len bytes) must decode to `want`
  * (want_len raw bytes); want_len < 0 means "must be refused". */
@@ -146,13 +109,17 @@ test_unescape(void)
         fails++;
     }
 
-    /* Path safety on the DECODED bytes. */
+    /* Path safety on the DECODED bytes.  Issue #195 -- the names its
+     * text gives are among them. */
     expect_reason("ok",       lcsas_name_refusal("a.txt", 5), 0);
     expect_reason("dots ok",  lcsas_name_refusal("...", 3), 0);
     expect_reason("empty",    lcsas_name_refusal("", 0), 1);
     expect_reason("dot",      lcsas_name_refusal(".", 1), 1);
     expect_reason("dotdot",   lcsas_name_refusal("..", 2), 1);
     expect_reason("slash",    lcsas_name_refusal("a/b", 3), 1);
+    expect_reason("absolute", lcsas_name_refusal("/etc/passwd", 11), 1);
+    expect_reason("escape",   lcsas_name_refusal("../etc/passwd", 13), 1);
+    expect_reason("trail",    lcsas_name_refusal("foo/..", 6), 1);
     expect_reason("nul",      lcsas_name_refusal("a\0b", 3), 1);
 
     /* The Windows rule. */
@@ -161,6 +128,8 @@ test_unescape(void)
                       "\xc3\xa9\xe2\x80\x8b\xf0\x9f\x98\x80\xf4\x8f\xbf\xbf",
                       13), 0);
     expect_reason("win bs",   lcsas_name_windows_refusal("a\\b", 3), 1);
+    expect_reason("win escape", lcsas_name_windows_refusal("..\\evil", 7), 1);
+    expect_reason("win drive", lcsas_name_windows_refusal("C:evil", 6), 1);
     expect_reason("win colon",lcsas_name_windows_refusal("a:b", 3), 1);
     expect_reason("win star", lcsas_name_windows_refusal("a*", 2), 1);
     expect_reason("win q",    lcsas_name_windows_refusal("a?", 2), 1);
@@ -243,54 +212,6 @@ test_unescape(void)
 int main(void)
 {
     test_unescape();
-
-    expect_safe("plain",         "foo/bar",       1);
-    expect_safe("deep",          "a/b/c/d.txt",   1);
-    expect_safe("dotdot",        "foo/../bar",    0);
-    expect_safe("dotdot-start",  "../bar",        0);
-    expect_safe("absolute",      "/etc/passwd",   0);
-    expect_safe("empty",         "",              0);
-    expect_safe("trailing-slash","foo//bar",      0);
-    expect_safe("dot-only",      ".",             1);
-    /* Issue #195 — pin verbatim cases cited in the issue text so
-     * regressions surface against the exact strings reviewers expect
-     * the safety check to reject. */
-    expect_safe("dotdot-passwd", "../etc/passwd", 0);
-    expect_safe("abs-bare",      "/abs",          0);
-    expect_safe("dotdot-trail",  "foo/..",        0);
-
-    /* Symlinks */
-    expect_sym("relative inside", "/restore", "/restore/a", "b",        1);
-    expect_sym("relative escape", "/restore", "/restore/a", "../../etc/passwd", 0);
-    /* Absolute targets allowed (issue #187 — user decision to match
-     * tier-2 / rustic behaviour).  See path.c comment for the
-     * containment-property tradeoff.  FORMAT.txt PATH SAFETY documents
-     * this as "restored as-is ... containment is NOT guaranteed"
-     * (reconciled in T1C-03 — the doc previously claimed rejection). */
-    expect_sym("absolute",        "/restore", "/restore/a", "/etc/passwd",      1);
-    expect_sym("dotdot to root",  "/restore", "/restore/a", "..",       1);  /* lands at /restore */
-    expect_sym("dotdot past root","/restore", "/restore",   "..",       0);
-
-    /* Issue #619: the Windows rule for a relative path. */
-    expect_win("win plain",      "foo\\bar/baz",  1);
-    expect_win("win dotdot bs",  "..\\evil",      0);
-    expect_win("win dotdot mid", "a\\..\\b",     0);
-    expect_win("win dotdot end", "a\\..",         0);
-    expect_win("win lead bs",    "\\abs",         0);
-    expect_win("win empty seg",  "a\\\\b",       0);
-    expect_win("win mixed empty","a/\\b",         0);
-    expect_win("win drive",      "C:evil",        0);
-    expect_win("win drive abs",  "C:\\x",        0);
-    expect_win("win stream",     "a\\b:stream",  0);
-    expect_win("win dotdot fs",  "a/../b",        0);
-    expect_win("win abs",        "/abs",          0);
-    expect_win("win empty",      "",              0);
-    expect_win("win dots ok",    "...\\a..b",    1);
-    /* The POSIX rule keeps '\' as a name byte. */
-#ifndef _WIN32
-    expect_safe("posix bs",      "..\\x",        1);
-    expect_safe("posix colon",   "C:x",           1);
-#endif
 
     if (fails == 0) printf("test_path: OK\n");
     return fails ? 1 : 0;

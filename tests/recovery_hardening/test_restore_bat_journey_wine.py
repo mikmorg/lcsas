@@ -542,14 +542,17 @@ def test_newest_data_disc_first_on_one_drive(fresh: _Wine, tmp_path: Path) -> No
         assert (tools / "recovery" / "scripts" / "restore.bat").is_file(), out
         assert "copied recovery files to" in step, step
         # rc14 Q7a: "the highest-numbered one", as the question asked
-        # with a data disc in says.
-        c7 = ("Take the META disc out and put in your NEWEST data disc: the\r\n"
-              " highest-numbered one you have.  It knows every backup set.  File\r\n"
-              " Explorer shows only the first 16 characters of the label; the full\r\n"
-              " label is printed on the disc.")
-        assert c7 in step, step
+        # with a data disc in says.  wine runs no relaunch line, so this
+        # run stays on the disc and gets the words of a run from a copy
+        # (#1227); the relocated copy's are read below.
+        box = ("Put your NEWEST data disc in the drive: the highest-numbered one\r\n"
+               " you have.  It knows every backup set.  File Explorer shows only the\r\n"
+               " first 16 characters of the label; the full label is printed on the\r\n"
+               " disc.\r\n")
+        assert box in step, step
+        assert "Take the META disc out" not in step, step
         # #1313: discs from two locations, one sentence in the box.
-        assert (" label is printed on the disc.\r\n"
+        assert (" disc.\r\n"
                 " With discs from two locations, the other location's "
                 "highest-numbered\r\n"
                 " disc may list a newer backup: see \"THE NEWEST DATA DISC FIRST\" in\r\n"
@@ -565,7 +568,12 @@ def test_newest_data_disc_first_on_one_drive(fresh: _Wine, tmp_path: Path) -> No
         run = _Run(wine, f"{tools_win}\\recovery\\scripts\\restore.bat",
                    {"LCSAS_RELOCATED": "D:\\", "LCSAS_ANOTHER_SET": "0"})
         try:
-            run.expect("Newest data disc: ")
+            step = run.expect("Newest data disc: ")
+            c7 = ("Take the META disc out and put in your NEWEST data disc: the\r\n"
+                  " highest-numbered one you have.  It knows every backup set.  File\r\n"
+                  " Explorer shows only the first 16 characters of the label; the full\r\n"
+                  " label is printed on the disc.")
+            assert c7 in step, step
             # Eject the META disc, put the newest data disc in: same letter.
             _map_drive(wine.prefix, "d", disc_b)
             run.send("")
@@ -2144,11 +2152,16 @@ def test_lcsas_repo_naming_two_sets_is_refused(fresh: _Wine, tmp_path: Path) -> 
         assert "more than one backup set is called family PHOTOS" in out, out
         assert one.repo_id in out and two.repo_id in out, out
         assert "Restore to which folder?" not in out, out
-        rc, out = _quick(wine, "D:\\recovery\\scripts\\restore.bat",
-                         {**env, "LCSAS_BACKUP_SET": two.repo_id})
-        repo_line = [ln for ln in out.splitlines() if ln.startswith("Repo: ")]
-        assert len(repo_line) == 1 and repo_line[0].rstrip().endswith(two.repo_id), out
-        assert "more than one backup set" not in out, out
+        # Each set's own password, which the other set refuses, shows
+        # which of the two the id picked.
+        for s, password, want in ((two, two.password, 0), (one, one.password, 0),
+                                  (one, two.password, 77)):
+            rc, out = _quick(wine, "D:\\recovery\\scripts\\restore.bat --list-snapshots",
+                             {**env, "LCSAS_BACKUP_SET": s.repo_id,
+                              "LCSAS_PASSWORD": password})
+            assert rc == want, f"{s.repo_id}: rc={rc}\n{out}"
+            assert "more than one backup set" not in out, out
+            assert ("The snapshots of Family photos" in out) == (want == 0), out
     finally:
         _make_writable(meta)
 

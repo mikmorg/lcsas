@@ -23,6 +23,7 @@ resume.sh run and the real relocation's re-exec run under /bin/sh.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import signal
 import stat
@@ -144,6 +145,41 @@ def _cache(stdout: str) -> str:
     return next(ln[7:] for ln in stdout.splitlines() if ln.startswith("CACHE: "))
 
 
+def test_the_end_counts_what_the_restore_counted(tmp_path: Path) -> None:
+    """#1303: the restore's own lines count every item that is not a
+    folder; the end counted regular files, so a restore of one file and
+    one link ended "1 file".  The list the program wrote of what it could
+    not make (a special file, with exit 0) and the marker are not
+    restored items; a file of that name from the backup is one."""
+    out = tmp_path / "out"
+    (out / "folder").mkdir(parents=True)
+    (out / "folder" / "a.txt").write_text("a")
+    (out / "folder" / "link").symlink_to("a.txt")
+    (out / "dangling").symlink_to("not there")
+    (out / ".lcsas-restore-marker").write_text("")
+    named = tmp_path / "named"
+    named.symlink_to(out)
+    body = re.search(r"^say_restored\(\) \{.*?^\}\n",
+                     RESTORE_SH.read_text(encoding="utf-8"), re.M | re.S)
+    assert body
+
+    def said(target: Path) -> str:
+        res = subprocess.run(
+            ["sh", "-c", body[0] + "say_restored"],
+            env={**os.environ, "TARGET_ABS": str(target), "OLDER_DISC": "",
+                 "LEFT_OFF_N": ""},
+            capture_output=True, text=True, timeout=30, check=True)
+        return res.stderr
+
+    assert "Restore complete.  3 files restored to:" in said(out)
+    failures = out / "RESTORE_FAILURES.txt"
+    failures.write_text("LCSAS restore: items that were NOT restored.\n")
+    assert "Restore complete.  3 files restored to:" in said(out)
+    assert "Restore complete.  3 files restored to:" in said(named)
+    failures.write_text("my own notes\n")
+    assert "Restore complete.  4 files restored to:" in said(out)
+
+
 # ── Success and failure ──────────────────────────────────────────────
 
 
@@ -156,6 +192,12 @@ def test_success_uses_the_tools_pack_cache_and_removes_the_folder(tmp_path: Path
     res = _run(recovery, tmp_path / "out", _env(tmp_path, LCSAS_TOOLS_DIR=str(tools)))
     assert res.returncode == 0, res.stderr
     assert _cache(res.stdout) == f"{tools}/pack-cache"
+    # #1303: the copies are said to go, before the restore starts.
+    gone = (f"[lcsas-restore] what is copied off the discs goes to {tools}/"
+            "pack-cache\n                and is deleted once the restore has "
+            "finished.\n")
+    assert res.stderr.count(gone) == 1, res.stderr
+    assert res.stderr.index(gone) < res.stderr.index("[tier 1] starting")
     assert not tools.exists(), "a successful restore must remove the tools folder"
     assert sorted(p.name for p in _tmpdir(tmp_path).iterdir()) == [], (
         "nothing may be left under $TMPDIR (no lcsas-pack-cache.<pid>)"

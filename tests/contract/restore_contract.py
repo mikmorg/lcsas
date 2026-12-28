@@ -443,6 +443,23 @@ def _builder_refused_tree() -> BuilderTree:
     }
 
 
+def _builder_surrogate_pairs() -> BuilderTree:
+    """A name and a link target with a character above U+FFFF, and a name
+    and a link target with half of such a pair (no character)."""
+    from tests.unit.tier3_repo_builder import RawNode
+
+    def link(target: str) -> RawNode:
+        return RawNode({"type": "symlink", "mode": 0o777,
+                        "linktarget": target})
+
+    return {
+        "half \ud83d.txt": b"half a pair\n",
+        "link": link("\U0001f600"),
+        "link-half": link("\ud83d"),
+        "photo \U0001f600.jpg": b"photo\n",
+    }
+
+
 def _builder_spread_file_tree() -> BuilderTree:
     """A file of three content blobs, each blob in a pack of its own."""
     from tests.unit.tier3_repo_builder import Blob
@@ -621,6 +638,27 @@ CASES: list[Case] = [
         tree=_NAMES_TREE,
         expect=Outcome(exit=ReaderExit.OK, summary=_DONE),
         replaces="test_name_escaping_differential.py (tiers 1 and 3)",
+    ),
+    Case(
+        # #1226: the builder writes JSON with every character outside
+        # ASCII as \u escapes, one above U+FFFF as two (a surrogate
+        # pair).  Tier 1 restored it under two 3-byte sequences.
+        name="a character above U+FFFF stored as two escapes",
+        repo="builder",
+        tree=_builder_surrogate_pairs(),
+        expect=Outcome(
+            exit=ReaderExit.NOT_ALL_RESTORED,
+            restored={"photo \U0001f600.jpg".encode(): File(b"photo\n"),
+                      b"link": Link("\U0001f600".encode())},
+            failures=(
+                ("half \\ud83d.txt",
+                 "name refused: the name cannot be decoded"),
+                ("link-half",
+                 "link refused: the link target cannot be decoded"),
+            ),
+            summary=_NOT_ALL,
+        ),
+        replaces="new (#1226)",
     ),
     Case(
         name="names refused and not decodable",
@@ -968,9 +1006,17 @@ CASES: list[Case] = [
         expect=Outcome(exit=ReaderExit.OK, summary=_DONE),
         replaces="new (#967)",
     ),
-    # #967 item 1: an empty id is the start of every id.  With one
-    # snapshot both readers restore it; with two it names none, and both
-    # say so in tier 1's words.
+    # #967 item 1: an empty id is the start of every id, so it names no
+    # snapshot, and both say so in tier 1's words.  #1227: in a set of one
+    # snapshot too (both restored it).
+    Case(
+        name="--snapshot with an empty id, one snapshot",
+        tree=_MISSING_PACK_BEFORE,
+        faults=Faults(snapshot=""),
+        expect=Outcome(exit=ReaderExit.FAILED, restored={},
+                       summary=r"(?m)^ERROR: snapshot not found: $"),
+        replaces="new (#1227)",
+    ),
     Case(
         name="--snapshot with an empty id, two snapshots",
         before=_MISSING_PACK_BEFORE,
@@ -1288,9 +1334,21 @@ CASES: list[Case] = [
         tree=_MISSING_PACK_TREE,
         faults=Faults(unreadable=(b"b",), copies=((_T1, "unreadable"),),
                       catalog=(Vol(_T1),), answers=b"q\n"),
+        # #1227: the box says what to do about the disc in the drive.
         expect=Outcome(exit=ReaderExit.READER_QUIT, restored=ANY,
+                       says=(re.escape(
+                           "| A disc is required for the next file.         "
+                           "           |\n"
+                           "| A disc in the drive has it, but it could not "
+                           "be read.    |\n"
+                           "| Take it out, clean it, put it back and press "
+                           "ENTER, or   |\n"
+                           "| insert another disc that has it.             "
+                           "            |\n"
+                           "| It is on any disc labelled:                  "
+                           "            |\n"),),
                        discs=(_T1,)),
-        replaces="new (#1134)",
+        replaces="new (#1134, #1227)",
     ),
     Case(
         name="a damaged copy, then one that cannot be opened: the prompt",
@@ -1490,7 +1548,11 @@ CASES: list[Case] = [
                       catalog_from=_T1),
         expect=Outcome(exit=ReaderExit.READER_QUIT, restored=ANY,
                        discs=(_T2,),
-                       says=(rf"copying disc {_T1} to the cache",),
+                       # #1303: what the cache is, in both readers' words.
+                       says=(r"\] the data on each disc is copied to a "
+                             r"folder on this computer first, so that no "
+                             r"disc has to go back in: /\S+/cache\n"
+                             rf"\S+ copying disc {_T1} to the cache",),
                        never_says=(_FOREIGN, r"belongs to another archive")),
         replaces="new (#993)",
     ),
@@ -1527,8 +1589,9 @@ CASES: list[Case] = [
         faults=Faults(first_run="latest", missing=(b"*",)),
         expect=Outcome(
             exit=ReaderExit.OK,
-            summary=r"(?s)(skipping already-restored|already restored by "
-                    r"an earlier run).*(" + _DONE + ")",
+            summary=r"(?s)2 file\(s\) were already restored by an "
+                    r"earlier run and were kept\..*(" + _DONE + ")",
+            never_says=(r"skipping already-restored",),
         ),
         replaces="new (#729, #787: no data pack is there for the second run)",
     ),

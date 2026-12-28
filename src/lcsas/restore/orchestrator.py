@@ -9,9 +9,10 @@ reports progress through the ``lcsas`` logger.
 from __future__ import annotations
 
 import os
+import shlex
 import sys
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -56,16 +57,13 @@ class PlannedRestore:
 
     ``plan`` lists the packs the snapshot needs (``packs_for_snapshot``;
     ``plan.snapshot_id`` is the full ID it resolved to),
-    ``pick_list`` says which discs hold them, and ``iso_shas`` maps each
-    picked disc label to its recorded ISO SHA-256 (``prepare_restore``
-    only).
+    and ``pick_list`` says which discs hold them.
     """
 
     plan: RestorePlan
     pick_list: PickListV2
     runner: RusticRunner
     mirror_path: Path
-    iso_shas: dict[str, str | None] = field(default_factory=dict)
 
 
 def plan_restore(
@@ -127,7 +125,7 @@ def prepare_restore(
     snapshot_id: str,
     password_file: Path,
 ) -> PlannedRestore | None:
-    """Plan ``lcsas restore exec``: the pick list plus each disc's ISO hash.
+    """Plan ``lcsas restore exec``.
 
     Everything that needs the catalog happens here, so the caller can
     close it before the (long) disc-swapping part in :func:`run_restore`.
@@ -179,21 +177,7 @@ def prepare_restore(
     planner = RestorePlanner(conn)
     pick_list = planner.generate_pick_list_v2(plan.required_pack_hashes)
 
-    # Phase 21.6: capture per-volume ISO SHA-256 hashes while
-    # the catalog conn is still open so the ingest loop in
-    # run_restore can pass them to ingest_volume.  When the owner's
-    # vol_dir holds the original .iso files next to the
-    # extracted contents, ingest_volume will SHA-verify each
-    # one before reading its packs — same protection as
-    # dvdisaster on Linux, no toolchain required.
-    from lcsas.db.volume_copies import get_iso_sha256_for_label
-    iso_shas: dict[str, str | None] = {
-        label: get_iso_sha256_for_label(conn, label)
-        for label in pick_list.volumes
-    }
-    return PlannedRestore(
-        plan, pick_list, runner, repo_cfg.mirror_path, iso_shas,
-    )
+    return PlannedRestore(plan, pick_list, runner, repo_cfg.mirror_path)
 
 
 def run_restore(
@@ -227,7 +211,6 @@ def run_restore(
     plan = planned.plan
     pick_list = planned.pick_list
     runner = planned.runner
-    iso_shas = planned.iso_shas
 
     if pick_list.deprecated_disc_labels:
         logger.warning(
@@ -300,11 +283,7 @@ def run_restore(
     shutdown.install()
 
     try:
-        # FMT-01: prefer real dvdisaster, else the in-house lcsas-ecc
-        # (decode-only) so restore can verify/repair RS03 parity on a
-        # host without dvdisaster.  None → executor degrades to SHA-256.
-        from lcsas.ecc.dvdisaster import select_ecc_runner
-        executor = RestoreExecutor(runner, ecc_runner=select_ecc_runner())
+        executor = RestoreExecutor(runner)
 
         # Prepare cache with repository metadata from the mirror
         metadata_source = planned.mirror_path
@@ -324,23 +303,17 @@ def run_restore(
                 vol_path = vol_dir / label
                 if not vol_path.is_dir():
                     vol_path = vol_dir
-                # Phase 21.6: if a sibling <label>.iso file sits next to
-                # the extracted contents, hand it (and the recorded
-                # hash) to ingest_volume so the verify-or-die check
-                # fires before any pack is copied out.
-                iso_path = find_sibling_iso(vol_dir, label)
                 result = executor.ingest_volume(
                     cache_dir, vol_path, pack_hashes,
                     verify=not skip_verify,
                     collect_failures=True,
-                    iso_path=iso_path,
-                    expected_sha256=iso_shas.get(label),
                 )
                 logger.info(f"  {label}: ingested {result.ingested} packs")
                 if result.failed:
                     logger.warning(
                         f"  {label}: {len(result.failed)} packs failed verification"
                     )
+                    _say_how_to_repair(vol_dir, label)
                     all_failed.extend(result.failed)
 
             # Retry failed packs from alternate volumes.  Drop packs the
@@ -355,7 +328,6 @@ def run_restore(
                     executor, cache_dir, vol_dir,
                     all_failed, alternates_map,
                     verify=not skip_verify,
-                    iso_shas=iso_shas,
                 )
                 _raise_if_unrecovered(cache_dir, pick_list, still_failed)
         else:
@@ -385,26 +357,17 @@ def run_restore(
                     if not vol_path.is_dir():
                         logger.info(f"  '{mount_path}' is not a directory, try again.")
                         continue
-                    # Phase 21.9: when --iso-dir is supplied, probe it
-                    # for <label>.iso so the verify-or-die check fires
-                    # for the interactive path too.
-                    iso_path = (
-                        find_sibling_iso(iso_dir, label)
-                        if iso_dir is not None
-                        else None
-                    )
                     result = executor.ingest_volume(
                         cache_dir, vol_path, pack_hashes,
                         verify=not skip_verify,
                         collect_failures=True,
-                        iso_path=iso_path,
-                        expected_sha256=iso_shas.get(label),
                     )
                     logger.info(f"  Ingested {result.ingested} packs from {label}")
                     if result.failed:
                         logger.warning(
                             f"  {len(result.failed)} packs failed verification"
                         )
+                        _say_how_to_repair(iso_dir, label)
                         all_failed.extend(result.failed)
                     break
 
@@ -416,7 +379,6 @@ def run_restore(
                     all_failed, alternates_map,
                     verify=not skip_verify,
                     iso_dir=iso_dir,
-                    iso_shas=iso_shas,
                     primary_labels=primary_labels,
                     prompt=prompt,
                 )
@@ -609,10 +571,7 @@ def find_sibling_iso(vol_dir: Path, label: str) -> Path | None:
 
         my_recovery/LCSAS_BD25_2026_0001/LCSAS_BD25_2026_0001.iso
 
-    Returns the first existing candidate path, or ``None`` if no ISO
-    is reachable — in which case the caller skips the integrity check
-    (degraded but not fatal — packs still get hash-checked
-    individually during copy).
+    Returns the first existing candidate path, or ``None``.
     """
     candidates = (
         vol_dir / f"{label}.iso",
@@ -622,6 +581,21 @@ def find_sibling_iso(vol_dir: Path, label: str) -> Path | None:
         if c.is_file():
             return c
     return None
+
+
+def _say_how_to_repair(where: Path | None, label: str) -> None:
+    """Some packs of volume *label* could not be read: when its ISO image
+    is in *where*, say how to repair it.  Its error correction may bring
+    them back; the restore itself reads no packs from it (#1219)."""
+    iso = find_sibling_iso(where, label) if where is not None else None
+    if iso is None:
+        return
+    logger.warning(
+        "  The ISO image %s may still have them. If no other disc does, "
+        "repair the image with 'lcsas-ecc fix %s' or 'dvdisaster -i %s -f', "
+        "extract or mount it again, and run this command again.",
+        iso, shlex.quote(str(iso)), shlex.quote(str(iso)),
+    )
 
 
 def nearest_existing_dir(path: Path) -> Path:
@@ -671,19 +645,11 @@ def retry_from_alternates_batch(
     alternates_map: dict[str, list[str]],
     *,
     verify: bool = True,
-    iso_shas: dict[str, str | None] | None = None,
 ) -> list[str]:
     """Retry failed packs from alternate volumes (non-interactive).
 
     Returns list of packs that could not be retrieved.
 
-    Phase 21.7: ``iso_shas`` is the same per-label SHA-256 dict
-    computed once in prepare_restore from the catalog.  When
-    supplied, each alternate volume's ISO is integrity-checked
-    (against the sibling .iso file, if present) before its packs
-    are read — so a corrupt alternate that would otherwise silently
-    spread bad packs into the cache is rejected up front, with the
-    standard "try another location" hint.
     """
     remaining = list(failed_packs)
 
@@ -706,15 +672,14 @@ def retry_from_alternates_batch(
             if not vol_path.is_dir():
                 continue
 
-        alt_iso = find_sibling_iso(vol_dir, alt_label)
-        alt_sha = iso_shas.get(alt_label) if iso_shas else None
         result = executor.ingest_volume(
             cache_dir, vol_path, packs_on_alt,
             verify=verify, collect_failures=True,
-            iso_path=alt_iso, expected_sha256=alt_sha,
         )
         if result.ingested:
             logger.info(f"  Retrieved {result.ingested} packs from {alt_label}")
+        if result.failed:
+            _say_how_to_repair(vol_dir, alt_label)
         recovered = set(packs_on_alt) - set(result.failed)
         remaining = [sha for sha in remaining if sha not in recovered]
 
@@ -729,7 +694,6 @@ def retry_from_alternates_interactive(
     *,
     verify: bool = True,
     iso_dir: Path | None = None,
-    iso_shas: dict[str, str | None] | None = None,
     primary_labels: dict[str, str] | None = None,
     prompt: Prompt | None = None,
 ) -> list[str]:
@@ -737,12 +701,8 @@ def retry_from_alternates_interactive(
 
     Prompts for a disc of each alternate volume. Returns packs still missing.
 
-    Phase 21.9: ``iso_dir`` + ``iso_shas`` activate the same SHA-256
-    verify-or-die check that the --volume-dir path gets.  When
-    both are supplied, the alternate volume's <label>.iso under
-    ``iso_dir`` is hashed against the catalog-recorded SHA before its
-    packs are read.  Defaults are None for backward-compat — direct
-    callers without iso info continue to work unchanged.
+    ``iso_dir``: where the volumes' ISO images may be, for the repair hint
+    (:func:`_say_how_to_repair`).
 
     RST-07: ``primary_labels`` maps each pack ID to the disc it was
     originally assigned to (the one skipped/failed), so the prompt can
@@ -784,18 +744,14 @@ def retry_from_alternates_interactive(
             logger.info(f"  '{mount_path}' not a directory, skipping")
             continue
 
-        alt_iso = (
-            find_sibling_iso(iso_dir, alt_label)
-            if iso_dir is not None else None
-        )
-        alt_sha = iso_shas.get(alt_label) if iso_shas else None
         result = executor.ingest_volume(
             cache_dir, vol_path, packs_on_alt,
             verify=verify, collect_failures=True,
-            iso_path=alt_iso, expected_sha256=alt_sha,
         )
         if result.ingested:
             logger.info(f"  Retrieved {result.ingested} packs from {alt_label}")
+        if result.failed:
+            _say_how_to_repair(iso_dir, alt_label)
         recovered = set(packs_on_alt) - set(result.failed)
         remaining = [sha for sha in remaining if sha not in recovered]
 

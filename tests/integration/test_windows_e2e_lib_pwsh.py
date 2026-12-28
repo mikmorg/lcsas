@@ -130,7 +130,8 @@ def test_the_lib_and_every_pwsh_step_parse(tmp_path: Path) -> None:
     for leg in ("Invoke-SingleDriveLeg", "Invoke-StopAndResumeLeg",
                 "Invoke-HiddenPasswordLeg", "Invoke-SplitCardsLeg",
                 "Invoke-Tier3PythonLeg", "Invoke-Tier2JunctionLeg",
-                "Invoke-Tier2WrongPasswordLeg", "-HandOver"):
+                "Invoke-Tier2WrongPasswordLeg", "-HandOver", "Invoke-SubstLeg",
+                "--check-disc C:\\nosuch.iso"):
         assert any(leg in s for _, s in steps), leg
     files = [str(LIB)]
     for n, (_name, script) in enumerate(steps):
@@ -182,7 +183,7 @@ function Get-NamedProblems([string]$Out) {
     return ,([string[]]@($p))
 }
 $good = "Backup set:    $($sets.restore.name_cmd)$crlf" +
-        "Repo:          X:\metadata\$($sets.restore.id)$crlf"
+        "                  metadata\$($sets.restore.id)$crlf"
 $r.named_good = Get-NamedProblems $good
 $r.named_by_id = Get-NamedProblems ("Backup set:    $($sets.restore.id)$crlf")
 $r.named_missing = Get-NamedProblems ("Restore complete.$crlf")
@@ -280,7 +281,7 @@ $r.copied_missing = Get-Copied ($line -f 'LCSAS_TEST_TINY_2026_0001')
 # A long drain's progress lines are not a second copy (tier 1's
 # drain_tick); a copy counted over two runs says so.
 $progress = '[lcsas-restore] copying disc LCSAS_TEST_TINY_2026_0002 to the cache: ' +
-            '16 of 24 MB' + $crlf
+            '16 of 26 MB' + $crlf
 $r.copied_progress = Get-Copied ($once + $progress + $progress)
 $p = New-Object 'System.Collections.Generic.List[string]'
 $twice1 = $once + ($line -f 'LCSAS_TEST_TINY_2026_0001')

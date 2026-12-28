@@ -533,13 +533,14 @@ def test_the_data_disc_sends_the_reader_to_the_meta_discs_page(
     assert ('Look for a disc labeled "META" — it contains the recovery '
             "tools. Put it in and open START_HERE.txt on it: that page says "
             "what to run on your computer. If you find more than one META "
-            "disc, use the newest.") in flat
+            "disc, use the newest one that was kept with these data "
+            "discs.") in flat
     # The new lines keep the page's width (other lines of the page,
     # such as a quoted path, are not this test's).
     lines = text.splitlines()
     at = next(i for i, line in enumerate(lines)
               if 'Look for a disc labeled "META"' in line)
-    assert max(len(line) for line in lines[at:at + 4]) <= 66
+    assert max(len(line) for line in lines[at:at + 5]) <= 66
 
 
 def test_the_data_disc_names_no_printed_receipt(tmp_path: Path) -> None:
@@ -623,8 +624,8 @@ def test_restore_txt_makes_no_promise_about_every_meta_disc() -> None:
     flat = " ".join((_DOCS / "RESTORE.txt").read_text(encoding="utf-8").split())
     assert "every META disc can read every data disc" not in flat
     assert "burned closest in date" not in flat
-    assert ("If you have more than one META disc, use the newest one. "
-            "If it fails, try another.") in flat
+    assert ("If you have more than one META disc, use the newest one that "
+            "was kept with these data discs. If it fails, try another.") in flat
     # The ending of RESTORE_WINDOWS.txt's section on backup sets is the
     # pointer to the older-disc question's own section.
     windows = (_DOCS / "RESTORE_WINDOWS.txt").read_text(encoding="utf-8")

@@ -184,6 +184,64 @@ prompt_mentions(const char *search_dir, const char *cat_path,
     return hit;
 }
 
+/* Defined below. */
+static int box_lines_are_60(FILE *f, const char *what);
+
+/*
+ * #1227: a copy of the pack asked for on a disc in a drive could not be
+ * read: the box says so, and what to do.  Not for a copy in the cache
+ * (`on_disc` 0), nor in the box after ENTER, which forgets the copy (it
+ * is read again).  Returns the number of failures.
+ */
+static int
+test_box_unreadable_copy_1227(const char *search_dir, int on_disc)
+{
+    static const char *said[3] = {
+        "| A disc in the drive has it, but it could not be read.    |",
+        "| Take it out, clean it, put it back and press ENTER, or   |",
+        "| insert another disc that has it.                         |"
+    };
+    const char *search[1];
+    lcsas_disc_locator l;
+    unsigned char missing[32];
+    char copy[1200], found[2048];
+    int pfd[2], bad = 0, k;
+    FILE *in, *out;
+
+    memset(missing, 0x7e, sizeof missing);
+    search[0] = search_dir;
+    snprintf(copy, sizeof copy, "%s/data/7e/%s",
+             on_disc ? search_dir : "/nowhere-cache",
+             "7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e");
+    if (pipe(pfd) != 0) return 1;
+    in = fdopen(pfd[0], "r");
+    out = tmpfile();
+    if (!in || !out || write(pfd[1], "\nq\n", 3) != 3) bad++;
+    close(pfd[1]);
+    lcsas_disc_locator_init(&l, search, 1, NULL, 1);
+    lcsas_disc_locator_set_auto_mount(&l, 0);
+    if (in) l.prompt_in = in;
+    if (out) l.prompt_out = out;
+    if (lcsas_disc_locator_reject_unreadable(&l, copy) != 0) bad++;
+    alarm(20);
+    if (lcsas_disc_locate_pack(&l, missing, found, sizeof found) == 0) bad++;
+    alarm(0);
+    if (out) {
+        if (count_lines_with(out, "is required for the next file") != 2) bad++;
+        for (k = 0; k < 3; k++) {
+            if (count_lines_with(out, said[k]) != (on_disc ? 1 : 0)) bad++;
+        }
+        if (box_lines_are_60(out, "unreadable copy") <= 0) bad++;
+        fclose(out);
+    }
+    lcsas_disc_locator_free(&l);
+    if (in) fclose(in);
+    if (bad)
+        fprintf(stderr, "FAIL #1227: box for an unreadable copy "
+                        "(on_disc %d)\n", on_disc);
+    return bad;
+}
+
 /*
  * Check a prompt transcript: every line of each box, from its top
  * "+---" border to its bottom one, is exactly 60 characters.  Returns
@@ -2842,6 +2900,9 @@ main(void)
         }
     }
 
+    fails += test_box_unreadable_copy_1227(tmpdir, 1);
+    fails += test_box_unreadable_copy_1227(tmpdir, 0);
+
     /* #488: print_prompt's catalog branches, from real catalogs.  The
      * missing pack's hex is 64 x "ab". */
     {
@@ -3390,7 +3451,7 @@ main(void)
         make_labelled_disc(parent, "DISC_A",
             "{\"label\": \"LCSAS_TEST_2026_0001\", \"type\": \"data\"}");
         for (k = 0; k < 3; k++) {
-            /* 3 x 8 MiB: the copy passes a 16 MiB progress step midway. */
+            /* 3 x 8 MiB (25.2 MB): the copy passes a 16 MiB progress step midway. */
             char tmpp[1200];
             snprintf(tmpp, sizeof tmpp, "%s/data/pack%d", disc, k);
             snprintf(p, sizeof p, "%s/data", disc);
@@ -3448,9 +3509,11 @@ main(void)
             fails++;
         } else {
             static const struct { const char *needle; int want; } c[] = {
-                { "copying disc LCSAS_TEST_2026_0001 to the cache: 24 MB.", 1 },
-                { "copying disc LCSAS_TEST_2026_0001 to the cache: 16 of 24 MB", 1 },
-                { "copied 24 of 24 MB from disc LCSAS_TEST_2026_0001 to the "
+                { "] the data on each disc is copied to a folder on this "
+                  "computer first, so that no disc has to go back in: /", 1 },
+                { "copying disc LCSAS_TEST_2026_0001 to the cache: 26 MB.", 1 },
+                { "copying disc LCSAS_TEST_2026_0001 to the cache: 16 of 26 MB", 1 },
+                { "copied 26 of 26 MB from disc LCSAS_TEST_2026_0001 to the "
                   "cache.", 1 }
             };
             size_t j;

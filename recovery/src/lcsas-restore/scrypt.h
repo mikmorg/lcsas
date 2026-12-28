@@ -1,11 +1,13 @@
 /*
  * scrypt.h -- RFC 7914 scrypt KDF.
  *
- * Restic parameters: N = 32768, r = 8, p = 1, dklen = 64.
+ * N, r and p are read from the key file: rustic 0.11 writes N = 2^17,
+ * r = 8, p = 1; restic about N = 2^15.  dklen = 64.
  * Output is split: first 32 bytes = AES-256 encrypt key, next 16 =
  * mac_k, next 16 = mac_r.  See docs/RESTIC_FORMAT_SPEC.md.
  *
- * Memory footprint: ~128 * r * N bytes = 32 MiB for restic's default.
+ * Memory: about 128 * r * N bytes, 128 MiB for rustic's N = 2^17 and
+ * 32 MiB for restic's N = 2^15.
  */
 #ifndef LCSAS_SCRYPT_H
 #define LCSAS_SCRYPT_H

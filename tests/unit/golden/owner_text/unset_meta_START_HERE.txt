@@ -135,11 +135,12 @@ INHERITED A WHOLE STACK OF DISCS?
 
   Look at the disc labels.  At least one of them will be
   labelled LCSAS_META (or similar): a META disc like this one.
-  Start with it.  If there are several, use the newest; if
-  that one fails, use the one burned closest in date to the
-  data discs.  The restore first asks for your newest data
-  disc: the latest year in its label, then the highest number
-  (the full label is printed on the disc).  It knows the
+  Start with it.  If there are several, use the newest one
+  that was kept with these data discs; if that one fails, use
+  the one burned closest in date to the data discs.  The
+  restore first asks for your newest data disc: the latest
+  year in its label, then the highest number (the full label
+  is printed on the disc).  It knows the
   newest backups, unless the discs kept at its location were
   behind when it was made: with discs from two locations,
   take the highest-numbered disc of each (see item 1 of WHAT

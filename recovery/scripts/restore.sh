@@ -261,10 +261,12 @@ ram_fstype() {
 }
 
 human_kb() {
-    # KB count -> "N.N GB" / "N MB" (GB collapses to 0.0 below 1 GB).
+    # Count of 1024 bytes -> "N.N GB" / "N MB" (rounded up), in the
+    # 1000000-byte MB of a disc's box, restore.bat and tier 1 (#1227).
     awk -v kb="$1" 'BEGIN {
-        if (kb >= 1048576) printf "%.1f GB", kb / 1048576;
-        else printf "%d MB", (kb + 1023) / 1024;
+        mb = kb * 1024 / 1000000;
+        if (mb > 999) printf "%.1f GB", mb / 1000;
+        else printf "%d MB", mb + 0.999999;
     }'
 }
 
@@ -392,7 +394,8 @@ room_for() {
 # script: .lcsas-build is the build line of the restore.sh that filled
 # it, .lcsas-sets the ids of the META disc's backup sets it was filled
 # for, .lcsas-retired the retired-set list taken from a data disc when
-# the META disc has none (#992), .lcsas-copy-ok says the copy off the
+# the META disc has none or one that is out of date (#992, #1218),
+# .lcsas-copy-ok says the copy off the
 # disc finished, tier2-repo/ is the backup set tiers 2 and 2b read,
 # put together from the discs (#1231).
 TOOLS_FILES="recovery metadata catalog.db pack-cache tier2-repo resume.sh python_reader.py tools .lcsas-build .lcsas-sets .lcsas-retired .lcsas-copy-ok .exec-probe"
@@ -837,7 +840,8 @@ SCRATCHED / DAMAGED DISC?
   sh restore.sh --check-disc /path/to/disc.iso
   Runs the bundled in-house RS03 ECC tool (lcsas-ecc) to scan the disc
   image for damage and, if any is found, offers to REPAIR it using the
-  ~15% parity that was burned alongside your data.  No externally
+  error-correction data burned with your data (about 12% of a full
+  disc, more on a part-filled one).  No externally
   installed dvdisaster or ddrescue is required -- the repair tool ships
   on this META disc.  It takes an image file, not the drive: image the
   damaged disc first, e.g.
@@ -2058,7 +2062,8 @@ key_newer() {
 # An archive is known by its backup sets' ids, which every disc carries
 # as metadata/<id>/: ARCHIVE_SETS are the META disc's (the tools
 # folder's .lcsas-sets, else the META disc's metadata/).  A data disc
-# none of whose sets is among them belongs to another archive: its sets
+# none of whose sets is among them, and whose own list of retired sets
+# names none of them, belongs to another archive: its sets
 # are not listed, its metadata is not copied and its catalog is not
 # taken.  With a META disc that carries no sets there is nothing to
 # compare with: the first data disc accepted defines the archive (below).
@@ -2072,10 +2077,11 @@ fi
 # metadata is on no later disc and not on the META disc: the disc that
 # defines the list names it in metadata/RETIRED_SETS.txt.  ARCHIVE_RETIRED
 # holds its lines ("id|label|date|name"), RETIRED_IDS their ids.  The
-# META disc's list (or its copy in the tools folder) when it has one;
-# else the one taken from the newest data disc (below), kept in the
-# tools folder as .lcsas-retired.  A disc burned before the file existed
-# has none: nothing is added, as before.
+# META disc's list (or its copy in the tools folder) when it has one,
+# with the lines a newer data disc's list adds (take_retired, #1218);
+# else the list of the newest data disc (below).  What a data disc gave
+# is kept in the tools folder as .lcsas-retired.  A disc burned before
+# the file existed has none: nothing is added, as before.
 ARCHIVE_RETIRED=""
 RETIRED_IDS=""
 RETIRED_KNOWN=0
@@ -2084,21 +2090,33 @@ set_retired() {
     RETIRED_IDS="$(printf '%s\n' "$1" | awk -F'|' '$1 != "" { print $1 }')"
     RETIRED_KNOWN=1
 }
+
+# is_retired ID: 0 when ID is a retired set of this archive (#992).
+is_retired() {
+    case "$NL$RETIRED_IDS$NL" in *"$NL$1$NL"*) return 0 ;; esac
+    return 1
+}
+
+# add_retired LINES: the retired sets in LINES that are not known yet.
+add_retired() {
+    _ar_new="$(printf '%s\n' "$1" | while IFS= read -r _ar; do
+        is_retired "${_ar%%|*}" || printf '%s\n' "$_ar"
+    done)"
+    if [ -n "$_ar_new" ]; then
+        _ar_new="$ARCHIVE_RETIRED${ARCHIVE_RETIRED:+$NL}$_ar_new"
+    fi
+    set_retired "${_ar_new:-$ARCHIVE_RETIRED}"
+}
 if [ -f "$META_ROOT/metadata/RETIRED_SETS.txt" ]; then
     set_retired "$(retired_lines "$META_ROOT/metadata/RETIRED_SETS.txt")"
-elif [ -n "$TOOLS" ] && [ -f "$TOOLS/.lcsas-retired" ]; then
-    set_retired "$(retired_lines "$TOOLS/.lcsas-retired")"
+fi
+if [ -n "$TOOLS" ] && [ -f "$TOOLS/.lcsas-retired" ]; then
+    add_retired "$(retired_lines "$TOOLS/.lcsas-retired")"
 fi
 
 # in_archive ID: 0 when ID is one of ARCHIVE_SETS, or a retired set.
 in_archive() {
     case "$NL$ARCHIVE_SETS$NL$RETIRED_IDS$NL" in *"$NL$1$NL"*) return 0 ;; esac
-    return 1
-}
-
-# is_retired ID: 0 when ID is a retired set of this archive (#992).
-is_retired() {
-    case "$NL$RETIRED_IDS$NL" in *"$NL$1$NL"*) return 0 ;; esac
     return 1
 }
 
@@ -2158,8 +2176,23 @@ say_retired_disc() {
     done
 }
 
+# disc_retires_ours DIR: 0 when the retired-set list of the data disc at
+# DIR names one of ARCHIVE_SETS (#1218): with an old META disc whose sets
+# were all retired since, a newer data disc shares none with it, but
+# says that they were this archive's.
+disc_retires_ours() {
+    [ -f "$1/metadata/RETIRED_SETS.txt" ] || return 1
+    while IFS= read -r _dn; do
+        case "$NL$ARCHIVE_SETS$NL" in *"$NL${_dn%%|*}$NL"*) return 0 ;; esac
+    done <<EOF
+$(retired_lines "$1/metadata/RETIRED_SETS.txt")
+EOF
+    return 1
+}
+
 # disc_foreign DIR: 0 when the data disc at DIR holds backup sets and
-# none of them is this archive's (a retired set is, #992).
+# none of them is this archive's (a retired set is, #992), nor does its
+# own retired-set list name one that is.
 disc_foreign() {
     [ -n "$ARCHIVE_SETS" ] || return 1
     _df_any=0
@@ -2168,7 +2201,8 @@ disc_foreign() {
         _df_any=1
         if in_archive "${_df##*/}"; then return 1; fi
     done
-    [ "$_df_any" = 1 ]
+    [ "$_df_any" = 1 ] || return 1
+    ! disc_retires_ours "$1"
 }
 
 # foreign_discs: the folders under the mount directories that hold a
@@ -2222,6 +2256,8 @@ say_foreign() {
     printf 'The disc labelled %s belongs to a\n' "${_sf_lab:-(no label, at $1)}" >&2
     printf 'different LCSAS archive (it has none of this archive'"'"'s backup\n' >&2
     printf 'sets).  Take it out and insert a disc of this archive.\n' >&2
+    printf 'Or this META disc was made for another archive: use the META disc\n' >&2
+    printf 'that was kept with these discs.\n' >&2
 }
 
 # disc_copies: every folder under the mount directories (each one itself,
@@ -3187,6 +3223,27 @@ fi
 # multi-repository archive), LCSAS_BACKUP_SET selects one by its id or its
 # name.  If exactly one candidate exists we use it; otherwise we list
 # them by name and ask.
+
+# take_retired: when the retired-set list of the newest data disc names a
+# set the META disc holds, that set was retired after the META disc was
+# built (#1218).  The META disc's list cannot say so, so what this disc's
+# list adds counts too, and the disc's sets are this archive's: for the
+# rest of the run, the next set's and a resumed one's.
+take_retired() {
+    _ta_top="$(data_discs | sed -n 1p)"
+    _ta_top="${_ta_top#*"$TAB"}"
+    [ -n "$_ta_top" ] || return 0
+    disc_retires_ours "$_ta_top" || return 0
+    add_retired "$(retired_lines "$_ta_top/metadata/RETIRED_SETS.txt")"
+    for _ta in "$_ta_top/metadata"/*; do
+        [ -d "$_ta/keys" ] || continue
+        in_archive "${_ta##*/}" || ARCHIVE_SETS="$ARCHIVE_SETS$NL${_ta##*/}"
+    done
+    [ -n "$TOOLS" ] || return 0
+    printf '%s\n' "$ARCHIVE_RETIRED" > "$TOOLS/.lcsas-retired" 2>/dev/null || true
+    printf '%s\n' "$ARCHIVE_SETS" > "$TOOLS/.lcsas-sets" 2>/dev/null || true
+}
+take_retired
 
 # A disc of another archive in reach is left out (disc_copies), and
 # said so here, once (#952).
@@ -5070,7 +5127,7 @@ used_kb_in() {
 # counts (of set ID, or of the whole archive): "none" when it counts no
 # pack, nothing when it prints no total (it could not read the catalog).
 # The total line: "Total: 4 packs, 0.2 MB. They are on 2 discs; ..." (MB
-# of 1048576 bytes).  Its output is captured: it must not reach the
+# of 1000000 bytes).  Its output is captured: it must not reach the
 # reader's terminal.  Tier 1 wants --repo and --password-file even here,
 # where it reads neither (#535); the password is not asked for yet, so
 # /dev/null.
@@ -5081,7 +5138,7 @@ pending_kb() {
         | awk '/^Total:/ {
               if ($2 + 0 <= 0) { print "none"; exit }
               for (i = 3; i < NF; i++)
-                  if ($(i+1) ~ /^MB/) { printf "%.0f\n", $i * 1024; exit }
+                  if ($(i+1) ~ /^MB/) { printf "%.0f\n", $i * 1000000 / 1024; exit }
           }' || true
 }
 
@@ -6307,9 +6364,18 @@ restore_succeeded() {
 
 # say_restored: the end of a restore that worked says where the files
 # are and how many (#966).  (The backup's date is the reader's to print.)
+#
+# #1303: it counts what the restore program's own lines count, every item
+# that is not a folder (a link is one), and not the list of items the
+# program itself wrote.  The dot: the folder named may be a link to one.
 say_restored() {
-    _sr_n="$(find "$TARGET_ABS" -type f ! -name .lcsas-restore-marker 2>/dev/null \
+    _sr_n="$(find "$TARGET_ABS/." ! -type d ! -name .lcsas-restore-marker 2>/dev/null \
              | wc -l | tr -d ' ')"
+    _sr_line=""
+    if [ -f "$TARGET_ABS/RESTORE_FAILURES.txt" ]; then
+        IFS= read -r _sr_line < "$TARGET_ABS/RESTORE_FAILURES.txt" 2>/dev/null || true
+    fi
+    case "$_sr_line" in "LCSAS "*) _sr_n=$((_sr_n - 1)) ;; esac
     _sr_f=files
     [ "$_sr_n" != 1 ] || _sr_f="file"
     printf '\n============================================================\n' >&2
@@ -6892,6 +6958,13 @@ if [ -n "$OLDER_DISC" ]; then
     printf '\nYou chose an older disc.  The backup restored next is the newest on THIS\n' >&2
     printf 'disc; a newer data disc, or the highest-numbered disc kept at another\n' >&2
     printf 'location, may hold a newer one.\n' >&2
+fi
+# #1303: the reader says that it copies the discs, and where to; that the
+# copies do not stay is this script's to say (a folder the person named in
+# LCSAS_PACK_CACHE_DIR does stay).
+if [ "$_cache_auto" = 1 ] && [ -n "$LCSAS_PACK_CACHE_DIR" ]; then
+    printf '[lcsas-restore] what is copied off the discs goes to %s\n' "$LCSAS_PACK_CACHE_DIR" >&2
+    printf '                and is deleted once the restore has finished.\n' >&2
 fi
 if [ -n "$OLD_ARM" ]; then
     # #803: built for ARMv7, they stop with an illegal instruction here.

@@ -63,7 +63,8 @@ You should see, among other things, `restore.sh` and
 `START_HERE.txt`.  If the disc is labelled `LCSAS_TEST_TINY_…`
 or similar, eject it and find the one labelled `LCSAS_META` first —
 that's the recovery toolchain.  If you have more than one
-`LCSAS_META` disc, use the newest; if its tools fail, use the one
+`LCSAS_META` disc, use the newest one that was kept
+with these data discs; if its tools fail, use the one
 burned closest in date to your data discs.
 
 > The META disc is the smallest one in your stack (~50–200 MB).
@@ -250,8 +251,9 @@ The binary prints periodic progress on stderr:
 ```
 
 The first line names the backup by its date (the backup computer's
-own clock).  The progress lines count what is done so far; there is
-no total.
+own clock).  The progress lines count what is done so far, of what is
+in the backup.  After the first there is one after 5 seconds, then one
+every 30 seconds, and one at the end.
 
 `[lcsas-restore] restore complete` is tier 1's own line; the other
 tiers print other lines.  `restore.sh` then frames the result, with the

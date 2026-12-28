@@ -2,33 +2,67 @@
 
 from __future__ import annotations
 
+import os
 import shutil
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol
 
-from lcsas.exceptions import RestoreError, ToolError
 from lcsas.log import get_logger
 from lcsas.rustic.wrapper import RusticRunner
 from lcsas.utils.fs import copy_file, ensure_dir
 from lcsas.utils.hashing import sha256_file
 from lcsas.utils.pack_layout import METADATA_SUBDIRS, find_pack_file, pack_dest_path
 
-if TYPE_CHECKING:
-    from lcsas.config.media import MediaType
-
 logger = get_logger()
-
-
-class ECCRunner(Protocol):
-    """Optional ECC verification interface."""
-
-    def verify_iso(self, iso_path: Path) -> bool: ...
-    def repair_iso(self, iso_path: Path) -> bool: ...
 
 
 class PackCorruptionError(Exception):
     """Raised when a pack file fails SHA-256 verification after copy."""
+
+
+class _UnreadableError(Exception):
+    """The disc gave a read error; the text says which."""
+
+
+#: How much of a pack is read at a time.
+_COPY_CHUNK = 1024 * 1024
+
+
+def _read_chunks(src: Path) -> Iterator[bytes]:
+    """The bytes of *src*; a read error raises :class:`_UnreadableError`."""
+    try:
+        with open(src, "rb") as f:
+            while chunk := f.read(_COPY_CHUNK):
+                yield chunk
+    except OSError as exc:
+        raise _UnreadableError(str(exc)) from exc
+
+
+def _copy_pack(data_dir: Path, sha256: str, dst: Path) -> bool:
+    """Copy pack *sha256* from a volume's *data_dir* to *dst*, whole or
+    not at all; False when the volume does not have it.
+
+    A read error of the volume (a scratched disc) raises
+    :class:`_UnreadableError`.  An error of the cache's side (a full disk)
+    stays the ``OSError`` it is: no other disc can help there.
+    """
+    try:
+        src = find_pack_file(data_dir, sha256)
+    except OSError as exc:  # the damage is in the disc's folder
+        raise _UnreadableError(str(exc)) from exc
+    if src is None:
+        return False
+    tmp = dst.with_suffix(dst.suffix + ".copy_tmp")
+    tmp.unlink(missing_ok=True)
+    try:
+        with open(tmp, "wb") as out:
+            for chunk in _read_chunks(src):
+                out.write(chunk)
+        os.replace(tmp, dst)
+    finally:
+        tmp.unlink(missing_ok=True)
+    return True
 
 
 @dataclass
@@ -42,71 +76,8 @@ class IngestionResult:
 class RestoreExecutor:
     """Executes a restore operation by assembling packs into a cache."""
 
-    def __init__(
-        self,
-        rustic_runner: RusticRunner,
-        ecc_runner: ECCRunner | None = None,
-    ) -> None:
+    def __init__(self, rustic_runner: RusticRunner) -> None:
         self._rustic = rustic_runner
-        self._ecc = ecc_runner
-
-    def verify_iso(
-        self,
-        iso_path: Path,
-        expected_sha256: str | None = None,
-    ) -> bool:
-        """Check an ISO before packs are read from it; repair it when it
-        is damaged and holds error-correction data (#1216).
-
-        1. ``expected_sha256`` (the hash recorded when it was staged),
-           when given: a match is the whole answer, and quicker than the
-           ECC tool.
-        2. On a mismatch, or with no hash, the ECC runner if there is
-           one: verify, and on damage repair in place.  With no runner a
-           mismatch is damage.
-        3. An image with no ECC data, or a tool that failed or timed out,
-           says nothing by itself: the mismatch stands, and with no hash
-           the ISO is "not verified", which is no reason to stop (every
-           pack is checked against its ID after the copy).
-
-        Returns False only when the ISO is damaged and was not repaired.
-        """
-        if expected_sha256 and verify_iso_sha256(iso_path, expected_sha256):
-            return True
-        if self._ecc is None:
-            if expected_sha256:
-                return False
-            logger.info(
-                "No ECC runner configured and no expected SHA-256 supplied — "
-                "disc integrity not verified for %s",
-                iso_path.name,
-            )
-            return True
-
-        try:
-            logger.info(f"Verifying ECC on {iso_path.name}")
-            if self._ecc.verify_iso(iso_path):
-                logger.info(f"ECC verification passed: {iso_path.name}")
-                return True
-
-            logger.warning(
-                f"ECC verification failed for {iso_path.name}, attempting repair"
-            )
-            if self._ecc.repair_iso(iso_path):
-                logger.info(f"ECC repair succeeded: {iso_path.name}")
-                return True
-        except ToolError as exc:  # EccImageError too: no ECC data
-            if expected_sha256:
-                logger.error(f"{iso_path.name} could not be repaired: {exc}")
-                return False
-            logger.warning(
-                f"{iso_path.name} was not verified: {exc} Each pack is "
-                f"checked after it is copied."
-            )
-            return True
-
-        logger.error(f"ECC repair failed for {iso_path.name}")
-        return False
 
     def prepare_cache(
         self,
@@ -163,85 +134,30 @@ class RestoreExecutor:
         *,
         verify: bool = True,
         collect_failures: bool = False,
-        iso_path: Path | None = None,
-        media_type: MediaType | None = None,
-        expected_sha256: str | None = None,
     ) -> IngestionResult:
         """Copy needed packs from a mounted volume into the restore cache.
+
+        A pack's name is the SHA-256 of its bytes, so what was read is
+        checked by itself.  An ISO image that lies beside the volume is
+        not looked at: the packs are not read from it (#1219).
 
         Args:
             cache_dir: The local restore cache directory.
             volume_mount: Path where the disc is mounted.
             required_packs: Pack IDs of the packs to copy from this volume.
             verify: If True (default), verify SHA-256 of copied packs.
-            collect_failures: If True, collect corrupt/missing pack IDs in
-                IngestionResult.failed instead of raising PackCorruptionError.
-            iso_path: Optional path to the underlying ISO file backing this
-                mount.  It is checked before any pack is read
-                (:meth:`verify_iso`), and repaired with its DVDisaster RS03
-                ECC when it is damaged within the repair margin.
-            media_type: Optional media type of the volume.  Currently used
-                only for diagnostics.
-            expected_sha256: Optional ISO SHA-256 hash recorded at burn time
-                (Phase 21.3 — sourced from ``session_volumes.iso_sha256`` or
-                ``volume_copies.iso_sha256``).  Compared first; a match
-                needs no ECC tool.  Without one a mismatch cannot be
-                repaired (macOS / Windows restore hosts, where DVDisaster
-                isn't bundled).
+            collect_failures: If True, collect the IDs of corrupt, missing
+                and unreadable packs in IngestionResult.failed instead of
+                raising PackCorruptionError.
 
         Returns:
             IngestionResult with ingested count and (optionally) failed pack IDs.
 
         Raises:
-            PackCorruptionError: When a copied pack fails hash verification
-                and collect_failures is False.
-            RestoreError: When ISO verification fails — either ECC verify+repair
-                both failed (Linux path) or the SHA-256 mismatched (portable
-                fallback path).  Either way, its hint points to another disc
-                of this volume at a different location.
+            PackCorruptionError: When a pack is corrupt, missing or cannot
+                be read from the volume, and collect_failures is False.
+            OSError: When the cache cannot be written (a full disk).
         """
-        # ── ISO integrity check before reading any pack ─────────────
-        # Issue #20 + Phase 21.3: verify the mounted ISO's integrity
-        # (the recorded SHA-256, then ECC, which can repair) so bit-rot
-        # is caught before it propagates to a restored file.  Guards
-        # (no-op cases):
-        #   * ``iso_path is None`` — caller has no ISO handle (e.g.
-        #     reading from a pre-extracted directory in tests).
-        #   * No ECC runner AND no expected_sha256 — there's nothing
-        #     to compare against; ``verify_iso`` returns True with a
-        #     "not verified" log.
-        have_verifier = self._ecc is not None or expected_sha256 is not None
-        if (
-            iso_path is not None
-            and have_verifier
-            and not self.verify_iso(iso_path, expected_sha256=expected_sha256)
-        ):
-            if self._ecc is not None:
-                msg = (
-                    f"ECC verification and repair both failed for "
-                    f"'{iso_path.name}'. The disc is damaged beyond "
-                    f"DVDisaster RS03's repair margin, or its "
-                    f"error-correction data could not be used."
-                )
-            else:
-                msg = (
-                    f"ISO SHA-256 mismatch for '{iso_path.name}'. "
-                    f"The disc bytes don't match what was burned; "
-                    f"DVDisaster wasn't available on this host so no "
-                    f"repair was attempted."
-                )
-            raise RestoreError(
-                msg,
-                recovery_hint=(
-                    "Try another disc with the same label from a "
-                    "different location (such as an offsite safe). "
-                    "Every volume in this archive is typically burned "
-                    "to multiple discs across locations — run "
-                    "`lcsas volume impact <label>` to list every disc "
-                    "of that volume and where it is kept."
-                ),
-            )
-
         data_dir = volume_mount / "data"
         cache_data = cache_dir / "data"
         ensure_dir(cache_data)
@@ -288,11 +204,24 @@ class RestoreExecutor:
                         continue
 
             # Locate pack on the source volume (flat or two-level)
-            src = find_pack_file(data_dir, sha256)
+            try:
+                copied = _copy_pack(data_dir, sha256, dst)
+            except _UnreadableError as exc:
+                # A scratched disc: only this pack is lost, not the restore.
+                if not collect_failures:
+                    raise PackCorruptionError(
+                        f"Pack {sha256} cannot be read from volume "
+                        f"{data_dir}: {exc}"
+                    ) from exc
+                logger.error(
+                    "Pack %s cannot be read from this volume (%s). "
+                    "Will try alternate volumes if available.",
+                    sha256, exc,
+                )
+                failed.append(sha256)
+                continue
 
-            if src is not None:
-                copy_file(src, dst)
-
+            if copied:
                 if verify:
                     actual = sha256_file(dst)
                     if actual != sha256:

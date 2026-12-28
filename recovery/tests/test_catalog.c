@@ -182,7 +182,7 @@ test_pending_counts_each_pack_once(void)
         return;
     }
     rc = pending_output(c, "one", out, sizeof out);
-    if (rc != 0 || !strstr(out, "Total: 2 packs, 2.0 MB. They are on 3 "
+    if (rc != 0 || !strstr(out, "Total: 2 packs, 2.1 MB. They are on 3 "
                                 "discs; some hold the same packs.\n")) {
         fprintf(stderr, "FAIL #951: a lost volume burned again (rc %d):\n%s",
                 rc, out);

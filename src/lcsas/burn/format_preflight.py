@@ -18,8 +18,9 @@ and it exercises the same v1/v2 assumptions tier-1 hard-codes:
 
   1. decrypt + parse ``config``; assert ``version`` in SUPPORTED_REPO_VERSIONS;
   2. load one index file (proves index crypto + framing decode);
-  3. fetch + MAC-verify + content-hash-verify one blob (proves blob crypto +
-     compression framing decode).
+  3. fetch + MAC-verify + content-hash-verify one blob, of the newest pack
+     about to be burned (proves blob crypto + compression framing decode, as
+     the live rustic writes them now).
 
 A failure here raises :class:`FormatDriftError`, which the orchestrator turns
 into a hard refusal to burn.
@@ -28,6 +29,7 @@ into a hard refusal to burn.
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from pathlib import Path
 
 # The tier-3 reader on purpose (see above).  restic_fallback is a leaf: it
@@ -42,6 +44,7 @@ from lcsas.restore.restic_fallback import (
     quiet_log,
     try_keys_with_file,
 )
+from lcsas.utils.pack_layout import find_pack_file
 
 _logger = logging.getLogger(__name__)
 
@@ -70,7 +73,10 @@ class FormatDriftError(StagingError):
     """
 
 
-def check_repo_recoverable(mirror_path: Path, password_file: Path) -> None:
+def check_repo_recoverable(
+    mirror_path: Path, password_file: Path,
+    planned_packs: Sequence[str] = (),
+) -> None:
     """Raise :class:`FormatDriftError` unless *mirror_path* decodes with the
     pinned readers (see :func:`_check_repo_recoverable`).
 
@@ -79,13 +85,16 @@ def check_repo_recoverable(mirror_path: Path, password_file: Path) -> None:
     (#1009), as the result line is.
     """
     if _logger.isEnabledFor(logging.DEBUG):
-        _check_repo_recoverable(mirror_path, password_file)
+        _check_repo_recoverable(mirror_path, password_file, planned_packs)
         return
     with quiet_log():
-        _check_repo_recoverable(mirror_path, password_file)
+        _check_repo_recoverable(mirror_path, password_file, planned_packs)
 
 
-def _check_repo_recoverable(mirror_path: Path, password_file: Path) -> None:
+def _check_repo_recoverable(
+    mirror_path: Path, password_file: Path,
+    planned_packs: Sequence[str] = (),
+) -> None:
     """Raise :class:`FormatDriftError` unless *mirror_path* decodes with the
     pinned readers.
 
@@ -93,6 +102,10 @@ def _check_repo_recoverable(mirror_path: Path, password_file: Path) -> None:
         mirror_path: Root of the Rustic mirror repository (the directory
             containing ``config``, ``keys/``, ``index/``, ``data/``).
         password_file: File whose first line is the repository password.
+        planned_packs: Pack IDs about to be burned.  The blob read is one
+            of the newest of them by the time of its file in the mirror
+            (of two with the same time, the first one here), of those the
+            index lists and the mirror holds; with none, of any pack.
 
     Raises:
         FormatDriftError: config version unsupported, an unknown compression
@@ -168,10 +181,27 @@ def _check_repo_recoverable(mirror_path: Path, password_file: Path) -> None:
     # the mirror lost is mirror damage, which scan and stage report with
     # the discs that hold it; it is not a format the readers cannot decode.
     data = mirror_path / "data"
-    sample_blob_id = next(
+
+    # #1226: the newest pack about to be burned: a rustic that was updated
+    # writes new packs, and an old one proves nothing of them.  Its file's
+    # time says when it was written; the catalog does not, as one scan
+    # registers its packs in the order of the mirror's folders.
+    wanted = set(planned_packs)
+    blob_of = {loc.pack_id: bid for bid, loc in blob_index.items()
+               if loc.pack_id in wanted}
+    newest: tuple[int, str] | None = None
+    for pack_id in planned_packs:
+        if pack_id not in blob_of:
+            continue
+        path = find_pack_file(data, pack_id)
+        if path is None:
+            continue
+        written = path.stat().st_mtime_ns
+        if newest is None or written > newest[0]:
+            newest = (written, pack_id)
+    sample_blob_id = blob_of[newest[1]] if newest is not None else next(
         (bid for bid, loc in blob_index.items()
-         if (data / loc.pack_id[:2] / loc.pack_id).is_file()
-         or (data / loc.pack_id).is_file()),
+         if find_pack_file(data, loc.pack_id) is not None),
         None,
     )
     if sample_blob_id is None:

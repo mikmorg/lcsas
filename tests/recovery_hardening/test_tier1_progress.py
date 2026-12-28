@@ -8,8 +8,10 @@ restore had no way to tell whether the binary was making progress or
 had wedged on a stalled read.
 
 The fix: ``lcsas-restore`` now emits ``[lcsas-restore] progress:
-N of M files, X of Y MB`` to stderr at restore start, every ~16 blobs
-OR ~1 MB of decoded data (whichever fires first), and at restore end.
+N of M files, X of Y MB`` to stderr at restore start, at restore end,
+and between them by time: once 5 seconds have passed, then every 30
+(#1303; it was a line for every 16 blobs or 1 MB, thousands of them in
+a large restore, which scrolled everything else off the screen).
 The totals are the snapshot's own summary (#1008); a snapshot without
 one gives ``N files, X MB``.  (#966 dropped the size of the whole
 index as a total: it is not the snapshot's, so a finished restore
@@ -17,21 +19,18 @@ ended below 100 %.)
 
 This test pins three properties of that contract:
 
-  * ``progress:`` lines appear in stderr for a restore that processes
-    more than the per-tick threshold (>= 32 blobs).
+  * A restore that is over within 5 seconds prints exactly two
+    ``progress:`` lines, the start and the end, however many blobs it
+    has.  (The lines by time: test_tree.c, test_1303_progress_by_time.)
   * At least one progress line matches the canonical pattern
     ``\\[lcsas-restore\\] progress: N[ of M] files, X[ of Y] MB``.
   * A finished restore (a fresh one, and one run again over it, with
     hardlinks and a link among the files) ends at the snapshot's totals
     (#1008).
-  * Progress is interleaved with the restore (a progress line shows
-    up *before* "restore complete"), not just dumped at the end —
-    otherwise the anti-freeze UX value is zero.
+  * Both come before "restore complete".
 
 What this catches:
-  - Regression that removes ``lcsas_progress_tick`` from the inner
-    blob loop in ``tree.c`` (the operator sees only the start banner
-    and the final summary, with nothing in between for a long restore).
+  - A line for every so many blobs or bytes again.
   - A refactor that swaps ``stderr`` for ``stdout`` and breaks the
     contract that progress is on stderr (so it composes cleanly with
     pipelines that capture restore output).
@@ -47,6 +46,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 import pytest
@@ -97,9 +97,7 @@ def _build_repo_or_skip(tmp: Path) -> tuple[Path, Path, Path]:
     target = tmp / "out"
     pwfile = tmp / "pw"
     pwfile.write_text("p\n")
-    # 40 files -> 40 data blobs + 1 tree blob = 41 blobs, well above
-    # the 16-blob per-tick threshold so we are guaranteed >= 2 ticks
-    # (one mid-restore, one final summary).
+    # 40 files -> 40 data blobs + 1 tree blob = 41 blobs.
     files = {f"file_{i:03d}.bin": os.urandom(64) for i in range(40)}
     test_e2e.build_repo(repo, "p", files, v2=False)
     return repo, target, pwfile
@@ -142,13 +140,13 @@ def test_progress_lines_emitted() -> None:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def test_progress_is_interleaved_not_only_final() -> None:
-    """A progress line must appear *before* the 'restore complete'
-    banner -- otherwise the anti-freeze UX value is zero (the operator
-    only sees motion after the run is already done)."""
+def test_a_short_restore_has_a_first_and_a_last_line() -> None:
+    """#1303: 40 blobs give two lines, the start and the end, both before
+    the 'restore complete' banner."""
     tmp = Path(tempfile.mkdtemp(prefix="lcsas_progress_inter_"))
     try:
         repo, target, pw = _build_repo_or_skip(tmp)
+        start = time.monotonic()
         res = _run_restore(repo, target, pw)
         assert res.returncode == 0, res.stderr
 
@@ -170,15 +168,11 @@ def test_progress_is_interleaved_not_only_final() -> None:
             f"stderr:\n{res.stderr}"
         )
 
-        # And require at least one mid-restore progress line (not just
-        # the start banner with 0/N).  With 40 data blobs the inner
-        # loop should tick at blob 16, 32, and 40 (final summary).
-        non_zero = [m for m in PROGRESS_RE.findall(res.stderr)
-                    if int(m[0]) > 0]
-        assert non_zero, (
-            "only the 0/N start banner appeared; the inner-loop tick "
-            "is not running.\nstderr:\n" + res.stderr
-        )
+        # A loaded machine may take over 5 seconds: one more, by time.
+        took = time.monotonic() - start
+        lines = [int(m[0]) for m in PROGRESS_RE.findall(res.stderr)]
+        assert lines[0] == 0 and lines[-1] == 40, res.stderr
+        assert len(lines) == 2 or took >= 4, res.stderr
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -262,7 +256,7 @@ def test_a_finished_restore_ends_at_the_snapshots_totals(tmp_path: Path) -> None
         assert lines, res.stderr
         first, last = lines[0], lines[-1]
         # 8 items that are not folders: 6 files, the hardlink, the link;
-        # 7 x 400 KiB = 2.7 MiB.
+        # 7 x 400 KiB = 2.9 MB.
         assert first[:2] == ("0", "8") and first[2:] == ("0", "2"), (
             run, res.stderr)
         assert last == ("8", "8", "2", "2"), (run, res.stderr)

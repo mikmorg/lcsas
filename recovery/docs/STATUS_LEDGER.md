@@ -219,8 +219,8 @@ corrections (T1C-03):
   targets since issue #187 (rustic/tier-2 parity); the spec was reconciled
   on 2026-06-13 to say absolute targets are restored as-is with NO
   restore-tree containment guarantee.  Only RELATIVE linktargets that
-  lexically escape the restore root are rejected.  The code
-  (`path.c:lcsas_path_safe_symlink`) never changed — only the doc.
+  lexically escape the restore root are rejected.  The code never
+  changed then — only the doc.
   Since #782 the tree walk restores every link as stored (relative
   escapes too) and never writes through one (#784).
 - **NUL in names.**  The NUL-rejection claim was always in the spec but was

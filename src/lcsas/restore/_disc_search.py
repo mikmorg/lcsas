@@ -60,6 +60,8 @@ NO_SQLITE_NOTE = (
 # asked for again.  A disc is copied only when the cache's drive keeps a
 # margin free afterwards: 5% of the drive, at most 1 GiB.
 _MIB = 1024 * 1024
+#: Sizes said to a person: MB of 1000000 bytes, as tier 1 says (#1227).
+_MB = 1_000_000
 _DRAIN_MARGIN_MAX = 1024 * _MIB
 #: Progress lines while a disc is copied: one every 1/20 of the copy,
 #: but no more often than every 16 MiB and no less than every 256 MiB.
@@ -526,6 +528,9 @@ class DiscSearch:
         # may read, a damaged disc): never chosen again this run, so the
         # search goes on to another copy or to the disc prompt.
         self._unreadable: set[str] = set()
+        # #1227: the copies this user may not read (looked at again each
+        # time), for the disc box.
+        self._no_access: set[str] = set()
         # #909: the packs with such a copy, so a pack that is then not
         # found is listed as unreadable (as tier 1 lists it), not missing.
         self._unreadable_packs: set[str] = set()
@@ -733,7 +738,9 @@ class DiscSearch:
                         continue
                     if not self._fs.readable(candidate):
                         # #909: listed as unreadable if no copy is read.
+                        self._no_access.add(str(candidate))
                         self._unreadable_packs.add(pack_id)
+                        self._copy_roots[str(candidate)] = root
                         continue
                     if self._pack_cache is not None:
                         self._drain_disc(data_dir)
@@ -916,7 +923,7 @@ class DiscSearch:
                 self._drain_warned.add("space")
                 self._log(
                     f"WARNING: the cache at {cache} has "
-                    f"{usage[0] // _MIB} MB free, too little to copy "
+                    f"{usage[0] // _MB} MB free, too little to copy "
                     f"disc {name} ({_mb_ceil(need)} MB) and keep some to "
                     "spare; not copying discs that do not fit, so they "
                     "may be asked for again.  Set LCSAS_PACK_CACHE_DIR "
@@ -931,10 +938,16 @@ class DiscSearch:
             progress["done"] += n
             if progress["next"] <= progress["done"] < need:
                 self._log(f"copying disc {name} to the cache: "
-                          f"{progress['done'] // _MIB} of {_mb_ceil(need)} MB")
+                          f"{progress['done'] // _MB} of {_mb_ceil(need)} MB")
                 while progress["next"] <= progress["done"]:
                     progress["next"] += step
 
+        if "said" not in self._drain_warned:
+            # #1303: what the copying is for, once (tier 1's words).
+            self._drain_warned.add("said")
+            self._log("the data on each disc is copied to a folder on this "
+                      "computer first, so that no disc has to go back in: "
+                      f"{cache}")
         self._log(f"copying disc {name} to the cache: {_mb_ceil(need)} MB.  "
                   "From a disc this can take several minutes.")
         for src, pid, _size in todo:
@@ -967,7 +980,7 @@ class DiscSearch:
         if used > _DRAIN_BIG_CACHE:
             self._drain_warned.add("big")
             self._log(f"WARNING: pack cache at {cache} is "
-                      f"{used / (1 << 30):.1f} GB; set LCSAS_PACK_CACHE_DIR= "
+                      f"{used / 1e9:.1f} GB; set LCSAS_PACK_CACHE_DIR= "
                       "(empty) to disable further copies if disk is tight.")
 
     # Sentinels returned by _lookup_volume_labels to disambiguate the
@@ -1403,6 +1416,16 @@ class DiscSearch:
             text = "..." + text[-51:]
         return f"|   {text:<54s} |"
 
+    def _disc_copy_unreadable(self, pack_id: str) -> bool:
+        """#1227: Does a disc in a drive have *pack_id*, with a copy that
+        could not be read?  (A copy in the cache or in the repository is
+        on no disc.)  Tier 1: disc_copy_unreadable."""
+        return any(
+            Path(path).name == pack_id
+            and self._copy_roots.get(path, self._repo_data) != self._repo_data
+            for path in self._unreadable | self._no_access
+        )
+
     def _say_found_catalog(self) -> None:
         """Name the catalog found since the last box, once (#253)."""
         if self._found_catalog is not None:
@@ -1436,6 +1459,13 @@ class DiscSearch:
             # the next file" is what the test harnesses look for.
             "| A disc is required for the next file.                    |",
         ]
+        if self._disc_copy_unreadable(pack_id):
+            # #1227: tier 1's words (print_prompt).
+            lines.extend([
+                "| A disc in the drive has it, but it could not be read.    |",
+                "| Take it out, clean it, put it back and press ENTER, or   |",
+                "| insert another disc that has it.                         |",
+            ])
 
         names_discs = cat_result is not None and bool(cat_result[0])
         if cat_result is None:
@@ -1613,6 +1643,7 @@ class DiscSearch:
             # #1134: a copy that could not be read is read again: the
             # disc may have been reseated (tier 1: forget_unreadable).
             self._unreadable.clear()
+            self._no_access.clear()
             # #602: copy whatever disc is in now, asked for or not.
             self._drain_visible_discs()
             hit = self._scan_pack_search_paths(pack_id)
@@ -1757,5 +1788,5 @@ def _drain_fits(free: int, total: int, need: int) -> bool:
 
 
 def _mb_ceil(n: int) -> int:
-    """*n* bytes in MiB, rounded up (as tier 1 prints them)."""
-    return (n + _MIB - 1) // _MIB
+    """*n* bytes in MB, rounded up (as tier 1 prints them)."""
+    return (n + _MB - 1) // _MB

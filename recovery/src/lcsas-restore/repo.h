@@ -186,7 +186,8 @@ int lcsas_snapshot_time_cmp(const char *a, const char *b);
  * to `cap` bytes. */
 void lcsas_snapshot_date_text(const char *when, char *out, size_t cap);
 
-/* Find snapshot by exact match or unique prefix; -1 if not found. */
+/* Find snapshot by exact match or unique prefix; -1 when it is not found,
+ * when several start with `id`, and for an empty `id`. */
 long lcsas_snapshot_find(const lcsas_snapshot_list *l, const char *id);
 
 /* #1191 -- the window within which a snapshot of other folders, made

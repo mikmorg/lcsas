@@ -7,6 +7,7 @@
 #ifndef LCSAS_TREE_H
 #define LCSAS_TREE_H
 
+#include <time.h>
 #include "repo.h"
 
 struct lcsas_disc_locator;
@@ -24,8 +25,9 @@ extern int lcsas_tree_max_depth;
  * Progress counter shared across recursive lcsas_tree_restore calls.
  *
  * Counters are accumulated as blobs flow through restore_file_node.
- * A progress line is emitted to stderr each time *either* threshold
- * (blobs_per_tick or bytes_per_tick) is crossed since the last tick.
+ * A progress line is emitted to stderr at the start and at the end, and
+ * between them by time (#1303): once 5 seconds have passed, then every
+ * 30 seconds, as in the Python reader (_PROGRESS_SECONDS).
  *
  * A line counts the files made and the MB written (#1008).  The total
  * of each is the snapshot's own count (its summary, which rustic
@@ -52,13 +54,12 @@ typedef struct {
     int enabled;
     unsigned long long blobs_done;
     unsigned long long bytes_done;
-    unsigned long long last_tick_blobs;
-    unsigned long long last_tick_bytes;
-    unsigned long long blobs_per_tick;  /* default 16 */
-    unsigned long long bytes_per_tick;  /* default 1<<20 */
+    time_t last_line;                   /* when the last line was due */
+    int timed;                          /* 1 after the first timed line */
     unsigned long long files_done;      /* #1008: items made, not folders */
     long long files_total;              /* the snapshot's, or -1 */
     long long bytes_total;              /* the snapshot's, or -1 */
+    unsigned long long files_kept;      /* #787: an earlier run's */
     unsigned long items_failed;         /* set by lcsas_tree_restore */
     unsigned long items_missing;
     unsigned long items_listed;
@@ -68,8 +69,8 @@ void lcsas_progress_init(lcsas_progress *p);
 
 /*
  * Record one decrypted/decompressed blob (`blob_len` bytes) towards
- * progress and emit a `[lcsas-restore] progress: ...` stderr line if a
- * tick threshold has been crossed.  Safe to call with p == NULL (no-op)
+ * progress and emit a `[lcsas-restore] progress: ...` stderr line if one
+ * is due.  Safe to call with p == NULL (no-op)
  * or p->enabled == 0 (counted, no line).
  */
 void lcsas_progress_tick(lcsas_progress *p, unsigned long long blob_len);

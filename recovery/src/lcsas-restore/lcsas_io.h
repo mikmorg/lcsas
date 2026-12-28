@@ -16,6 +16,9 @@
 #  define EDQUOT ENOSPC
 #endif
 
+/* --verbose (main.c sets it): details that are of no use to an heir. */
+extern int lcsas_verbose;
+
 /*
  * Read exactly `len` bytes from `path` into a newly malloc'd buffer.
  * Returns 0 on success and stores buffer+length in *buf and *len_out

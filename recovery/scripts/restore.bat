@@ -32,10 +32,9 @@ REM "Resume LCSAS restore.bat" in that folder and on the Desktop (#609).
 REM
 REM If both tiers are missing or fail, the script exits non-zero with a
 REM clear error including a manual-restore hint.  The tier-3 Python
-REM reader ships on the disc but is NOT orchestrated from
-REM this .bat (it would depend on a Python install that is not
-REM guaranteed on a Windows host used for a restore); see
-REM recovery/docs/RESTORE_WINDOWS.txt for the manual invocation.
+REM reader and a Python to run it ship on the META disc but are NOT
+REM orchestrated from this .bat; see recovery/docs/RESTORE_WINDOWS.txt
+REM for the manual invocation.
 REM
 REM The order of the questions: the newest data disc (#605), the backup
 REM set, by its name (#606), the folder, then the password or the share
@@ -65,7 +64,7 @@ REM instead.  With this set, cmd does not look in the current folder.
 REM In this script's own scope only: every program started here gets it.
 set "NoDefaultCurrentDirectoryInExePath=1"
 REM The script's own state, never taken from the caller's environment.
-for %%V in (CACHE_SET_HERE ANOTHER_PASS STAYING_ON_DISC METADATA_SET_HERE PW_NOTE_SAID NEWEST_ROOT LIST_SNAPSHOTS OLDER_LABEL T1_HERE T1_BAD PW_ON_SCREEN) do set "%%V="
+for %%V in (CACHE_SET_HERE CACHE_SAID ANOTHER_PASS STAYING_ON_DISC METADATA_SET_HERE PW_NOTE_SAID NEWEST_ROOT LIST_SNAPSHOTS OLDER_LABEL T1_HERE T1_BAD PW_ON_SCREEN RT_DISC) do set "%%V="
 REM The ids of the backup sets restored in this run, and how many (#966).
 set "RESTORED_LIST= "
 set "RESTORED_N=0"
@@ -221,12 +220,12 @@ if defined LCSAS_PLATFORM (
     if /i "%PROCESSOR_ARCHITECTURE%"=="ARM64"   set "ARCH=x86_64-pc-windows-gnu"
 )
 
-if "%ARCH%"=="" (
-    echo ERROR: unsupported processor architecture: %PROCESSOR_ARCHITECTURE%
-    echo Supported: AMD64 / x86 / ARM64 ^(all map to x86_64-pc-windows-gnu^)
-    pause
-    exit /b 1
-)
+if not "%ARCH%"=="" goto :arch_known
+echo ERROR: unsupported processor architecture: %PROCESSOR_ARCHITECTURE%
+echo Supported: AMD64 / x86 / ARM64 ^(all map to x86_64-pc-windows-gnu^)
+pause
+exit /b 1
+:arch_known
 
 REM ----- The tools folder (#609) -------------------------------------
 REM The copy of this script that does the restore lives there, with this
@@ -298,13 +297,13 @@ REM drive letters from resume.cfg, and the META disc's letter as the
 REM relocation sets it.  The password is asked again: it is never kept.
 if not defined RESUME goto :resume_loaded
 call :read_resume
-if not defined RS_backup_set (
-    echo ERROR: there is no stopped restore to carry on in
-    echo    !TOOLS!
-    echo To restore, put the META disc in and run restore.bat from it.
-    pause
-    exit /b 1
-)
+if defined RS_backup_set goto :resume_found
+echo ERROR: there is no stopped restore to carry on in
+echo    !TOOLS!
+echo To restore, put the META disc in and run restore.bat from it.
+pause
+exit /b 1
+:resume_found
 set "LCSAS_RELOCATED=!RS_meta!"
 set "LCSAS_BACKUP_SET=!RS_backup_set!"
 set "RESUME_TARGET=!RS_restore_folder!"
@@ -410,7 +409,7 @@ call :t2_clear "%TOOLS%\in-place"
 if exist "%TOOLS%\recovery\" rmdir /s /q "%TOOLS%\recovery" 2>nul
 if exist "%TOOLS%\metadata\" rmdir /s /q "%TOOLS%\metadata" 2>nul
 if exist "%TOOLS%\metadata-new\" rmdir /s /q "%TOOLS%\metadata-new" 2>nul
-del /f /q "%TOOLS%\catalog.db" "%TOOLS%\resume.cfg" "%TOOLS%\Resume LCSAS restore.bat" "%TOOLS%\merged-from.txt" "%TOOLS%\archive.txt" >nul 2>nul
+del /f /q "%TOOLS%\catalog.db" "%TOOLS%\resume.cfg" "%TOOLS%\Resume LCSAS restore.bat" "%TOOLS%\merged-from.txt" "%TOOLS%\retired-from-disc.txt" "%TOOLS%\archive.txt" >nul 2>nul
 
 REM .lcsas-tools first: the folder is the restore's own from now on.
 call :claim_tools "%TOOLS%"
@@ -483,8 +482,7 @@ if defined COPY_BAD (
 )
 
 echo [lcsas-restore] copied recovery files to !TOOLS!
-echo [lcsas-restore] you may eject the META disc when the binary
-echo                 prompts for a data disc.
+echo [lcsas-restore] The META disc can come out of the drive now.
 
 REM Re-launch the copy in the tools folder, and end THIS one first.
 REM While a batch file is running, cmd goes back to it when a `call`
@@ -539,94 +537,91 @@ REM in-house RS03 ECC tool (lcsas-ecc.exe) on a disc image to check it and,
 REM on damage, offer/perform an in-place repair using the burned parity.
 REM No externally installed dvdisaster is required.  Usage:
 REM     restore.bat --check-disc C:\path\to\disc.iso
-if /i "%~1"=="--check-disc" (
-    set "CHECK_IMG=%~2"
-    if "!CHECK_IMG!"=="" (
-        echo ERROR: --check-disc requires an IMAGE argument.
-        pause
-        exit /b 3
-    )
-    if not exist "!CHECK_IMG!" (
-        echo ERROR: --check-disc: image not found: !CHECK_IMG!
-        pause
-        exit /b 3
-    )
-    REM #1190: a drive letter or a folder is not an image file.
-    if exist "!CHECK_IMG!\*" (
-        echo ERROR: --check-disc: !CHECK_IMG! is a drive or a folder, not an image file of the disc.
-        echo Make an image file of the disc first, on a disk with free space of twice the
-        echo disc's size: see RESTORE_WINDOWS.txt, PHYSICAL DISC PROBLEMS.
-        pause
-        exit /b 3
-    )
-    set "ECC_BIN=%RECOVERY%\bin\%ARCH%\lcsas-ecc.exe"
-    if not exist "!ECC_BIN!" (
-        echo ERROR: no lcsas-ecc.exe under !RECOVERY!\bin\%ARCH%\ --
-        echo this META disc cannot repair discs.  Try the newest META disc.
-        pause
-        exit /b 3
-    )
-    echo [check-disc] scanning !CHECK_IMG! for damage with !ECC_BIN!
-    "!ECC_BIN!" verify "!CHECK_IMG!"
-    set "VRC=!ERRORLEVEL!"
-    if !VRC! equ 0 (
-        echo [check-disc] no damage found; disc image is intact.
-        pause
-        exit /b 0
-    )
-    REM lcsas-ecc.exe's 2 (no RS03 ECC data it can use, #1139) is this
-    REM script's 5: its own 2 is a usage error (#887).  At top level, as
-    REM :wrong_password.
-    if !VRC! equ 2 goto :check_disc_no_ecc
-    if not !VRC! equ 1 (
-        echo [check-disc] could not read the image ^(exit !VRC!^).
-        pause
-        exit /b 3
-    )
-    echo [check-disc] DAMAGE DETECTED in !CHECK_IMG!.
-    set "DOFIX="
-    if /i "%LCSAS_CHECK_DISC_AUTOFIX%"=="1" (
-        set "DOFIX=1"
-    ) else (
-        set /p "FIX_ANS=Repair it now using the burned ECC parity? [y/N]: "
-        if /i "!FIX_ANS!"=="y"   set "DOFIX=1"
-        if /i "!FIX_ANS!"=="yes" set "DOFIX=1"
-    )
-    if not "!DOFIX!"=="1" (
-        echo [check-disc] left unrepaired at your request.
-        pause
-        exit /b 1
-    )
-    echo [check-disc] repairing in place with !ECC_BIN! ...
-    REM #1219: silence for hours looked like a hang.
-    echo [check-disc] For a full disc this can take hours.  You may stop it: the image
-    echo [check-disc] is then as it was, and !CHECK_IMG!.part can be deleted.
-    "!ECC_BIN!" fix "!CHECK_IMG!"
-    set "FRC=!ERRORLEVEL!"
-    if !FRC! equ 0 (
-        echo [check-disc] repair succeeded; !CHECK_IMG! is now intact.
-        pause
-        exit /b 0
-    )
-    REM #1188: lcsas-ecc.exe wrote every position it could repair and
-    REM check against the CRCs into the image, perhaps none, left the rest
-    REM as they were, and said above how many sectors.  The words are
-    REM restore.sh's, but for the section.  No parentheses: inside ( ).
-    if !FRC! equ 1 (
-        echo [check-disc] some of the damage is more than the ECC parity can repair,
-        echo [check-disc] or cannot be checked: those sectors are uncorrectable.
-        echo [check-disc] lcsas-ecc repaired in !CHECK_IMG! what it could repair and check,
-        echo [check-disc] and left the rest as it was; it said above how many sectors, if any.
-        echo [check-disc] Use another disc with the same label.  Without one, mount the
-        echo [check-disc] image and restore what can be read from it: what cannot be read
-        echo [check-disc] is listed in RESTORE_FAILURES.txt. See RESTORE_WINDOWS.txt, PHYSICAL DISC PROBLEMS.
-        pause
-        exit /b 1
-    )
-    echo [check-disc] repair failed ^(exit !FRC!^).
-    pause
-    exit /b 3
-)
+REM Labels, not ( ) blocks: real cmd may lose an exit code given inside
+REM one (#384, #1227; see the exit 77 note at tier 1).
+if /i not "%~1"=="--check-disc" goto :check_disc_done
+set "CHECK_IMG=%~2"
+if "!CHECK_IMG!"=="" goto :check_disc_no_arg
+if not exist "!CHECK_IMG!" goto :check_disc_no_image
+REM #1190: a drive letter or a folder is not an image file.
+if exist "!CHECK_IMG!\*" goto :check_disc_folder
+set "ECC_BIN=%RECOVERY%\bin\%ARCH%\lcsas-ecc.exe"
+if not exist "!ECC_BIN!" goto :check_disc_no_tool
+echo [check-disc] scanning !CHECK_IMG! for damage with !ECC_BIN!
+"!ECC_BIN!" verify "!CHECK_IMG!"
+set "VRC=!ERRORLEVEL!"
+if !VRC! equ 0 goto :check_disc_intact
+REM lcsas-ecc.exe's 2 (no RS03 ECC data it can use, #1139) is this
+REM script's 5: its own 2 is a usage error (#887).
+if !VRC! equ 2 goto :check_disc_no_ecc
+if not !VRC! equ 1 goto :check_disc_unread
+echo [check-disc] DAMAGE DETECTED in !CHECK_IMG!.
+if /i "%LCSAS_CHECK_DISC_AUTOFIX%"=="1" goto :check_disc_fix
+set "FIX_ANS="
+set /p "FIX_ANS=Repair it now using the burned ECC parity? [y/N]: "
+if /i "!FIX_ANS!"=="y" goto :check_disc_fix
+if /i "!FIX_ANS!"=="yes" goto :check_disc_fix
+echo [check-disc] left unrepaired at your request.
+pause
+exit /b 1
+:check_disc_fix
+echo [check-disc] repairing in place with !ECC_BIN! ...
+REM #1219: silence for hours looked like a hang.
+echo [check-disc] For a full disc this can take hours.  You may stop it: the image
+echo [check-disc] is then as it was, and !CHECK_IMG!.part can be deleted.
+"!ECC_BIN!" fix "!CHECK_IMG!"
+set "FRC=!ERRORLEVEL!"
+if !FRC! equ 0 goto :check_disc_fixed
+if !FRC! equ 1 goto :check_disc_part_fixed
+echo [check-disc] repair failed ^(exit !FRC!^).
+pause
+exit /b 3
+:check_disc_fixed
+echo [check-disc] repair succeeded; !CHECK_IMG! is now intact.
+pause
+exit /b 0
+:check_disc_part_fixed
+REM #1188: lcsas-ecc.exe wrote every position it could repair and
+REM check against the CRCs into the image, perhaps none, left the rest
+REM as they were, and said above how many sectors.  The words are
+REM restore.sh's, but for the section.
+echo [check-disc] some of the damage is more than the ECC parity can repair,
+echo [check-disc] or cannot be checked: those sectors are uncorrectable.
+echo [check-disc] lcsas-ecc repaired in !CHECK_IMG! what it could repair and check,
+echo [check-disc] and left the rest as it was; it said above how many sectors, if any.
+echo [check-disc] Use another disc with the same label.  Without one, mount the
+echo [check-disc] image and restore what can be read from it: what cannot be read
+echo [check-disc] is listed in RESTORE_FAILURES.txt. See RESTORE_WINDOWS.txt, PHYSICAL DISC PROBLEMS.
+pause
+exit /b 1
+:check_disc_intact
+echo [check-disc] no damage found; disc image is intact.
+pause
+exit /b 0
+:check_disc_unread
+echo [check-disc] could not read the image ^(exit !VRC!^).
+pause
+exit /b 3
+:check_disc_no_arg
+echo ERROR: --check-disc requires an IMAGE argument.
+pause
+exit /b 3
+:check_disc_no_image
+echo ERROR: --check-disc: image not found: !CHECK_IMG!
+pause
+exit /b 3
+:check_disc_folder
+echo ERROR: --check-disc: !CHECK_IMG! is a drive or a folder, not an image file of the disc.
+echo Make an image file of the disc first, on a disk with free space of twice the
+echo disc's size: see RESTORE_WINDOWS.txt, PHYSICAL DISC PROBLEMS.
+pause
+exit /b 3
+:check_disc_no_tool
+echo ERROR: no lcsas-ecc.exe under !RECOVERY!\bin\%ARCH%\ --
+echo this META disc cannot repair discs.  Try the newest META disc.
+pause
+exit /b 3
+:check_disc_done
 
 REM ----- A run that does not relocate (#609) ---------------------------
 REM Run from a copy that can be written to (a META disc copied to a USB
@@ -734,10 +729,22 @@ REM is no reason to swap discs either.
 if defined LIST_SNAPSHOTS if not defined T1_HERE goto :newest_done
 if defined STAYING_ON_DISC goto :newest_done
 echo.
+REM #1227: not relocated, this script runs from a copy of the META disc in
+REM a folder or on a USB stick, so there is no META disc to take out; or
+REM LCSAS_NO_RELOCATE=1 keeps it on the disc, which cmd then reads all
+REM along, so it must stay in.  restore.sh's words for both.
+if not defined LCSAS_RELOCATED goto :newest_box_copy
 echo  Take the META disc out and put in your NEWEST data disc: the
 echo  highest-numbered one you have.  It knows every backup set.  File
 echo  Explorer shows only the first 16 characters of the label; the full
 echo  label is printed on the disc.
+goto :newest_box_said
+:newest_box_copy
+echo  Put your NEWEST data disc in the drive: the highest-numbered one
+echo  you have.  It knows every backup set.  File Explorer shows only the
+echo  first 16 characters of the label; the full label is printed on the
+echo  disc.
+:newest_box_said
 call :say_two_locations
 set "ND_TRIES=0"
 :newest_ask
@@ -883,8 +890,11 @@ echo  ^(Q then ENTER^) and start again with that disc in, unless the estate
 echo  card or this restore told you to start with another location's disc.
 :newest_said
 set "OC_QUIT="
+call :take_retired
 call :merge_newest
 if defined OC_QUIT goto :newest_quit
+REM Another disc may have been put in at the older-disc question.
+call :take_retired
 :newest_done
 
 REM ----- Find the restic repository ---------------------------------
@@ -928,19 +938,19 @@ for %%L in (D E F G H I J K L M N O P Q R S T U V W X Y Z) do (
     call :scan_drive %%L
 )
 
-if !NCAND! equ 0 (
-    echo ERROR: could not find an LCSAS backup set ^(a folder containing keys\ and index\^).
-    echo Looked in:
-    echo    !RECOVERY!\repo
-    echo    !RECOVERY!
-    echo    !DISC_ROOT!\metadata\^<name^>\
-    echo    D:\metadata\^<name^>\ .. Z:\metadata\^<name^>\
-    echo.
-    echo Insert the disc labelled LCSAS_META ^(or any LCSAS data disc^), wait
-    echo for it to appear in File Explorer, then run restore.bat again.
-    pause
-    exit /b 1
-)
+if !NCAND! gtr 0 goto :sets_found
+echo ERROR: could not find an LCSAS backup set ^(a folder containing keys\ and index\^).
+echo Looked in:
+echo    !RECOVERY!\repo
+echo    !RECOVERY!
+echo    !DISC_ROOT!\metadata\^<name^>\
+echo    D:\metadata\^<name^>\ .. Z:\metadata\^<name^>\
+echo.
+echo Insert the disc labelled LCSAS_META ^(or any LCSAS data disc^), wait
+echo for it to appear in File Explorer, then run restore.bat again.
+pause
+exit /b 1
+:sets_found
 
 REM -- Select the repository.  (goto-based; labels must NOT live inside a
 REM parenthesised block, so the multi-candidate prompt is its own loop.)
@@ -1254,10 +1264,7 @@ echo ============================================================
 echo                 LCSAS Restore (Windows)
 echo ============================================================
 echo.
-echo Recovery root: !RECOVERY!
-echo Repo:          !REPO!
 echo Backup set:    !SET_NAME!
-echo Architecture:  %ARCH%
 echo.
 REM The QuickEdit note again, in short (#613): the relocated copy, which
 REM the reader watches for the rest of the restore, does not print the
@@ -1476,7 +1483,7 @@ echo   folder instead.
 goto :target_warned
 :target_warn_unknown
 echo   already holds an earlier LCSAS restore, which does not say
-echo   which backup set it was: it may be ANOTHER backup set.
+echo   which backup set it was: it may be ANOTHER backup set.  Files
 :target_warn_other
 if "!TG_OTHER!"=="1" echo   already holds the restore of ANOTHER backup set.  Files
 echo   of !SET_NAME! with the same names as that set's
@@ -1496,11 +1503,11 @@ exit /b 65
 :target_guarded
 
 if not exist "%TARGET%" mkdir "%TARGET%" 2>nul
-if not exist "%TARGET%" (
-    echo ERROR: could not create !TARGET!
-    pause
-    exit /b 1
-)
+if exist "%TARGET%" goto :target_made
+echo ERROR: could not create !TARGET!
+pause
+exit /b 1
+:target_made
 REM Mark this folder so a later resume into it does not re-prompt: the
 REM set's id goes in, unless it is there already.
 REM Kept intentionally simple: a bare redirect, no `if`/`attrib` around
@@ -2316,6 +2323,17 @@ echo disc; a newer data disc, or the highest-numbered disc kept at another
 echo location, may hold a newer one.
 :older_said
 
+REM #1303: lcsas-restore says that it copies the discs, and where to;
+REM that the copies do not stay is said here, once (a folder named in
+REM LCSAS_PACK_CACHE_DIR does stay: see :all_done).
+if not defined CACHE_SET_HERE goto :cache_said
+if not defined T1_HERE goto :cache_said
+if defined CACHE_SAID goto :cache_said
+set "CACHE_SAID=1"
+echo [lcsas-restore] what is copied off the discs goes to !LCSAS_PACK_CACHE_DIR!
+echo                 and is deleted once the restore has finished.
+:cache_said
+
 REM ----- Tier 1: prebuilt lcsas-restore.exe -------------------------
 REM T1_RC: tier 1's exit code once it has failed (another backup set in
 REM the same run starts without one).
@@ -2516,7 +2534,7 @@ echo  Antivirus software or Windows may have removed or blocked a program:
 echo  see "SMARTSCREEN WARNING" in the guide named below.
 echo.
 echo  A manual restore with the tier-3 Python reader on the disc
-echo  (requires a Python 3 install on this host) is described in
+echo  (the META disc has a Python for Windows to run it) is described in
 echo  !RECOVERY!\docs\RESTORE_WINDOWS.txt -- this .bat does not
 echo  launch it for you.
 if exist "%TARGET%\LCSAS_NOT_FINISHED.txt" echo.
@@ -2536,10 +2554,14 @@ REM row says "pack not found": see :restore_discs_missing.
 :restore_done
 set "PARTIAL="
 del /f /q "%PWFILE%" >nul 2>nul
-REM Where the files are and how many (#966); the marker is not one.
+REM Where the files are and how many (#966); the marker is not one, nor
+REM is the list of items the restore program itself wrote (#1303).
 set "RC_N=0"
 for /f "delims=" %%F in ('dir /s /b /a-d "%TARGET%" 2^>nul ^<nul') do set /a RC_N+=1
 if exist "%MARKER%" set /a RC_N-=1
+set "RC_LINE="
+if exist "%TARGET%\RESTORE_FAILURES.txt" set /p "RC_LINE=" <"%TARGET%\RESTORE_FAILURES.txt"
+if "!RC_LINE:~0,6!"=="LCSAS " set /a RC_N-=1
 set "RC_F=files"
 if "%RC_N%"=="1" set "RC_F=file"
 echo.
@@ -2637,13 +2659,15 @@ REM left one, and .done (relocated) deletes all of TOOLS_TOP.
 call :t2_clear "%TOOLS_TOP%"
 call :t2_clear "%TOOLS_TOP%\in-place"
 set "T2_LEFT="
+set "CLOSE_ELSE="
 if exist "%TOOLS_TOP%\tier2-repo\" set "T2_LEFT=1"
 if exist "%TOOLS_TOP%\in-place\tier2-repo\" set "T2_LEFT=1"
 if not defined LCSAS_RELOCATED goto :all_done_in_place
 if defined T2_LEFT goto :all_done_t2_left
 (2>nul > "%TOOLS%\.done" echo.) 2>nul
 set "CLOSE_DIR=!TOOLS!"
-set "CLOSE_SAYS=is removed when this script ends"
+set "CLOSE_SAYS=is removed once you press a key here"
+set "CLOSE_ELSE=1"
 goto :all_done_end
 :all_done_t2_left
 set "CLOSE_DIR=!TOOLS!"
@@ -2667,7 +2691,9 @@ if defined TT_FULL set "CLOSE_SAYS=was kept: it holds other files"
 :all_done_end
 REM #1002: the run ended after a complete restore with no closing line.
 REM Not after a restore that could not restore every entry (PARTIAL).
-REM Relocated, the folder goes once this copy has returned (.done).
+REM Relocated, the folder goes once this copy has returned (.done), after
+REM the pause below: a window closed at the pause leaves it (#1227), and
+REM the line says so (CLOSE_ELSE).
 REM Run from the disc itself (STAYING_ON_DISC, or LCSAS_NO_RELOCATE=1
 REM with this script on a disc it cannot write to), cmd still reads
 REM this file from the disc until the window closes (pre-tag review
@@ -2687,6 +2713,7 @@ echo.
 if defined ON_DISC echo The restore is finished.  Take the disc out once this window has closed.
 if not defined ON_DISC echo The restore is finished.  You may take the disc out of the drive.
 if defined CLOSE_DIR echo The tools folder ^(!CLOSE_DIR!^) !CLOSE_SAYS!.
+if defined CLOSE_ELSE echo If you close the window instead, you may delete that folder yourself.
 :all_done_said
 pause
 if defined PARTIAL exit /b 4
@@ -3034,12 +3061,17 @@ REM %SP_MIB%, not !SP_MIB!: wine's for /f does not expand !VAR! there.
 for /f "delims=." %%M in ("%SP_MIB%") do set "SP_MIB=%%M"
 call :sp_digits SP_MIB
 if not defined SP_MIB goto :eof
-REM 9 digits or more (100 TB) would not fit set /a below.  Padded
-REM first: wine gives the whole value for !V:~8! of a shorter one.
+REM 9 digits or more (100 TB) would not fit set /a below: anything but
+REM zeros before the last 8 digits.  (Not the ninth digit alone: that is
+REM 0 in 4000000000, 4000 TB.)  Padded first: wine gives the whole value
+REM for !V:~0,-8! of a shorter one; %SP_P%, as %SP_MIB% above.
 set "SP_P=000000000!SP_MIB!"
-if not "!SP_P:~-9,1!"=="0" goto :sp_huge
-REM MB of 1048576 bytes to MB of 1000000, rounded up.
-set /a "SP_REQ=SP_MIB + SP_MIB / 20 + 1"
+set "SP_P=!SP_P:~0,-8!"
+set "SP_BIG="
+for /f "delims=0" %%M in ("%SP_P%") do set "SP_BIG=1"
+if defined SP_BIG goto :sp_huge
+REM Rounded up (the digits after the point went above).
+set /a "SP_REQ=SP_MIB + 1"
 REM What each still needs.
 set "SP_USED=0"
 if defined TARGET_RESUMED call :sp_used "%TARGET%" SP_USED
@@ -3074,13 +3106,12 @@ goto :eof
 REM Too big to count (#927): up to rc10 the check was skipped without a
 REM word, where restore.sh asks.  Say so, and ask as for a short drive
 REM (SPACE_SHORT); SP_HUGE changes what is said around the question.
-REM The size in TB, from the MB with their last 6 digits dropped (MB of
-REM 1048576 bytes: 5 per cent more), when that fits set /a.
+REM The size in TB, from the MB with their last 6 digits dropped, when
+REM that is not too long a number.
 set "SP_TB_TXT=100 TB or more"
 set "SP_T=!SP_MIB:~0,-6!"
 set "SP_P=000000000!SP_T!"
 if not "!SP_P:~-10,1!"=="0" goto :sp_huge_say
-set /a "SP_T=SP_T + SP_T / 20"
 set "SP_TB_TXT=about !SP_T! TB"
 :sp_huge_say
 REM !SP_DIR!, not %TARGET%: a folder name may hold an ampersand.
@@ -3104,7 +3135,7 @@ REM lcsas-restore.exe --list-pending-packs counts; unset when it counts
 REM no pack or prints no total.  SP_N = the number of packs; unset when
 REM it prints no total (#951: it could not read the catalog).  "Total: 4
 REM packs, 0.2 MB. They are on 2 discs; some hold the same packs." -- MB
-REM of 1048576 bytes, each pack counted once.  --repo and
+REM of 1000000 bytes, each pack counted once.  --repo and
 REM --password-file must be given, but are not read.
 set "SP_MIB="
 set "SP_N="
@@ -3343,6 +3374,9 @@ REM accepted defines the archive, as its sets are merged.
 REM A retired set (#992) is this archive's too: its id is in the
 REM retired-set list (:retired_file).  DF_ALLRET = 1 when every set on the
 REM disc is a retired one.
+REM And a disc whose own retired-set list names one of this archive's sets
+REM is this archive's (#1218): with an old META disc whose sets were all
+REM retired since, a newer data disc shares none with it.
 set "DF_FOREIGN="
 set "DF_ANY="
 set "DF_OURS="
@@ -3357,6 +3391,26 @@ for /f "delims=" %%T in ('dir /ad /b "%~1metadata" 2^>nul ^<nul') do call :df_on
 if defined DF_RET if not defined DF_LIVE set "DF_ALLRET=1"
 if defined DF_OURS goto :eof
 if defined DF_ANY set "DF_FOREIGN=1"
+if not defined DF_FOREIGN goto :eof
+call :df_retires "%~1"
+if defined DR_OURS set "DF_FOREIGN="
+goto :eof
+:df_retires
+REM %~1 = a disc root.  DR_OURS = 1 when its retired-set list names a set
+REM that the META disc, or its copy in the tools folder, holds.
+set "DR_OURS="
+if not exist "%~1metadata\RETIRED_SETS.txt" goto :eof
+for /f "delims=" %%T in ('dir /ad /b "%DISC_ROOT_S%metadata" 2^>nul ^<nul') do if exist "%DISC_ROOT_S%metadata\%%T\keys\" call :df_retires_one "%~1" "%%T"
+if defined METADATA_SET_HERE for /f "delims=" %%T in ('dir /ad /b "%TOOLS%\metadata" 2^>nul ^<nul') do if exist "%TOOLS%\metadata\%%T\keys\" call :df_retires_one "%~1" "%%T"
+goto :eof
+:df_retires_one
+REM %~1 = a disc root, %~2 = the id of one of this archive's sets:
+REM DR_OURS when a line of the disc's list starts with that id.  Read as
+REM :retired_line reads this archive's own list.
+for /f "tokens=1 delims=|" %%A in ('findstr /c:"%~2|" "%~1metadata\RETIRED_SETS.txt" 2^>nul ^<nul') do (
+    set "DF_A=%%A"
+    if "!DF_A!"=="%~2" set "DR_OURS=1"
+)
 goto :eof
 :df_one
 REM %~1 = a disc root, %~2 = a folder in its metadata\.
@@ -3374,7 +3428,8 @@ goto :eof
 REM RT_FILE = this archive's retired-set list, metadata\RETIRED_SETS.txt
 REM (#992): the META disc's (or its copy in the tools folder), else the
 REM newest data disc's, merged into the tools folder; nothing when there
-REM is none (discs made before the list existed).
+REM is none (discs made before the list existed).  What a newer data
+REM disc's list adds to it is in retired-from-disc.txt (:take_retired).
 set "RT_FILE="
 if exist "%DISC_ROOT_S%metadata\RETIRED_SETS.txt" set "RT_FILE=%DISC_ROOT_S%metadata\RETIRED_SETS.txt"
 if defined RT_FILE goto :eof
@@ -3393,14 +3448,26 @@ set "RT_HIT="
 set "RT_LABEL="
 set "RT_DATE="
 call :retired_file
-if not defined RT_FILE goto :eof
+if defined RT_FILE call :retired_find "%~1"
+if defined RT_HIT goto :retired_found
+REM Not in it: the list a newer data disc gave (:take_retired), in this
+REM run or, relocated, in the stopped run this one carries on.
+set "RT_FILE="
+if defined LCSAS_RELOCATED set "RT_DISC=1"
+if defined RT_DISC if exist "%TOOLS%\retired-from-disc.txt" set "RT_FILE=%TOOLS%\retired-from-disc.txt"
+if defined RT_FILE call :retired_find "%~1"
+if defined RT_HIT goto :retired_found
+goto :eof
+:retired_find
+REM %~1 = the id looked for in RT_FILE.
 for /f "tokens=1-3 delims=|" %%A in ('findstr /c:"%~1|" "%RT_FILE%" 2^>nul ^<nul') do (
     set "RT_A=%%A"
     set "RT_B=%%B"
     set "RT_C=%%C"
     if not defined RT_HIT call :retired_one "%~1"
 )
-if not defined RT_HIT goto :eof
+goto :eof
+:retired_found
 REM The label is text from a file on a disc: kept only as :label_ok
 REM keeps a disc's label ("-", none, is dropped too).  The date: digits
 REM and "-" only.
@@ -3429,6 +3496,22 @@ if not exist "%META_SRC%\RETIRED_SETS.txt" goto :eof
 mkdir "%TOOLS%\metadata" 2>nul
 copy /Y "%META_SRC%\RETIRED_SETS.txt" "%TOOLS%\metadata\RETIRED_SETS.txt" >nul 2>nul <nul
 attrib -r "%TOOLS%\metadata\RETIRED_SETS.txt" >nul 2>nul <nul
+goto :eof
+
+:take_retired
+REM When the retired-set list of the newest data disc, NEWEST_ROOT, names
+REM a set the META disc holds, that set was retired after the META disc
+REM was built (#1218).  The META disc's list cannot say so: this disc's
+REM list is kept in the tools folder beside it, and :retired_line reads
+REM both.
+if not defined NEWEST_ROOT goto :eof
+call :df_retires "!NEWEST_ROOT!"
+if not defined DR_OURS goto :eof
+call :use_tools
+del /f /q "%TOOLS%\retired-from-disc.txt" >nul 2>nul
+copy /Y "!NEWEST_ROOT!metadata\RETIRED_SETS.txt" "!TOOLS!\retired-from-disc.txt" >nul 2>nul <nul
+attrib -r "!TOOLS!\retired-from-disc.txt" >nul 2>nul <nul
+set "RT_DISC=1"
 goto :eof
 
 :say_retired_disc
@@ -3473,6 +3556,8 @@ if defined RL_LABEL echo  The disc labelled !RL_LABEL! belongs to a
 if not defined RL_LABEL echo  The disc in drive %~d1 belongs to a
 echo  different LCSAS archive ^(it has none of this archive's backup
 echo  sets^).  Take it out and insert a disc of this archive.
+echo  Or this META disc was made for another archive: use the META disc
+echo  that was kept with these discs.
 goto :eof
 
 :catalog_drive

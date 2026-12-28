@@ -234,6 +234,16 @@ def test_check_disc_clean_image_reports_intact(tmp_path: Path) -> None:
         f"under wine; rc={res.returncode}\n--- output ---\n"
         f"{res.stdout + res.stderr}"
     )
+    assert res.returncode == 0, res.stdout + res.stderr
+
+    # #1227: the ends that read no image, each with exit 3 ("" is no
+    # argument at all).
+    for image, words in (("", "requires an image argument"),
+                         ("E:\\nosuch.iso", "image not found"),
+                         ("E:\\recovery", "is a drive or a folder")):
+        res = _run_check_disc(env, "e", image, autofix=False)
+        assert words in res.stdout.lower(), res.stdout + res.stderr
+        assert res.returncode == 3, f"{image!r}: rc={res.returncode}"
 
 
 def test_check_disc_repairs_damage_byte_identical(tmp_path: Path) -> None:
@@ -271,6 +281,7 @@ def test_check_disc_repairs_damage_byte_identical(tmp_path: Path) -> None:
         f"wine; rc={res.returncode}\n--- output ---\n{res.stdout + res.stderr}"
     )
     # Ground truth: the repair really happened through wine -> lcsas-ecc.exe.
+    assert res.returncode == 0, res.stdout + res.stderr
     assert disc.read_bytes() == original, (
         "restore.bat --check-disc repair was not byte-identical to the "
         "original augmented image"
