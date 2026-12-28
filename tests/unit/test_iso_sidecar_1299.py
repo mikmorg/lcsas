@@ -184,7 +184,7 @@ def test_an_iso_with_no_file_burns_with_the_flag_and_warns(
     out = tmp_path / "receipts"
     flag = "--allow-no-staged-file"
     with _drive() as burn:
-        assert _run(iso, tmp_path, flag, "--emit-receipt", f"{out}/") == 1
+        assert _run(iso, tmp_path, flag, "--emit-receipt", f"{out}/") == 2
         burn.assert_not_called()  # no location known: --location needed
         assert "--location is required" in capsys.readouterr().err
         assert _run(iso, tmp_path, flag, "--emit-receipt", f"{out}/",
