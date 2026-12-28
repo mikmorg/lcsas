@@ -183,7 +183,8 @@ jobs:
         # visudo variants, the release-tag check and the reach check.
         # rc18 round 1, PR run of #1337 (2026-12-28): 8182 passed, 4 skipped.
         # Round 2, #1338: 8333 with the 14 corrected tests.  --min-passed 8166.
-        run: python3 scripts/ci_min_passed.py /tmp/unit.xml --min-passed 8166 --max-skipped 4 --max-xfailed 0
+        # Round 4, #1341: 8506 with 5 corrected tests.  --min-passed 8340.
+        run: python3 scripts/ci_min_passed.py /tmp/unit.xml --min-passed 8340 --max-skipped 4 --max-xfailed 0
 
       - name: Lifecycle reach check (without --cov)
         # test_every_status_write_is_reached_by_a_row traces the status
