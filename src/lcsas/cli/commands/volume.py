@@ -177,13 +177,17 @@ def cmd_volume_impact(args: argparse.Namespace) -> int:
             logger.info("  No disc of this volume is recorded in the catalog.")
         elif not any(c.status == "ACTIVE" for c in copies):
             logger.info("  No disc of this volume is left in service.")
-        from lcsas.utils.timestamps import parse_utc
+        from lcsas.utils.timestamps import is_ahead, parse_utc
 
         now = datetime.now(UTC)
         for c in copies:
             # #730: an older or imported value may have no offset.
             when = parse_utc(c.last_verified_at)
-            if when is not None:
+            if when is not None and is_ahead(c.last_verified_at, now):
+                age = (f"last verified on a date in the future "
+                       f"({when.date().isoformat()}): a computer's clock was "
+                       f"wrong")
+            elif when is not None:
                 days = (now - when).days
                 age = (f"last verified {days} day(s) ago "
                        f"({when.date().isoformat()})")

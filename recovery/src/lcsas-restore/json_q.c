@@ -14,7 +14,9 @@
 #define LLONG_MAX 9223372036854775807LL
 #endif
 
-size_t lcsas_json_max_tok_bytes = (size_t)256 * 1024 * 1024;
+/* 2 GiB, or 256 MiB where addresses have 32 bits (#1219). */
+size_t lcsas_json_max_tok_bytes =
+    (size_t)1 << (sizeof(size_t) >= 8 ? 31 : 28);
 
 typedef struct {
     const char *src;

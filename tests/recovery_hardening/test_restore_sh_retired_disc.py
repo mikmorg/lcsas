@@ -157,8 +157,9 @@ def test_with_no_list_on_the_meta_disc_the_newest_data_discs_is_taken(
 
 def test_a_retired_set_with_no_disc_is_named_so(
         archive: Archive, tmp_path: Path) -> None:
-    """A line with "-" for the disc: none of its files is on a disc
-    (RetiredSet.sentence() without a label)."""
+    """A line with "-" for the disc: no disc in service holds its files.
+    A disc of it may still be found (#1217: all were recorded lost), as
+    here, so the sentence never says there is none."""
     meta = _meta_copy(archive, tmp_path)
     listing = meta / "metadata" / "RETIRED_SETS.txt"
     set_id = archive.sets[RETIRED].repo_id
@@ -166,8 +167,10 @@ def test_a_retired_set_with_no_disc_is_named_so(
                        f"{set_id}|-|-|{RETIRED}\r\n")
     res = _run(archive, tmp_path, [archive.disc("oldest")], meta=meta)
     assert res.returncode == 0, res.stderr[-3000:]
-    assert (f"{RETIRED}: retired. None of its backups is on a disc."
-            in _words(res.stderr)), res.stderr[-3000:]
+    assert (f"{RETIRED}: retired. The archive lists no disc in service for "
+            "it. If you have discs of it, use the highest-numbered one you "
+            "have as the newest data disc.") in _words(res.stderr), (
+        res.stderr[-3000:])
     assert _restored(archive, tmp_path)
 
 

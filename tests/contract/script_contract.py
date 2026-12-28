@@ -135,6 +135,10 @@ class ScriptCase:
     #: restore.sh runs with LCSAS_INTERACTIVE=on (so "another set?" can
     #: be asked); False: off (a wrong password is then not asked again).
     interactive: bool = True
+    #: LCSAS_PACK_CACHE_DIR names a folder with packs in it, on the drive
+    #: of the folder restored into.  False: the usual cache, in the tools
+    #: folder (empty; for restore.bat on another drive, C:).
+    cache_beside: bool = False
 
 
 def _rows(*rows: tuple[str, str]) -> tuple[tuple[str, str], ...]:
@@ -337,7 +341,23 @@ SCRIPT_CASES: tuple[ScriptCase, ...] = (
                          another_set=False, log="disk-full"),
         bat=ScriptOutcome(exit=ScriptExit.DISK_FULL,
                           says=_stopped(74, sh=False) + r"[\s\S]*The disk is full\.",
-                          not_says=NEXT_TIER_RAN,
+                          # #1219: the cache is on C:, and E: is full.
+                          not_says=rf"{NEXT_TIER_RAN}|The pack cache, the copies",
+                          resume_advice=True, tools_kept=True,
+                          another_set=False),
+    ),
+    ScriptCase(
+        # #1219: the other thing that fills that disk, which can go.
+        name="tier 1 disk full, with the pack cache on that disk",
+        tier="1", reader_exit=ReaderExit.DISK_FULL, cache_beside=True,
+        sh=ScriptOutcome(exit=ScriptExit.DISK_FULL,
+                         says=r"The pack cache, the copies of the discs read so far, "
+                              r"is in\n\s+\S*/packs\n[\s\S]*can be deleted to make room",
+                         resume_advice=True, tools_kept=True,
+                         another_set=False, log="disk-full"),
+        bat=ScriptOutcome(exit=ScriptExit.DISK_FULL,
+                          says=r"The pack cache, the copies of the discs read so far, "
+                               r"is in\s+E:\\packs\s[\s\S]*can be deleted to make room",
                           resume_advice=True, tools_kept=True,
                           another_set=False),
     ),
@@ -689,6 +709,9 @@ def run_restore_sh(case: ScriptCase, work: Path) -> ScriptOutcome:
                  "LCSAS_FORCE_NONEMPTY_RESTORE_FOLDER", "LCSAS_RESUME",
                  "LCSAS_ANOTHER_PASS", "LCSAS_NEXT_FOLDER", "LCSAS_PACK_CACHE_DIR"):
         env.pop(name, None)
+    if case.cache_beside:
+        (work / "packs" / "data").mkdir(parents=True)
+        env["LCSAS_PACK_CACHE_DIR"] = str(work / "packs")
     if case.check_disc is not None:
         _sh_ecc_stub(recovery, case.check_disc)
         img = work / "disc.iso"
@@ -935,6 +958,9 @@ def run_restore_bat(case: ScriptCase, work: Path, rig: WineRig) -> ScriptOutcome
                  "LCSAS_ANOTHER_SET", "LCSAS_FORCE_NONEMPTY_RESTORE_FOLDER",
                  "LCSAS_PACK_CACHE_DIR", "LCSAS_TIER_FALLBACK"):
         env.pop(name, None)
+    if case.cache_beside:
+        (meta / "packs" / "data").mkdir(parents=True)
+        env["LCSAS_PACK_CACHE_DIR"] = "E:\\packs"
     bat = "E:\\recovery\\scripts\\restore.bat"
     if case.check_disc is not None:
         cmdline = f"{bat} --check-disc E:\\disc.iso"

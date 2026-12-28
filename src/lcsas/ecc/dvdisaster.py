@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import shutil
 import subprocess
 import time
@@ -13,6 +14,10 @@ from lcsas.exceptions import EccImageError, ToolError
 from lcsas.utils.subprocess import SubprocessRunnerBase
 
 _logger = logging.getLogger(__name__)
+
+#: What ``dvdisaster -t`` prints (0.79, English) for an image that holds no
+#: error-correction data: the name of the separate ECC file it looked for.
+_NO_ECC_DATA = ".ecc: not present"
 
 # Below this effective redundancy an RS03-augmented image carries too
 # little parity to repair meaningful bit-rot, so we warn LOUDLY instead
@@ -419,7 +424,6 @@ class SubprocessDVDisasterRunner(SubprocessRunnerBase):
                 self._log_stderr("dvdisaster", exc)
                 raise
             # Atomic replace on success
-            import os
             os.rename(tmp, iso_path)
         except BaseException:
             if tmp.exists():
@@ -436,7 +440,13 @@ class SubprocessDVDisasterRunner(SubprocessRunnerBase):
         iso_path: Path,
         timeout: int | None = None,
     ) -> bool:
-        """Verify the ECC integrity of an ISO image."""
+        """Return True iff dvdisaster finds the image intact.
+
+        ``dvdisaster -t`` exits 0 for an image with no error-correction
+        data at all: it finds every sector readable and says "medium.ecc:
+        not present".  That is no pass (#1216): EccImageError, as
+        :class:`LcsasEccRunner` raises for its exit code 2.
+        """
         if not iso_path.exists():
             raise FileNotFoundError(f"ISO file not found: {iso_path}")
         if timeout is None:
@@ -449,10 +459,18 @@ class SubprocessDVDisasterRunner(SubprocessRunnerBase):
         try:
             result = subprocess.run(
                 cmd, capture_output=True, text=True, check=False,
-                env=self._env(), timeout=timeout,
+                # Its messages are translated: read them in English.
+                env={**(self._env() or os.environ), "LC_ALL": "C",
+                     "LANGUAGE": ""},
+                timeout=timeout,
             )
         except subprocess.TimeoutExpired as exc:
             self._handle_timeout("dvdisaster", "ECC verification", exc)
+        if _NO_ECC_DATA in result.stdout:
+            raise EccImageError(
+                f"{iso_path.name} has no error-correction data (or its "
+                f"header is damaged)."
+            )
         return result.returncode == 0
 
     def repair_iso(
@@ -472,7 +490,8 @@ class SubprocessDVDisasterRunner(SubprocessRunnerBase):
         outcome directly: ``-f`` fixes the image in place, then we re-run
         verification and return whether the image now passes.  This is
         version-independent and answers the only question a caller cares
-        about — is the disc good now?
+        about — is the disc good now?  An image with no error-correction
+        data is an EccImageError, from that verification (#1216).
         """
         if not iso_path.exists():
             raise FileNotFoundError(f"ISO file not found: {iso_path}")
@@ -580,7 +599,6 @@ class LcsasEccRunner(SubprocessRunnerBase):
                 _augment_timed_out("lcsas-ecc", iso_path, exc)
             if result.returncode != 0:
                 self._raise_for_ecc_error("augment", iso_path, result)
-            import os
             os.rename(tmp, iso_path)
         except BaseException:
             if tmp.exists():
@@ -671,7 +689,11 @@ class LcsasEccRunner(SubprocessRunnerBase):
 
         Only exit 2 blames the image.  Exit 3 is also out of memory or an
         I/O error, and a killed process ends up here too (#1221 review)."""
-        stderr = (result.stderr or "").strip()
+        # Without its progress lines ("lcsas-ecc: checking: 12 %", #1219).
+        stderr = "\n".join(
+            line for line in (result.stderr or "").splitlines()
+            if not line.endswith(" %")
+        ).strip()
         error: type[ToolError] = ToolError
         if result.returncode == 2:
             error = EccImageError

@@ -16,7 +16,7 @@ from pathlib import Path
 
 from lcsas.cli.main import build_parser, main
 from lcsas.db.connection import get_connection
-from lcsas.db.repos import list_repos
+from lcsas.db.repos import list_repos, register_repo
 
 # (command path, argument) -> why only an ID exists.
 _ID_ONLY = {
@@ -107,7 +107,11 @@ def test_repo_remove_takes_the_name(tmp_path: Path, capsys) -> None:
 
 def test_ambiguous_name_asks_for_the_id(tmp_path: Path, capsys) -> None:
     db, _ = _catalog(tmp_path)
-    assert main(["--catalog", str(db), "repo", "add", "--force", "family", "/mnt/other"]) == 0
+    # An older release's catalog: 'repo add' refuses such a name now (#1217).
+    conn = get_connection(db)
+    register_repo(conn, "family-2", "family", "/mnt/other")
+    conn.commit()
+    conn.close()
     # "FAMILY" matches both case-insensitively.
     assert main(["--catalog", str(db), "repo", "retire", "FAMILY"]) == 1
     assert "matches 2 repositories" in capsys.readouterr().out

@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
+import re
+from pathlib import Path
+
 import pytest
 
+import lcsas
+from lcsas.db.locations import ensure_location
 from lcsas.db.sessions import (
     add_session_volume,
     create_session,
@@ -15,6 +20,7 @@ from lcsas.db.sessions import (
     update_session_status,
     update_session_volume_iso,
 )
+from lcsas.db.volume_events import add_event
 from lcsas.db.volumes import create_volume
 from lcsas.utils.labels import generate_uuid
 
@@ -93,9 +99,16 @@ class TestSessionCRUD:
 
     def test_update_status(self, conn):
         create_session(conn, "TEST_TINY", "/tmp/s1", session_id="s1")
-        update_session_status(conn, "s1", "COMPLETE")
+        update_session_status(conn, "s1", "CLEANED")
         s = get_session(conn, "s1")
-        assert s.status == "COMPLETE"
+        assert s.status == "CLEANED"
+
+    @pytest.mark.parametrize("status", ["PARTIAL", "COMPLETE"])
+    def test_a_derived_status_is_never_stored(self, conn, status):
+        """#1216: fails if a caller may store it again."""
+        create_session(conn, "TEST_TINY", "/tmp/s1", session_id="s1")
+        with pytest.raises(ValueError, match="is not stored"):
+            update_session_status(conn, "s1", status)
 
     def test_list_sessions(self, conn):
         create_session(conn, "TEST_TINY", "/tmp/s1", session_id="s1")
@@ -107,11 +120,78 @@ class TestSessionCRUD:
     def test_list_sessions_filtered(self, conn):
         create_session(conn, "TEST_TINY", "/tmp/s1", session_id="s1")
         create_session(conn, "TEST_TINY", "/tmp/s2", session_id="s2")
-        update_session_status(conn, "s2", "COMPLETE")
+        update_session_status(conn, "s2", "CLEANED")
 
         staged = list_sessions(conn, status_filter="STAGED")
         assert len(staged) == 1
         assert staged[0].session_id == "s1"
+
+
+class TestSessionProgress:
+    """#1216, #1334: how far a session is comes from its volumes, each
+    time it is read.  It was stored at the end of a burn, an import and a
+    rebuild, each with its own rule, and went stale."""
+
+    @pytest.mark.parametrize("stored", ["STAGED", "PARTIAL", "COMPLETE"])
+    @pytest.mark.parametrize("volumes, shown", [
+        ([], "STAGED"),
+        (["STAGING"], "STAGED"),
+        (["BURNING"], "STAGED"),
+        (["STAGING", "BURNING"], "STAGED"),
+        (["STAGING failed"], "PARTIAL"),
+        (["STAGING iso check failed"], "STAGED"),
+        (["VERIFIED", "STAGING"], "PARTIAL"),
+        (["BURNED", "BURNING"], "PARTIAL"),
+        (["BURNED"], "COMPLETE"),
+        (["VERIFIED", "BURNED"], "COMPLETE"),
+        (["VERIFIED failed"], "COMPLETE"),
+        (["CONSOLIDATING", "DEPRECATED"], "COMPLETE"),
+    ])
+    def test_the_status_of_each_state(self, conn, stored, volumes, shown):
+        """A PARTIAL or COMPLETE an older LCSAS stored counts for
+        nothing."""
+        ensure_location(conn, "Home")
+        create_session(conn, "TEST_TINY", "/tmp/s1", session_id="s1")
+        create_session(conn, "TEST_TINY", "/tmp/s2", session_id="other")
+        for i, text in enumerate(volumes):
+            status, _, what = text.partition(" ")
+            vol = create_volume(conn, f"V{i}", generate_uuid(), "TEST_TINY",
+                                1_000_000, status=status)
+            add_session_volume(conn, "s1", vol.volume_id, f"/tmp/V{i}.iso")
+            if what == "failed":
+                add_event(conn, vol.volume_id, "VERIFY_FAIL", location="Home")
+            elif what:
+                add_event(conn, vol.volume_id, "VERIFY_FAIL",
+                          detail="ISO verify: /tmp/x.iso")
+        conn.execute("UPDATE burn_sessions SET status = ? "
+                     "WHERE session_id = 's1'", (stored,))
+        conn.commit()
+        assert get_session(conn, "s1").status == shown
+        assert {s.session_id: s.status for s in list_sessions(conn)} == {
+            "s1": shown, "other": "STAGED"}
+        assert [s.session_id for s in list_sessions(conn, shown)
+                if s.session_id == "s1"] == ["s1"]
+        for other in {"STAGED", "PARTIAL", "COMPLETE", "CLEANED"} - {shown}:
+            assert "s1" not in [s.session_id
+                                for s in list_sessions(conn, other)]
+
+    def test_cleaned_stays_cleaned(self, conn):
+        create_session(conn, "TEST_TINY", "/tmp/s1", session_id="s1")
+        vol = create_volume(conn, "V", generate_uuid(), "TEST_TINY",
+                            1_000_000, status="VERIFIED")
+        add_session_volume(conn, "s1", vol.volume_id, "/tmp/V.iso")
+        update_session_status(conn, "s1", "CLEANED")
+        assert get_session(conn, "s1").status == "CLEANED"
+        assert [s.session_id for s in list_sessions(conn, "CLEANED")] == ["s1"]
+
+    def test_only_sessions_py_writes_the_status(self):
+        """Fails if another module updates the column by itself again."""
+        src = Path(lcsas.__file__).parent
+        writers = sorted(
+            p.relative_to(src).as_posix() for p in src.rglob("*.py")
+            if re.search(r"UPDATE\s+burn_sessions\s+SET\s+status",
+                         p.read_text(encoding="utf-8")))
+        assert writers == ["db/sessions.py"]
 
 
 class TestSessionVolumes:

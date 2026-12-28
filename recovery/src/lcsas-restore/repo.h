@@ -215,8 +215,7 @@ void lcsas_snapshot_say_other_sources(lcsas_snapshot_list *l,
  * Issue #909 -- why lcsas_repo_read_blob could not read a blob, for the
  * per-item row in RESTORE_FAILURES.txt (tier 3 gives the same reasons).
  * The restore lists the item and goes on.  Any other failure (out of
- * memory, a blob larger than tier 1 can hold) is -1: the restore
- * stops.  All are negative, so a caller that tests `!= 0` still sees a
+ * memory) is -1: the restore stops.  All are negative, so a caller that tests `!= 0` still sees a
  * failure.
  *
  *   LCSAS_REPO_ERR_NOT_FOUND    no copy of the pack was found.  Also
@@ -229,10 +228,13 @@ void lcsas_snapshot_say_other_sources(lcsas_snapshot_list *l,
  *                               the content hash is wrong
  *   LCSAS_REPO_ERR_UNREADABLE   a copy was found but could not be opened
  *                               or read (EIO, EACCES, a drive that went)
+ *   LCSAS_REPO_ERR_TOO_BIG      #1219: the blob is larger than tier 1
+ *                               holds in memory (LCSAS_PLAIN_MAX, repo.c)
  */
 #define LCSAS_REPO_ERR_NOT_FOUND   (-3)
 #define LCSAS_REPO_ERR_DAMAGED     (-4)
 #define LCSAS_REPO_ERR_UNREADABLE  (-5)
+#define LCSAS_REPO_ERR_TOO_BIG     (-6)
 
 /*
  * Read, decrypt, and authenticate a blob.  Returns malloc'd buffer in *out

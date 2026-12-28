@@ -1525,7 +1525,8 @@ class TestPerRepoKeySplit:
             encoding="utf-8"
         )
         for text in (start, info):
-            assert "family : any 2 of 3 share cards" in text
+            # #1217: by its catalog name, as the disc's marker has it.
+            assert "Family Photos : any 2 of 3 share cards" in text
             assert "(documents) has an ordinary password" in text
         assert "Password: SPLIT into 3 share cards (any 2 rebuild it)" in info
 

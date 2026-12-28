@@ -91,6 +91,46 @@ def test_snapshot_flag_of_no_snapshot_is_said_before_tier_1(tmp_path: Path) -> N
     assert not restored.exists() or not non_marker_files(restored), out
 
 
+def test_the_start_of_two_ids_is_said_before_tier_1(tmp_path: Path) -> None:
+    """#1219: as restore.sh.  It ended as a restore that stopped, and
+    "Resume LCSAS restore.bat" carried the same id.  The start of one id
+    restores that snapshot, though the text is elsewhere in the list
+    too (in a date, or inside another id)."""
+    from tests.unit.tier3_repo_builder import PASSWORD, build_repo
+
+    if not RESTORE_EXE.is_file():
+        pytest.skip(f"{RESTORE_EXE} not present")
+    # 17 ids: two of them start with the same one of 16 letters.
+    repo = build_repo(tmp_path, {"proof.txt": b"snapshot proof\n"}, snapshots=[
+        {"time": f"2026-01-{d:02}T10:30:00.000000000Z", "paths": ["/home/test"],
+         "hostname": "testhost"} for d in range(1, 18)])
+    ids = sorted(p.name for p in (repo / "snapshots").iterdir())
+    assert len(ids) == 17
+    several = next(a[0] for a, b in zip(ids, ids[1:], strict=False) if a[0] == b[0])
+    one = next(i[:n] for n in range(1, 9) for i in ids
+               if sum(j.startswith(i[:n]) for j in ids) == 1
+               and any(i[:n] in j[1:8] for j in ids))
+    prefix = tmp_path / "wineprefix"
+    env = _init_prefix(prefix)
+    meta = tmp_path / "meta"
+    _make_meta_tree(meta, repo_src=repo)
+    _map_drive(prefix, "e", meta)
+
+    res = _run(env, ["--snapshot", several], "E:\\restored\n",
+               LCSAS_PASSWORD=PASSWORD.decode())
+    out = res.stdout + res.stderr
+    assert "More than one snapshot of" in out and f"starts with {several}." in out, out
+    assert "[tier 1] running" not in out, out
+    assert "To carry on" not in out, out
+    assert res.returncode == 1, out
+
+    res = _run(env, ["--snapshot", one], "E:\\restored2\n",
+               LCSAS_PASSWORD=PASSWORD.decode())
+    out = res.stdout + res.stderr
+    assert res.returncode == 0, out
+    assert "proof.txt" in {p.name for p in non_marker_files(meta / "restored2")}, out
+
+
 @pytest.mark.parametrize("snap", ["a1b2&echo HACKED", "not-hex", ""])
 def test_a_bad_snapshot_id_exits_2_before_any_question(tmp_path: Path, snap: str) -> None:
     prefix = tmp_path / "wineprefix"

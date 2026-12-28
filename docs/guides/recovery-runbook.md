@@ -34,7 +34,8 @@ You need:
    - An optical drive — internal or USB.  Any reader that can
      mount the disc filesystem is fine; you don't need a writer.
    - Enough free space for the restored data PLUS roughly the
-     same again for the opportunistic pack cache.  Pessimistic
+     same again for the opportunistic pack cache (with room to
+     spare it also keeps the discs' other backup sets).  Pessimistic
      rule of thumb: budget 2.5× the source size.
 2. **The discs.**  At minimum the `LCSAS_META` disc plus one
    data disc.  In practice you'll need every data disc; the

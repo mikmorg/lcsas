@@ -139,15 +139,21 @@ def test_config_check_is_not_valid_for_a_repository_with_no_table(
     assert "[repos.music]" in text
 
 
-def test_config_check_with_the_override_only_warns(tmp_path, caplog):
-    inst = _install(tmp_path,
-                    defaults="allow_unverified_repo_format = true\n")
-    caplog.clear()
-    assert main(["--config", str(inst["cfg"]), "config", "check"]) == 0
-    text = _messages(caplog)
-    assert ("allow_unverified_repo_format is set, so 'lcsas stage' stages "
-            "it without checking it.") in text
-    assert "Configuration is valid." in text
+def test_the_old_config_key_names_the_flag(tmp_path, caplog):
+    """#1302: a lasting switch in lcsas.toml turned the check off for
+    good, and 'config check' then called the config valid."""
+    inst = _install(tmp_path)
+    cfg = inst["cfg"]
+    cfg.write_text(cfg.read_text().replace(
+        "[defaults]\n", "[defaults]\nallow_unverified_repo_format = true\n"))
+    for argv in (["config", "check"], ["stage"]):
+        caplog.clear()
+        assert main(["--config", str(inst["cfg"]), *argv]) == 1
+        text = _messages(caplog)
+        assert ("[defaults] allow_unverified_repo_format was removed: "
+                "delete the line.") in text
+        assert "--allow-unverified-repo-format" in text
+        assert "Configuration is valid." not in text
 
 
 def test_config_check_leaves_a_retired_repository_out(tmp_path, caplog):
@@ -396,16 +402,19 @@ def _session_catalog(tmp_path: Path) -> sqlite3.Connection:
 def test_rebuild_completes_a_session_every_volume_of_which_was_burned(
     tmp_path,
 ):
-    from lcsas.db.rebuild import _complete_read_sessions
+    """Every disc catalog is copied at stage time, so a rebuild finds the
+    newest session STAGED, as stored.  #1216: what is shown comes from
+    its volumes."""
+    from lcsas.db.sessions import list_sessions
 
     conn = _session_catalog(tmp_path)
-    _complete_read_sessions(conn)
-    got = dict(conn.execute("SELECT session_id, status FROM burn_sessions"))
+    got = {s.session_id: s.status for s in list_sessions(conn)}
     conn.close()
     assert got == {
         "read": "COMPLETE",
         # One volume's disc not read: it may never have been burned.
-        "half": "STAGED",
-        # Never PARTIAL -> COMPLETE: PARTIAL says a burn failed.
-        "failed": "PARTIAL",
+        "half": "PARTIAL",
+        # Stored PARTIAL by an older LCSAS after a disc failed; its
+        # volume was burned again since.
+        "failed": "COMPLETE",
     }

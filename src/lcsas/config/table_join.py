@@ -12,28 +12,33 @@ rule, and answers every question about it from that one decision:
 
 1. **mirror path**, compared lexically; then (reads ``PATHS`` and up)
    resolved.  Rows of any status.
-2. **name**: the catalog name of an *active* row, then a catalog ID of
-   any status, then the catalog name of an active row ignoring case.
+2. **name**, three steps: the catalog name of an *active* row; then a
+   catalog ID of any status; then the catalog name of an active row
+   ignoring case.  So ``[repos.photos]`` is 'photos', and only a
+   ``[repos.Photos]`` beside it is refused (#1217).
 3. **key file** (reads ``KEY_FILES``): the catalog's recorded key id
    among the file names in the mirror's ``keys/`` (#982).  Before it, a
    table placed by its name is refused when its mirror holds the key
-   file of exactly one other row: a name never outweighs the key files.
+   file of another row (or of several) and not its own row's: a name
+   never outweighs the key files.
 
 Each step looks only at the tables the steps before it left open.  A
 table that would be a guess is *refused*, with a sentence naming every
 candidate: two rows at one step, a row an earlier step gave another
 table, two tables reaching one row at one step, or a retired row reached
 by its name alone (a retired repository is joined only by its mirror
-path, its catalog ID or its key files).  One repository has at most one
-table, and :meth:`TableJoin.table` is the exact inverse of
+path, its catalog ID or its key files).  The sentence also says what to
+do; what prints it adds no second way out.  One repository has at most
+one table, and :meth:`TableJoin.table` is the exact inverse of
 :meth:`TableJoin.repository`.
 
 A table named after a retired repository, and placed by no mirror path,
 catalog ID or key file, is always refused (#1160 decision 13): it names
 nothing, and ``--repo`` with its name is refused with its sentence.  The
-sentence offers every way out, each as a condition, as a moved or
-re-keyed mirror of the retired repository looks just like a new
-repository's: first ``lcsas scan``, while the key files are unread and
+sentence offers every way out once, in one numbered list
+(:func:`retired_ways_out`), each as a condition, as a moved or re-keyed
+mirror of the retired repository looks just like a new repository's:
+first ``lcsas scan``, while the key files are unread and
 a catalog row no table is joined to records one (it joins the table by
 them to whichever repository they are, of any status); ``lcsas repo activate <catalog
 ID>`` if the table is that retired repository; renaming the table and
@@ -123,6 +128,11 @@ _CLAUSE: dict[str, str] = {
 }
 
 
+#: The way out for a table that may be any of several rows.
+_NAME_BY_ID = ("Name the table [repos.<catalog ID>], with the ID of the one "
+               "it is.")
+
+
 def _read_rows(conn: sqlite3.Connection | None) -> list[Repository]:
     """Every catalog row, of any vintage (I10): only ``repo_id`` is
     needed.  No name column: the name is the ID; no status: active."""
@@ -194,23 +204,22 @@ class _Named:
 
 
 #: How a table named after a retired row may still be that row, by what
-#: was read (decision 13).  "{it}" is the subject of "moved".
+#: was read (decision 13).
 _CHANGE: dict[str, str] = {
     "": "",
     # Its key files were not read.
-    "moved or rekeyed": "{it} moved, or its password changed",
+    "moved or rekeyed": "its mirror moved, or its password changed",
     # Read: none is the one the row records (a mirror that only moved
     # would still hold it).
     "rekeyed": "its password changed",
-    "moved and rekeyed": "{it} moved and its password changed",
+    "moved and rekeyed": "its mirror moved and its password changed",
 }
 
 
-def change_note(kind: str, it: str) -> str:
-    """``" (it moved, or its password changed)"``: the note for
-    :attr:`_Named.change` *kind*, with *it* the subject of "moved";
-    empty for none."""
-    words = _CHANGE[kind].format(it=it)
+def change_note(kind: str) -> str:
+    """``" (its mirror moved, or its password changed)"``: the note for
+    :attr:`_Named.change` *kind*; empty for none."""
+    words = _CHANGE[kind]
     return f" ({words})" if words else ""
 
 
@@ -304,8 +313,8 @@ class TableJoin:
         placed by its name (a catalog name, exactly or ignoring case;
         never one placed by its catalog ID), all within this one time
         bound in seconds (with *probe_timeout*, within that one), and
-        refuse a table whose mirror holds the key file of exactly one
-        other row, with the sentence a join at ``Reads.KEY_FILES`` gives
+        refuse a table whose mirror holds the key file of another row and
+        not its own row's, with the sentence a join at ``Reads.KEY_FILES`` gives
         it.  Whether that sentence offers the other row's catalog ID as
         the table name is decided as that join would: when no placed
         table holds that row, the ``keys/`` of the tables left unplaced
@@ -365,7 +374,8 @@ class TableJoin:
             f"lcsas.toml has {len(self.refused)} repository table(s) that "
             f"cannot be joined to one catalog repository, and every disc "
             f"carries every repository's metadata:\n{lines}\n{nothing}",
-            recovery_hint=self._refused_hint(),
+            recovery_hint=("Do what each line above says, then run the "
+                           "command again."),
         )
 
     def _refuse_name_clashes(self, nothing: str) -> None:
@@ -426,31 +436,6 @@ class TableJoin:
                 f"and the estate card would name two backup sets "
                 f"'{table}'. Rename the table to [repos.{repo.name}].")))
         return out
-
-    def _refused_hint(self) -> str:
-        """What to do about :attr:`refused`: for a table named after a
-        retired repository, the ways out its line offers (decision 13):
-        first a scan when a line offers one (it joins the table to
-        whichever catalog repository its key files are), then activating
-        the retired one, registering a repository the catalog does not
-        have yet and removing the table, each said as a condition, as
-        the join cannot tell which is true; for any other, give it its
-        own repository's mirror path."""
-        steps = []
-        if any(t not in self._named for t in self.refused):
-            steps.append("Give each [repos.<name>] table its own repository's "
-                         "mirror_path (or its catalog ID as its name).")
-        named = [t for t in self.refused if t in self._named]
-        if named:
-            scan = (SCAN_FIRST if any(self._named[t].scan for t in named)
-                    else "")
-            steps.append(
-                "For each table named after a retired repository, as its "
-                f"line above says: {scan}if it is that retired repository, "
-                "run 'lcsas repo activate <catalog ID>' to back it up "
-                f"again; {NEW_SET_IF}, {new_set_step('<mirror>')}; to "
-                "keep it retired, remove the table.")
-        return " ".join(steps) + " Then run the command again."
 
     # -- repository table -> catalog repository -------------------------
 
@@ -775,9 +760,10 @@ class _Placement:
         self.retired_by_name: dict[str, tuple[Repository, ...]] = {}
         #: Table -> the step (a key of _CLAUSE) that placed it.
         self.steps: dict[str, str] = {}
-        #: Table -> (step, its name's row, the key files' row): refused
+        #: Table -> (step, its name's row, the key files' rows): refused
         #: by rule (b), worded at the end of :meth:`run`.
-        self._outweighed: dict[str, tuple[str, Repository, Repository]] = {}
+        self._outweighed: dict[
+            str, tuple[str, Repository, list[Repository]]] = {}
         #: Table -> its ``keys/`` listing; None when it could not be read.
         self._keys: dict[str, list[str] | None] = {}
         #: Unplaced table -> its ``keys/`` listing, read only to word
@@ -805,7 +791,9 @@ class _Placement:
         self._round(self._lexical_path)
         if self.reads >= Reads.PATHS:
             self._round(self._resolved_path)
-        self._round(self._name)
+        self._round(self._exact_name)
+        self._round(self._catalog_id)
+        self._round(self._folded_name)
         if self.reads >= Reads.KEY_FILES:
             self._names_against_key_files()
             self._round(self._key_file)
@@ -815,9 +803,9 @@ class _Placement:
             if self._deadline is None:
                 self._deadline = time.monotonic() + self.name_key_files
             self._names_against_key_files()
-        for table, (step, repo, other) in self._outweighed.items():
+        for table, (step, repo, others) in self._outweighed.items():
             self.refused[table] = self._outweighed_sentence(
-                table, step, repo, other)
+                table, step, repo, others)
         # After the key-file step, which may still place such a table.
         # Decision 13: a table named after a retired row is refused.
         named: dict[str, _Named] = {}
@@ -884,29 +872,39 @@ class _Placement:
     def _clash(self, table: str, hit: _Candidate, others: list[str]) -> str:
         mirror = self.tables[table].mirror_path
         clause = _CLAUSE[hit.step].format(mirror=mirror)
+        # A table that reached the row by its path or its key files has a
+        # registered repository's mirror: never a new one.
+        new = (f"; {NEW_SET_IF}, {new_set_step(str(mirror))}"
+               if hit.step in ("name", "name ignoring case") else "")
         tables = ", ".join(f"[repos.{t}]" for t in others)
         return (
             f"[repos.{table}]: {clause} catalog repository "
             f"'{hit.repo.name}' ({hit.repo.repo_id}), which {tables} also "
             f"joins. Which table is that repository is not guessed; "
-            f"nothing was done for [repos.{table}]."
+            f"nothing was done for [repos.{table}]. If it is another "
+            f"catalog repository, give it that one's mirror_path, or its "
+            f"catalog ID as the table name ('lcsas repo list'); if the "
+            f"tables are one repository, keep only one of them{new}."
         )
 
     def _by_path(
         self, table: str, same: Callable[[Repository], bool],
     ) -> _Candidate | None:
         """The row at *table*'s mirror path; a path two rows share is
-        told apart by the table name (pre-#685 catalogs), else refused."""
+        told apart by the table name (pre-#685 catalogs): the catalog
+        name of one of them, else its catalog ID; else refused."""
         by_path = [r for r in self.rows if r.mirror_path and same(r)]
         if len(by_path) > 1:
-            named = [r for r in by_path if r.name == table]
+            named = ([r for r in by_path if r.name == table]
+                     or [r for r in by_path if r.repo_id == table])
             if len(named) == 1:
                 return _Candidate(named[0], "mirror path")
-            if named:
-                raise TableRefusedError(_named(named, table))
             raise TableRefusedError(
                 f"More than one repository in the catalog has the mirror "
-                f"path {self.tables[table].mirror_path}: {_listed(by_path)}."
+                f"path {self.tables[table].mirror_path}: {_listed(by_path)}. "
+                f"{_NAME_BY_ID} If they are one repository that was "
+                f"registered twice, remove the one with no packs with "
+                f"'lcsas repo remove <catalog ID>'."
             )
         return _Candidate(by_path[0], "mirror path") if by_path else None
 
@@ -969,7 +967,7 @@ class _Placement:
         return left if left >= _MIN_PROBE_S else 0.0
 
     def _bounded_resolved(self, path: Path) -> tuple[Path | None, str]:
-        """:func:`_resolved`, after a probe of *path* with what is left
+        """:func:`resolved_path`, after a probe of *path* with what is left
         of the time bound when there is one (#427), and how the probe
         went: answered; probed and silent (:data:`_SILENT`); or never
         started, as the bound was spent (:data:`_UNCHECKED`).
@@ -984,26 +982,34 @@ class _Placement:
 
         left = self._left()
         if left is None or not str(path) or str(path) == ".":
-            return _resolved(path), _ANSWERED
+            return resolved_path(path), _ANSWERED
         if left == 0:
             return None, _UNCHECKED
         found = fs.is_dir_bounded(path, left)
         if found is None:
             self._timed_out.append(str(path))
             return None, _SILENT
-        return (_resolved(path) if found else None), _ANSWERED
+        return (resolved_path(path) if found else None), _ANSWERED
 
-    def _name(self, table: str) -> _Candidate | None:
-        active = [r for r in self.rows if r.status != REPO_STATUS_RETIRED]
-        named = [r for r in active if r.name == table]
+    def _active(self) -> list[Repository]:
+        return [r for r in self.rows if r.status != REPO_STATUS_RETIRED]
+
+    def _exact_name(self, table: str) -> _Candidate | None:
+        named = [r for r in self._active() if r.name == table]
         if len(named) > 1:
-            raise TableRefusedError(_named(named, table))
-        if named:
-            return _Candidate(named[0], "name")
+            raise TableRefusedError(
+                f"{_named(named, table)} {_NAME_BY_ID}")
+        return _Candidate(named[0], "name") if named else None
+
+    def _catalog_id(self, table: str) -> _Candidate | None:
         by_id = [r for r in self.rows if r.repo_id == table]
-        if by_id:
-            return _Candidate(by_id[0], "catalog ID")
-        folded = [r for r in active if r.name.lower() == table.lower()]
+        return _Candidate(by_id[0], "catalog ID") if by_id else None
+
+    def _folded_name(self, table: str) -> _Candidate | None:
+        """The last name step; a table it leaves open whose name is a
+        retired row's is noted (:attr:`retired_by_name`)."""
+        folded = [r for r in self._active()
+                  if r.name.lower() == table.lower()]
         if len(folded) > 1:
             raise TableRefusedError(
                 f"'{table}' matches {len(folded)} repositories; use its "
@@ -1037,8 +1043,10 @@ class _Placement:
 
     def _names_against_key_files(self) -> None:
         """A table the name step placed whose mirror holds the key file
-        of exactly one other row is refused: the key files say it is
-        that row, its name says another (#1156 review).  Placing it on
+        of another row and not its own row's is refused: the key files
+        say it is not the row its name says (#1156 review); with those of
+        several other rows it is no less another's (#1217).  The test is
+        :meth:`TableJoin.key_file_doubt`'s.  Placing it on
         the key files' row instead would let a later step outweigh an
         earlier one, so neither is guessed."""
         for table in sorted(self.placed):
@@ -1050,20 +1058,33 @@ class _Placement:
             if not key_ids:
                 continue
             matches = [r for r in self.rows if holds_recorded_key(r, key_ids)]
-            if len(matches) != 1 or matches[0].repo_id == repo.repo_id:
+            if not matches or repo in matches:
                 continue
             del self.placed[table]
             # Worded once every step has placed what it can (_outweighed).
             self.refused[table] = ""
-            self._outweighed[table] = (step, repo, matches[0])
+            self._outweighed[table] = (step, repo, matches)
 
     def _outweighed_sentence(
-        self, table: str, step: str, repo: Repository, other: Repository,
+        self, table: str, step: str, repo: Repository,
+        others: list[Repository],
     ) -> str:
         """A table rule (b) refused, with its ways out: its catalog ID
-        as its name (while no other table is that repository), or its
-        own repository's mirror."""
+        as its name (while no other table is that repository, and only
+        when the key files are of one other row), or its own repository's
+        mirror."""
         mirror = self.tables[table].mirror_path
+        if len(others) > 1:
+            return (
+                f"[repos.{table}]: {_CLAUSE[step]} catalog repository "
+                f"'{repo.name}' ({repo.repo_id}), but its mirror {mirror} "
+                f"holds the key files of catalog repositories "
+                f"{_listed_and(others)}, and not its own. Which repository "
+                f"it is is not guessed; nothing was done for "
+                f"[repos.{table}]. Point its mirror_path at its own "
+                f"repository's mirror."
+            )
+        other = others[0]
         held = any(r.repo_id == other.repo_id
                    for r, _e in self.placed.values())
         if (not held and self.reads < Reads.KEY_FILES
@@ -1124,7 +1145,9 @@ class _Placement:
             raise TableRefusedError(
                 f"[repos.{table}]: its mirror {mirror} holds the key files "
                 f"of more than one catalog repository: {_listed(matches)}. "
-                f"Which one it is is not guessed; nothing was done for it."
+                f"Which one it is is not guessed; nothing was done for it. "
+                f"Set its mirror_path to its own repository's mirror, or "
+                f"name the table [repos.<catalog ID>]."
             )
         return _Candidate(matches[0], "key file") if matches else None
 
@@ -1169,46 +1192,64 @@ class _Placement:
         recorded = (f"the catalog records its mirror at {repo.mirror_path}, "
                     f"not {mirror}" if repo.mirror_path else
                     "the catalog records no mirror path for it")
-        if self._says_no_key_file(table, repo):
-            check = f" Its mirror {mirror} holds none of its key files either."
-        elif scan:
-            check = f" {scan_sentence(f'its mirror {mirror}')}"
-        else:
-            check = ""
-        why = change_note(change, "its mirror")
+        check = (f" Its mirror {mirror} holds none of its key files either."
+                 if self._says_no_key_file(table, repo) else "")
+        ways = retired_ways_out(
+            table, mirror, scan=scan,
+            when=f"that retired repository{change_note(change)}",
+            then=f"run 'lcsas repo activate {repo.repo_id}' to back it up "
+                 f"again")
         return (
             f"[repos.{table}]: its name is the name of retired catalog "
             f"repository '{repo.name}' ({repo.repo_id}), but a retired "
             f"repository is joined to a table only by its mirror path, its "
             f"catalog ID or its key files, never by its name alone, and "
-            f"{recorded}.{check} If [repos.{table}] is that retired "
-            f"repository{why}, run 'lcsas repo activate {repo.repo_id}' to "
-            f"back it up again.{self._new_set_exit(table)} To keep it "
-            f"retired, remove the [repos.{table}] table. Nothing was done "
-            f"for [repos.{table}]."
+            f"{recorded}.{check} {ways} Nothing was done for "
+            f"[repos.{table}]."
         )
-
-    def _new_set_exit(self, table: str) -> str:
-        return (f" I{NEW_SET_IF[1:]}, "
-                f"{new_set_step(str(self.tables[table].mirror_path))}.")
 
     def _retired_rows_sentence(
         self, table: str, repos: tuple[Repository, ...], scan: bool,
     ) -> str:
         """A table whose name reaches two retired rows of one name (a
         catalog from before #685): the same ways out, for one of them."""
-        mirror = self.tables[table].mirror_path
-        check = f" {scan_sentence(f'its mirror {mirror}')}" if scan else ""
+        ways = retired_ways_out(
+            table, self.tables[table].mirror_path, scan=scan,
+            when="one of them",
+            then="run 'lcsas repo activate' with its catalog ID to back it "
+                 "up again", keep="them")
         return (
             f"[repos.{table}]: its name is the name of the retired catalog "
             f"repositories {_grouped(repos)}, but a retired "
             f"repository is joined to a table only by its mirror path, its "
-            f"catalog ID or its key files, never by its name alone.{check} "
-            f"If [repos.{table}] is one of them, run 'lcsas repo activate' "
-            f"with its catalog ID to back it up again."
-            f"{self._new_set_exit(table)} To keep them retired, remove the "
-            f"[repos.{table}] table. Nothing was done for [repos.{table}]."
+            f"catalog ID or its key files, never by its name alone. {ways} "
+            f"Nothing was done for [repos.{table}]."
         )
+
+
+def retired_ways_out(
+    table: str, mirror: Path, *, scan: bool, when: str, then: str,
+    keep: str = "it",
+) -> str:
+    """What to do about *table*, refused for a retired repository's name
+    (#1160 decision 13), as one numbered list: each way out once, with
+    its condition, as the join cannot tell which is true.  The scan is
+    first (*scan*: while it may join the table); *then* is what to do
+    when the table is *when*; *keep* is who stays retired ("it",
+    "them")."""
+    ways = [
+        f"if [repos.{table}] is {when}, {then}",
+        f"if [repos.{table}] is a repository the catalog does not have yet, "
+        f"{new_set_step(str(mirror))}",
+        f"to keep {keep} retired, remove the [repos.{table}] table",
+    ]
+    if scan:
+        ways.insert(0, (
+            f"if its mirror {mirror} holds the key files of a catalog "
+            f"repository no other table is joined to, run 'lcsas scan', "
+            f"which joins the table to it by them"))
+    listed = "; ".join(f"({i}) {way}" for i, way in enumerate(ways, 1))
+    return f"Do the first of these that fits: {listed}."
 
 
 #: The condition of the way out for a repository the catalog does not
@@ -1218,28 +1259,24 @@ class _Placement:
 NEW_SET_IF = "if it is a repository the catalog does not have yet"
 
 
-def new_set_step(mirror: str, table: str | None = None) -> str:
+def new_set_step(mirror: str) -> str:
     """What to run for :data:`NEW_SET_IF`, for a table whose name the
     join refuses (#1186): a new table name first, then ``repo add`` under
     it.  ``repo add`` refuses a name any catalog repository has, of any
     status, and the discs and the estate card name a backup set by its
     table name: a table that kept the old name would be joined to the
     new repository by its mirror path, and two backup sets would have
-    one name.  *mirror* is how the mirror is named ("/m", or
-    "<mirror>"); *table*, when given, names the table to rename (else
-    "the table")."""
-    which = f"[repos.{table}]" if table is not None else "the table"
-    return (f"rename {which} to [repos.<new name>], a name no catalog "
+    one name.  *mirror* is how the mirror is named ("/m")."""
+    return (f"rename the table to [repos.<new name>], a name no catalog "
             f"repository has, and register it with 'lcsas repo add <new "
             f"name> {mirror}'")
 
-#: The scan, first, in a list of ways out (the stage hint, the rebuild
-#: warning): offered while the key files are unread and some catalog
-#: row records one.
+#: The scan, first, before another way to join a refused table (the
+#: rebuild warning, ``--record-existing``): offered while the key files
+#: are unread and some catalog row records one.
 SCAN_IF = ("if its mirror holds the key files of a catalog repository "
            "no other table is joined to, 'lcsas scan' joins the table to "
            "it by them; ")
-SCAN_FIRST = "first, " + SCAN_IF
 
 
 def scan_may_join(
@@ -1326,7 +1363,7 @@ _ANSWERED, _SILENT, _UNCHECKED = "answered", "silent", "unchecked"
 _MIN_PROBE_S = 0.05
 
 
-def _resolved(path: Path) -> Path | None:
+def resolved_path(path: Path) -> Path | None:
     """``path.resolve()``, None when it cannot be (an OSError) or the
     path is blank (``Path('')`` is the current folder, never a mirror)."""
     if not str(path) or str(path) == ".":
@@ -1339,7 +1376,6 @@ def _resolved(path: Path) -> Path | None:
 
 __all__ = [
     "NEW_SET_IF",
-    "SCAN_FIRST",
     "SCAN_IF",
     "Evidence",
     "Reads",
@@ -1348,6 +1384,8 @@ __all__ = [
     "TableRefusedError",
     "change_note",
     "new_set_step",
+    "resolved_path",
+    "retired_ways_out",
     "scan_may_join",
     "scan_sentence",
     "table_key_ids",

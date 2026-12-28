@@ -52,6 +52,7 @@ from tests.unit.test_disc_pages_media_type_1293 import (
     _pages,
 )
 from tests.unit.tiny_media import smallest_measurement
+from tests.unit.unverified_stage import with_password_files
 
 GB = 10**9
 #: The reserve kept on every volume in the planning tests.
@@ -355,6 +356,7 @@ class TestConfig:
 
     def test_a_good_list_passes_config_check(self, tmp_path, capsys):
         cfg, _db = _setup(tmp_path, _MIXED + "min_fill_pct = 60\n")
+        with_password_files(cfg, tmp_path)
         rc = main(["--config", str(cfg), "config", "check"])
         assert rc == 0, capsys.readouterr().out
 

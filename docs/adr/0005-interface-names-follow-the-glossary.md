@@ -53,6 +53,8 @@ lifetime.
 - An owner config with an old key (for example `key_split`) is refused,
   naming the new key, because a silently ignored split setting could
   leave a password unsplit without the owner knowing.
+- `[survivability]` and `password_hints` are kept (#1222): "Owner text"
+  and "Password hint" in `CONTEXT.md` name them.
 - The #933 check fails on any retired name in heir-facing text, so old
   names cannot creep back into the manuals.
 - A shortened flag is an alias too: the `lcsas` command line takes no

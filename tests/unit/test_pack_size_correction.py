@@ -28,6 +28,7 @@ from lcsas.db.connection import get_connection
 from lcsas.db.models import Pack
 from lcsas.staging.builder import MissingPacksError, StagingBuilder
 from tests.unit.test_stage_cli_checks import _fake_create_iso, _setup
+from tests.unit.unverified_stage import STAGE
 
 
 def _sizes(db: Path) -> dict[str, int]:
@@ -57,7 +58,7 @@ def test_stage_corrects_a_stale_size_and_stages(tmp_path, caplog) -> None:
     with caplog.at_level(logging.INFO, logger="lcsas"), \
             patch("lcsas.iso.xorriso.SubprocessXorrisoRunner.create_iso",
                   _fake_create_iso):
-        rc = main(["--config", str(cfg), "stage"])
+        rc = main(["--config", str(cfg), *STAGE])
     assert rc == 0, caplog.text
     assert _sizes(db)[sha] == 64
     assert f"Pack {sha[:16]}: the catalog recorded 32 bytes" in caplog.text
@@ -94,7 +95,7 @@ def test_dry_run_stage_corrects_nothing(tmp_path, caplog) -> None:
     cfg, db = _setup(tmp_path)
     sha = sorted(_sizes(db))[0]
     _record_size(db, sha, 32)
-    assert main(["--config", str(cfg), "stage", "--dry-run"]) == 0
+    assert main(["--config", str(cfg), *STAGE, "--dry-run"]) == 0
     assert _sizes(db)[sha] == 32
 
 
@@ -132,7 +133,7 @@ def test_a_pack_on_a_volume_keeps_its_recorded_size(
     cfg, db = _setup(tmp_path)
     with patch("lcsas.iso.xorriso.SubprocessXorrisoRunner.create_iso",
                _fake_create_iso):
-        assert main(["--config", str(cfg), "stage"]) == 0, caplog.text
+        assert main(["--config", str(cfg), *STAGE]) == 0, caplog.text
     sha = sorted(_sizes(db))[0]
     conn = get_connection(db)
     try:

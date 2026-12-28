@@ -258,11 +258,12 @@ VOLUME LAYOUT (LCSAS data disc)
                              it as the newest data disc to restore
                              the set); date: the day that disc was
                              prepared, YYYY-MM-DD; "-" for both when
-                             none of its files is on a disc; name:
-                             the rest of the line.  restore.sh and
-                             restore.bat count these ids among the
-                             archive's sets, so a disc that holds
-                             only retired sets is not taken for
+                             no disc in service holds its files;
+                             name: the rest of the line.
+                             restore.sh and restore.bat count these
+                             ids among the archive's sets, so a disc
+                             that holds only retired sets is not
+                             taken for
                              another archive's.  No set line: none
                              retired.  Older discs have no file.
   /catalog.db                the disc catalog (see LCSAS CATALOG)
@@ -544,15 +545,24 @@ TIER-1 LIMITS
   per tree, or content blobs per file.  See lcsas_json_parse_alloc in
   src/lcsas-restore/json_q.c.
 
-  The only ceilings are:
-   - LCSAS_MAX_JSON_MIB (default 256) -- the maximum token-buffer memory
-     in MiB for any single JSON structure.  A structure that needs more
-     than this fails LOUD, naming the offending file and pointing at
-     tier-2 (rustic); it is never silently skipped.  See ENV_VARS.txt.
-   - a 256 MiB zstd decompression cap on any single repository file: if a
-     decrypted file's zstd frame declares more than 256 MiB of content,
-     tier-1 refuses to decompress it.  For an INDEX file this is now FATAL
-     to load_index (T1C-05): it names the file, says "use tier-2 (rustic)",
+  The ceilings, with 64-bit addresses and (in brackets) with 32-bit
+  ones (the ARMv7 program), are about memory (#1219):
+   - LCSAS_MAX_JSON_MIB, by default 2048 (256): the most token-buffer
+     memory, in MiB, for one JSON structure.  It is enough for about 1.6
+     million (400,000) entries in one folder.  A folder over it is
+     listed in RESTORE_FAILURES.txt, "the folder has too many entries for
+     this program (LCSAS_MAX_JSON_MIB)", and the restore goes on.  So
+     is one under it that the computer has no memory for: "not enough
+     memory to read what is in this folder".  An index or snapshot
+     file over it stops the restore, which names the file and points at
+     tier-2 (rustic).  See ENV_VARS.txt.
+   - one blob, and one repository file, may have 1 GiB (256 MiB) once
+     decompressed.  A file or folder that needs a bigger blob is listed,
+     "part of the backup is too big for this program", and the restore
+     goes on.  rustic and restic cut files into blobs of a few MiB, so
+     only the blob that lists a very big folder comes near it: 1 GiB is
+     again more than a million entries.  A bigger INDEX file is FATAL to
+     load_index (T1C-05): it names the file, says "use tier-2 (rustic)",
      and aborts the load BEFORE any restore I/O -- rather than silently
      dropping the index and surfacing later as a cryptic "blob not in
      index".  A malformed (un-decodable) index frame is treated the same.
@@ -560,5 +570,5 @@ TIER-1 LIMITS
      non-fatal: it is warned, skipped, and counted in a summary line, so
      one corrupt file never sinks an otherwise-loadable repository.
 
-  Both are escape hatches for memory-starved 32-bit hosts, not normal
-  operating limits -- ordinary repositories never approach them.
+  Ordinary repositories never approach these.  The Python reader (tier
+  3) has neither: it takes the memory the computer has.

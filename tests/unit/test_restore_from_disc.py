@@ -472,12 +472,22 @@ class TestFromDiscPythonReader:
         assert "Python reader restore stopped: disk full" in caplog.text
 
     def test_setup_failure_exits_1(self, tmp_path, caplog):
-        rc = self._run(tmp_path, ValueError("Snapshot not found: 'abc'"))
+        rc = self._run(tmp_path, ValueError("no such thing"))
         assert rc == 1
-        assert ("Python reader restore failed: ValueError: Snapshot not "
-                "found") in caplog.text
+        assert ("Python reader restore failed: ValueError: no such thing"
+                in caplog.text)
         assert "wrong password" not in caplog.text
         assert "stopped" not in caplog.text
+
+    def test_an_unknown_snapshot_is_said_plainly(self, tmp_path, caplog):
+        """#1219: no "ValueError:" in front of it."""
+        from lcsas.restore.restic_fallback import SnapshotNotFoundError
+
+        rc = self._run(tmp_path, SnapshotNotFoundError(
+            "snapshot not found: abc"))
+        assert rc == 1
+        assert ("Python reader restore failed: snapshot not found: abc"
+                in caplog.text)
 
     def test_error_after_the_walk_began_says_the_restore_stopped(
         self, tmp_path, caplog,

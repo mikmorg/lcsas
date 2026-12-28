@@ -63,6 +63,24 @@ def test_repo_add_refuses_an_existing_name(tmp_path, capsys):
     conn.close()
 
 
+def test_repo_add_refuses_a_name_in_another_case(tmp_path, capsys):
+    """#1217: 'Photos' beside 'photos' is mistaken for it wherever a name
+    is found ignoring case."""
+    db = tmp_path / "catalog.db"
+    assert _repo_add(db, "photos", tmp_path / "m1") == 0
+    capsys.readouterr()
+
+    assert _repo_add(db, "Photos", tmp_path / "m2") == 1
+
+    out = capsys.readouterr().out
+    assert ("name 'photos', which differs from 'Photos' only by case, is "
+            "already registered") in out
+    assert str(tmp_path / "m1") in out
+    conn = get_connection(db)
+    assert [r.name for r in list_repos(conn)] == ["photos"]
+    conn.close()
+
+
 def test_repo_add_refuses_an_existing_mirror_path(tmp_path, capsys):
     db = tmp_path / "catalog.db"
     assert _repo_add(db, "photos", tmp_path / "m1") == 0

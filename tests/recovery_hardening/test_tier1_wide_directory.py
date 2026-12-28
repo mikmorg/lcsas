@@ -74,3 +74,42 @@ def test_wide_directory_5000_entries_restores(tmp_path: Path) -> None:
     # Spot-check every file is byte-identical (cheap: 5000 small files).
     for f in restored:
         assert f.read_bytes() == payload, f"content mismatch: {f}"
+
+
+def test_a_folder_over_the_ceiling_is_listed(tmp_path: Path) -> None:
+    """#1219: a folder with more entries than LCSAS_MAX_JSON_MIB has room
+    for stopped the whole restore (exit 1).  It is listed, and what is
+    beside it is restored; the default ceiling then restores it."""
+    from tests.unit.tier3_repo_builder import PASSWORD, build_repo
+
+    bin_path = _find_bin()
+    if bin_path is None:
+        pytest.skip("no lcsas-restore binary; run `make -C recovery`")
+    repo = build_repo(tmp_path, {
+        "a": b"alpha\n",
+        "big": {f"n{i:04}": b"same\n" for i in range(3000)},
+        "z": b"zed\n",
+    })
+    pwfile = tmp_path / "pw"
+    pwfile.write_bytes(PASSWORD + b"\n")
+    target = tmp_path / "restored"
+    cmd = [str(bin_path), "--repo", str(repo), "--restore-folder",
+           str(target), "--password-file", str(pwfile),
+           "--interactive", "off"]
+    env = {k: v for k, v in os.environ.items() if not k.startswith("LCSAS_")}
+
+    res = subprocess.run(cmd, capture_output=True, text=True, timeout=300,
+                         env={**env, "LCSAS_MAX_JSON_MIB": "1"})
+
+    assert res.returncode == 4, res.stderr[-2000:]
+    assert (target / "a").read_bytes() == b"alpha\n"
+    assert (target / "z").read_bytes() == b"zed\n"
+    assert not list((target / "big").iterdir())
+    assert ("/big/\tthe folder has too many entries for this program "
+            "(LCSAS_MAX_JSON_MIB)\t"
+            in (target / "RESTORE_FAILURES.txt").read_text())
+
+    res = subprocess.run(cmd, capture_output=True, text=True, timeout=300,
+                         env=env)
+    assert res.returncode == 0, res.stderr[-2000:]
+    assert len(list((target / "big").iterdir())) == 3000

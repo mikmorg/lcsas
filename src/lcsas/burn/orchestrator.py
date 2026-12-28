@@ -50,7 +50,7 @@ from lcsas.config.media import (
     largest_media_type,
     media_type_text,
 )
-from lcsas.config.restage import restage_command, stage_command
+from lcsas.config.restage import stage_command
 from lcsas.config.settings import LCSASConfig, RepositoryConfig
 from lcsas.config.table_join import Reads, TableJoin
 from lcsas.db.label_mark import (
@@ -88,7 +88,7 @@ from lcsas.db.sessions import (
     update_session_status,
     update_session_volume_iso,
 )
-from lcsas.db.volume_events import add_event
+from lcsas.db.volume_events import add_event, check_time, event_now
 from lcsas.db.volume_packs import bulk_link_packs
 from lcsas.db.volumes import (
     create_volume,
@@ -150,12 +150,10 @@ from lcsas.staging.repo_marker import read_repo_marker, repo_markers
 from lcsas.utils.fs import dir_size_bytes, ensure_dir, safe_remove_tree
 from lcsas.utils.hashing import sha256_file
 from lcsas.utils.labels import (
-    file_name_part,
     generate_session_id,
     generate_uuid,
     generate_volume_label,
 )
-from lcsas.utils.timestamps import utc_now
 
 if TYPE_CHECKING:
     from lcsas.burn.next_step import BurnPlan
@@ -243,9 +241,8 @@ def _check_failed_message(repo_name: str, exc: BaseException) -> str:
         f"snapshots off the new discs unnoticed. If a backup of this "
         f"repository (or the copy to its mirror) is still running, let it "
         f"finish, then stage again. Otherwise check the repository with "
-        f"'rustic check' and make its mirror whole. To stage anyway, set "
-        f"allow_unverified_repo_format = true in [defaults] of lcsas.toml "
-        f"(NOT recommended)."
+        f"'rustic check' and make its mirror whole. To stage anyway, add "
+        f"--allow-unverified-repo-format (NOT recommended)."
     )
 
 
@@ -263,9 +260,8 @@ def _unchecked_message(
             f"all their packs on discs. "
             f"{MissingRepoTable(repo_name, mirror, None).fix()}\n"
             f"If it is no longer backed up, retire it instead ('lcsas repo "
-            f"retire {repo_name}'). To stage anyway, set "
-            f"allow_unverified_repo_format = true in [defaults] of lcsas.toml "
-            f"(NOT recommended)."
+            f"retire {repo_name}'). To stage anyway, add "
+            f"--allow-unverified-repo-format (NOT recommended)."
         )
     if password_file is None:
         why = f"has no password_file in [repos.{repo_cfg.name}]"
@@ -278,9 +274,9 @@ def _unchecked_message(
         f"its snapshots have all their packs on discs. Every snapshot "
         f"file would go on these discs, including any whose packs are on "
         f"no disc, and a staged session waiting to be burned could leave "
-        f"its newest snapshots off the new discs unnoticed. {fix}, or set "
-        f"allow_unverified_repo_format = true in [defaults] of lcsas.toml "
-        f"to stage anyway (NOT recommended)."
+        f"its newest snapshots off the new discs unnoticed. {fix}, or add "
+        f"--allow-unverified-repo-format to stage anyway (NOT "
+        f"recommended)."
     )
 
 
@@ -617,7 +613,7 @@ class StageResult:
     snapshots_left_out_at: dict[str, str] = field(default_factory=dict)
     # #657: repositories whose snapshots could not be checked (no
     # password_file, or the walk failed); every snapshot was copied.
-    # Only with allow_unverified_repo_format, or a retired repository:
+    # Only with --allow-unverified-repo-format, or a retired repository:
     # otherwise stage refuses (#994, #1082).
     snapshots_unchecked: dict[str, str] = field(default_factory=dict)
     # #1191: per repository name, the newest snapshot on these discs and
@@ -658,6 +654,9 @@ class AbortPlan:
     sources: list[str]
     #: #1231: :func:`burned_siblings_warning` for the volumes it deletes.
     lists_warning: str = ""
+    #: (label, status) of each volume it keeps but whose ISO image, still
+    #: there, it removes (#1216).
+    kept: list[tuple[str, str]] = field(default_factory=list)
 
 
 #: #1318: the flag that lets ``session abort`` and ``catalog reconcile
@@ -742,7 +741,7 @@ def half_burned_refusal(
     """#1318: why *volume_ids* are not deleted without
     :data:`ALLOW_INCOMPLETE_LOCATION`, and what to do; "" when
     :func:`half_burned` finds none."""
-    from lcsas.burn.next_step import plan_burn
+    from lcsas.burn.next_step import RefusalKind, plan_burn
     from lcsas.config.restage import restage_command
 
     parts = []
@@ -750,7 +749,9 @@ def half_burned_refusal(
         waiting, burned = ", ".join(case.waiting), ", ".join(case.burned)
         one = len(case.waiting) == 1
         have = ("has a disc" if len(case.burned) == 1 else "have discs")
-        if plan_burn(conn, case.session_id, case.location).refused:
+        # An ISO that is gone (#1221) is what the text further down is for.
+        if any(r.kind is not RefusalKind.ISO_NOT_HERE for r in plan_burn(
+                conn, case.session_id, case.location).refusals):
             # 'burn' refuses the session (staged before a password
             # split, its stage unfinished, an ISO changed...): its fix
             # may be this abort, so the burn is not the step named.
@@ -1596,9 +1597,10 @@ class BurnOrchestrator:
 
         A repository with no ``password_file`` configured cannot be
         decode-proven; it is refused unless ``allow_unverified_repo_format``
-        is set.  The catalog's repository is matched to its
-        ``RepositoryConfig`` by the config join (:meth:`_join`): the
-        catalog ``name`` may be title-cased / differ from the config key.
+        is set (``--allow-unverified-repo-format``, #1302).  The catalog's
+        repository is matched to its ``RepositoryConfig`` by the config
+        join (:meth:`_join`): the catalog ``name`` may be title-cased /
+        differ from the config key.
         """
         from lcsas.burn.format_preflight import (
             FormatDriftError,
@@ -1622,7 +1624,7 @@ class BurnOrchestrator:
                 )
                 if self._config.allow_unverified_repo_format:
                     _logger.warning(
-                        "%s Burning anyway (allow_unverified_repo_format=true) "
+                        "%s Staging anyway (--allow-unverified-repo-format) "
                         "— NOT recommended.", msg,
                     )
                     continue
@@ -3357,7 +3359,7 @@ class BurnOrchestrator:
                 # would go on these discs, some perhaps with packs on no
                 # disc (#657), and the #946 gap check could not run.
                 # Refused like an unproven format (FMT-03), unless the
-                # owner chose allow_unverified_repo_format.  A retired
+                # owner chose --allow-unverified-repo-format.  A retired
                 # repository is never staged again (#1020) and may have
                 # lost its table: its snapshot files are copied as before.
                 if (not self._config.allow_unverified_repo_format
@@ -3719,15 +3721,15 @@ class BurnOrchestrator:
         """Burn the ISOs of a burn session to disc, tagged with a location.
 
         A volume that already has a verified disc in service at *location*
-        is skipped (#814): re-running a PARTIAL burn session burns only
-        the volumes that still need a disc there.  *reburn* burns those
+        is skipped (#814): burning a session again burns only the
+        volumes that still need a disc there.  *reburn* burns those
         volumes again too (a new disc replaces the one recorded there).
 
         It carries out :func:`~lcsas.burn.next_step.plan_burn`: it raises
         ``BurnError`` before any catalog write when that plan is refused
-        (with *skip_burn*, an ISO not on this computer is not refused).
-        A volume whose ISO file is gone stops the burn when it is reached
-        (``FileNotFoundError``, #968): the file is looked for then.
+        (with *skip_burn*, an ISO not on this computer is not refused),
+        so a volume whose ISO file is gone stops it before the first disc
+        (#1221).
 
         Args:
             session_ref: Burn session ID or 'latest'.
@@ -3849,14 +3851,14 @@ class BurnOrchestrator:
                     raise
 
             if not skip_burn and not iso_path.exists():
-                raise FileNotFoundError(
-                    f"ISO file missing for volume {vol.label}: {iso_path}. "
-                    f"The session's staging area was cleaned "
-                    f"('lcsas stage --clean') or the file was removed "
-                    f"manually. To burn another disc, re-stage for the "
-                    f"target location: "
-                    f"{restage_command(location)} && "
-                    f"lcsas burn --session latest --location {location}"
+                # The plan refused the session if it was gone at the start.
+                done = sum(r.verify_passed is not False for r in receipts)
+                raise BurnError(
+                    f"The ISO of {vol.label} was deleted while this burn "
+                    f"ran: {iso_path}. {done} of {total} disc(s) of this run "
+                    f"are burned and recorded.",
+                    f"'{burn_command(session_id, location, reburn=reburn)} "
+                    f"--dry-run' says what to do.",
                 )
 
             # A never-burned (STAGING) volume enters BURNING, committed,
@@ -3879,8 +3881,9 @@ class BurnOrchestrator:
                 # #727: one burn date for this disc.  The disc record, the
                 # verify events and the burn receipt all carry it, so
                 # 'catalog import-receipts' of this receipt on this
-                # catalog sees it was already recorded.
-                burn_date = utc_now()
+                # catalog sees it was already recorded.  Never before what
+                # the catalog holds of the volume (#1216).
+                burn_date = event_now(self._conn, sv.volume_id)
 
                 # Post-burn verification  [S1][BURN-04][FMA-03]
                 # Step 1: PVD Volume ID must match the volume label
@@ -3901,7 +3904,7 @@ class BurnOrchestrator:
                         event_date=burn_date,
                     )
                     if verify_passed:
-                        verified_at = utc_now()
+                        verified_at = check_time(self._conn, sv.volume_id)
 
                 if verify_passed:
                     # VERIFIED (a re-burn already is) in the same
@@ -3940,7 +3943,6 @@ class BurnOrchestrator:
                 # Build the burn receipt
                 step = "building its burn receipt"
                 from lcsas.db.volume_packs import get_pack_ids_for_volume
-                pack_ids = get_pack_ids_for_volume(self._conn, sv.volume_id)
 
                 receipt = BurnReceipt(
                     volume_label=vol.label,
@@ -3951,20 +3953,19 @@ class BurnOrchestrator:
                     burn_date=burn_date,
                     iso_sha256=sv.iso_sha256 or "",
                     verify_passed=verify_passed,
-                    pack_count=len(pack_ids),
-                    pack_ids=pack_ids,
+                    pack_count=len(get_pack_ids_for_volume(
+                        self._conn, sv.volume_id)),
                     iso_size_bytes=sv.iso_size_bytes,
                     disc_kept=not verify_passed and disc_kept,
                 )
                 receipts.append(receipt)
 
-                # FUP-01: persist this disc's burn receipt NOW (durable,
-                # beside the master catalog), not only in the end-of-session
-                # sweep — a mid-session crash then still leaves a burn receipt
-                # for every disc actually burned.  The end-of-session writes below
-                # are idempotent re-writes of the same files.
+                # FUP-01: this disc's burn receipt is written now, beside
+                # the master catalog, not at the end of the session: a
+                # crash at a later disc leaves a receipt for every disc
+                # burned.  Written once (#1216).
                 step = "writing its burn receipt"
-                self._write_durable_receipts([receipt], location)
+                self._write_durable_receipt(receipt)
 
             except BaseException as original_exc:
                 if recorded:
@@ -3975,8 +3976,7 @@ class BurnOrchestrator:
                         session_id=session_id, label=vol.label,
                         location=location, device=device, iso_path=iso_path,
                         verified=verify_passed, step=step, exc=original_exc,
-                        more_to_burn=idx < total, receipts=receipts,
-                        disc_kept=disc_kept,
+                        more_to_burn=idx < total, disc_kept=disc_kept,
                     )
                     if isinstance(original_exc, Exception):
                         raise stopped from original_exc
@@ -3996,9 +3996,6 @@ class BurnOrchestrator:
                         exc_info=True,
                     )
                     raise original_exc from cleanup_exc
-                # If at least one volume was burned, mark the burn session PARTIAL
-                if receipts:
-                    update_session_status(self._conn, session_id, "PARTIAL")
                 raise original_exc
 
             # FUP-01: after a verified burn, eject the tray (best-effort)
@@ -4019,47 +4016,6 @@ class BurnOrchestrator:
             # second location, which needs the ISO intact. Deletion is
             # the explicit `clean_session` / `abort_session` step.
 
-        # Update burn session status — any failed verify leaves the burn
-        # session PARTIAL so it can never masquerade as a completed set of
-        # discs; re-running the burn at the same location is the way to
-        # retry.  [BURN-05]  A failed re-burn that left the disc already
-        # recorded there in service does not (#1207): the location still
-        # has its disc of that volume.
-        any_failed = any(not r.verify_passed and not r.disc_kept
-                         for r in receipts)
-        update_session_status(
-            self._conn, session_id, "PARTIAL" if any_failed else "COMPLETE",
-        )
-
-        # Write burn receipts JSON — once into the session staging tree (a
-        # convenience duplicate that dies with `stage --clean`) and once
-        # durably beside the master catalog.  The disc catalog of this
-        # burn session was mastered BEFORE this burn, so the durable file is
-        # the only record of where this burn session's discs went that
-        # survives both clean_session and the loss of the master catalog.
-        # [BURN-08]
-        session_vols_info = get_session_volumes(self._conn, session_id)
-        try:
-            if session_vols_info:
-                from lcsas.db.sessions import recorded_path
-
-                # A blank ISO path (#958): no staging tree here to copy into.
-                first_iso = recorded_path(session_vols_info[0].iso_path)
-                if first_iso is not None:
-                    self._write_receipts(receipts, first_iso.parent, location)
-            self._write_durable_receipts(receipts, location)
-        except Exception as exc:
-            # #1115: every disc of this run is already recorded, and its
-            # receipt beside the catalog was written disc by disc above.
-            raise BurnError(
-                f"Every disc of this burn is recorded in the catalog and "
-                f"its burn receipt was written beside the catalog; then "
-                f"writing the burn receipts again at the end failed: {exc}",
-                recovery_hint="Nothing needs burning again. Fix the cause "
-                              "(free space?) if you want the copies in the "
-                              "staging folder.",
-            ) from exc
-
         return receipts
 
     def _stopped_after_record(
@@ -4074,30 +4030,17 @@ class BurnOrchestrator:
         step: str,
         exc: BaseException,
         more_to_burn: bool,
-        receipts: list[BurnReceipt],
         disc_kept: bool = False,
     ) -> BurnError:
         """A burn stopped after its outcome was committed (#1115).
 
         The volume stays as recorded (VERIFIED with its disc, or as a
-        failed verification left it): no cleanup.  The session's status
-        is set as the end of :meth:`burn_session` would for the discs
-        burned so far: PARTIAL if one failed verification and left its
-        location with no disc of the volume (*disc_kept* false, #1207)
-        or volumes are left to burn, else COMPLETE (a re-run that finds
-        nothing to burn does not set it).  Returns the error to raise:
-        what is recorded, which step failed and with what, and what to
-        run.
+        failed verification left it): no cleanup.  Returns the error to
+        raise: what is recorded, which step failed and with what, and what
+        to run.
         """
-        failed = (not verified and not disc_kept) or any(
-            not r.verify_passed and not r.disc_kept for r in receipts)
-        status = "PARTIAL" if failed or more_to_burn else "COMPLETE"
-        try:
+        with contextlib.suppress(sqlite3.Error):
             self._conn.rollback()
-            update_session_status(self._conn, session_id, status)
-        except Exception as status_exc:  # the catalog may be what failed
-            _logger.warning("Could not set burn session %s to %s: %s",
-                            session_id, status, status_exc)
         reason = str(exc) or exc.__class__.__name__
         if verified:
             done = (f"The disc of {label} was burned and verified, and is "
@@ -4198,8 +4141,8 @@ class BurnOrchestrator:
         """Refuse to burn onto a disc that already carries data (FUP-01).
 
         Converts the "forgot to swap the just-burned disc" mistake from a
-        raw CalledProcessError + PARTIAL burn session into a clean, retryable
-        error BEFORE any burn or status transition.  ``unknown`` (an odd
+        raw CalledProcessError in the middle of a session into a clean,
+        retryable error BEFORE any burn or status transition.  ``unknown`` (an odd
         drive we cannot classify) warns and proceeds rather than bricking
         the burn; ``no_media`` is left to ``burn_iso``'s own diagnostics.
         """
@@ -4384,10 +4327,9 @@ class BurnOrchestrator:
         a plain clean after the burn keeps them CONSOLIDATING for
         ``consolidate --deprecate``).
 
-        The burn receipts inside the staging tree die here too — that is
-        fine: they are duplicates of the durable files under
-        ``<db dir>/receipts/`` (:meth:`_write_durable_receipts`), which
-        this method never touches.  [BURN-08]
+        The burn receipts are under ``<db dir>/receipts/``
+        (:meth:`_write_durable_receipt`), which this method never
+        touches.  [BURN-08]
 
         With *dry_run* (#1085) every refusal above is still checked and
         raised, then what a real clean would delete is logged and nothing
@@ -4448,8 +4390,8 @@ class BurnOrchestrator:
             safe_remove_tree(staging_dir)
 
         # Aborted sessions reuse CLEANED: the sessions.status CHECK allows
-        # only STAGED/PARTIAL/COMPLETE/CLEANED (no table rebuild for an
-        # ABORTED value); the log carries the distinction.
+        # no ABORTED value (no table rebuild for one); the log carries the
+        # distinction.
         update_session_status(self._conn, session_id, "CLEANED")
 
         if not force:
@@ -4545,13 +4487,21 @@ class BurnOrchestrator:
                                          never_burned=never_burned)
         self._refuse_half_burned([vid for vid, _label in strandable],
                                  allow=allow_incomplete_location)
-        statuses = {
-            int(r[0]): str(r[1]) for r in self._conn.execute(
-                "SELECT v.volume_id, v.status FROM session_volumes sv "
-                "JOIN volumes v USING (volume_id) WHERE sv.session_id = ?",
-                (session_id,),
-            )
-        }
+        from lcsas.db.sessions import recorded_path
+
+        rows = self._conn.execute(
+            "SELECT v.volume_id, v.label, v.status, sv.iso_path "
+            "FROM session_volumes sv JOIN volumes v USING (volume_id) "
+            "WHERE sv.session_id = ? ORDER BY v.label", (session_id,),
+        ).fetchall()
+        statuses = {int(r[0]): str(r[2]) for r in rows}
+        deleted = {vid for vid, _label in strandable}
+        kept = []
+        for vid, label, status, recorded in rows:
+            iso_path = recorded_path(str(recorded or ""))
+            if (int(vid) not in deleted and iso_path is not None
+                    and iso_path.is_file()):
+                kept.append((str(label), str(status)))
         return AbortPlan(
             session_id=session_id,
             status=session.status,
@@ -4562,6 +4512,7 @@ class BurnOrchestrator:
                      consolidation_sources(self._conn, session_id)],
             lists_warning=self.burned_siblings_warning(
                 [vid for vid, _label in strandable]),
+            kept=kept,
         )
 
     def _clean_preview(
@@ -5328,67 +5279,31 @@ class BurnOrchestrator:
                 media_type=m.media_type.name,
             ).write(m.iso_path)
 
-    def _write_receipts(
-        self,
-        receipts: list[BurnReceipt],
-        session_dir: Path,
-        location: str,
-    ) -> list[Path]:
-        """Write burn receipt JSON files into the burn session's staging tree.
-
-        These are convenience duplicates only: ``clean_session`` removes
-        them along with the staging tree.  The permanent record is the
-        file under ``<db dir>/receipts/`` written by
-        :meth:`_write_durable_receipts`.  [BURN-08]
-        """
-        receipts_dir = session_dir / "receipts"
-        ensure_dir(receipts_dir)
-
-        paths: list[Path] = []
-        for receipt in receipts:
-            receipt_path = receipts_dir / (
-                f"{receipt.volume_label}_{file_name_part(location)}.json"
-            )
-            receipt.write(receipt_path)
-            paths.append(receipt_path)
-
-        return paths
-
-    def _write_durable_receipts(
-        self,
-        receipts: list[BurnReceipt],
-        location: str,
-    ) -> list[Path]:
-        """Persist burn receipts beside the master catalog.  [BURN-08]
+    def _write_durable_receipt(self, receipt: BurnReceipt) -> None:
+        """Keep a burn receipt beside the master catalog.  [BURN-08]
 
         Every disc of a burn session carries a disc catalog mastered BEFORE
         the burn session's burns, so the disc catalog can never say where
-        the newest discs are kept.  These files — on the (backed-up)
-        drive that holds the master catalog, outside the staging area — are
-        the durable record of that provenance, and are what
+        the newest discs are kept.  This file — on the (backed-up)
+        drive that holds the master catalog, outside the staging area — is
+        the durable record of that provenance, and is what
         ``lcsas catalog import-receipts <db dir>/receipts/*.json``
         replays onto a rebuilt master catalog.
         """
         receipts_dir = self.receipts_dir()
         ensure_dir(receipts_dir)
-
-        paths: list[Path] = []
-        for receipt in receipts:
-            # Same ':' sanitization as the session staging dir name.  A
-            # failed disc's receipt is named with its burn date, so it
-            # never replaces a good disc's (#1207).
-            receipt_path = receipts_dir / durable_name_of(
-                receipt.session_id or "", receipt.volume_label, location,
-                receipt.verify_passed, receipt.burn_date,
-            )
-            receipt.write(receipt_path)
-            # #1318: a receipt is kept as a file, not printed (CONTEXT.md).
-            _logger.info(
-                "Burn receipt: %s — kept beside the catalog; keep a copy of "
-                "this file on another computer too: it records the disc if "
-                "the catalog is lost.",
-                receipt_path,
-            )
-            paths.append(receipt_path)
-
-        return paths
+        # Same ':' sanitization as the session staging dir name.  A
+        # failed disc's receipt is named with its burn date, so it
+        # never replaces a good disc's (#1207).
+        receipt_path = receipts_dir / durable_name_of(
+            receipt.session_id or "", receipt.volume_label, receipt.location,
+            receipt.verify_passed, receipt.burn_date,
+        )
+        receipt.write(receipt_path)
+        # #1318: a receipt is kept as a file, not printed (CONTEXT.md).
+        _logger.info(
+            "Burn receipt: %s — kept beside the catalog; keep a copy of "
+            "this file on another computer too: it records the disc if "
+            "the catalog is lost.",
+            receipt_path,
+        )

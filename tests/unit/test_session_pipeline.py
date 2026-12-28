@@ -41,6 +41,7 @@ from lcsas.db.sessions import get_session, get_session_volumes, list_sessions
 from lcsas.db.volume_copies import add_volume_copy, get_copies_for_volume
 from lcsas.db.volume_packs import get_pack_ids_for_volume
 from lcsas.db.volumes import get_volume_by_id, get_volume_by_label
+from lcsas.exceptions import BurnError
 from lcsas.iso.xorriso import SubprocessXorrisoRunner
 from lcsas.utils.hashing import sha256_file
 from tests.unit.volume_status import force_status
@@ -572,9 +573,10 @@ class TestBurnSession:
         receipts = orch.burn_session(result.session_id, "Home_Shelf",
                                      skip_burn=True)
 
-        # Check receipt files exist
-        receipts_dir = result.staging_dir / "receipts"
+        # Beside the catalog, and only there (#1216).
+        receipts_dir = env["config"].db_path.parent / "receipts"
         assert receipts_dir.is_dir()
+        assert not (result.staging_dir / "receipts").exists()
 
         receipt_files = list(receipts_dir.glob("*.json"))
         assert len(receipt_files) == len(receipts)
@@ -1046,19 +1048,29 @@ class TestISORetention:
             assert Path(sv.iso_path).exists()
 
     def test_burn_missing_iso_error_mentions_restage(self, env):
-        """With the ISO genuinely gone, the error names the actual cause
-        and the `stage --for-location` recovery command."""
+        """With the ISO gone, the error names the cause and the step: a
+        never-burned volume keeps its packs until it is deleted, so
+        `stage` is no step for it; a burned one is staged again."""
         orch = env["orch"]
 
         result = self._stage_with_mock_burn(env)
         for iso_path in result.iso_paths:
             iso_path.unlink()
 
-        with pytest.raises(FileNotFoundError,
-                           match=r"stage --for-location") as excinfo:
+        with pytest.raises(BurnError, match="Nothing was burned") as excinfo:
             orch.burn_session(result.session_id, "Home_Shelf",
                               skip_burn=False)
         assert "lcsas stage --clean" in str(excinfo.value)
+        assert "lcsas catalog reconcile --fix" in excinfo.value.recovery_hint
+        assert "stage --for-location" not in excinfo.value.recovery_hint
+
+        orch.burn_session(result.session_id, "Home_Shelf", skip_burn=True)
+        with pytest.raises(BurnError) as excinfo:
+            orch.burn_session(result.session_id, "Offsite_Safe",
+                              skip_burn=False)
+        assert ("lcsas stage --for-location Offsite_Safe"
+                in excinfo.value.recovery_hint)
+        assert "reconcile" not in excinfo.value.recovery_hint
 
 
 # =========================================================================
@@ -1175,16 +1187,15 @@ class TestCleanSession:
             assert get_pack_ids_for_volume(conn, m.volume_id)
             assert m.iso_path is not None and m.iso_path.exists()
         assert result.staging_dir.exists()
-        assert get_session(conn, result.session_id).status == "STAGED"
+        assert get_session(conn, result.session_id).status == "COMPLETE"
         assert get_unarchived_packs(conn) == []
 
     def test_receipts_survive_clean_session(self, env):
         """BURN-08: durable receipts live beside the catalog DB and
         survive `stage --clean`.
 
-        The staging-tree receipts die with the tree; the copies under
-        ``<db dir>/receipts/`` are the only burn provenance for the
-        final session (its on-disc catalogs predate their own burns).
+        The files under ``<db dir>/receipts/`` are the only burn
+        provenance for the final session (its on-disc catalogs predate their own burns).
         """
         config = env["config"]
         orch = env["orch"]
@@ -1194,11 +1205,10 @@ class TestCleanSession:
                                      skip_burn=True)
         orch.clean_session(result.session_id)
 
-        # The staging-tree duplicates are gone with the tree...
         assert not result.staging_dir.exists()
 
-        # ...but the durable copies remain, named for session + volume
-        # + location, with the verify evidence intact.
+        # The receipts remain, named for session + volume + location,
+        # with the verify evidence intact.
         durable_dir = config.db_path.parent / "receipts"
         files = sorted(durable_dir.glob("*.json"))
         assert len(files) == len(receipts)
@@ -1897,21 +1907,24 @@ class TestSessionManifestAndReceipts:
         orch.burn_session(result.session_id, "Home_Shelf",
                           skip_burn=True)
 
-        receipts_dir = result.staging_dir / "receipts"
-        for rf in receipts_dir.glob("*.json"):
+        receipts_dir = env["config"].db_path.parent / "receipts"
+        files = list(receipts_dir.glob("*.json"))
+        assert len(files) == len(result.manifests)
+        for rf in files:
             with open(rf) as f:
                 data = json.load(f)
 
             assert "volume_label" in data
-            assert "volume_id" in data
             assert "session_id" in data
             assert "location" in data
             assert "device" in data
             assert "burn_date" in data
             assert "iso_sha256" in data
             assert "verify_passed" in data
-            assert "pack_count" in data
-            assert "pack_ids" in data
+            assert data["pack_count"] > 0
+            # #1216: no row numbers of this catalog.
+            assert "volume_id" not in data
+            assert "pack_ids" not in data
 
     def test_multiple_burn_locations_separate_receipts(self, env):
         """Each location burn creates separate receipt files."""
@@ -1921,7 +1934,7 @@ class TestSessionManifestAndReceipts:
         orch.burn_session(result.session_id, "Home_Shelf", skip_burn=True)
         orch.burn_session(result.session_id, "Offsite_Safe", skip_burn=True)
 
-        receipts_dir = result.staging_dir / "receipts"
+        receipts_dir = env["config"].db_path.parent / "receipts"
         receipt_files = list(receipts_dir.glob("*.json"))
 
         # Should have 2× receipts (one per volume per location)

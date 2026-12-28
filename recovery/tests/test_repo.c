@@ -1731,7 +1731,7 @@ main(void)
     /* ── T1C-02: oversized blob `length` is range-rejected ──────────── */
     /* The fixture's seventh index file declares two bad blobs: "ab"*32
      * with a length that overflows long long (caught by decode_int) and
-     * "ba"*32 with a 1 TiB length that decodes but exceeds the 512 MiB
+     * "ba"*32 with a 1 TiB length that decodes but exceeds the length
      * cap (caught by parse_blob_entry's range check).  load_index must
      * still succeed (per-entry skip), but neither blob may appear in the
      * merged index — proving both were rejected before any
@@ -2461,9 +2461,9 @@ main(void)
         }
     }
 
-    /* ── T1C-05: an index file over the 256 MiB decompress cap is FATAL ─
-     * A v2-zstd index whose frame HEADER declares 300 MiB of content (a
-     * tiny crafted frame — no need to actually materialise 300 MiB) makes
+    /* ── T1C-05: an index file over the decompress cap is FATAL ─
+     * A v2-zstd index whose frame HEADER declares 3 GiB of content (a
+     * tiny crafted frame — no need to actually materialise it) makes
      * decrypt_repo_file return NULL with LCSAS_DEC_TOOBIG.  Before this
      * fix both load_index passes treated that NULL as a silent skip and
      * returned success with the index — and every blob it described —
@@ -2475,7 +2475,7 @@ main(void)
         lcsas_blob_index ix;
         unsigned char iv[16];
         unsigned char frame[5 + 13];
-        unsigned long long fcs = 300ULL * 1024 * 1024;
+        unsigned long long fcs = 3ULL << 30;
         int b;
         /* 64-hex name so load_index does not pre-skip it. */
         const char *name =
@@ -2483,7 +2483,7 @@ main(void)
 
         memset(iv, 0, 16); iv[0] = 0x21;   /* unique IV for this fixture */
         /* v2 prefix byte 0x02, then a minimal zstd frame whose header
-         * declares an 8-byte content size of 300 MiB:
+         * declares an 8-byte content size of 3 GiB:
          *   magic 28 b5 2f fd | desc 0xE0 (FCS=8B, single-segment) | FCS. */
         frame[0] = 0x02;
         frame[1] = 0x28; frame[2] = 0xb5; frame[3] = 0x2f; frame[4] = 0xfd;
@@ -2656,15 +2656,27 @@ main(void)
                 lcsas_hex_decode(hexname, 32, bloc.pack_id);
                 bloc.offset = 0; bloc.length = (long long)enc_len;
 
-                /* (b) bad zstd size: index claims >256 MiB uncompressed. */
-                bloc.uncompressed_length = 300LL * 1024 * 1024;
-                fprintf(stderr,
-                        "[test_repo] 401-A expecting bad-size ERROR below:\n");
-                blob = NULL;
-                if (lcsas_repo_read_blob(tmp, &mk, &bloc, NULL,
-                                         &blob, &blob_len) != -1) {
-                    fprintf(stderr, "FAIL: 401-A >256MiB size not -1\n");
-                    fails++; free(blob);
+                /* (b) the index claims 3 GiB uncompressed (#1219: listed
+                 * as too big, not the end of the restore; a value past
+                 * a 32-bit long too, as on Windows). */
+                {
+                    static const long long over[2] = {
+                        (long long)3 << 30, ((long long)1 << 32) + 5
+                    };
+                    int o;
+                    fprintf(stderr, "[test_repo] 401-A expecting two size "
+                                    "ERRORs below:\n");
+                    for (o = 0; o < 2; o++) {
+                        bloc.uncompressed_length = over[o];
+                        blob = NULL;
+                        if (lcsas_repo_read_blob(tmp, &mk, &bloc, NULL,
+                                                 &blob, &blob_len)
+                                != LCSAS_REPO_ERR_TOO_BIG) {
+                            fprintf(stderr, "FAIL: 401-A 3 GiB size not "
+                                            "TOO_BIG\n");
+                            fails++; free(blob);
+                        }
+                    }
                 }
 
                 /* (c) zstd decode fail: plausible size, non-zstd payload. */
@@ -2689,6 +2701,42 @@ main(void)
                         != LCSAS_REPO_ERR_DAMAGED) {
                     fprintf(stderr, "FAIL: 401-A wrong-id blob not DAMAGED\n");
                     fails++; free(blob);
+                }
+
+                /* (e) no length in the index (a v1 repository), and a
+                 * zstd frame that says 3 GiB, then one with a header
+                 * that is no zstd header (its reserved bit is set). */
+                {
+                    static const unsigned char zfr[2][13] = {
+                        { 0x28, 0xB5, 0x2F, 0xFD, 0xE0,
+                          0, 0, 0, 0xC0, 0, 0, 0, 0 },
+                        { 0x28, 0xB5, 0x2F, 0xFD, 0x08,
+                          1, 1, 1, 1, 1, 1, 1, 1 }
+                    };
+                    static const int want[2] = {
+                        LCSAS_REPO_ERR_TOO_BIG, LCSAS_REPO_ERR_DAMAGED
+                    };
+                    int z;
+                    fprintf(stderr, "[test_repo] 401-A expecting two size "
+                                    "ERRORs below:\n");
+                    for (z = 0; z < 2; z++) {
+                        if (enc_write(&mk, iv, zfr[z], sizeof zfr[z],
+                                      path) != 0) {
+                            fprintf(stderr, "FAIL: 401-A enc_write zfr\n");
+                            fails++;
+                            continue;
+                        }
+                        bloc.length = 16 + (long long)sizeof zfr[z] + 16;
+                        bloc.uncompressed_length = -1;
+                        blob = NULL;
+                        if (lcsas_repo_read_blob(tmp, &mk, &bloc, NULL,
+                                                 &blob, &blob_len)
+                                != want[z]) {
+                            fprintf(stderr, "FAIL: 401-A frame %d: not "
+                                            "%d\n", z, want[z]);
+                            fails++; free(blob);
+                        }
+                    }
                 }
             }
         }

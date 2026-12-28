@@ -172,6 +172,16 @@ def _confirm_abort(
             )
         what = (f"This aborts burn session {session_id} ({plan.status}, "
                 f"staged {plan.staged_at}): {deletes}")
+        if plan.kept:
+            # #1216: the dry run lists these ISOs too.
+            one = len(plan.kept) == 1
+            what += (
+                " It keeps "
+                + ", ".join(f"{label} ({status})"
+                            for label, status in plan.kept)
+                + f" but removes {'its ISO image' if one else 'their ISO images'}"
+                f", so another disc of {'it' if one else 'them'} must be "
+                f"staged again.")
         if plan.sources:
             what += (" The volumes it was consolidating go back to "
                      f"VERIFIED: {', '.join(plan.sources)}.")

@@ -14,6 +14,7 @@ from lcsas.cli.common import (
     _size_text,
     _typed_globals,
     _validate_config_or_exit,
+    unknown_location_message,
 )
 from lcsas.config.restage import ANY_LOCATION, stage_command
 from lcsas.exceptions import InputError
@@ -206,11 +207,9 @@ def _collection_catalog_check(
     try:
         resolve_location(conn, collection.location)
     except UnknownLocationError as exc:
-        hint = (f" (did you mean: {', '.join(exc.suggestions)}?)"
-                if exc.suggestions else "")
         problems.append(
-            f"{where}: location '{collection.location}' is not registered"
-            f"{hint}. Add it with 'lcsas location add {collection.location}'."
+            f"{where}: {unknown_location_message(exc)} Add it with 'lcsas "
+            f"location add {collection.location}'."
         )
     repo_ids: list[str] = []
     # The join stage stages by (Reads.PATHS): a table at a symlink of
@@ -256,14 +255,10 @@ def _for_location_check(conn: sqlite3.Connection, location: str) -> str | None:
     try:
         resolve_location(conn, location)
     except UnknownLocationError as exc:
-        hint = (f" (did you mean: {', '.join(exc.suggestions)}?)"
-                if exc.suggestions else "")
         known = [loc.name for loc in list_locations(conn)]
-        listed = (f" Registered locations: {', '.join(known)}." if known
-                  else " No location is registered yet.")
         return (
-            f"--for-location: location '{location}' is not registered"
-            f"{hint}.{listed} Add it with 'lcsas location add {location}'."
+            f"--for-location: {unknown_location_message(exc, known)} Add it "
+            f"with 'lcsas location add {location}'."
         )
     return None
 
@@ -291,6 +286,7 @@ def cmd_stage(args: argparse.Namespace) -> int:
     """Stage ISOs for deferred burning."""
     from lcsas.burn.orchestrator import BurnOrchestrator
     from lcsas.config.media import MediaType
+    from lcsas.config.settings import allow_unverified_formats
     from lcsas.ecc.dvdisaster import SubprocessDVDisasterRunner
     from lcsas.iso.xorriso import SubprocessXorrisoRunner
 
@@ -298,6 +294,8 @@ def cmd_stage(args: argparse.Namespace) -> int:
     if config is None:
         _log_no_config("stage")
         return 1
+    config = allow_unverified_formats(
+        config, getattr(args, "allow_unverified_repo_format", False))
     if not _validate_config_or_exit(config):
         return 1
     try:

@@ -85,9 +85,10 @@ LCSAS_PASSWORD_FILE
   Default:  unset (prompts on stdin)
   Since:    Phase 1
   Read by:  restore.sh (also as --password-file FILE) and restore.bat
-  What:     Path to a file that holds the password.  Tier 1 drops the
-            line breaks at the end of the file; everything before them
-            is the password, exactly.  Preferred over LCSAS_PASSWORD
+  What:     Path to a file that holds the password: its first line,
+            exactly.  A file that Windows saved with a mark at the start
+            (UTF-8 or UTF-16) works in tiers 1 and 3 too (#1219).
+            Preferred over LCSAS_PASSWORD
             in scripts because the secret stays in a file rather than
             a shell variable.  restore.sh hands the file itself to the
             restore, and never writes to it.  A wrong password is
@@ -251,14 +252,17 @@ LCSAS_PACK_CACHE_DIR
               <path>  → use that exact path (persists across runs).
               ''      (explicitly empty) → cache off.
             When active, every successful pack-file locate causes the
-            rest of that disc's data/ subtree to be copied into the
-            cache.  Subsequent packs from the same disc are served from
+            rest of that disc's packs of the backup set to be copied
+            into the cache.  Tier 1 copies the disc's packs of other
+            backup sets too, when the drive then still has room for
+            twice the set (#1219; before rc18 always, which could fill
+            a drive that had passed the space check).  Subsequent packs from the same disc are served from
             local storage; the disc-swap count drops from O(N_blobs)
             to O(N_discs).  A data disc that tier 1 finds for the first
             time is copied at once, even before one of its packs is
             needed, so no disc has to go back in later.  The copy
             prints how many MB are done, and is skipped when the
-            cache's drive lacks room for the disc plus 5% of the
+            cache's drive lacks room for that copy plus 5% of the
             drive (at most 1 GB) to spare (#634; before rc7: when the
             drive was under 10% free).
             Tier 3 (python_reader.py) reads the same variable
@@ -485,19 +489,27 @@ LCSAS_TOOLS_DIR
             Windows when C: is short of space.
 
 LCSAS_MAX_JSON_MIB
-  Default:  256  (opt-in override; default ceiling always active)
+  Default:  2048, or 256 for the ARMv7 (32-bit) program
+            (opt-in override; default ceiling always active)
   Since:    Phase 26 (T1C-01)
   Read by:  tier 1, so it works with restore.sh and restore.bat
   What:     Maximum token-buffer memory, in MiB, that tier-1 will
             allocate to parse any single JSON structure (index file,
             snapshot file, or tree blob).  Tier-1 parsing is otherwise
             size-adaptive — the buffer grows on demand — so ordinary
-            repositories never approach this ceiling.  A structure that
-            needs more fails LOUD (names the file, points at tier-2);
-            it is never silently skipped.  Lower it on a memory-starved
-            32-bit host (e.g. armv7); raise it only if a genuinely huge
-            structure legitimately needs more than 256 MiB of tokens.
-  Why:      Opt-IN override of an always-safe default.  The 256 MiB
+            repositories never approach this ceiling: 2048 is enough for
+            about 1.6 million entries in one folder, 256 on a 32-bit
+            host for about 400,000.  A folder that needs more is listed
+            in RESTORE_FAILURES.txt and the restore goes on (#1219; it
+            stopped there before); an index or snapshot file that needs
+            more fails LOUD (names the file, points at tier-2).  Nothing
+            is silently skipped.  Raise it to 4096 when a folder is listed
+            for it and the computer has that much memory (more is of no
+            use: a folder's list may have 1 GiB; nor is it much use to
+            the ARMv7 program, with its 32-bit addresses).  A folder the
+            computer has no memory for is listed too, "not enough memory
+            to read what is in this folder".
+  Why:      Opt-IN override of an always-safe default.  The
             ceiling bounds heap growth so a pathological or malicious
             JSON blob can't exhaust a small address space; overriding it
             is an escape hatch, not a routine knob.
@@ -895,7 +907,7 @@ LCSAS_PACK_CACHE_DIR        auto      opt-out     set ''  to disable cache
 LCSAS_NEWEST_DISC_PROMPT    1         opt-out     set 0 to skip that step
 LCSAS_ANOTHER_SET           1         opt-out     set 0 to never ask
 LCSAS_TOOLS_DIR             (home/local) opt-out  tools folder elsewhere
-LCSAS_MAX_JSON_MIB          256       opt-in      lower on tiny 32-bit hosts
+LCSAS_MAX_JSON_MIB          2048      opt-in      raise for a huge folder
 LCSAS_MAX_TREE_DEPTH        1000      opt-in      raise + 'ulimit -s unlimited'
 LCSAS_TIER_FALLBACK         0         opt-in      set 1 to walk cascade
 LCSAS_ALLOW_PYTHON_TIER     1         opt-out     set 0 to ban Python

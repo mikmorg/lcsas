@@ -411,6 +411,40 @@ def test_restore_bat_stop_banner_prints_the_folder_verbatim():
     assert body[kept + 1] == "echo    !TARGET!", body[kept:kept + 2]
 
 
+def test_restore_bat_disk_full_names_the_pack_cache():
+    """#1219: exit 74 named only the restore folder, not the other thing
+    that fills the drive.  Only when there is a pack cache, on the drive
+    of the restore folder.  Functional proof: the two "disk full" rows of
+    tests/contract/script_contract.py (wine)."""
+    code = _code(RESTORE_BAT.read_text())
+    body = code[code.index(":tier1_stopped"):]
+    at = body.index('if not "%RC%"=="74" goto :cache_room_said')
+    assert body[at + 1:at + 12] == [
+        "if not defined CACHE_OK goto :cache_room_said",
+        'for %%I in ("%TARGET%") do set "SP_TDRV=%%~dI"',
+        'for %%I in ("%LCSAS_PACK_CACHE_DIR%") do set "SP_CDRV=%%~dI"',
+        'if not "!SP_TDRV:~1!"==":" goto :cache_room_said',
+        'if /i not "!SP_TDRV!"=="!SP_CDRV!" goto :cache_room_said',
+        "echo  The pack cache, the copies of the discs read so far, is in",
+        "echo    !LCSAS_PACK_CACHE_DIR!",
+        "echo  What is in it can be deleted to make room; the restore then",
+        "echo  asks for those discs again.",
+        ":cache_room_said",
+        "echo."]
+    # The label once: a second one behind it would print the lines anyway.
+    assert code.count(":cache_room_said") == 1
+
+
+def test_restore_bat_check_disc_says_a_repair_takes_hours():
+    """#1219: said before the repair starts, with what a stopped one
+    leaves."""
+    code = "\n".join(_code(RESTORE_BAT.read_text()))
+    said = code.index("For a full disc this can take hours.")
+    assert (code.index("[check-disc] repairing in place") < said
+            < code.index("!CHECK_IMG!.part can be deleted.")
+            < code.index('"!ECC_BIN!" fix "!CHECK_IMG!"'))
+
+
 # ---------------------------------------------------------------------
 # rc6 PR B2 (drill #476): the Windows journey from a disc.
 # ---------------------------------------------------------------------
@@ -1566,6 +1600,8 @@ def test_restore_bat_heir_inputs_966():
     snap = code[i:code.index(":snap_found")]
     assert 'del /f /q "%TOOLS%\\resume.cfg" >nul 2>nul' in snap
     assert "echo No snapshot of !SET_NAME! starts with !SNAP!.  List them with" in snap
+    assert ("echo More than one snapshot of !SET_NAME! starts with !SNAP!.  List them with"
+            in snap)
     assert "exit /b 1" in snap
     done = _label_body(content, ":restore_done")
     assert "echo  Restore complete.  !RC_N! !RC_F! restored to:" in done

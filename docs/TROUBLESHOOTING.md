@@ -123,8 +123,8 @@ newest data disc when it names none.
 **Cause**: the pack cache (default `pack-cache/` in the tools folder,
 `~/lcsas-tools/`, since rc6; before that
 `${TMPDIR:-/tmp}/lcsas-pack-cache.<pid>/`) is on a drive without room
-for the whole disc plus some to spare (5 % of the drive, at most
-1 GB).  The binary does not copy discs that do not fit, rather than
+for the disc's packs of the backup set plus some to spare (5 % of the
+drive, at most 1 GB).  The binary does not copy discs that do not fit, rather than
 risk filling the drive mid-restore; the restore still finishes, but
 may ask for those discs again.  (Before rc7 the rule was "under 10 %
 free", and the warning read `cache filesystem at X is <10% free;

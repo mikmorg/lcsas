@@ -11,7 +11,7 @@ from lcsas.cli.common import (
     _log_no_config,
     _open_catalog,
     _size_text,
-    _unknown_location_msg,
+    unknown_location_message,
 )
 from lcsas.config.restage import with_collections
 from lcsas.log import get_logger
@@ -46,6 +46,7 @@ def _resolve_volume_refs(
 def cmd_consolidate(args: argparse.Namespace) -> int:
     """Plan and optionally execute volume consolidation."""
     from lcsas.config.media import MediaType
+    from lcsas.config.settings import allow_unverified_formats
     from lcsas.consolidate.merger import VolumeMerger
     from lcsas.db.volumes import get_volume_by_id
 
@@ -60,6 +61,9 @@ def cmd_consolidate(args: argparse.Namespace) -> int:
         return 1
 
     config = _load_config_opt(args)
+    if config is not None:
+        config = allow_unverified_formats(
+            config, getattr(args, "allow_unverified_repo_format", False))
     with _open_catalog(args, config) as conn:
         # #1009: the configured media type, as stage uses, not a fixed
         # MDISC100 the plan showed whatever the config said.
@@ -210,7 +214,9 @@ def cmd_consolidate(args: argparse.Namespace) -> int:
             try:
                 resolve_location(conn, location)
             except UnknownLocationError as exc:
-                logger.error(_unknown_location_msg(exc))
+                logger.error(
+                    "--location: %s Add it with 'lcsas location add %s' "
+                    "first.", unknown_location_message(exc), exc.name)
                 return 1
 
         # #1180, Q6 (rc14): a catalog older than discs burned from it,

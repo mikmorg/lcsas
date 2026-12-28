@@ -165,6 +165,29 @@ written for it with `verify_only: true`. Use it when a receipt was lost
 yearly read-back of a disc the catalog records. It cannot be combined
 with `--no-verify`. The tray is never opened: the owner loaded the disc.
 
+**Yearly re-check without the ISO** (#1216): with `--verify-only` the
+first argument may also be a burn receipt of the disc or the ISO's
+`.iso.staged` file. Both record the label, the location, the SHA-256 and
+the size, so the ISO need not be kept:
+
+```
+lcsas burn-iso receipts/<label>_<location>.json --verify-only \
+    --emit-receipt <receipts-dir>/
+```
+
+An `.iso` path whose file is gone works too while its `.iso.staged` file
+is still there. In a folder the new receipt is named
+`<label>_<location>_CHECKED_<date>.json`, and the file the disc is checked
+against is never overwritten. A file without a label, a checksum or a size
+is refused, and so is a receipt or `.iso.staged` file without
+`--verify-only`: nothing can be burned from it. Import the new receipt on
+the computer with the catalog as below.
+
+The location is the one the old receipt names. For a disc moved since
+(`lcsas location move`), or whose location was renamed or merged, give its
+present place with `--location <place> --allow-other-location`; the import
+refuses the receipt otherwise.
+
 A drive that shows no disc at all (no volume ID: an empty tray, a drive
 that has not noticed the disc) has checked nothing (#1318): `burn-iso`
 says so, prints `Verify: NOT DONE`, writes **no** receipt and exits 1.
@@ -184,8 +207,13 @@ stayed in service, #1216):
   recorded as a new disc and the old number was deprecated). With two or
   more in service there no disc is stamped, and the message names `lcsas
   verify <label> --location <location> --disc-number N`;
-- passing, with no disc of the volume in service there: the disc is
-  recorded, burned on the day of the check (a lost burn receipt);
+- passing or failing, with no disc of the volume in service there
+  because it was moved from there to another place where it is in service
+  (`discs_moved_away`): refused, naming that place and the check that
+  records it. `--allow-other-location` says that the disc checked is
+  another one, kept there;
+- passing, with no disc of the volume in service there otherwise: the disc
+  is recorded, burned on the day of the check (a lost burn receipt);
 - failing, while a disc of the volume is in service at that location: a
   `VERIFY_FAIL` is recorded against that disc, the message names `lcsas
   disc deprecate <label> <location>` and the stage that replaces it, and
@@ -284,7 +312,10 @@ command.
   the receipt; a disc with part of the image zeroed, or shorter than the
   ISO, fails with `verify_passed: false`; exactly the ISO's length is
   read; an unreadable or wrong disc is not read back. `TestVerifyOnly`
-  covers `--verify-only` (#673).
+  covers `--verify-only` (#673). `test_iso_sidecar_1299.py` covers a
+  check against a receipt or an `.iso.staged` file, and
+  `test_portable_burn_loop.py::test_yearly_recheck_from_the_receipt_needs_no_iso`
+  its import (#1216).
 - `tests/integration/test_portable_burn_loop.py::test_disc_that_differs_from_the_iso_fails_the_readback`
   and `::test_lost_receipt_is_replaced_by_verify_only` — the same through
   stage, burn-iso and import.
@@ -461,14 +492,17 @@ B.
   asserted by `tests/unit/test_cli_catalog.py::TestCmdCatalogImport::test_import_persists_receipt_provenance`.
   For volume status transitions `ReceiptImport` consults only
   `volume_label`, `location`, `verify_passed`, `burn_date`, `iso_sha256`,
-  and `iso_size_bytes`. The `session_id` picks the burn session whose
-  status is updated, when that session holds the volume.
+  and `iso_size_bytes`. The `session_id` picks the burn session that the
+  receipt's copy beside the catalog names, when that session holds the
+  volume (else the volume's newest).
+- The dates of a receipt are recorded as it gives them. One dated before
+  its volume was staged gives a warning (#1334): the clock of the
+  computer that burned the disc was wrong.
 - (Resolved, #968) An import leaves what a local `lcsas burn` leaves. The
-  burn session (the one the receipt names when it holds the volume, else
-  the volume's newest) becomes `PARTIAL` when a disc of it failed
-  verification in the import, and `COMPLETE` once every volume of it has
-  a disc in service; one still waiting for receipts stays `STAGED`, and
-  a `CLEANED` one stays `CLEANED`. Each imported receipt is also copied
+  burn session's status follows from its volumes, as after a local burn
+  (#1216): `PARTIAL` while some of them have no disc yet, `COMPLETE` once
+  every one was burned; a `CLEANED` one stays `CLEANED`. Each imported
+  receipt is also copied
   to `<catalog dir>/receipts/<session>_<label>_<location>.json` (a
   failing one to `..._<location>_FAILED_<burn date>.json`, so it never
   replaces a good disc's receipt, #1207; one of a later check that passed
@@ -525,7 +559,8 @@ the command exits non-zero (#669).
   has no `iso_sha256`, or no hash was recorded at staging, as for the
   newest burn session after a `catalog rebuild`). Check the disc first.
 - `--allow-other-location` — accept a first disc at a location other
-  than the one its volume was staged for.
+  than the one its volume was staged for, or a `--verify-only` receipt of
+  another disc at a location that the volume's disc was moved from.
 
 **Steps:**
 
@@ -614,7 +649,9 @@ the command exits non-zero (#669).
       by `lcsas verify --disc --location` after a rebuild has none). A
       failing one records no `VERIFY_FAIL_REBURN`. Only the
       `BURN_RECEIPT_IMPORTED` event is written, so a re-run says
-      "already imported". This is not an error.
+      "already imported". This is not an error. A recorded burn date in
+      the future (a computer's clock was ahead) does not make that disc
+      the newer one (#1216): the receipt is then imported as usual.
    11. Status (#670): a volume with no verified disc yet (STAGING,
       BURNING or BURNED) is handled the same way whatever its status:
       - `verify_passed: true` → `VERIFIED` + `mark_closed` +
@@ -638,8 +675,7 @@ the command exits non-zero (#669).
         location, the failure is the new disc's, which was not recorded
         (#1207): the warning says `The disc of it already recorded at
         <location> is unchanged and still in service.  To try again:`
-        and the next step, the burn session does not become `PARTIAL`
-        for it, and `lcsas status` says a replacement burn failed there
+        and the next step, and `lcsas status` says a replacement burn failed there
         (while the session's ISO is in the staging area), not that the
         disc there failed; `consolidate --deprecate` does not count it
         against that disc either.
@@ -670,7 +706,7 @@ the command exits non-zero (#669).
       --disc` is run on them.
    13. Record a `BURN_RECEIPT_IMPORTED` audit event whose `detail` is a
       JSON blob of the receipt provenance (`iso_sha256`, `burn_date`,
-      `session_id`, `device`, `pack_ids`, receipt filename,
+      `session_id`, `device`, receipt filename,
       `verify_passed`).
    14. Commit per receipt.
 4. Password split after the stage (#1152): once every receipt is
@@ -835,8 +871,8 @@ behaviour.
 **Gaps in coverage:**
 
 - (Resolved) `iso_sha256` and `iso_size_bytes` are persisted onto the
-  `volume_copies` row, and `iso_sha256`, `session_id`, `device`, and
-  `pack_ids` are persisted as a `BURN_RECEIPT_IMPORTED` audit event
+  `volume_copies` row, and `iso_sha256`, `session_id` and `device` are
+  persisted as a `BURN_RECEIPT_IMPORTED` audit event
   (issue #18 — `ReceiptImport`), pinned by
   `TestCmdCatalogImport::test_import_persists_receipt_provenance` and
   `::test_import_rejects_hash_mismatch`. (Resolved, #514) A
@@ -920,7 +956,8 @@ and how the code responds today.
   1. Re-fetch the receipt from B (still on disk unless deleted).
   2. Check the burned disc against the ISO and write a new receipt,
      without burning again (#673). Put the disc in the drive on a
-     machine that has the ISO and run:
+     machine that has the ISO, or only its `.iso.staged` file, and run
+     (with that file in place of the ISO when the ISO is gone):
 
      ```
      lcsas burn-iso <volume_label>.iso --verify-only --device /dev/srN \
@@ -994,27 +1031,21 @@ and how the code responds today.
 ### Standalone `burn-iso` receipts cannot register pack membership
 
 - **Symptom:** Importing a `burn-iso` receipt on host A does not, by
-  itself, populate the `volume_packs` rows for the volume. The
-  session-based burn path on A produces receipts that carry `pack_ids`
-  (see `BurnReceipt` in
-  `src/lcsas/burn/receipt.py`), but the standalone
-  `cmd_burn_iso` path emits a receipt **without** `pack_ids` —
-  `cmd_burn_iso` does not have catalog access on the burner host and
-  therefore cannot resolve the staged ISO's contents to the packs'
-  catalog row numbers.
-- **Behaviour on import:** `catalog import-receipts` persists the
-  receipt's `pack_ids` list verbatim into the
-  `BURN_RECEIPT_IMPORTED` audit event's `detail` (an empty list for
-  standalone `burn-iso` receipts). The catalog does **not** insert
-  `volume_packs` rows from this list — pack membership is owned by the
-  session-stage path and by `lcsas scan`.
+  itself, populate the `volume_packs` rows for the volume. No receipt
+  lists packs: `cmd_burn_iso` has no catalog access on the burner host,
+  and a receipt of `lcsas burn` only says how many there are
+  (`pack_count`). One written by v1.0.0-rc17 or older also lists
+  `volume_id` and `pack_ids`, row numbers of the catalog that wrote it.
+- **Behaviour on import:** `catalog import-receipts` ignores those two
+  keys (#1216) and inserts no `volume_packs` rows — pack membership is
+  owned by the session-stage path and by `lcsas scan`.
 - **Fix:** Pack membership for portable-burn volumes must already
   be present in the catalog at the time `lcsas stage` ran on A. If you
   imported a `burn-iso` receipt for a volume that was never staged
   through the session pipeline (e.g. an ISO produced out-of-band), stage
   its packs with `lcsas stage` and burn that volume. This is the explicitly deferred half of issue #18 — the
   fix in that issue persists provenance (`iso_sha256`, `session_id`,
-  `device`, `pack_ids` verbatim) but does **not** expand `burn-iso` to
+  `device`) but does **not** expand `burn-iso` to
   track pack membership, which would require giving the burner host
   catalog access and was judged the higher-risk option.
 
@@ -1039,14 +1070,13 @@ workflow (the three that could leave the catalog wrong were resolved in
 - **(Resolved, issue #18) Receipt provenance is persisted on import.**
   The importer passes `iso_sha256` (and `iso_size_bytes`) through to
   `add_volume_copy` and emits a `BURN_RECEIPT_IMPORTED` `volume_events`
-  row whose `detail` JSON carries `iso_sha256`, `session_id`, `device`
-  and `pack_ids`. A receipt whose `iso_sha256` differs from a prior
+  row whose `detail` JSON carries `iso_sha256`, `session_id` and
+  `device`. A receipt whose `iso_sha256` differs from a prior
   `BURN_RECEIPT_IMPORTED` event for the same volume is **rejected** with
   a non-zero exit code and no event row (pinned by
   `TestCmdCatalogImport::test_import_persists_receipt_provenance` and
-  `::test_import_rejects_hash_mismatch`). `pack_ids` is still **not
-  emitted by standalone `burn-iso`** (intentional: the burner host has
-  no catalog) — see "Standalone `burn-iso` receipts cannot register pack
+  `::test_import_rejects_hash_mismatch`). A receipt lists no
+  packs — see "Standalone `burn-iso` receipts cannot register pack
   membership" under Failure modes for the rationale.
 - **No "dry-run" / preview for `import-receipts`.** The owner cannot
   preview which receipts would be skipped, which volumes would

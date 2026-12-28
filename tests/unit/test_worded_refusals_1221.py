@@ -73,7 +73,7 @@ def test_every_refusal_class_is_worded() -> None:
     internal = {"IntegrityError", "KeyFileCorruptError", "NameDecodeError",
                 "NoKeyUnlockedError", "PackCorruptionError",
                 "ReadBackError", "RestoreAbortedError", "SnapshotChoiceError",
-                "ZstdError"}
+                "SnapshotNotFoundError", "ZstdError"}
     left = set()
     for mod in pkgutil.walk_packages(lcsas.__path__, "lcsas."):
         if mod.name.endswith("__main__"):
@@ -140,6 +140,10 @@ def test_only_a_missing_ecc_header_blames_the_image(
     ("metadata_reserve_mb = inf", "", "metadata_reserve_mb must be a number"),
     ("", '[repos.a]\nmirror_path = ""', "is empty"),
     ("", '[repos.a]\nmirror_path = "~/mirror"', "'~' is not expanded"),
+    ("", '[repos.""]\nmirror_path = "mirror"', r'\[repos\.""\] has no name'),
+    ("", '[repos.a]\nmirror_path = "mirror"\n'
+         '[collections." "]\nlocation = "Away"\nrepos = ["a"]',
+     r'\[collections\." "\] has no name'),
 ])
 def test_a_config_value_that_cannot_work(
         tmp_path, defaults, tail, said) -> None:

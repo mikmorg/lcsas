@@ -68,6 +68,9 @@ READERS = ("tier1", "tier3")
 FAILURES_NAME = "RESTORE_FAILURES.txt"
 PASSWORD = b"test-password"
 
+#: #1219: a password with letters of 2, 3 and 4 bytes in UTF-8.
+_WIDE = "J\u00fcrgen \u6f22 \U0001f511"
+
 
 # ── What is backed up and what is restored ──────────────────────────
 
@@ -169,6 +172,9 @@ class Faults:
 
     #: The password file's bytes.
     password_file: bytes = PASSWORD + b"\n"
+    #: #1219: the repository's password, when it is not the usual one
+    #: (its key files are written again, in the run's own copy).
+    repo_password: bytes | None = None
     #: #1164: the password file is there but mode 000 (cannot be read
     #: by a user who is not root) for the judged run.
     password_unreadable: bool = False
@@ -239,6 +245,12 @@ class Faults:
     #: first.  A ``catalog`` then puts those packs on its volumes.
     copies: tuple[tuple[str, Literal["good", "damaged", "unreadable"]],
                   ...] = ()
+    #: #1219: every snapshot file's id is made to start with this (its
+    #: last characters are kept).
+    snapshot_ids_start: str = ""
+    #: #1219: what a file manager leaves in ``keys/``, ``index/`` and
+    #: ``snapshots/``: a ``.DS_Store``, and a ``._<id>`` beside each file.
+    stray_files: bool = False
 
 
 @dataclass(frozen=True)
@@ -289,6 +301,8 @@ class Case:
     repo: Literal["rustic", "builder"] = "rustic"
     #: Builder only: each blob in a pack of its own.
     pack_per_blob: bool = False
+    #: Builder only: fields of a file's node, by its path.
+    file_fields: Mapping[str, dict[str, object]] = field(default_factory=dict)
     #: Run only as root ("root"), or only when not root ("user").
     needs: Literal["root", "user"] | None = None
     #: Known differences: reader -> the outcome it gives today.
@@ -310,6 +324,7 @@ _NOT_ALL = r"finished with errors|could NOT be restored"
 _PACK_NOT_FOUND = "pack not found: "
 _PACK_DAMAGED = "pack damaged: "
 _PACK_UNREADABLE = "pack unreadable: "
+_PATH_TOO_LONG = "the path is too long (over 4095 bytes)"
 
 # #781: one name of each class rustic stores escaped (quote, backslash,
 # control characters, bytes that are not UTF-8), and a folder and a
@@ -351,6 +366,27 @@ def _disc_prompt(name: str, vols: tuple[Vol, ...],
         expect=Outcome(exit=ReaderExit.READER_QUIT, restored=ANY,
                        discs=named),
         replaces="new (#896)",
+    )
+
+
+def _prompt_answer(name: str, answers: bytes, *, stops: bool) -> Case:
+    """#1219: the answer at the disc prompt is the line's first character
+    that is not blank.  *answers* go on after the line tested, so a
+    reader that takes it for ENTER ends otherwise: with the skip that
+    follows a line that should stop, or at the end of the input."""
+    return Case(
+        name=f"disc prompt answer: {name}",
+        before=_MISSING_PACK_BEFORE,
+        tree=_MISSING_PACK_TREE,
+        faults=Faults(missing=(b"b",), answers=answers),
+        expect=Outcome(
+            exit=(ReaderExit.READER_QUIT if stops
+                  else ReaderExit.NOT_ALL_RESTORED),
+            restored={b"a": File(b"alpha\n")},
+            failures=() if stops else (("b", _PACK_NOT_FOUND),),
+            discs=NO_CATALOG,
+        ),
+        replaces="new (#1219)",
     )
 
 
@@ -419,6 +455,18 @@ def _builder_spread_file_tree() -> BuilderTree:
     }
 
 
+#: #1219: names of 255 bytes, 15 folders deep: the items of the last
+#: folder have a path of more than 4095 bytes, whatever the target.
+_DEEP = [f"{n:02}".ljust(255, "d") for n in range(15)]
+
+
+def _builder_path_too_long() -> BuilderTree:
+    deep: BuilderTree = {"e" * 255: {"x": b"below\n"}, "f" * 255: b"file\n"}
+    for name in reversed(_DEEP):
+        deep = {name: deep}
+    return {"a": b"alpha\n", **deep, "z": b"zed\n"}
+
+
 #: #1133: the reason for an item, or a folder's listing, that its
 #: (MAC-valid) tree blob does not hold in the shape of a tree; the tree
 #: blob's id follows.
@@ -469,6 +517,28 @@ def _builder_badly_stored_items() -> BuilderTree:
         "e-null": file(0, content=None),
         "z": b"zed\n",
     }
+
+
+def _builder_wrong_sizes() -> BuilderTree:
+    """Files whose ``size`` is not the length of their content (#1219),
+    as rustic writes them for a file that grew or shrank while it was
+    backed up."""
+    from tests.unit.tier3_repo_builder import Blob
+
+    return {
+        "grew": [Blob(b"the start, "), Blob(b"and what came later\n")],
+        "grew-by-zeros": b"start\n" + b"\0" * 20_000,
+        "right": b"right\n",
+        "shrank": b"less\n",
+    }
+
+
+#: The ``size`` of each of them in its node.
+_WRONG_SIZES: dict[str, dict[str, object]] = {
+    "grew": {"size": 11},
+    "grew-by-zeros": {"size": 6},
+    "shrank": {"size": 30_000},
+}
 
 
 def _builder_bad_metadata() -> BuilderTree:
@@ -525,6 +595,26 @@ CASES: list[Case] = [
         },
         expect=Outcome(exit=ReaderExit.OK, summary=_DONE),
         replaces="new (#1058)",
+    ),
+    Case(
+        # #1219: tier 1 stopped the whole restore there, exit 1.
+        name="paths over 4095 bytes",
+        repo="builder",
+        tree=_builder_path_too_long(),
+        expect=Outcome(
+            exit=ReaderExit.NOT_ALL_RESTORED,
+            restored={
+                b"a": File(b"alpha\n"), b"z": File(b"zed\n"),
+                **{os.fsencode("/".join(_DEEP[:n])): Dir()
+                   for n in range(1, 16)},
+            },
+            failures=(
+                ("/".join([*_DEEP, "e" * 255]) + "/", _PATH_TOO_LONG),
+                ("/".join([*_DEEP, "f" * 255]), _PATH_TOO_LONG),
+            ),
+            summary=_NOT_ALL,
+        ),
+        replaces="new (#1219)",
     ),
     Case(
         name="escaped names",
@@ -599,6 +689,60 @@ CASES: list[Case] = [
             summary=_NOT_ALL,
         ),
         replaces="new (#1133; tier 3: test_tier3_malformed_trees.py)",
+    ),
+    Case(
+        # #1219: tier 1 cut "grew" at 11 bytes and filled "shrank" with
+        # zeros, exit 0; tier 3 read them all again on each run.
+        name="size differs from the content",
+        repo="builder",
+        tree=_builder_wrong_sizes(),
+        file_fields=_WRONG_SIZES,
+        expect=Outcome(
+            exit=ReaderExit.OK,
+            restored={
+                b"grew": File(b"the start, and what came later\n"),
+                b"grew-by-zeros": File(_content(b"start\n" + b"\0" * 20_000)),
+                b"right": File(b"right\n"),
+                b"shrank": File(b"less\n"),
+            },
+            summary=_DONE,
+        ),
+        replaces="new (#1219)",
+    ),
+    Case(
+        name="size differs from the content, second run",
+        repo="builder", pack_per_blob=True,
+        tree=_builder_wrong_sizes(),
+        file_fields=_WRONG_SIZES,
+        # No data pack is there for the second run: every file is kept.
+        faults=Faults(first_run="latest",
+                      missing=(b"grew", b"grew-by-zeros", b"right",
+                               b"shrank")),
+        expect=Outcome(
+            exit=ReaderExit.OK,
+            restored={
+                b"grew": File(b"the start, and what came later\n"),
+                b"grew-by-zeros": File(_content(b"start\n" + b"\0" * 20_000)),
+                b"right": File(b"right\n"),
+                b"shrank": File(b"less\n"),
+            },
+            summary=_DONE,
+        ),
+        replaces="new (#1219)",
+    ),
+    Case(
+        # #1219: "b" was a hardlink to "a", with the data of "a", exit 0.
+        name="one inode number, two files, no device_id",
+        repo="builder",
+        tree={"a": b"alpha\n", "b": b"bravo\n", "c": b"alpha\n"},
+        file_fields={n: {"inode": 7, "links": 2} for n in ("a", "b", "c")},
+        expect=Outcome(
+            exit=ReaderExit.OK,
+            restored={b"a": File(b"alpha\n"), b"b": File(b"bravo\n"),
+                      b"c": File(b"alpha\n")},
+            summary=_DONE,
+        ),
+        replaces="new (#1219)",
     ),
     Case(
         name="metadata fields of the wrong type",
@@ -725,6 +869,64 @@ CASES: list[Case] = [
         expect=Outcome(exit=ReaderExit.OK, summary=_DONE),
         replaces="new (#641; tier 1 alone: test_tier1_password_file_rule.py)",
     ),
+    # #1219: a password file that Notepad or PowerShell saved with a
+    # byte-order mark, or in UTF-16, was a wrong password.
+    Case(
+        name="password file with a UTF-8 mark",
+        tree={b"f": File(b"f\n")},
+        faults=Faults(
+            password_file=b"\xef\xbb\xbf" + _WIDE.encode() + b"\r\nx\r\n",
+            repo_password=_WIDE.encode()),
+        expect=Outcome(exit=ReaderExit.OK, summary=_DONE),
+        replaces="new (#1219)",
+    ),
+    Case(
+        name="password file in UTF-16LE",
+        tree={b"f": File(b"f\n")},
+        faults=Faults(
+            password_file=b"\xff\xfe" + (_WIDE + "\r\nx").encode("utf-16-le"),
+            repo_password=_WIDE.encode()),
+        expect=Outcome(exit=ReaderExit.OK, summary=_DONE),
+        replaces="new (#1219)",
+    ),
+    Case(
+        name="password file in UTF-16BE",
+        tree={b"f": File(b"f\n")},
+        faults=Faults(
+            password_file=b"\xfe\xff" + (_WIDE + "\r\nx").encode("utf-16-be"),
+            repo_password=_WIDE.encode()),
+        expect=Outcome(exit=ReaderExit.OK, summary=_DONE),
+        replaces="new (#1219)",
+    ),
+    Case(
+        # rustic takes the file's bytes as they are, the mark too.
+        name="the mark is part of the password",
+        tree={b"f": File(b"f\n")},
+        faults=Faults(password_file=b"\xef\xbb\xbf" + PASSWORD + b"\n",
+                      repo_password=b"\xef\xbb\xbf" + PASSWORD),
+        expect=Outcome(exit=ReaderExit.OK, summary=_DONE),
+        replaces="new (#1219)",
+    ),
+    Case(
+        name="wrong password in a file with a mark",
+        tree={b"f": File(b"f\n")},
+        faults=Faults(
+            password_file=b"\xff\xfe" + "not it".encode("utf-16-le")),
+        expect=Outcome(exit=ReaderExit.WRONG_PASSWORD, restored={},
+                       summary=r"wrong password"),
+        replaces="new (#1219)",
+    ),
+    Case(
+        # #1219: tier 3 took each of these for a damaged file and
+        # refused "latest" ("The newest snapshot may be one of them").
+        name="stray files in the repository folders",
+        repo="builder",
+        tree={"a": b"alpha\n"},
+        faults=Faults(stray_files=True),
+        expect=Outcome(exit=ReaderExit.OK, restored={b"a": File(b"alpha\n")},
+                       summary=_DONE, never_says=(r"WARNING",)),
+        replaces="new (#1219)",
+    ),
     # #1164: errors outside the restore itself.  Tier 1 says "cannot
     # read password file" or its key-file line; the Python reader the
     # line its restore says ("restore could not start", "wrong
@@ -775,8 +977,32 @@ CASES: list[Case] = [
         tree=_MISSING_PACK_TREE,
         faults=Faults(snapshot=""),
         expect=Outcome(exit=ReaderExit.FAILED, restored={},
-                       summary=r"(?m)snapshot not found: ('')?$"),
+                       summary=r"(?m)^ERROR: snapshot not found: $"),
         replaces="new (#967)",
+    ),
+    # #1219: tier 3 said "restore could not start: ValueError: Snapshot
+    # not found: 'ff'" and "Check the --repo path"; restore.sh reads
+    # tier 1's words.
+    Case(
+        name="--snapshot of no snapshot",
+        before=_MISSING_PACK_BEFORE,
+        tree=_MISSING_PACK_TREE,
+        faults=Faults(snapshot="ffff", snapshot_ids_start="ab12"),
+        expect=Outcome(exit=ReaderExit.FAILED, restored={},
+                       summary=r"(?m)^ERROR: snapshot not found: ffff$",
+                       never_says=(r"ValueError", r"--repo")),
+        replaces="new (#1219)",
+    ),
+    Case(
+        name="--snapshot with the start of two ids",
+        before=_MISSING_PACK_BEFORE,
+        tree=_MISSING_PACK_TREE,
+        faults=Faults(snapshot="ab", snapshot_ids_start="ab12"),
+        expect=Outcome(exit=ReaderExit.FAILED, restored={},
+                       summary=r"(?m)^ERROR: snapshot not found: ab "
+                               r"\(2 snapshots start with it\)$",
+                       never_says=(r"ValueError", r"--repo")),
+        replaces="new (#1219)",
     ),
     Case(
         name="target full",
@@ -829,6 +1055,10 @@ CASES: list[Case] = [
         ),
         replaces="new (#949)",
     ),
+    _prompt_answer("quit", b"quit\ns\n", stops=True),
+    _prompt_answer("a blank, then Q", b" \tQ\ns\n", stops=True),
+    _prompt_answer("a blank, then s", b" s\n", stops=False),
+    _prompt_answer("only blanks are ENTER", b"  \nskip\n", stops=False),
     Case(
         name="two packs on skipped discs, one s",
         repo="builder", pack_per_blob=True,
@@ -1426,7 +1656,8 @@ def build(case: Case, work: Path) -> Built:
         layout: dict[str, list[str]] = {}
         repo = tier3_repo_builder.build_repo(
             work, dict(case.tree), pack_per_blob=case.pack_per_blob,
-            layout=layout, index_per_pack=bool(case.faults.damaged_index))
+            layout=layout, index_per_pack=bool(case.faults.damaged_index),
+            file_fields=dict(case.file_fields))
         _damage_builder_metadata(case.faults, repo, layout)
         gone: list[str] = []
         for spec in case.faults.missing:
@@ -1674,6 +1905,17 @@ def _run(cmd: list[str], stdin: bytes,
                           env={**_env(), **(env or {})}, timeout=300)
 
 
+def _set_password(repo: Path, old: bytes, new: bytes) -> None:
+    """Give *repo* one key file, with the password *new* (#1219)."""
+    from lcsas.restore.restic_fallback import try_keys_with_file
+    from tests.unit.test_restic_fallback import _make_key_file
+
+    key = try_keys_with_file(repo / "keys", old)
+    for f in (repo / "keys").iterdir():
+        f.unlink()
+    _make_key_file(key, new, repo)
+
+
 def run_reader(reader: str, case: Case, built: Built, work: Path) -> Outcome:
     """Run *reader* on a copy of *built* in *work*; return what it did."""
     if case.needs == "root" and os.geteuid() != 0:
@@ -1691,6 +1933,15 @@ def run_reader(reader: str, case: Case, built: Built, work: Path) -> Outcome:
     shutil.copytree(built.repo, repo, symlinks=True)
     pwfile = work / "pw"
     pwfile.write_bytes(case.faults.password_file)
+    if case.faults.snapshot_ids_start:
+        start = case.faults.snapshot_ids_start
+        for f in list((repo / "snapshots").rglob("*")):
+            f.rename(f.with_name(start + f.name[len(start):]))
+    if case.faults.stray_files:
+        for sub in ("keys", "index", "snapshots"):
+            for f in list((repo / sub).iterdir()):
+                (repo / sub / f"._{f.name}").write_bytes(b"\0\5\x16\7\0\2")
+            (repo / sub / ".DS_Store").write_bytes(b"\0\0\0\1Bud1")
     good_pw = work / "pw-good"
     if case.repo == "builder":
         from tests.unit.tier3_repo_builder import PASSWORD as BUILDER_PW
@@ -1700,6 +1951,9 @@ def run_reader(reader: str, case: Case, built: Built, work: Path) -> Outcome:
             pwfile.write_bytes(BUILDER_PW + b"\n")
     else:
         good_pw.write_bytes(PASSWORD + b"\n")
+    if case.faults.repo_password is not None:
+        _set_password(repo, good_pw.read_bytes(), case.faults.repo_password)
+        good_pw.write_bytes(case.faults.repo_password + b"\n")
     if case.faults.password_unreadable:
         os.chmod(pwfile, 0)
     empty = work / "no-discs"

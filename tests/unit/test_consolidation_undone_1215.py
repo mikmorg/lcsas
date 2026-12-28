@@ -20,6 +20,7 @@ from tests.unit.test_consolidate_execute import (  # noqa: F401 - a fixture
     _fake_create_iso,
     archive,
 )
+from tests.unit.unverified_stage import ALLOW
 
 
 def _add_pack(db, label, content, repo_id="test", folder=None) -> None:
@@ -74,7 +75,7 @@ def test_a_consolidation_stopped_half_way_keeps_no_volume(
               second_fails),
     ):
         rc = main(["--config", cfg, "consolidate", "OLD_0", "OLD_1",
-                   "--media-type", "TEST_TINY", "--execute"])
+                   "--media-type", "TEST_TINY", "--execute", ALLOW])
     assert rc != 0
     assert made, "the first volume was staged before the stop"
     assert _state(db) == UNCHANGED

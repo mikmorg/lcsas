@@ -135,79 +135,58 @@ def _named_table_line(
     catalog, when that is still there.
 
     Whether the table is *repo* (its mirror moved, or its password
-    changed) or another repository is never guessed: each way out is
-    said as a condition (first a scan, which joins the table to
-    whichever catalog repository its key files are, while they are
-    unread; activating it; ``repo add`` of a repository the catalog does
-    not have yet, under a new table name (#1186); removing the table)."""
-    from lcsas.config.table_join import (
-        NEW_SET_IF,
-        change_note,
-        new_set_step,
-        scan_sentence,
-    )
+    changed) or another repository is never guessed.  With *path*, the
+    disc can be made from there once the table is settled as its own
+    refusal says; with none, the table's mirror may be *repo*'s, and the
+    refusal's ways out are listed here (:func:`retired_ways_out`)."""
+    from lcsas.config.table_join import change_note, retired_ways_out
 
     mirror = cfg.mirror_path
-    there = _has_data(mirror)
-    if path is None and not there:
+    if path is None and not _has_data(mirror):
         return "Its mirror is gone, so no new disc of it can be made."
     word = join.ref(repo.repo_id)
     cycle = (f"run 'lcsas repo activate {word}', {again}, then run 'lcsas "
              f"repo retire {word}' and remove the table")
-    out = [f"Its mirror is still at {path}."] if path is not None else []
-    out.append(
-        f"The [repos.{cfg.name}] table has its name, with the mirror "
-        f"{mirror}, but is not joined to it: a retired repository is joined "
-        f"to a table only by its mirror path, its catalog ID or its key "
-        f"files.")
-    if there and join.named_scan(cfg.name):
-        out.append(scan_sentence(str(mirror)))
+    said = (f"The [repos.{cfg.name}] table has its name, with the mirror "
+            f"{mirror}, but is not joined to it: a retired repository is "
+            f"joined to a table only by its mirror path, its catalog ID or "
+            f"its key files.")
     if path is not None:
-        out.append(f"To give {where} a disc of it from {path}, "
-                   f"{retired_table_step(join, repo)}, {cycle}.")
-    else:
-        why = change_note(join.named_change(cfg.name), "it")
-        out.append(f"If {mirror} is its mirror{why}, to give {where} a disc "
-                   f"of it from there, keep that table (with its "
-                   f"password_file), {cycle}.")
-        new_set = NEW_SET_IF.replace("if it is", f"If {mirror} is", 1)
-        out.append(f"{new_set}, {new_set_step(str(mirror))}.")
-    out.append(f"To keep it retired, remove the [repos.{cfg.name}] table; "
-               f"while it is there, 'lcsas stage' refuses.")
-    return " ".join(out)
+        return (f"Its mirror is still at {path}. {said} To give {where} a "
+                f"disc of it from {path}, {retired_table_step(join, repo)}, "
+                f"{cycle}. To keep it retired, remove the "
+                f"[repos.{cfg.name}] table; while it is there, 'lcsas stage' "
+                f"refuses.")
+    ways = retired_ways_out(
+        cfg.name, mirror, scan=join.named_scan(cfg.name),
+        when=f"that retired repository"
+             f"{change_note(join.named_change(cfg.name))}",
+        then=f"to give {where} a disc of it from there, keep that table "
+             f"(with its password_file), {cycle}")
+    return (f"{said} {ways} While that table is there, 'lcsas stage' "
+            f"refuses.")
 
 
 def retired_table_step(join: TableJoin, repo: Repository) -> str:
     """"keep its [repos.X] table (with its password_file)" when its
     table is there (X: the real table name), else "put back" the table
     of its catalog name; when a refused table has its name (decision
-    13), a table with that mirror: that one if it is the repository,
-    else a new one, once the refused one is joined to its own (first a
-    scan, while its key files are unread; ``repo add`` of a repository
-    the catalog does not have yet, under a new table name, #1186); which
-    it is is never guessed; or,
-    when another repository's table has that name (#1156), add one
-    under a name no other table uses."""
-    from lcsas.config.table_join import new_set_step
-
+    13), settle that one first, as ``lcsas config check`` says (which
+    repository it is is never guessed, and its own refusal has the ways
+    out, #1217), and add a table with that mirror only when the refused
+    one is not this repository: two tables of one repository are refused
+    too; or, when another
+    repository's table has that name (#1156), add one under a name no
+    other table uses."""
     cfg = join.table(repo.repo_id)
     if cfg is not None:
         return f"keep its [repos.{cfg.name}] table (with its password_file)"
     named = join.named_table(repo.repo_id)
     if named is not None:
-        scan = (f"first, if the mirror of [repos.{named.name}] holds the "
-                f"key files of a catalog repository no other table is "
-                f"joined to, 'lcsas scan' joins [repos.{named.name}] to "
-                f"that one by them; "
-                if join.named_scan(named.name) else "")
-        return (f"give it a table with that mirror_path and its "
-                f"password_file ([repos.{named.name}] itself, if that "
-                f"table is this repository; if [repos.{named.name}] is "
-                f"another repository, a new table under a name no other "
-                f"table uses, once [repos.{named.name}] is joined to that "
-                f"other one: {scan}if that other one is a repository the "
-                f"catalog does not have yet, "
-                f"{new_set_step(str(named.mirror_path), named.name)})")
+        return (f"first settle [repos.{named.name}], as 'lcsas config "
+                f"check' says (if that table is not this repository, also "
+                f"give this repository a table with that mirror_path and its "
+                f"password_file)")
     if join.ref(repo.repo_id) != repo.name:
         return ("add a [repos.<name>] table for it under a name no other "
                 "table uses (with that mirror_path and its password_file)")

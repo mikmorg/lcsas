@@ -41,6 +41,7 @@ from lcsas.staging.metadata import (
     HolographicInjector,
     mirror_metadata_problem,
 )
+from tests.unit.unverified_stage import STAGE
 
 # --- fixtures ---------------------------------------------------------------
 
@@ -90,7 +91,6 @@ password_hints = "Test hint: sealed envelope"
 media_type = "TEST_TINY"
 metadata_reserve_mb = 0
 label_prefix = "T"
-allow_unverified_repo_format = true
 {tables}""")
     conn = get_connection(db)
     create_all(conn)
@@ -111,7 +111,7 @@ def _fake_create_iso(self, source_dir, output_iso, volume_label, **_kw):
 def _stage(cfg: Path, *args: str) -> int:
     with patch("lcsas.iso.xorriso.SubprocessXorrisoRunner.create_iso",
                _fake_create_iso):
-        return main(["--config", str(cfg), "stage", *args])
+        return main(["--config", str(cfg), *STAGE, *args])
 
 
 def _counts(db: Path) -> tuple[int, int, int]:

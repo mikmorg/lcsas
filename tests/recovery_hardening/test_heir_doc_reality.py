@@ -164,3 +164,25 @@ def test_recover_txt_does_not_restore_into_tmp() -> None:
         assert "--restore-folder /tmp/restored" not in line, (
             f"RESTORE.txt:{lineno}: restore into ~/restored, not /tmp: {line}"
         )
+
+
+def test_the_computer_is_kept_awake() -> None:
+    """#1219: nothing stopped a computer going to sleep in the middle of a
+    restore, and no guide spoke of sleep."""
+    src = MAIN_C.read_text(encoding="utf-8")
+    windows = re.findall(r"#ifdef _WIN32\n(.*?)\n#(?:else|endif)", src, re.S)
+    call = "SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED);"
+    assert src.count(call) == 1
+    assert any(call in block for block in windows)
+    # After the arguments are read, before the keys and the discs.
+    assert (src.index("--repo-id goes with") < src.index(call)
+            < src.index("lcsas_disc_locator_init("))
+
+    win = RECOVER_WIN.read_text(encoding="utf-8")
+    quick = " ".join(win[win.index("QUICK START (90"):
+                         win.index("Double-click  restore.bat.")].split())
+    assert "keep its lid open" in quick
+    assert "set sleep when plugged in to Never" in quick
+    posix = " ".join(RECOVER.read_text(encoding="utf-8").split())
+    assert "keep its lid open" in posix
+    assert "turn off sleep when plugged in" in posix

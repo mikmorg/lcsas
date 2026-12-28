@@ -126,7 +126,7 @@ lcsas config check
 - `status --stale-discs` lists the discs that were not read back within
   the last year.
 - `session list` lists the burn sessions. `STAGED` and `PARTIAL` ones still
-  have discs to burn; `CLEANED` ones have had their ISO images deleted.
+  have discs to burn; `COMPLETE` ones have none; `CLEANED` ones have had their ISO images deleted.
 - `repo list` lists the repositories and their mirrors.
 - `config check` checks the config against the catalog.
 
@@ -166,6 +166,10 @@ For each disc it asks `Insert disc LABEL kept at Home_Shelf and press Enter
 Without `--location` it asks for every disc of every location, one location
 after the other. Put in the disc of the place it names: two discs of one
 volume have the same label, and the check is recorded for that one.
+
+When the computer with the catalog has no drive, check the discs on another
+one with their burn receipts:
+[two-media-routine.md](two-media-routine.md#read-the-discs-back).
 
 With no disc in the drive, these commands read nothing and say so.
 `lcsas verify LABEL --iso` checks only the ISO image in the staging area

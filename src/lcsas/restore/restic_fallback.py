@@ -188,6 +188,28 @@ def _file_content(node: dict[str, Any]) -> list[str] | None:
     return content
 
 
+def _hardlink_key(node: dict[str, Any]) -> tuple[int, int, bytes] | None:
+    """What the names of one hardlinked file have in common, or ``None``
+    for a file with one name: device, inode, and the SHA-256 of the
+    content's blob ids.  Tier 1: decode_node_hardlink_key.
+
+    #1127: a field that is no whole number counts as absent (no
+    hardlink).  #1077: the device is ``device_id`` (0 when absent);
+    ``device`` is a device file's number.  #1219: without a
+    ``device_id`` (restic, rustic on Windows) two file systems backed up
+    together have equal inodes on different files: the content tells
+    them apart."""
+    inode = node.get("inode", 0)
+    links = node.get("links", 1)
+    device_id = node.get("device_id", 0)
+    if not (_plain_int(inode) and _plain_int(links)
+            and _plain_int(device_id)) or not inode or links <= 1:
+        return None
+    ids = "".join(f"{i}\n" for i in _file_content(node) or [])
+    return (device_id, inode,
+            hashlib.sha256(ids.encode("utf-8", "surrogatepass")).digest())
+
+
 def _file_malformed(node: dict[str, Any]) -> bool:
     """A file node whose content is no list of blob ids, or that has
     none (``[]``, ``null`` or absent) although its size is above zero
@@ -383,6 +405,12 @@ class SnapshotChoiceError(ValueError):
     not be read (the message is tier 1's)."""
 
 
+class SnapshotNotFoundError(ValueError):
+    """#1219: ``--snapshot`` is the id, or the start of the id, of no
+    snapshot, or of more than one.  The message is tier 1's, which
+    restore.sh reads ("snapshot not found")."""
+
+
 class KeyFileCorruptError(IntegrityError):
     """A key file could not be read or parsed (#481).
 
@@ -444,6 +472,22 @@ def password_from_file_bytes(data: bytes) -> bytes:
 def read_password_file(path: Path) -> bytes:
     """Read *path* and return its password (see password_from_file_bytes)."""
     return password_from_file_bytes(path.read_bytes())
+
+
+def password_without_mark(data: bytes) -> bytes | None:
+    """#1219: the password in a password file that Notepad or PowerShell
+    saved with a byte-order mark: the first line of its text in UTF-8,
+    without the mark.  ``None``: *data* starts with no mark."""
+    if data.startswith(b"\xef\xbb\xbf"):
+        return password_from_file_bytes(data[3:])
+    if data.startswith(b"\xff\xfe"):
+        codec = "utf-16-le"
+    elif data.startswith(b"\xfe\xff"):
+        codec = "utf-16-be"
+    else:
+        return None
+    text = data[2:len(data) // 2 * 2].decode(codec, "surrogatepass")
+    return password_from_file_bytes(text.encode("utf-8", "surrogatepass"))
 
 
 def _extended_path(path: str) -> str:
@@ -806,6 +850,10 @@ def _target_fail_reason(exc: OSError, what: str, *, writing: bool) -> str:
     return f"{what}: {os.strerror(exc.errno) if exc.errno else 'unknown error'}"
 
 
+#: #1219: the reason for an item whose path is longer than Linux and
+#: tier 1 can take (tier 1: PATH_TOO_LONG, tree.c).
+_PATH_TOO_LONG = "the path is too long (over 4095 bytes)"
+
 #: #1068: the reason a name that clashes with another one apart from
 #: upper/lower case, or (#1129, #1139) trailing dots and spaces, is not
 #: restored (tier 1: CASE_CLASH_REASON, tree.c).
@@ -843,19 +891,29 @@ def _case_clash(path: Path, other: Path) -> bool:
     return (st.st_dev, st.st_ino) == (so.st_dev, so.st_ino)
 
 
-def _owner_rwx(folder: Path) -> None:
-    """#1073: give the owner read, write and search on *folder* (a
-    folder this restore made or an earlier one left, never a link) while
-    its items are restored: a rerun could not make a file in a read-only
-    folder.  The node's mode is applied after its items, as before.  As
-    tier 1 (#654, tree.c), and rustic.  Windows: a folder's read-only
-    flag does not stop files being made in it, so nothing is done."""
+def _make_folder(folder: Path, node: Mapping[str, Any]) -> None:
+    """Make *folder* (or keep the one there, never a link) for the items
+    of *node*, with the mode it has while they are restored: the node's
+    own, plus read, write and search for the owner, as tier 1 (tree.c).
+
+    #1073: without the owner's part a rerun could not make a file in a
+    read-only folder.  #1219: with more than the node's part, others
+    could read the files of a private folder until it was filled.  A
+    node with no usable mode has 0755.  The node's mode is applied after
+    the items (``_apply_metadata``).
+
+    Windows: neither a mode nor a folder's read-only flag matters there,
+    and Python 3.13 makes a 0700 folder one that only this user can
+    open: a plain mkdir."""
     if os.name == "nt":
+        folder.mkdir(exist_ok=True)
         return
+    folder.mkdir(mode=0o700, exist_ok=True)
+    raw = node.get("mode")
+    mode = _mode_from_go(int(raw)) if raw is not None and _plain_int(raw) else 0o755
     with contextlib.suppress(OSError):
-        st = os.lstat(folder)
-        if stat.S_ISDIR(st.st_mode) and st.st_mode & 0o700 != 0o700:
-            os.chmod(folder, stat.S_IMODE(st.st_mode) | 0o700)
+        if stat.S_ISDIR(os.lstat(folder).st_mode):
+            os.chmod(folder, mode & 0o7777 | 0o700)
 
 
 def _clear_read_only(path: Path) -> None:
@@ -1394,6 +1452,19 @@ def _load_master_key(key_file: Path, password: bytes) -> MasterKey:
         ) from None
 
 
+def repository_files(folder: Path) -> list[Path]:
+    """#1219: the repository's own files in *folder* (``keys/``,
+    ``index/`` or ``snapshots/``), by name.  By tier 1's rule (repo.c),
+    a name that starts with "." or is longer than 64 bytes is none: a
+    file manager's ``.DS_Store`` or ``._<id>`` is passed over without a
+    word, not taken for a damaged file."""
+    return sorted(
+        f for f in folder.iterdir()
+        if not f.name.startswith(".") and len(os.fsencode(f.name)) <= 64
+        and f.is_file()
+    )
+
+
 def try_keys(keys_dir: Path, password: bytes) -> MasterKey:
     """Try all key files in the directory until one works.
 
@@ -1408,18 +1479,16 @@ def try_keys(keys_dir: Path, password: bytes) -> MasterKey:
     bit-rotted file that sorts first can't hide a good one (#481).
 
     Raises:
-        IntegrityError: The keys directory is empty.
+        IntegrityError: The keys directory holds no key file.
         NoKeyUnlockedError: No key file could be decrypted.
     """
-    key_files = sorted(keys_dir.iterdir())
+    key_files = repository_files(keys_dir)
     if not key_files:
         raise IntegrityError(f"No key files found in {keys_dir}")
 
     rejected: list[Path] = []
     corrupt: list[tuple[Path, str]] = []
     for kf in key_files:
-        if not kf.is_file():
-            continue
         try:
             return _load_master_key(kf, password)
         except KeyFileCorruptError as e:
@@ -1443,6 +1512,24 @@ def try_keys(keys_dir: Path, password: bytes) -> MasterKey:
                 f"checked: {damaged}"
             )
     raise NoKeyUnlockedError(msg, rejected, corrupt)
+
+
+def try_keys_with_file(keys_dir: Path, data: bytes) -> MasterKey:
+    """:func:`try_keys` with the password in a password file's bytes.
+
+    #1219: the file's own first line comes first, as rustic takes it (a
+    password set from a file with a byte-order mark holds the mark).
+    When a key file rejects it, the password without the mark is tried.
+
+    Raises: as :func:`try_keys`.
+    """
+    try:
+        return try_keys(keys_dir, password_from_file_bytes(data))
+    except NoKeyUnlockedError as exc:
+        password = password_without_mark(data)
+        if password is None or not exc.rejected:
+            raise
+    return try_keys(keys_dir, password)
 
 
 # ── Repository Reader ───────────────────────────────────────────
@@ -1709,9 +1796,7 @@ class Repository:
         # #1077: one pass over the files, each parsed document dropped
         # once its entries are read; the superseded files are dropped
         # once every "supersedes" list is known.
-        for idx_file in sorted(index_dir.iterdir()):
-            if not idx_file.is_file():
-                continue
+        for idx_file in repository_files(index_dir):
             parsed = _read_or_skip(read(idx_file.name), idx_file.name,
                                    "index", records, self._skip_damaged)
             if parsed is None:
@@ -2091,10 +2176,13 @@ class PurePythonRestorer:
         # are not errors (special files, links the target cannot hold).
         self._rows: list[tuple[str, str, str]] = []
         self._skipped: dict[str, int] = {_NR_SPECIAL: 0, _NR_LINK: 0}
+        self._password = b""
+        #: The password file's bytes, when that is where it is.
+        self._password_data: bytes | None = None
         if password is not None:
             self._password = password
         elif password_file is not None:
-            self._password = read_password_file(password_file)
+            self._password_data = password_file.read_bytes()
         else:
             raise ValueError("Provide either password_file or password")
 
@@ -2177,6 +2265,8 @@ class PurePythonRestorer:
             RestoreAbortedError: the reader typed ``q`` at the disc
                 prompt, its input ended there, or the target filesystem
                 is full (#658).  Its ``exit_code`` says which.
+            SnapshotNotFoundError: *snapshot_id* names no snapshot, or
+                more than one.
 
         Note:
             Under the default tolerant mode (``strict=False``), a
@@ -2510,7 +2600,11 @@ class PurePythonRestorer:
     def _load_key(self) -> None:
         """Decrypt the master key from the repository's key files."""
         keys_dir = self.repo_path / "keys"
-        self._master_key = try_keys(keys_dir, self._password)
+        if self._password_data is not None:
+            self._master_key = try_keys_with_file(
+                keys_dir, self._password_data)
+        else:
+            self._master_key = try_keys(keys_dir, self._password)
         _log("Master key decrypted successfully.")
 
     def _load_snapshots(self) -> None:
@@ -2553,9 +2647,7 @@ class PurePythonRestorer:
 
         self._snapshots = []
         self._unreadable_snapshots = []
-        for snap_file in sorted(snap_dir.iterdir()):
-            if not snap_file.is_file():
-                continue
+        for snap_file in repository_files(snap_dir):
             snap = _read_or_skip(read(snap_file.name), snap_file.name,
                                  "snapshot", meta(snap_file.name),
                                  not self._strict)
@@ -2581,7 +2673,8 @@ class PurePythonRestorer:
         return self._snapshots[-1]
 
     def _find_snapshot(self, snapshot_id: str) -> SnapshotMeta:
-        """Find a snapshot by exact or prefix ID match."""
+        """The snapshot whose ID is *snapshot_id*, or the only one whose
+        ID starts with it; else SnapshotNotFoundError."""
         assert self._snapshots is not None
         # Try exact match first
         for snap in self._snapshots:
@@ -2594,15 +2687,11 @@ class PurePythonRestorer:
         ]
         if len(matches) == 1:
             return matches[0]
-        if len(matches) > 1 and not snapshot_id:
-            # #967: an empty id names no snapshot.  Tier 1's words.
-            raise ValueError("snapshot not found: ''")
-        if len(matches) > 1:
-            raise ValueError(
-                f"Ambiguous snapshot prefix '{snapshot_id}' — "
-                f"matches {len(matches)} snapshots"
-            )
-        raise ValueError(f"Snapshot not found: '{snapshot_id}'")
+        # #967: an empty id starts every id, but names no snapshot.
+        many = (f" ({len(matches)} snapshots start with it)"
+                if matches and snapshot_id else "")
+        raise SnapshotNotFoundError(
+            f"snapshot not found: {snapshot_id}{many}")
 
     # ── Blob Reading ─────────────────────────────────────────────
 
@@ -2632,9 +2721,8 @@ class PurePythonRestorer:
         """
         # Track hardlink targets across the whole traversal (one map for
         # all directories) so cross-directory links restore as links, not
-        # copies.  Keyed by (device_id, inode): two equal inodes on
-        # different source devices must never be cross-linked.
-        hardlink_map: dict[tuple[int, int], Path] = {}
+        # copies.  Keyed by _hardlink_key.
+        hardlink_map: dict[tuple[int, int, bytes], Path] = {}
         stack = [self._walk_folder(tree_id, target_dir, hardlink_map)]
         thrown: BaseException | None = None
         while stack:
@@ -2659,7 +2747,7 @@ class PurePythonRestorer:
         self,
         tree_id: str,
         target_dir: Path,
-        hardlink_map: dict[tuple[int, int], Path],
+        hardlink_map: dict[tuple[int, int, bytes], Path],
     ) -> Generator[tuple[str, Path], None, None]:
         """Restore the items of the folder *tree_id* to *target_dir*;
         for each subfolder, yield its tree id and path, and go on once
@@ -2727,6 +2815,15 @@ class PurePythonRestorer:
                 continue
             node_path = target_dir / safe_name
 
+            # #1219: a path Linux cannot take is listed as what it is,
+            # not as a name the target file system cannot hold.  Windows
+            # takes a longer one here (_io_path).
+            if os.name != "nt" and len(os.fsencode(node_path)) > 4095:
+                self._not_restored(
+                    f"{node_path}/" if node_type == "dir" else node_path,
+                    _PATH_TOO_LONG)
+                continue
+
             # #1068: a name another item of this folder already has apart
             # from upper/lower case, on a file system that treats them as
             # one: checked before anything at the path is removed or kept.
@@ -2785,17 +2882,7 @@ class PurePythonRestorer:
             # them propagate (the inner handlers re-raise unchanged).
             try:
                 if node_type == "file":
-                    # #1127: a field that is no whole number counts as
-                    # absent (no hardlink), as in tier 1.
-                    inode = node.get("inode", 0)
-                    links = node.get("links", 1)
-                    device_id = node.get("device_id", 0)
-                    if not (_plain_int(inode) and _plain_int(links)
-                            and _plain_int(device_id)):
-                        inode, links, device_id = 0, 1, 0
-                    # #1077: "device_id" only (0 when absent), as tier 1
-                    # keys it; "device" is a device file's number.
-                    hl_key = (device_id, inode)
+                    hl_key = _hardlink_key(node)
 
                     # Hardlink dedup: if inode already restored, link it.
                     # #1192: as tier 1 (tree.c), a file an earlier run
@@ -2803,9 +2890,9 @@ class PurePythonRestorer:
                     # or exFAT, which have no hardlinks, it is a copy,
                     # and removing it would mean reading its data from
                     # the discs again.
-                    if (inode and links > 1 and hl_key in hardlink_map
+                    if (hl_key is not None and hl_key in hardlink_map
                             and not (self._resume
-                                     and _already_restored(node, node_path))):
+                                     and self._finished(node, node_path))):
                         src = hardlink_map[hl_key]
                         if _same_file(src, node_path):
                             # Already this link (an earlier run made it).
@@ -2831,12 +2918,12 @@ class PurePythonRestorer:
 
                     # Register as hardlink source for future occurrences
                     # (the first name stays the source, as in tier 1).
-                    if inode and links > 1:
+                    if hl_key is not None:
                         hardlink_map.setdefault(hl_key, node_path)
 
                 elif node_type == "dir":
                     try:
-                        node_path.mkdir(exist_ok=True)
+                        _make_folder(node_path, node)
                     except OSError as exc:
                         if (exc.errno in _DISK_FULL_ERRNOS or self._strict
                                 or _target_error_reason(
@@ -2849,10 +2936,6 @@ class PurePythonRestorer:
                             _target_fail_reason(exc, _FOLDER_NOT_MADE,
                                                 writing=False))
                         continue
-                    # #1073: a read-only folder an earlier run finished
-                    # (0555, as Go's module cache) is opened up while
-                    # it is filled; its own mode is set again below.
-                    _owner_rwx(node_path)
                     if "subtree" in node:
                         yield node["subtree"], node_path
                     # Restore directory permissions after contents
@@ -2998,7 +3081,7 @@ class PurePythonRestorer:
             with contextlib.suppress(OSError):
                 old_tmp.unlink()
 
-        if self._resume and _already_restored(node, path):
+        if self._resume and self._finished(node, path):
             self._resumed += 1
             self._progress_total_bytes = max(
                 0, self._progress_total_bytes - _node_size(node))
@@ -3080,6 +3163,11 @@ class PurePythonRestorer:
         # bytes were counted blob by blob above).
         self._progress_done_files += 1
         self._emit_progress()
+
+    def _finished(self, node: dict[str, Any], path: Path) -> bool:
+        """See ``_already_restored``."""
+        assert self._repo is not None
+        return _already_restored(node, path, self._repo.index())
 
     def _item_done(self, size: int = 0) -> None:
         """#1008: an item made that is not a folder and whose data was
@@ -3470,10 +3558,39 @@ def _summary_count(summary: dict[str, Any], key: str) -> int | None:
     return n
 
 
-def _already_restored(node: dict[str, Any], path: Path) -> bool:
+def _content_length(
+    node: dict[str, Any], index: Mapping[str, BlobLocation],
+) -> int | None:
+    """#1219: how many bytes the content of the file *node* has: the
+    lengths of its blobs, from *index*.  ``None`` when it has no content
+    list, or a blob of it is not in the index.  A file that grew or
+    shrank while it was backed up has another number in its ``size``."""
+    content = node.get("content")
+    if not isinstance(content, list):
+        return None
+    total = 0
+    for blob_id in content:
+        loc = index.get(blob_id) if isinstance(blob_id, str) else None
+        if loc is None:
+            return None
+        if loc.uncompressed_length:
+            total += loc.uncompressed_length
+        elif loc.length >= 32:
+            # Stored as it is: 32 bytes of it are the IV and the MAC.
+            total += loc.length - 32
+        else:
+            return None
+    return total
+
+
+def _already_restored(
+    node: dict[str, Any], path: Path,
+    index: Mapping[str, BlobLocation] | None = None,
+) -> bool:
     """Did an earlier run finish this file?  True when a regular file
-    (not a link) is at *path* with the node's size and an mtime within
-    ``_RESUME_MTIME_SLACK`` seconds of the node's.
+    (not a link) is at *path* with the length of the node's content
+    (``_content_length``; the node's size when that is not known) and an
+    mtime within ``_RESUME_MTIME_SLACK`` seconds of the node's.
 
     A finished file carries the node's mtime: it is set on the partial
     file before the rename.  The mtime check is what tells this file
@@ -3490,7 +3607,10 @@ def _already_restored(node: dict[str, Any], path: Path) -> bool:
         st = os.lstat(path)
     except (OSError, ValueError):
         return False
-    if not stat.S_ISREG(st.st_mode) or st.st_size != size:
+    if not stat.S_ISREG(st.st_mode):
+        return False
+    full = _content_length(node, index or {})
+    if st.st_size != (size if full is None else full):
         return False
     try:
         want = _parse_timestamp(mtime)

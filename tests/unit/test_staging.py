@@ -422,7 +422,6 @@ class TestHolographicInjector:
                     name="family",
                     mirror_path=tmp_path / "mirror" / "family",
                     password_file=Path("/keys/family.key"),
-                    encryption_key_id="key-001",
                 ),
                 "work": RepositoryConfig(
                     name="work",
@@ -437,7 +436,7 @@ class TestHolographicInjector:
         txt = (staging_root / "PASSWORD_INFO.txt").read_text()
         assert "family" in txt
         assert "work" in txt
-        assert "key-001" in txt
+        assert "Key ID" not in txt  # #1222: heirs never handle keys
         assert "family.key" in txt
         assert "safe deposit box" in txt
 
@@ -476,7 +475,6 @@ class TestHolographicInjector:
                     name="photos",
                     mirror_path=tmp_path / "mirror" / "photos",
                     password_file=Path("/keys/photos.key"),
-                    encryption_key_id="KEY-ABC",
                 ),
             },
         )
@@ -490,7 +488,6 @@ class TestHolographicInjector:
         assert "Family archive 2000-2025" in txt
         assert "bob@example.com" in txt
         assert "photos" in txt
-        assert "KEY-ABC" in txt
         # Filesystem paths should NOT appear
         assert str(tmp_path) not in txt
         assert "Filesystem paths are omitted" in txt

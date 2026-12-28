@@ -10,15 +10,16 @@ import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Literal
 
 from lcsas.exceptions import InputError
 from lcsas.log import get_logger
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Sequence
 
     from lcsas.config.settings import LCSASConfig
+    from lcsas.db.locations import UnknownLocationError
     from lcsas.db.models import Pack
 
 logger = get_logger()
@@ -678,9 +679,18 @@ def _no_drive_message(device: str) -> str:
     )
 
 
-def _unknown_location_msg(exc: Any) -> str:
-    """Error for an unknown --location that this command will not create."""
-    msg = f"Unknown location '{exc.name}'"
-    if exc.suggestions:
-        msg += f" (did you mean: {', '.join(exc.suggestions)}?)"
-    return msg + ". Add it with 'lcsas location add <name>' first."
+def unknown_location_message(
+    exc: UnknownLocationError, registered: Sequence[str] | None = None,
+) -> str:
+    """The one text for a location that is not in the catalog, for a
+    command that does not create it (#1216): the close matches, and the
+    *registered* names when given.  The caller says before it where the
+    name came from, and after it what to do or what was not done."""
+    hint = (f" (did you mean: {', '.join(exc.suggestions)}?)"
+            if exc.suggestions else "")
+    text = f"location '{exc.name}' is not registered{hint}."
+    if registered is None:
+        return text
+    if not registered:
+        return f"{text} No location is registered yet."
+    return f"{text} Registered locations: {', '.join(registered)}."

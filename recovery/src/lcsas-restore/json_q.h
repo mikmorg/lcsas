@@ -80,7 +80,8 @@ long lcsas_json_parse_alloc(const char *src, size_t len,
 
 /*
  * Ceiling on token-buffer memory for lcsas_json_parse_alloc, in bytes.
- * Defaults to 256 MiB.  Bounds heap growth on 32-bit targets (armv7)
+ * Defaults to 2 GiB, or 256 MiB with 32-bit addresses (#1219): room for
+ * a folder of about 1.6 million entries, or 400,000.  Bounds heap growth on 32-bit targets (armv7)
  * where an unbounded doubling could exhaust the address space.  main.c
  * lets LCSAS_MAX_JSON_MIB override it (test seam + escape hatch).
  */

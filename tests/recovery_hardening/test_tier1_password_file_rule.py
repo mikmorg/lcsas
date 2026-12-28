@@ -42,3 +42,28 @@ def test_tier1_password_file_rule_matches_rustic(
             f"{content!r}: expected the wrong-password exit 77, got "
             f"{res.returncode}\n{res.stderr}"
         )
+
+
+# #1219: the fixture's password in a file with a byte-order mark.  With
+# letters outside ASCII: tests/contract/restore_contract.py.
+@pytest.mark.parametrize(("content", "opens"), [
+    (b"\xef\xbb\xbftest\r\nx\r\n", True),
+    (b"\xff\xfe" + "test\r\nx".encode("utf-16-le"), True),
+    (b"\xfe\xff" + "test\r\nx".encode("utf-16-be"), True),
+    (b"\xff\xfe" + "test".encode("utf-16-le") + b"x", True),
+    (b"\xef\xbb\xbf", False),
+    (b"\xff\xfe", False),
+    (b"\xff\xfe" + "J\u00fcr \u6f22 \U0001f511".encode("utf-16-le"), False),
+    (b"\xfe\xff\xd8\x3d", False),
+    (b"\xef\xbb\xbf test", False),
+])
+def test_tier1_password_file_with_a_mark(
+    tmp_path: Path, content: bytes, opens: bool,
+) -> None:
+    bin_path = _find_bin()
+    repo = _require_fixture()
+    pw = tmp_path / "pw.key"
+    pw.write_bytes(content)
+    res = _run(bin_path, "--repo", str(repo), "--password-file", str(pw),
+               "--list-snapshots", timeout=60)
+    assert res.returncode == (0 if opens else 77), res.stderr

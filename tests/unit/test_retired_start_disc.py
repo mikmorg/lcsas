@@ -163,6 +163,47 @@ def test_the_highest_volume_kept_nowhere_is_not_named(
     assert rs.sentence() == ONE_DISC.format(date=_date(cat, L1), label=L1)
 
 
+def test_no_lost_volume_is_named(cat: sqlite3.Connection) -> None:
+    """#1217: every disc of the set is lost, so no location holds one.
+    The sentence named the highest lost volume as the disc to start from;
+    it says none is in service, and RETIRED_SETS.txt has "-"."""
+    from lcsas.db.volume_copies import get_copies_for_volume
+    from lcsas.staging.metadata import render_retired_sets_file
+
+    for label in (L1, L2):
+        vid = _volume(cat, label, ["a1"], "Home_Shelf", status="DEPRECATED")
+        cat.execute("UPDATE volume_copies SET status = 'DESTROYED' "
+                    "WHERE volume_id = ?", (vid,))
+        assert get_copies_for_volume(cat, vid, active_only=False)
+    rs = _retire(cat)
+    assert rs.last_label is None and rs.last_date is None
+    said = "alpha: retired.  None of its discs is in service."
+    assert rs.sentence() == rs.sentence(card=True) == said
+    assert render_retired_sets_file([rs]).endswith("\na-id|-|-|alpha\n")
+    # The status still says a disc is there, the discs say it is lost.
+    cat.execute("UPDATE volumes SET status = 'VERIFIED'")
+    (rs,) = retired_backup_sets(cat)
+    assert rs.sentence() == said
+
+
+def test_a_set_never_burned_says_so(cat: sqlite3.Connection) -> None:
+    _volume(cat, L1, ["a1"], status="STAGING")
+    assert _retire(cat).sentence() == (
+        "alpha: retired.  None of its backups is on a disc.")
+
+
+def test_a_lost_volume_beside_one_with_no_disc_records_is_not_named(
+    cat: sqlite3.Connection,
+) -> None:
+    """#1217: 0001, burned before discs were recorded, is in service;
+    0002 is deprecated.  The one-disc sentence named 0002."""
+    _volume(cat, L1, ["a1"])
+    _volume(cat, L2, ["a1"], status="DEPRECATED")
+    rs = _retire(cat)
+    assert rs.last_label == L1
+    assert rs.sentence() == ONE_DISC.format(date=_date(cat, L1), label=L1)
+
+
 def test_a_volume_with_no_disc_records_keeps_one_disc(
     cat: sqlite3.Connection,
 ) -> None:

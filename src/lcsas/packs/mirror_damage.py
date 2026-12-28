@@ -29,8 +29,8 @@ from lcsas.restore.restic_fallback import (
     MasterKey,
     Repository,
     quiet_log,
-    read_password_file,
-    try_keys,
+    repository_files,
+    try_keys_with_file,
 )
 from lcsas.staging.builder import CorruptPacksError
 
@@ -53,11 +53,11 @@ def live_pack_ids(mirror_path: Path, password_file: Path) -> set[str]:
             #1277).
         OSError: the ``index/`` folder cannot be listed.
     """
-    password = read_password_file(password_file)
+    password_data = password_file.read_bytes()
     with quiet_log():
         key: MasterKey | None
         try:
-            key = try_keys(mirror_path / "keys", password)
+            key = try_keys_with_file(mirror_path / "keys", password_data)
         except IntegrityError:
             key = None
         if key is None:
@@ -68,9 +68,7 @@ def live_pack_ids(mirror_path: Path, password_file: Path) -> set[str]:
         index_dir = mirror_path / "index"
         docs: list[tuple[str, dict[str, Any]]] = []
         superseded: set[str] = set()
-        for f in sorted(index_dir.iterdir()):
-            if not f.is_file():
-                continue
+        for f in repository_files(index_dir):
             doc = _read_index_file(repo, f.name)
             docs.append((f.name, doc))
             superseded.update(doc.get("supersedes") or [])

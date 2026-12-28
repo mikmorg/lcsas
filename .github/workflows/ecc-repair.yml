@@ -31,6 +31,8 @@ on:
       - "src/lcsas/iso/**"
       # The media sizes the images are padded to.
       - "src/lcsas/config/media.py"
+      # The errors the two modules above raise and the tests catch.
+      - "src/lcsas/exceptions.py"
       - "tests/integration/test_ecc_repair.py"
       # The >4 GiB image on the 32-bit builds (#1067) and its generator.
       - "tests/integration/test_ecc_large_image.py"

@@ -23,6 +23,7 @@ from lcsas.db.schema import create_all
 from lcsas.db.volume_copies import add_volume_copy
 from lcsas.db.volume_packs import bulk_link_packs
 from lcsas.db.volumes import create_volume, get_volume_by_label
+from tests.unit.unverified_stage import ALLOW
 from tests.unit.volume_status import force_status
 
 
@@ -82,7 +83,6 @@ def archive(tmp_path):
         'label_prefix = "NEW"\n'
         'location = "Home"\n'
         "metadata_reserve_mb = 1\n"
-        "allow_unverified_repo_format = true\n"
         "\n"
         "[repos.test]\n"
         f'mirror_path = "{mirror}"\n'
@@ -98,7 +98,7 @@ def _consolidate(cfg: str, *extra: str, answer: str = "yes") -> tuple[int, Magic
               _fake_create_iso),
     ):
         rc = main(["--config", cfg, "consolidate", "OLD_0", "OLD_1",
-                   "--media-type", "TEST_TINY", "--execute", *extra])
+                   "--media-type", "TEST_TINY", "--execute", ALLOW, *extra])
     return rc, prompt
 
 
@@ -191,7 +191,7 @@ def test_unknown_location_is_refused_before_the_prompt(archive, caplog):
     rc, prompt = _consolidate(cfg, "--location", "Valut")
     assert rc == 1
     prompt.assert_not_called()
-    assert "Unknown location 'Valut'" in caplog.text
+    assert "--location: location 'Valut' is not registered" in caplog.text
 
 
 def test_session_abort_returns_the_sources_to_verified(archive, caplog,

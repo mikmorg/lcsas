@@ -178,12 +178,10 @@ Write the config before `lcsas init` (step 7): `init` reads it.
 ```bash
 cat > ~/.config/lcsas/lcsas.toml <<EOF
 [paths]
-# The folder that holds the mirrors.
-mirror_base = "$HOME/lcsas/mirror"
 # The staging area: ISO images wait here until they are burned.
-staging     = "$HOME/lcsas/staging"
+staging = "$HOME/lcsas/staging"
 # The master catalog.
-catalog     = "$HOME/lcsas/catalog.db"
+catalog = "$HOME/lcsas/catalog.db"
 
 [defaults]
 # The blank discs you burn (see the list below).
@@ -205,7 +203,9 @@ archive_description = "Family documents and photos"
 # Printed on every disc: someone an heir can ask for technical help.
 technical_contact   = "EDIT ME: a name and how to reach them"
 # Printed on every disc and on the cards: WHO holds the password.
-# Name a person, never a place a thief could look in.
+# Name a person, never a place a thief could look in. It is free text for
+# all repositories: if different people hold the passwords, say who holds
+# which ("family: ask Ann; work: ask Bob").
 password_hints      = "EDIT ME: for example, Ask my sister Ann"
 
 [repos.family]
@@ -256,7 +256,7 @@ The other keys a config may hold, none of which you need now:
 | `[collections.NAME] location`, `repos`, `media_type` or `media_types`, `min_fill_pct`, `max_volumes`, `fill_last_volume` | A named plan for `lcsas stage --collection NAME`: which repositories go to which location, on which media type, whether a last disc that is not full enough waits for more data (by default it is staged however full), and how many discs to stage at once. `media_types` is a list of the disc sizes you have blanks for, such as `["MDISC100", "MDISC25"]`: the last disc of a stage then goes on the smallest that holds it. |
 | `[defaults] fill_last_volume` | `true` when left out: the room left on the last disc of a stage is filled with extra copies of packs already on other discs at that location, so that one bad disc costs less. `false` leaves it blank. The same key in a `[collections.NAME]` table decides for that collection. |
 | `[defaults] ecc_redundancy_pct` | Ignored. Old configs had it. |
-| `[defaults] allow_unverified_repo_format` | Leave it out. It turns off a check that `lcsas stage` makes on each mirror. |
+| `[paths] mirror_base` | Not read once there is a `[repos.NAME]` table. Old configs had it. |
 
 ## 6. Check the config
 

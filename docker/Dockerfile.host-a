@@ -90,8 +90,8 @@ RUN dvdisaster --version
 
 # rustic v0.11.2, static musl — deliberately the SAME artifact pinned in
 # recovery/UPSTREAM.sha256 as the tier-2 recovery reader bundled onto the
-# meta disc.  Version coherence is not cosmetic here: the config default
-# allow_unverified_repo_format=false makes `lcsas burn` refuse to master a
+# meta disc.  Version coherence is not cosmetic here: without
+# --allow-unverified-repo-format, `lcsas stage` refuses to master a
 # disc from a repository it cannot prove readable by the pinned recovery
 # readers.  Writing the mirror with this exact rustic avoids that refusal.
 ARG RUSTIC_VERSION=0.11.2

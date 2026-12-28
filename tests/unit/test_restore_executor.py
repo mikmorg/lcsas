@@ -6,7 +6,9 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from lcsas.exceptions import EccImageError, ToolError
 from lcsas.restore.executor import RestoreExecutor
+from lcsas.utils.hashing import sha256_file
 
 
 @pytest.fixture
@@ -377,6 +379,11 @@ class TestExecuteRestore:
 # verify_iso() — ECC integration
 # =========================================================================
 
+_ECC_ERRORS = {
+    "no_ecc": EccImageError("test.iso has no error-correction data."),
+    "timeout": ToolError("dvdisaster timed out after 3600s."),
+}
+
 
 class TestVerifyISO:
     def test_no_ecc_runner_returns_true(self, executor, tmp_path):
@@ -440,7 +447,6 @@ class TestVerifyIsoSha256:
     """Standalone verify_iso_sha256 helper — detect-only integrity check."""
 
     def _good_iso(self, tmp_path):
-        from lcsas.utils.hashing import sha256_file
         iso = tmp_path / "good.iso"
         iso.write_bytes(b"this is a fake ISO" * 100)
         return iso, sha256_file(iso)
@@ -485,7 +491,6 @@ class TestVerifyIsoFallback:
 
     def test_sha_fallback_passes(self, mock_rustic, tmp_path):
         """No ECC + matching SHA → verify_iso returns True (via SHA path)."""
-        from lcsas.utils.hashing import sha256_file
         ex = RestoreExecutor(mock_rustic, ecc_runner=None)
         iso = tmp_path / "test.iso"
         iso.write_bytes(b"some fake iso bytes")
@@ -507,16 +512,59 @@ class TestVerifyIsoFallback:
         iso.write_bytes(b"some fake iso bytes")
         assert ex.verify_iso(iso) is True
 
-    def test_ecc_preferred_over_sha(self, mock_rustic, tmp_path):
-        """When ECC is configured, it wins — SHA hint is ignored even
-        if the SHA wouldn't match.  ECC is the strictly stronger
-        verifier (it can also repair)."""
+    @pytest.mark.parametrize("error", [None, "no_ecc", "timeout"])
+    def test_a_matching_hash_needs_no_ecc_tool(self, mock_rustic, tmp_path,
+                                               error):
+        """#1216: the recorded hash covers every byte, so the ECC tool
+        (hours on a large image) is not run, whatever it would say."""
+        ecc = MagicMock()
+        ex = RestoreExecutor(mock_rustic, ecc_runner=ecc)
+        iso = tmp_path / "test.iso"
+        iso.write_bytes(b"some fake iso bytes")
+        ecc.verify_iso.side_effect = _ECC_ERRORS.get(error)
+        ecc.verify_iso.return_value = False
+        assert ex.verify_iso(iso, expected_sha256=sha256_file(iso)) is True
+        ecc.verify_iso.assert_not_called()
+        ecc.repair_iso.assert_not_called()
+
+    def test_a_mismatch_is_repaired(self, mock_rustic, tmp_path):
+        ecc = MagicMock()
+        ecc.verify_iso.return_value = False
+        ecc.repair_iso.return_value = True
+        ex = RestoreExecutor(mock_rustic, ecc_runner=ecc)
+        iso = tmp_path / "test.iso"
+        iso.write_bytes(b"some fake iso bytes")
+        assert ex.verify_iso(iso, expected_sha256="0" * 64) is True
+        ecc.repair_iso.assert_called_once_with(iso)
+
+    @pytest.mark.parametrize("error", ["no_ecc", "timeout"])
+    @pytest.mark.parametrize("step", ["verify_iso", "repair_iso"])
+    def test_an_ecc_tool_that_cannot_tell(self, mock_rustic, tmp_path,
+                                          caplog, error, step):
+        """#1216: an image with no ECC data, or a tool that timed out,
+        ended the restore with an error.  A mismatch stands; with no hash
+        the ISO is "not verified" and the restore goes on, as every pack
+        is checked after the copy."""
+        ecc = MagicMock()
+        ecc.verify_iso.return_value = False
+        getattr(ecc, step).side_effect = _ECC_ERRORS[error]
+        ex = RestoreExecutor(mock_rustic, ecc_runner=ecc)
+        iso = tmp_path / "test.iso"
+        iso.write_bytes(b"some fake iso bytes")
+        assert ex.verify_iso(iso, expected_sha256="0" * 64) is False
+        assert "could not be repaired" in caplog.text
+        assert ex.verify_iso(iso) is True
+        assert "was not verified" in caplog.text
+
+    def test_ecc_overrules_a_mismatch(self, mock_rustic, tmp_path):
+        """The ECC tool checks each sector: an image it finds intact is
+        good though its hash differs (a copy read from a disc can have
+        bytes after its end)."""
         ecc = MagicMock()
         ecc.verify_iso.return_value = True
         ex = RestoreExecutor(mock_rustic, ecc_runner=ecc)
         iso = tmp_path / "test.iso"
         iso.write_bytes(b"some fake iso bytes")
-        # Wrong SHA — but ECC still wins.
         assert ex.verify_iso(iso, expected_sha256="0" * 64) is True
         ecc.verify_iso.assert_called_once_with(iso)
 

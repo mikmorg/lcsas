@@ -2,7 +2,7 @@
 
 With ``[repos.X]`` tables in lcsas.toml, an active catalog repository
 with no table (stage allows one only with
-``allow_unverified_repo_format``) has its backup set marker on every
+``--allow-unverified-repo-format``) has its backup set marker on every
 disc, and the marker states its split.  Until #1261 START_HERE.txt,
 PASSWORD_INFO.txt and the estate card left it out, so they could print
 another set's share-card count for it, or no share text at all.  Now

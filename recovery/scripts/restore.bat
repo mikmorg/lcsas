@@ -598,6 +598,9 @@ if /i "%~1"=="--check-disc" (
         exit /b 1
     )
     echo [check-disc] repairing in place with !ECC_BIN! ...
+    REM #1219: silence for hours looked like a hang.
+    echo [check-disc] For a full disc this can take hours.  You may stop it: the image
+    echo [check-disc] is then as it was, and !CHECK_IMG!.part can be deleted.
     "!ECC_BIN!" fix "!CHECK_IMG!"
     set "FRC=!ERRORLEVEL!"
     if !FRC! equ 0 (
@@ -1520,7 +1523,8 @@ REM ----- Pack cache and the local copy of the catalog (#610) ---------
 REM Both live in the tools folder, TOOLS (see "The tools folder" above).
 REM
 REM The pack cache: the first time tier 1 finds a pack on a disc, it
-REM copies every pack on that disc into this folder, so each disc is
+REM copies the backup set's packs on that disc into this folder (and the
+REM other sets', when there is room to spare, #1219), so each disc is
 REM asked for about once instead of once per file.  restore.bat makes
 REM the folder itself and checks it is there: tier 1 can only make the
 REM last folder of the path.  (cmd cannot set a variable to an empty
@@ -2261,8 +2265,11 @@ REM --snapshot ID that is the start of no snapshot of the set (#966): said
 REM now, and no way to carry on is offered, as it would fail the same
 REM way.  The list prints the first 8 letters of each id.  Only a list
 REM that came out (its "ID" header line) is judged: else tier 1 says.
-REM findstr with /c and /i only, the forms wine's findstr takes too: an
-REM id found anywhere in the list counts as found (tier 1 then says).
+REM findstr with /c only, a form wine's findstr takes too.  #1219: the
+REM start of more than one id is said here too, as restore.sh says it; up
+REM to rc17 it ended as a restore that stopped, and carrying on failed the
+REM same way.  Capital letters match no id, as in tier 1.  An ID longer
+REM than the list shows is left to tier 1 when its first 8 letters match.
 if /i "!SNAP!"=="latest" goto :snap_found
 if not defined T1_HERE goto :snap_found
 set "SNAP8=%SNAP:~0,8%"
@@ -2271,8 +2278,11 @@ set "SNAP_LIST=%TEMP%\lcsas-snaps-%RANDOM%.txt"
 set "SNAP_MISSING="
 findstr /c:"ID " "%SNAP_LIST%" >nul 2>nul <nul
 if errorlevel 1 goto :snap_listed
-findstr /i /c:"%SNAP8%" "%SNAP_LIST%" >nul 2>nul <nul
-if errorlevel 1 set "SNAP_MISSING=1"
+set "SNAP_N=0"
+for /f "usebackq tokens=1" %%A in ("%SNAP_LIST%") do call :snap_count "%%A"
+if %SNAP_N% equ 0 set "SNAP_MISSING=none"
+if not "!SNAP!"=="!SNAP8!" goto :snap_listed
+if %SNAP_N% gtr 1 set "SNAP_MISSING=several"
 :snap_listed
 del /f /q "%SNAP_LIST%" >nul 2>nul
 if not defined SNAP_MISSING goto :snap_found
@@ -2281,7 +2291,12 @@ if defined DESK_LAUNCHER del /f /q "!DESK_LAUNCHER!" >nul 2>nul
 del /f /q "%TOOLS%\resume.cfg" >nul 2>nul
 del /f /q "%TOOLS%\Resume LCSAS restore.bat" >nul 2>nul
 echo.
+if "%SNAP_MISSING%"=="several" goto :snap_several
 echo No snapshot of !SET_NAME! starts with !SNAP!.  List them with
+goto :snap_how
+:snap_several
+echo More than one snapshot of !SET_NAME! starts with !SNAP!.  List them with
+:snap_how
 echo     restore.bat --list-snapshots
 echo and give one with --snapshot ID ^(or leave --snapshot out: the latest^).
 pause
@@ -3427,7 +3442,9 @@ REM %~1 = a backup set's folder, %~2 = its id.  When the set is retired
 REM (#992), #959's sentence: the disc to start it from, or the highest
 REM one the estate card lists for it (#1019, #1010).  Once a run for
 REM each set.  The name is its marker's name_cmd, as the menu shows it,
-REM printed with delayed expansion (never run); else its id.
+REM printed with delayed expansion (never run); else its id.  A "-" label
+REM (its discs are all out of service, or it was never burned, #1217):
+REM one may still be in the drive now, so say to use it.
 if defined RTS_SAID_%~2 goto :eof
 call :retired_line "%~2"
 if not defined RT_HIT goto :eof
@@ -3437,7 +3454,9 @@ set "RT_NAME=!MK_NC!"
 if not defined RT_NAME set "RT_NAME=%~2"
 echo.
 echo A retired backup set:
-if not defined RT_LABEL echo   !RT_NAME!: retired.  None of its backups is on a disc.
+if not defined RT_LABEL echo   !RT_NAME!: retired.  The archive lists no disc in service for it.
+if not defined RT_LABEL echo   If you have discs of it, use the highest-numbered one you have
+if not defined RT_LABEL echo   as the newest data disc.
 if not defined RT_LABEL goto :eof
 echo   !RT_NAME!: retired after !RT_DATE!.  Its backups are on the discs
 echo   up to !RT_LABEL!.  To restore it,
@@ -4825,6 +4844,16 @@ goto :eof
 set "T1_HERE=1"
 goto :eof
 
+:snap_count
+REM %1 = the first word of a line of the list of snapshots: SNAP_N is one
+REM more when it starts with SNAP8.  (What is left of the word after the
+REM first SNAP8 in it, put behind SNAP8, is then the word again.  The #
+REM keeps that rest from being empty.)
+set "SN_ID=%~1#"
+set "SN_REST=!SN_ID:*%SNAP8%=!"
+if "%SNAP8%!SN_REST!"=="!SN_ID!" set /a SNAP_N+=1
+goto :eof
+
 :is_crash
 REM %1 = an exit code.  IS_CRASH = 1 when it is a Windows error code
 REM (negative, 0xC0000005 and the like: the program crashed), but not
@@ -4845,6 +4874,21 @@ if "%RC%"=="75" echo  You stopped it at the disc box.
 if "%RC%"=="-1073741510" echo  It was stopped with Ctrl-C.
 if "%RC%"=="74" echo  The disk is full.  Free some space ^(or restore to a bigger
 if "%RC%"=="74" echo  disk^), then carry on as below.
+REM #1219: the pack cache is often the biggest thing on that disk.
+REM Said only when it is on the drive that filled up, the restore
+REM folder's: elsewhere, deleting it gives that drive no room.  One
+REM question a line: wine 9's cmd takes no second if after a "x"=="y" one.
+if not "%RC%"=="74" goto :cache_room_said
+if not defined CACHE_OK goto :cache_room_said
+for %%I in ("%TARGET%") do set "SP_TDRV=%%~dI"
+for %%I in ("%LCSAS_PACK_CACHE_DIR%") do set "SP_CDRV=%%~dI"
+if not "!SP_TDRV:~1!"==":" goto :cache_room_said
+if /i not "!SP_TDRV!"=="!SP_CDRV!" goto :cache_room_said
+echo  The pack cache, the copies of the discs read so far, is in
+echo    !LCSAS_PACK_CACHE_DIR!
+echo  What is in it can be deleted to make room; the restore then
+echo  asks for those discs again.
+:cache_room_said
 echo.
 echo  The files restored so far are kept in:
 echo    !TARGET!

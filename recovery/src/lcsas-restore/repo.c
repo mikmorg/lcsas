@@ -26,11 +26,18 @@
 #define LLONG_MAX 9223372036854775807LL
 #endif
 
-/* Generous upper bound on a single blob's on-disc (compressed) length.
- * The 256 MiB uncompressed cap bounds any valid blob; 512 MiB leaves
- * ample headroom while still rejecting astronomical index values before
- * they reach malloc/pread. */
-#define LCSAS_BLOB_LEN_MAX ((long long)(512 * 1024 * 1024))
+/* #1219: the most bytes one blob, or one index or snapshot file, may
+ * have once decompressed: 1 GiB, or 256 MiB where addresses have 32 bits
+ * (it is held in memory whole).  One bigger is said as such. */
+#define LCSAS_PLAIN_MAX \
+    ((long long)1 << (sizeof(size_t) >= 8 ? 30 : 28))
+
+/* Generous upper bound on a single blob's on-disc (compressed) length:
+ * half as much again (twice as much with 32 bits) is ample, and rejects
+ * astronomical index values before they reach malloc/pread. */
+#define LCSAS_BLOB_LEN_MAX \
+    (sizeof(size_t) >= 8 ? LCSAS_PLAIN_MAX + LCSAS_PLAIN_MAX / 2 \
+                         : LCSAS_PLAIN_MAX * 2)
 
 /* zstd magic; if we see this in plaintext we cannot proceed yet. */
 static const unsigned char ZSTD_MAGIC[4] = { 0x28, 0xB5, 0x2F, 0xFD };
@@ -480,7 +487,7 @@ enum lcsas_decrypt_err {
     LCSAS_DEC_OK = 0,
     LCSAS_DEC_IO,      /* read or alloc failure */
     LCSAS_DEC_MAC,     /* authentication (Poly1305/decrypt) failure */
-    LCSAS_DEC_TOOBIG,  /* zstd frame declares > the 256 MiB tier-1 cap */
+    LCSAS_DEC_TOOBIG,  /* zstd frame declares > LCSAS_PLAIN_MAX */
     LCSAS_DEC_ZSTD     /* malformed zstd frame (probe/decode failed) */
 };
 
@@ -521,16 +528,17 @@ decrypt_repo_file(const char *path, const lcsas_master_key *mk,
         return NULL;
     }
     if (needs_zstd) {
-        long dsz = lcsas_zstd_decode(p, plen, NULL, 0);
+        /* Not a long: it has 32 bits on Windows. */
+        unsigned long long dsz = lcsas_zstd_frame_size(p, plen);
         unsigned char *out;
         long got;
-        if (dsz <= 0 || dsz > (long)(256 * 1024 * 1024)) {
-            /* A negative/zero probe means the frame header is malformed
-             * (ZSTD); a too-large value means a well-formed frame that
-             * declares more than tier-1 will decompress (TOOBIG). */
+        if (dsz == 0 || dsz > (unsigned long long)LCSAS_PLAIN_MAX) {
+            /* A zero probe means the frame header is malformed (ZSTD);
+             * a too-large value means a well-formed frame that declares
+             * more than tier-1 will decompress (TOOBIG). */
             if (why) *why = (dsz > 0) ? LCSAS_DEC_TOOBIG : LCSAS_DEC_ZSTD;
             fprintf(stderr,
-                    "ERROR: zstd frame at %s reports invalid size %ld\n",
+                    "ERROR: zstd frame at %s reports invalid size %llu\n",
                     path, dsz);
             free(pt);
             return NULL;
@@ -796,9 +804,9 @@ lcsas_repo_load_index(const char *repo_path,
                  * any restore I/O so the heir can switch to tier-2. */
                 if (why == LCSAS_DEC_TOOBIG) {
                     fprintf(stderr,
-                            "ERROR: index file %s exceeds the 256 MiB "
+                            "ERROR: index file %s exceeds the %ld MiB "
                             "tier-1 decompress cap; use tier-2 (rustic)\n",
-                            names[i]);
+                            names[i], (long)(LCSAS_PLAIN_MAX >> 20));
                 } else {
                     fprintf(stderr,
                             "ERROR: index file %s is corrupt (zstd); "
@@ -1428,6 +1436,15 @@ lcsas_snapshot_say_other_sources(lcsas_snapshot_list *l, long latest,
           "[lcsas-restore]       run again with --snapshot ID.\n", o);
 }
 
+/* #1219: a blob over LCSAS_PLAIN_MAX (LCSAS_REPO_ERR_TOO_BIG). */
+static void
+say_too_big(unsigned long long size)
+{
+    fprintf(stderr, "ERROR: part of the backup is %llu bytes, more than "
+                    "the %lld this program can hold in memory\n",
+            size, LCSAS_PLAIN_MAX);
+}
+
 /*
  * #1072: read, decrypt and authenticate the blob `loc` from the copy of
  * its pack at `path` (`hex`: the pack id), for lcsas_repo_read_blob,
@@ -1554,21 +1571,24 @@ read_blob_at(const char *path, const char *hex,
     }
 
     if (do_decompress) {
-        long dsz;
+        unsigned long long dsz;
         unsigned char *dec;
         long got;
 
         if (loc->uncompressed_length > 0) {
-            dsz = (long)loc->uncompressed_length;
+            dsz = (unsigned long long)loc->uncompressed_length;
         } else {
-            dsz = lcsas_zstd_decode(pt, pt_len, NULL, 0);
+            dsz = lcsas_zstd_frame_size(pt, pt_len);
         }
-        if (dsz <= 0 || dsz > (long)(256 * 1024 * 1024)) {
-            fprintf(stderr, "ERROR: bad zstd blob size %ld\n", dsz);
+        if (dsz == 0) {
+            fprintf(stderr, "ERROR: bad zstd blob size\n");
             free(pt);
-            /* A frame with no size is damage; a blob over 256 MiB is
-             * more than tier 1 holds in memory (tier 2 can read it). */
-            return dsz <= 0 ? LCSAS_REPO_ERR_DAMAGED : -1;
+            return LCSAS_REPO_ERR_DAMAGED;
+        }
+        if (dsz > (unsigned long long)LCSAS_PLAIN_MAX) {
+            say_too_big(dsz);
+            free(pt);
+            return LCSAS_REPO_ERR_TOO_BIG;
         }
         dec = (unsigned char *)malloc((size_t)dsz);
         if (!dec) { free(pt); return -1; }
@@ -1621,6 +1641,11 @@ lcsas_repo_read_blob(const char *repo_path,
     int damaged = 0;     /* #1072: a copy failed authentication */
     int unreadable = 0;  /* #1134: a copy could not be opened or read */
 
+    /* #1219: before any disc is asked for. */
+    if (loc->uncompressed_length > LCSAS_PLAIN_MAX) {
+        say_too_big((unsigned long long)loc->uncompressed_length);
+        return LCSAS_REPO_ERR_TOO_BIG;
+    }
     lcsas_hex_encode(loc->pack_id, 32, hex);
     hex[64] = '\0';
 

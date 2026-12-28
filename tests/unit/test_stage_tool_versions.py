@@ -29,6 +29,7 @@ from lcsas.db.schema import create_all
 from lcsas.ecc.dvdisaster import SubprocessDVDisasterRunner
 from lcsas.exceptions import BinaryError
 from lcsas.iso.xorriso import SubprocessXorrisoRunner
+from tests.unit.unverified_stage import STAGE
 
 # The real check; tests/unit/conftest.py stubs it for every other test.
 _REAL_PREFLIGHT = check_tool_versions
@@ -151,7 +152,6 @@ password_hints = "Test hint: sealed envelope"
 media_type = "TEST_TINY"
 metadata_reserve_mb = 0
 label_prefix = "T"
-allow_unverified_repo_format = true
 
 [repos.fam]
 mirror_path = "{mirror}"
@@ -183,7 +183,7 @@ def test_stage_cli_refuses_old_xorriso(tmp_path, monkeypatch, capsys):
     cfg = _catalog(tmp_path)
     _old_xorriso_first_on_path(tmp_path, monkeypatch)
 
-    assert main(["--config", str(cfg), "stage"]) == 1
+    assert main(["--config", str(cfg), *STAGE]) == 1
     out = capsys.readouterr()
     text = out.out + out.err
     assert "'xorriso' version 1.3.8 is too old; 1.4.0+ is required." in text
@@ -195,7 +195,7 @@ def test_stage_dry_run_needs_no_tools(tmp_path, monkeypatch, capsys):
     cfg = _catalog(tmp_path)
     _old_xorriso_first_on_path(tmp_path, monkeypatch)
 
-    assert main(["--config", str(cfg), "stage", "--dry-run"]) == 0
+    assert main(["--config", str(cfg), *STAGE, "--dry-run"]) == 0
     out = capsys.readouterr()
     assert "too old" not in out.out + out.err
     assert _sessions(cfg) == 0

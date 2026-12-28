@@ -3514,6 +3514,84 @@ main(void)
         }
     }
 
+    /* #1219: a disc with two backup sets' packs.  The index names pack A
+     * (this set's) and says how big the set is.  With no room for twice
+     * the set after the copy, only A is copied, the disc is not given up,
+     * and later lookups do not walk it again; with room, B (another
+     * set's) is copied as well.  A second disc with only another set's
+     * pack gives nothing to the cache with no room. */
+    for (rc = 0; rc < 2; rc++) {
+        char root[1024], root2[1024], cache[1024];
+        char ha[65], hb[65], hc[65], pa[1200], pb[1200], pc[1200];
+        const char *search[2];
+        lcsas_blob_loc e[1];
+        lcsas_blob_index ix;
+        struct stat st;
+        unsigned char idc[32];
+        unsigned long walks;
+        int k, lrc = 0, saved, got_a, got_b, got_c;
+        FILE *err;
+        snprintf(root, sizeof root, "%s_1219disc", tmpdir);
+        snprintf(root2, sizeof root2, "%s_1219disc2", tmpdir);
+        snprintf(cache, sizeof cache, "%s/lcsas_dl_1219_%ld",
+                 roomy_base(), (long)getpid());
+        mkdir_recursive(cache);
+        write_real_pack(root, "this set's pack of the 1219 disc", ha);
+        write_real_pack(root, "another set's pack of the 1219 disc", hb);
+        write_real_pack(root2, "another set's pack, second disc", hc);
+        snprintf(pa, sizeof pa, "%s/data/%c%c/%s", cache, ha[0], ha[1], ha);
+        snprintf(pb, sizeof pb, "%s/data/%c%c/%s", cache, hb[0], hb[1], hb);
+        snprintf(pc, sizeof pc, "%s/data/%c%c/%s", cache, hc[0], hc[1], hc);
+        memset(e, 0, sizeof e);
+        lcsas_hex_decode(ha, 32, e[0].pack_id);
+        lcsas_hex_decode(hc, 32, idc);
+        /* 2^60 bytes: no drive has room for twice that. */
+        e[0].length = rc == 0 ? (long long)1 << 60 : 40;
+        ix.entries = e;
+        ix.count = 1;
+        ix.cap = 1;
+        search[0] = root;
+        search[1] = root2;
+        lcsas_disc_locator_init(&l, search, 2, NULL, 0);
+        lcsas_disc_locator_set_index(&l, &ix);
+        lcsas_disc_locator_set_cache_dir(&l, cache);
+        err = capture_stderr_begin(&saved);
+        lrc |= lcsas_disc_locate_pack(&l, e[0].pack_id, found, sizeof found);
+        walks = l.drain_walks;
+        for (k = 0; k < 10; k++)
+            lrc |= lcsas_disc_locate_pack(&l, e[0].pack_id, found,
+                                          sizeof found);
+        if (l.drain_walks != walks) lrc = -2;
+        lrc |= lcsas_disc_locate_pack(&l, idc, found, sizeof found);
+        capture_stderr_end(saved);
+        got_a = stat(pa, &st) == 0;
+        got_b = stat(pb, &st) == 0;
+        got_c = stat(pc, &st) == 0;
+        if (lrc != 0 || walks != 2 || !got_a || got_b != rc || got_c != rc
+                || l.n_drain_skips != 0) {
+            fprintf(stderr, "FAIL 1219 drain (room %d): rc=%d, %lu walks, "
+                    "cached A %d, B %d, C %d, %lu disc(s) given up\n", rc,
+                    lrc, walks, got_a, got_b, got_c,
+                    (unsigned long)l.n_drain_skips);
+            fails++;
+        }
+        if (err) {
+            if (count_lines_with(err, "no room to spare for the other "
+                                      "backup sets") != (rc == 0)) {
+                fprintf(stderr, "FAIL 1219 drain (room %d): the line about "
+                        "the other sets\n", rc);
+                fails++;
+            }
+            fclose(err);
+        }
+        lcsas_disc_locator_free(&l);
+        {
+            char rm[3300];
+            snprintf(rm, sizeof rm, "rm -rf %s %s %s", root, root2, cache);
+            (void)system(rm);
+        }
+    }
+
     /* #786: a disc whose copy into the cache stops partway (here: the
      * cache's data/<xx> for pack A is a file, so A cannot be copied) is
      * walked once, not once per lookup.  Ten lookups of pack A, which

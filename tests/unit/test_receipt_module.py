@@ -1,7 +1,7 @@
 """#969: one module owns the burn receipt's shape, file and reading.
 
 ``lcsas burn`` and ``lcsas burn-iso`` write a :class:`BurnReceipt`, each
-with the keys it always wrote, in the same order; ``catalog
+with its own keys, in one order; ``catalog
 import-receipts`` reads both with :func:`read_receipt`, through
 :class:`~lcsas.burn.receipt_import.ReceiptImport`.
 """
@@ -31,18 +31,19 @@ def _session_receipt() -> BurnReceipt:
         session_id="2026-12-10T10:00:00.000000+00:00",
         location="Home", device="/dev/sr0",
         burn_date="2026-12-10T10:05:00.000Z", iso_sha256=HASH,
-        verify_passed=True, pack_count=2, pack_ids=[3, 4],
+        verify_passed=True, pack_count=2,
         iso_size_bytes=4096,
     )
 
 
 def test_a_session_burn_receipt_keeps_its_keys_and_order(tmp_path):
+    """#1216: no row number of the catalog (volume_id, pack_ids)."""
     path = tmp_path / "r.json"
     _session_receipt().write(path)
     assert list(json.loads(path.read_text())) == [
-        "volume_label", "volume_id", "session_id", "location", "device",
+        "volume_label", "session_id", "location", "device",
         "burn_date", "iso_sha256", "iso_size_bytes", "verify_passed",
-        "pack_count", "pack_ids",
+        "pack_count",
     ]
     # indent=2, no newline at the end: as the files always were.
     assert path.read_text() == json.dumps(
@@ -74,7 +75,7 @@ def test_both_shapes_read_back(tmp_path):
             got.iso_size_bytes, got.verify_passed) == (
         "V-2026-0001", "Home", HASH, 4096, True)
     provenance = got.provenance("r.json")
-    assert provenance["pack_ids"] == [3, 4]
+    assert "pack_ids" not in provenance
     assert "device_sha256" not in provenance
 
 

@@ -496,7 +496,7 @@ def _walked_env(tmp_path: Path):
     tier-3 builder: one pack per blob, one snapshot) with its
     password_file, so the stage walks it.  personal is a fake mirror
     with no password_file, so it is not walked: ``_make_config`` sets
-    allow_unverified_repo_format, which lets the stage go on without.
+    --allow-unverified-repo-format, which lets the stage go on without.
 
     In the catalog: family's first pack is on a VERIFIED volume, beside
     a pruned family pack its index no longer lists; family's second

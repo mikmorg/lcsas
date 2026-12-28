@@ -148,9 +148,8 @@ explains each key.
 
 ```toml
 [paths]
-mirror_base = "/srv/lcsas/mirror"
-staging     = "/srv/lcsas/staging"
-catalog     = "/srv/lcsas/catalog.db"
+staging = "/srv/lcsas/staging"
+catalog = "/srv/lcsas/catalog.db"
 
 [defaults]
 media_type          = "BD25"
@@ -363,6 +362,7 @@ open a newer one.
 | v1.0.0-rc15 (there was no rc14) | **v11** | Commands and flags, [below](#v100-rc15-commands-and-flags) |
 | v1.0.0-rc16 | **v12** | Flags and new refusals, [below](#v100-rc16-flags-and-refusals) |
 | v1.0.0-rc17 | v12 | No name and no format changes. A dvdisaster older than 0.79.6 is refused; the image has 0.79.10. An image built from an earlier release cannot stage 100 GB discs. New refusals and a changed copy command, [below](#v100-rc17-refusals-and-the-copy-to-the-writer-computer) |
+| v1.0.0-rc18 | v12 | Config keys, [below](#v100-rc18-config-keys). Run `lcsas config check` after the upgrade. |
 | v1.0.0 | v12 | The last release candidate with the version changed |
 
 Every release: make a new META disc. No disc already burned has to be burned
@@ -450,3 +450,19 @@ In scripts: `lcsas key` was renamed to `lcsas password`, `--db` to `--catalog`,
   instead of leaving that one out. Two `verify` modes at once, and
   `status --json` with a report flag, exit 2 where they exited 1.
 - New, optional: `media_types` in a collection.
+
+### v1.0.0-rc18: config keys
+
+In `lcsas.toml`:
+
+- `encryption_key_id` in a `[repos.NAME]` table was removed: delete the
+  line. No command read it. The discs no longer print a "Key ID" from it.
+- `[defaults] allow_unverified_repo_format` was removed: delete the line,
+  and give every `[repos.NAME]` table a `password_file`. A stage that must
+  run without the check takes `--allow-unverified-repo-format`, that one
+  time; so does `lcsas consolidate --execute`. `lcsas config check` now
+  always reports a repository with no table or no `password_file`.
+- `[paths] mirror_base` is not read once there is a `[repos.NAME]` table.
+  You may delete the line.
+- A `[repos.""]` or `[collections.""]` table, with no name, is refused.
+

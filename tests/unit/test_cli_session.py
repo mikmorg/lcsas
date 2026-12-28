@@ -43,7 +43,8 @@ class TestCmdSessionList:
     def test_session_list_shows_sessions(self, tmp_path, capsys):
         """Two sessions in different statuses both appear with their IDs and statuses."""
         from lcsas.db.connection import get_connection
-        from lcsas.db.sessions import create_session, update_session_status
+        from lcsas.db.sessions import add_session_volume, create_session
+        from lcsas.db.volumes import create_volume
 
         cfg, db = _write_session_config(tmp_path)
         conn = get_connection(db)
@@ -52,10 +53,10 @@ class TestCmdSessionList:
                                 staging_dir="/tmp/s1", session_id="sess-staged-001")
             s2 = create_session(conn, media_type="TEST_TINY",
                                 staging_dir="/tmp/s2", session_id="sess-complete-001")
-            # s1 stays at the default STAGED status; advance s2 to COMPLETE
-            # (schema CHECK constrains status to STAGED/PARTIAL/COMPLETE/CLEANED,
-            # so 'COMPLETE' is the closest valid analogue of the issue's "BURNED").
-            update_session_status(conn, s2.session_id, "COMPLETE")
+            # s1 has nothing burned; the one volume of s2 is.
+            vol = create_volume(conn, "VOL_DONE", "uuid-done", "TEST_TINY",
+                                1000, status="VERIFIED")
+            add_session_volume(conn, s2.session_id, vol.volume_id, "")
         finally:
             conn.close()
         capsys.readouterr()  # clear
@@ -71,9 +72,11 @@ class TestCmdSessionList:
         assert "COMPLETE" in out
 
     def test_session_list_status_filter(self, tmp_path, capsys):
-        """--status STAGED shows only the STAGED session."""
+        """--status STAGED shows only the STAGED session, --status
+        COMPLETE the one whose volumes are all burned."""
         from lcsas.db.connection import get_connection
-        from lcsas.db.sessions import create_session, update_session_status
+        from lcsas.db.sessions import add_session_volume, create_session
+        from lcsas.db.volumes import create_volume
 
         cfg, db = _write_session_config(tmp_path)
         conn = get_connection(db)
@@ -84,16 +87,22 @@ class TestCmdSessionList:
             other = create_session(conn, media_type="TEST_TINY",
                                    staging_dir="/tmp/other",
                                    session_id="sess-complete-only")
-            update_session_status(conn, other.session_id, "COMPLETE")
+            vol = create_volume(conn, "VOL_DONE", "uuid-done", "TEST_TINY",
+                                1000, status="VERIFIED")
+            add_session_volume(conn, other.session_id, vol.volume_id, "")
         finally:
             conn.close()
         capsys.readouterr()  # clear
 
-        result = main(["--config", cfg, "session", "list", "--status", "STAGED"])
-        assert result == 0
-        out = capsys.readouterr().out
-        assert staged.session_id in out
-        assert other.session_id not in out
+        for status, there, not_there in (
+            ("STAGED", staged, other), ("COMPLETE", other, staged),
+        ):
+            result = main(["--config", cfg, "session", "list", "--status",
+                           status])
+            assert result == 0
+            out = capsys.readouterr().out
+            assert there.session_id in out
+            assert not_there.session_id not in out
 
     def test_session_list_invalid_status_errors(self, tmp_path, capsys):
         """Passing a bogus --status value: argparse has no `choices=`, so the

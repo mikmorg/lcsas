@@ -5,7 +5,7 @@ The burn command itself says to burn the session again
 still in the staging area.  ``status`` used to print that as a PARTIAL
 session warning AND a different step (``stage --for-location``) under
 "needs re-burn".  Now the needs-re-burn line names the same command
-while the ISO is kept, the PARTIAL line is not printed for a session
+while the ISO is kept, no other line is printed for a session
 already covered, and once the ISO is gone the step is to stage again.
 """
 
@@ -152,9 +152,10 @@ def test_step_is_restage_once_the_iso_is_gone(staged, tmp_path, monkeypatch,
     assert "PARTIAL" not in out
 
 
-def test_partial_session_not_covered_still_warns(staged, capsys):
-    """A PARTIAL session with no volume under "needs re-burn" (a burn
-    stopped by an error, no verify result) keeps its own line."""
+def test_a_stored_partial_gives_the_waiting_line_alone(staged, capsys):
+    """A session an older LCSAS stored as PARTIAL, with no failed disc (a
+    burn stopped by an error): its volume waits to be burned, and
+    nothing says that a burn failed (#1216)."""
     cfg, db, _iso = staged
     conn = get_connection(db)
     try:
@@ -164,8 +165,9 @@ def test_partial_session_not_covered_still_warns(staged, capsys):
         conn.close()
 
     out = _status(cfg, capsys)
-    assert f"session {SESSION} is PARTIAL" in out
-    assert f"lcsas burn --session {SESSION} --location" in out
+    assert "PARTIAL" not in out
+    assert "failed verification" not in out
+    assert out.count(BURN_STEP) == 1
 
 
 def test_scan_counts_the_packs_once_the_iso_is_gone(

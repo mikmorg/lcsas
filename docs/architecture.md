@@ -179,7 +179,7 @@ burn_sessions (
     session_id   TEXT PRIMARY KEY,
     created_at   DATETIME,
     media_type   TEXT NOT NULL,
-    status       TEXT,               -- STAGED | PARTIAL | COMPLETE | CLEANED
+    status       TEXT,               -- STAGED | CLEANED (what is shown is derived)
     staging_dir  TEXT NOT NULL
 )
 
@@ -248,13 +248,14 @@ key_escrow (
 > mirror path, then by the catalog name of an active repository, its
 > catalog ID, or the catalog name of an active repository ignoring case,
 > then by key file (`scan` only). A table its name placed is refused
-> when its mirror holds the key file of exactly one other repository. A
+> when its mirror holds the key file of another repository, or of
+> several, and not its own (#1217). A
 > retired repository is never placed by its name: a table named after a
 > retired repository, and placed by no mirror path, catalog ID or key
 > file, is always refused (#1160 decision 13). It names nothing, so
 > `--repo` with its name is refused too, and the retired repository is
-> reached by its catalog ID. Its refusal offers every way out, each as a
-> condition, since a moved or re-keyed mirror of the retired repository
+> reached by its catalog ID. Its refusal offers every way out once, in one
+> numbered list (`retired_ways_out`), each as a condition, since a moved or re-keyed mirror of the retired repository
 > looks just like a new repository's: first `lcsas scan`, while the key
 > files are unread and a catalog repository records one (it joins the
 > table by them to whichever repository they are, of any status), `lcsas
@@ -548,7 +549,9 @@ individual volume operations:
    creates the ISOs and adds ECC (test media have none)
 3. Each generated volume is linked via `session_volumes` with its ISO path
    and SHA-256
-4. Burn sessions progress through states: `STAGED → PARTIAL → COMPLETE → CLEANED`
+4. Burn sessions progress through states: `STAGED → PARTIAL → COMPLETE → CLEANED`.
+   The catalog stores only `STAGED` and `CLEANED`; `PARTIAL` and `COMPLETE`
+   are worked out from the session's volumes each time (#1216)
 
 This decouples ISO preparation from physical burning — ISOs can be created
 on one machine and burned on another via `lcsas burn-iso`.

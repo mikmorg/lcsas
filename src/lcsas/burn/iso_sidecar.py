@@ -14,6 +14,11 @@ reads it when it is beside the ISO it is given.  It holds no secret, and
 it is in the staging area only, never on a disc.  Its name does not end in
 ``.json``, so ``import-receipts *.json`` in a folder that also holds ISOs
 takes the receipts alone.
+
+This file and the burn receipt both say what the disc must hold, so
+either can stand in for the ISO when a disc is only checked
+(``burn-iso --verify-only``, :func:`checking_file`): the ISOs need not be
+kept for the yearly check (#1216).
 """
 
 from __future__ import annotations
@@ -69,6 +74,38 @@ def sidecar_path(iso_path: Path) -> Path:
     return iso_path.with_name(iso_path.name + _SUFFIX)
 
 
+def checking_file(path: Path) -> Path | None:
+    """The small file that ``burn-iso`` *path* names in place of an ISO,
+    or None when *path* is an ISO (or nothing) (#1216).
+
+    *path* itself when it holds a JSON object: a ``.iso.staged`` file or
+    a burn receipt, whatever its name.  When there is no *path*, the
+    ``.iso.staged`` file that was beside it."""
+    if path.is_file():
+        try:
+            with open(path, "rb") as f:
+                return path if f.read(64).lstrip()[:1] == b"{" else None
+        except OSError:
+            return None
+    beside = sidecar_path(path)
+    return beside if not path.exists() and beside.is_file() else None
+
+
+def read_checking_file(path: Path) -> IsoSidecar:
+    """What *path* (:func:`checking_file`) says the disc must hold.
+
+    Raises :class:`IsoSidecarError` when it cannot be read, or does not
+    say the volume, the SHA-256 and the size of the ISO: without them
+    there is nothing to check a disc against."""
+    found = _read(path)
+    missing = [name for name, value in (
+        ("volume label", found.volume_label.strip()),
+        ("ISO size", found.iso_size_bytes)) if not value]
+    if missing:
+        raise IsoSidecarError(f"{path} does not say the {' or the '.join(missing)}")
+    return found
+
+
 def read_sidecar(iso_path: Path) -> IsoSidecar | None:
     """What ``stage`` recorded of *iso_path*; None when no file is beside
     it (staged by an older LCSAS, or the ISO was copied alone).
@@ -77,8 +114,11 @@ def read_sidecar(iso_path: Path) -> IsoSidecar | None:
     read: it was damaged on its way, so the ISO may be too.
     """
     path = sidecar_path(iso_path)
-    if not path.exists():
-        return None
+    return _read(path) if path.exists() else None
+
+
+def _read(path: Path) -> IsoSidecar:
+    """The ``.iso.staged`` file or burn receipt *path*, checked."""
     try:
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
@@ -89,6 +129,8 @@ def read_sidecar(iso_path: Path) -> IsoSidecar | None:
     text = {key: data.get(key, "") for key in
             ("volume_label", "session_id", "location", "iso_sha256",
              "media_type")}
+    if text["session_id"] is None:  # a burn receipt with no session
+        text["session_id"] = ""
     bad = [key for key, value in text.items() if not isinstance(value, str)]
     size = data.get("iso_size_bytes")
     if size is not None and (isinstance(size, bool) or not isinstance(size, int)):

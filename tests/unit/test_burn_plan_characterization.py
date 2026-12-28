@@ -730,13 +730,12 @@ def test_burn_refuses_an_incomplete_stage(waiting, no_drive, caplog):
 
 
 def _gone_note(label: str) -> str:
-    return (f"  {label}  status=STAGING  (its ISO is gone: the session's "
-            f"staging area was cleaned; a burn stops here. Stage it again "
-            f"with 'lcsas stage --for-location Home')")
+    return (f"  {label}  status=STAGING  (its ISO is gone: a burn refuses "
+            f"this session)")
 
 
 def test_dry_run_of_a_gone_iso(waiting, caplog):
-    """#968: the burn stops on a volume whose ISO is gone."""
+    """#968, #1221: a burn refuses a session with an ISO gone."""
     label = waiting["label"]
     for (iso,) in waiting["conn"].execute(
             "SELECT iso_path FROM session_volumes"):

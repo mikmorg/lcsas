@@ -961,7 +961,7 @@ def make_pack_and_index(
     # skip) so neither reaches the need_end/malloc/pread path in read_blob.
     #   - "ab"*32: length is a 40-digit number that OVERFLOWS long long,
     #     caught by decode_int's overflow guard.
-    #   - "ba"*32: length (1 TiB) decodes fine but EXCEEDS the 512 MiB
+    #   - "ba"*32: length (1 TiB) decodes fine but EXCEEDS the
     #     blob-length cap, caught by parse_blob_entry's range check.
     # load_index still succeeds; neither blob id may appear in the merged
     # index.  The pack_id is fictional ("cd"*32, not on disk).
