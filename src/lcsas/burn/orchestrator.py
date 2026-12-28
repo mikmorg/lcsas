@@ -741,7 +741,7 @@ def half_burned_refusal(
     """#1318: why *volume_ids* are not deleted without
     :data:`ALLOW_INCOMPLETE_LOCATION`, and what to do; "" when
     :func:`half_burned` finds none."""
-    from lcsas.burn.next_step import plan_burn
+    from lcsas.burn.next_step import RefusalKind, plan_burn
     from lcsas.config.restage import restage_command
 
     parts = []
@@ -749,7 +749,9 @@ def half_burned_refusal(
         waiting, burned = ", ".join(case.waiting), ", ".join(case.burned)
         one = len(case.waiting) == 1
         have = ("has a disc" if len(case.burned) == 1 else "have discs")
-        if plan_burn(conn, case.session_id, case.location).refused:
+        # An ISO that is gone (#1221) is what the text further down is for.
+        if any(r.kind is not RefusalKind.ISO_NOT_HERE for r in plan_burn(
+                conn, case.session_id, case.location).refusals):
             # 'burn' refuses the session (staged before a password
             # split, its stage unfinished, an ISO changed...): its fix
             # may be this abort, so the burn is not the step named.
@@ -3724,9 +3726,9 @@ class BurnOrchestrator:
 
         It carries out :func:`~lcsas.burn.next_step.plan_burn`: it raises
         ``BurnError`` before any catalog write when that plan is refused
-        (with *skip_burn*, an ISO not on this computer is not refused).
-        A volume whose ISO file is gone stops the burn when it is reached
-        (``FileNotFoundError``, #968): the file is looked for then.
+        (with *skip_burn*, an ISO not on this computer is not refused),
+        so a volume whose ISO file is gone stops it before the first disc
+        (#1221).
 
         Args:
             session_ref: Burn session ID or 'latest'.
@@ -3848,14 +3850,14 @@ class BurnOrchestrator:
                     raise
 
             if not skip_burn and not iso_path.exists():
-                raise FileNotFoundError(
-                    f"ISO file missing for volume {vol.label}: {iso_path}. "
-                    f"The session's staging area was cleaned "
-                    f"('lcsas stage --clean') or the file was removed "
-                    f"manually. To burn another disc, re-stage for the "
-                    f"target location: "
-                    f"{restage_command(location)} && "
-                    f"lcsas burn --session latest --location {location}"
+                # The plan refused the session if it was gone at the start.
+                done = sum(r.verify_passed is not False for r in receipts)
+                raise BurnError(
+                    f"The ISO of {vol.label} was deleted while this burn "
+                    f"ran: {iso_path}. {done} of {total} disc(s) of this run "
+                    f"are burned and recorded.",
+                    f"'{burn_command(session_id, location, reburn=reburn)} "
+                    f"--dry-run' says what to do.",
                 )
 
             # A never-burned (STAGING) volume enters BURNING, committed,

@@ -612,8 +612,11 @@ the same volumes to a different location.
   one session waiting to be burned (`burn_plans` in
   `src/lcsas/burn/next_step.py`, `BurnPlan.waiting`); with none or several waiting it burns
   nothing and prints the full command for each. Stage first to create one.
-- Staged ISO files must still exist on disk; deleted ISOs raise
-  `FileNotFoundError` (`BurnOrchestrator.burn_session`).
+- The ISO file of every volume the burn would write must still be in the
+  staging area. When one is gone the burn refuses the session before the
+  first disc (`plan_burn`, #1221) and says, for each such volume, whether
+  to import its receipt, delete it with `lcsas catalog reconcile --fix`,
+  or stage it again.
 - A writable disc in the device; `cmd_burn_session` validates the device
   exists before calling the orchestrator.
 - The session was staged after every recorded password split (#1009).

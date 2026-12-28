@@ -216,6 +216,13 @@ def _no_iso_path_of(env: dict) -> None:
         (env["volume_id"],))
 
 
+def _iso_gone_of(env: dict) -> None:
+    [(iso,)] = env["conn"].execute(
+        "SELECT iso_path FROM session_volumes WHERE volume_id = ?",
+        (env["volume_id"],)).fetchall()
+    Path(iso).unlink()
+
+
 def _disc_at_home(env: dict) -> None:
     add_volume_copy(env["conn"], env["volume_id"], "Home")
 
@@ -243,7 +250,12 @@ SCENARIOS: dict[str, tuple[str, Callable[[dict], None], str, bool,
                            False, (K.MAY_NOT_BURN,)),
     "#958 no ISO path": ("waiting", _no_iso_path, "Home", False,
                          (K.ISO_NOT_HERE,)),
-    "#968 ISO gone": ("waiting", _isos_gone, "Home", False, ()),
+    "#1221 ISO gone": ("waiting", _isos_gone, "Home", False,
+                       (K.ISO_NOT_HERE,)),
+    "#1221 the second ISO gone": ("pair", _second(_iso_gone_of), "Home",
+                                  False, (K.ISO_NOT_HERE,)),
+    "#1221 ISO gone, another location": ("burned", _isos_gone, "Bank", False,
+                                         (K.ISO_NOT_HERE,)),
     "#1009 split, never burned": ("waiting", _split_after, "Home", False,
                                   (K.SPLIT_NEVER_BURNED,)),
     "split before the stage": ("waiting", _split_before, "Home", False, ()),
@@ -473,6 +485,19 @@ def _not_here_fix(label: str) -> str:
     )
 
 
+def _gone_fix(label: str) -> str:
+    """#1221: *label*, the second of two volumes, was never burned."""
+    return (
+        f"The ISO of {label} is not in the staging area: 'lcsas stage "
+        f"--clean' removed it, or the file was deleted. If {label} was "
+        f"burned on another computer, import the receipt (lcsas catalog "
+        f"import-receipts <receipt files>). If not, 'lcsas catalog "
+        f"reconcile --fix' deletes it from the catalog, and the next 'lcsas "
+        f"stage' takes the packs again. The other volumes of this session "
+        f"can be burned after that."
+    )
+
+
 def _head(env: dict, location: str, status: str) -> list[str]:
     return [
         f"[DRY RUN] Session {env['session_id']}: 1 volume(s)",
@@ -539,9 +564,7 @@ def test_dry_run_of_a_blank_iso_path(tmp_path, monkeypatch, caplog):
     rc, lines = _run(_burn_argv(env, "--location", "Home", "--dry-run"),
                      caplog)
     assert rc == 0
-    note = ("  (its ISO is gone: the session's staging area was cleaned; a "
-            "burn stops here. Stage it again with 'lcsas stage "
-            "--for-location Home')")
+    note = "  (its ISO is gone: a burn refuses this session)"
     head = _head(env, "Home", "STAGING")
     head[-1] += note
     assert _text(lines) == [
@@ -598,6 +621,49 @@ def test_a_refused_burn_needs_no_blank_disc(tmp_path, monkeypatch, caplog,
                      caplog)
     assert rc == 0
     assert "  Blank discs needed: none" in _text(lines)
+
+
+def test_an_iso_gone_is_said_before_the_first_disc(tmp_path, monkeypatch,
+                                                   caplog):
+    """#1221: the burn wrote the first disc, asked for the second blank
+    and then stopped with "Unexpected error" on the ISO that was gone all
+    along.  Now it burns nothing and says what to do; after that step the
+    first volume burns."""
+    env = _pair(tmp_path, monkeypatch)
+    _second(_iso_gone_of)(env)
+    fix = _gone_fix(env["other_label"])
+    with pytest.raises(BurnError) as exc:
+        _burn(env)
+    assert _fix_of(exc.value) == fix
+    env["xorriso"].burn_iso.assert_not_called()
+    assert env["prompt"].messages == []
+    assert _statuses(env) == [(env["label"], "STAGING"),
+                              (env["other_label"], "STAGING")]
+    env["conn"].execute("DELETE FROM session_volumes WHERE volume_id = ?",
+                        (env["other_id"],))
+    env["conn"].commit()
+    [receipt] = _burn(env)
+    assert receipt.volume_label == env["label"] and receipt.verify_passed
+
+
+def test_an_iso_deleted_during_the_burn(tmp_path, monkeypatch):
+    """The burn still looks for the file at each disc, and says what is
+    recorded: a BurnError, never "Unexpected error" (#1221)."""
+    env = _pair(tmp_path, monkeypatch)
+    burned = env["xorriso"].burn_iso.side_effect
+
+    def _burn_then_delete(*args, **kwargs):
+        _second(_iso_gone_of)(env)
+        return burned(*args, **kwargs) if burned else None
+
+    env["xorriso"].burn_iso.side_effect = _burn_then_delete
+    with pytest.raises(BurnError, match="was deleted while this burn ran"
+                       ) as exc:
+        _burn(env)
+    assert "1 of 2 disc(s) of this run are burned" in str(exc.value)
+    assert "--dry-run" in exc.value.recovery_hint
+    assert _statuses(env) == [(env["label"], "VERIFIED"),
+                              (env["other_label"], "STAGING")]
 
 
 def test_a_burn_not_refused_counts_its_blank_discs(tmp_path, monkeypatch):
@@ -785,9 +851,11 @@ def _no_disc_home(env: dict) -> None:
      lambda env: _consolidating_fix(env["other_label"])),
     (_second(_no_iso_path_of), K.ISO_NOT_HERE,
      lambda env: _not_here_fix(env["other_label"])),
+    (_second(_iso_gone_of), K.ISO_NOT_HERE,
+     lambda env: _gone_fix(env["other_label"])),
     (_no_disc_home, K.BURNING_WITH_DISC,
      lambda env: _burning_fix(env["label"])),
-], ids=["consolidating", "iso-not-here", "burning-with-disc"])
+], ids=["consolidating", "iso-not-here", "iso-gone", "burning-with-disc"])
 def test_status_gives_the_fix_of_a_refused_burn(tmp_path, monkeypatch,
                                                 caplog, step, kind, fix):
     """Owner, 2026-12-18 (the O1 S5 question): a waiting session that

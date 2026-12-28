@@ -41,6 +41,7 @@ from lcsas.db.sessions import get_session, get_session_volumes, list_sessions
 from lcsas.db.volume_copies import add_volume_copy, get_copies_for_volume
 from lcsas.db.volume_packs import get_pack_ids_for_volume
 from lcsas.db.volumes import get_volume_by_id, get_volume_by_label
+from lcsas.exceptions import BurnError
 from lcsas.iso.xorriso import SubprocessXorrisoRunner
 from lcsas.utils.hashing import sha256_file
 from tests.unit.volume_status import force_status
@@ -1047,19 +1048,29 @@ class TestISORetention:
             assert Path(sv.iso_path).exists()
 
     def test_burn_missing_iso_error_mentions_restage(self, env):
-        """With the ISO genuinely gone, the error names the actual cause
-        and the `stage --for-location` recovery command."""
+        """With the ISO gone, the error names the cause and the step: a
+        never-burned volume keeps its packs until it is deleted, so
+        `stage` is no step for it; a burned one is staged again."""
         orch = env["orch"]
 
         result = self._stage_with_mock_burn(env)
         for iso_path in result.iso_paths:
             iso_path.unlink()
 
-        with pytest.raises(FileNotFoundError,
-                           match=r"stage --for-location") as excinfo:
+        with pytest.raises(BurnError, match="Nothing was burned") as excinfo:
             orch.burn_session(result.session_id, "Home_Shelf",
                               skip_burn=False)
         assert "lcsas stage --clean" in str(excinfo.value)
+        assert "lcsas catalog reconcile --fix" in excinfo.value.recovery_hint
+        assert "stage --for-location" not in excinfo.value.recovery_hint
+
+        orch.burn_session(result.session_id, "Home_Shelf", skip_burn=True)
+        with pytest.raises(BurnError) as excinfo:
+            orch.burn_session(result.session_id, "Offsite_Safe",
+                              skip_burn=False)
+        assert ("lcsas stage --for-location Offsite_Safe"
+                in excinfo.value.recovery_hint)
+        assert "reconcile" not in excinfo.value.recovery_hint
 
 
 # =========================================================================
