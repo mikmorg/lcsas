@@ -838,22 +838,20 @@ def migrate(conn: sqlite3.Connection) -> int:
 
 # Sets ``lost`` on a v10 disc row from the per-disc NOTE ``lcsas disc
 # destroy --lost`` wrote (db/volume_copies.py, _disc_fate_prefix): the
-# newest ``disc at <location> recorded as <fate>`` at the disc's location
-# says ``lost``.  Only the v10 -> v11 step uses it.
+# newest ``disc at <a location> recorded as <fate>`` at the disc's
+# location says ``lost``.  The note is found by its location column, which
+# ``location rename`` and ``location merge`` move with the disc.  Its text
+# keeps the old name, so a match on the text called a lost disc destroyed
+# once its location was renamed (#1216).  Only the v10 -> v11 step uses it.
 _V10_LOST_FATE_SQL = """
     UPDATE volume_copies SET lost = 1
     WHERE status = 'DESTROYED' AND (
-        SELECT substr(e.detail,
-                      length('disc at ' || volume_copies.location
-                             || ' recorded as ') + 1, 4) = 'lost'
+        SELECT e.detail LIKE 'disc at % recorded as lost%'
         FROM volume_events e
         WHERE e.volume_id = volume_copies.volume_id
           AND e.event_type = 'NOTE'
           AND e.location = volume_copies.location
-          AND substr(e.detail, 1,
-                     length('disc at ' || volume_copies.location
-                            || ' recorded as '))
-              = 'disc at ' || volume_copies.location || ' recorded as '
+          AND e.detail LIKE 'disc at % recorded as %'
         ORDER BY julianday(e.event_date) DESC, e.event_id DESC
         LIMIT 1
     ) = 1

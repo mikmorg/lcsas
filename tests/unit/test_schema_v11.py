@@ -188,6 +188,44 @@ def test_status_words_of_migrated_discs(tmp_path: Path) -> None:
                      (1, "Bank"): "destroyed"}
 
 
+def _rename_as_v10_did(db: Path, old: str, new: str) -> None:
+    """``lcsas location rename`` of a v10 LCSAS: every location column
+    moves, a note's text keeps the old name."""
+    conn = sqlite3.connect(db)
+    conn.execute("INSERT INTO locations (name) VALUES (?)", (new,))
+    for table in ("volumes", "volume_copies", "volume_events"):
+        conn.execute(f"UPDATE {table} SET location = ? WHERE location = ?",
+                     (new, old))
+    conn.execute("DELETE FROM locations WHERE name = ?", (old,))
+    conn.commit()
+    conn.close()
+
+
+@pytest.mark.parametrize("how", ["migrated", "rebuilt"])
+def test_a_lost_disc_stays_lost_when_its_location_was_renamed(
+    tmp_path: Path, how: str,
+) -> None:
+    """#1216: the step looked for the disc's present location in the
+    text of the note, which keeps the name from before a rename: the lost
+    disc came out destroyed, and nobody was told a stranger may hold it."""
+    from lcsas.db.rebuild import rebuild_catalog
+
+    db = _unpack(V10_CATALOG, tmp_path / "catalog.db")
+    _add_v10_discs(db)
+    _rename_as_v10_did(db, "Home_Shelf", "Study")
+    _rename_as_v10_did(db, "Bank", "Vault")
+    if how == "migrated":
+        _migrate(db)
+    else:
+        disc = _disc_dir(tmp_path, "v10disc", db)
+        db = tmp_path / "rebuilt.db"
+        assert rebuild_catalog([disc], db).ok
+    assert _copies(db, ("volume_id", "location", "status", "lost")) == [
+        (1, "Study", "ACTIVE", 0),
+        (2, "Study", "DESTROYED", 1),
+        (1, "Vault", "DESTROYED", 0)]
+
+
 def test_a_new_disc_never_overwrites_an_old_one(tmp_path: Path) -> None:
     """The v10 bug: re-burning a volume to a location where its disc was
     lost overwrote the lost disc's row.  Now each disc keeps its row:
