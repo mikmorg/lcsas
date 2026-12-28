@@ -399,6 +399,17 @@ every three years. That page also says how long a disc takes.
    It burns nothing, and must end with `Verify: PASS`. The new receipt has
    `CHECKED` and the date in its name; the one you gave stays as it is.
 
+   **A disc that was moved since its burn, or whose location has a new
+   name:** the old receipt still names the old location. The list of step 1
+   shows where the disc is now. Say it with `--location`, and confirm it:
+
+   ```bash
+   lcsas burn-iso ~/receipts-kept/ARCHIVE_BD25_2026_0002_home-shelf.json --verify-only --location offsite --allow-other-location --emit-receipt ~/burn/receipts/
+   ```
+
+   Without that, the import refuses the new receipt and says where the disc
+   is recorded.
+
    `Verify: NOT DONE`, after `The drive /dev/sr0 shows no disc`, is no
    result: the tray was empty, or the drive has not noticed the disc.
    Nothing was checked and no receipt was written. Check that the disc is

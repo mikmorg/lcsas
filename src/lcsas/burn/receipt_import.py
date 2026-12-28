@@ -222,6 +222,17 @@ def _receipt_verified_at(burn_date: object) -> str:
     return to_utc_iso(burn_date) or now_text
 
 
+def _check_again(places: Sequence[str]) -> str:
+    """How to check a disc again from its receipt when it is at another
+    place than the receipt says, one of *places* (#1216)."""
+    where = places[0] if len(places) == 1 else "<its place>"
+    return (
+        f"Check the disc again and say where it is kept now: 'lcsas "
+        f"burn-iso <receipt> --verify-only --location {where} "
+        f"--allow-other-location --emit-receipt <folder>', then import the "
+        f"receipt that writes.")
+
+
 def _timestamp(value: object) -> float | None:
     """A receipt or catalog time as POSIX seconds, or None when it is
     missing or unreadable.  A time without a zone is read as UTC."""
@@ -455,8 +466,10 @@ class ReceiptImport:
         )
         from lcsas.db.sessions import get_staged_iso
         from lcsas.db.volume_copies import (
+            discs_moved_away,
             discs_of_volume_at,
             fill_missing_iso,
+            get_copies_for_volume,
             get_copy_at_location,
             get_disc_retired_at,
         )
@@ -474,6 +487,8 @@ class ReceiptImport:
         burn_date = receipt.burn_date
         receipt_size = receipt.iso_size_bytes
         name = Path(receipt_file).name
+        # burn-iso --verify-only: a disc burned earlier was read.
+        check_only = receipt.raw.get("verify_only") is True
 
         vol = get_volume_by_label(conn, label)
         if vol is None:
@@ -544,6 +559,20 @@ class ReceiptImport:
                 return Imported.REFUSED
             hint = (f" Did you mean: {', '.join(exc.suggestions)}?"
                     if exc.suggestions else "")
+            held = sorted({d.location for d in get_copies_for_volume(
+                conn, vol.volume_id)})
+            if check_only and held:
+                # #1216: a check from the receipt of the disc's burn
+                # names the place by its name then.  Registering that
+                # name again would record a disc that does not exist.
+                logger.error(
+                    f"Receipt '{receipt_file}': unknown location "
+                    f"'{location}'.{hint} The disc of '{label}' in service "
+                    f"is recorded at {' and at '.join(held)}: the place may "
+                    f"have a new name, or the disc was moved.  Nothing was "
+                    f"recorded; skipping.  {_check_again(held)}"
+                )
+                return Imported.REFUSED
             logger.error(
                 f"Receipt '{receipt_file}': unknown location "
                 f"'{location}'.{hint} Known locations: "
@@ -706,6 +735,28 @@ class ReceiptImport:
                 f"against the ISO staged for '{label}' was SKIPPED."
             )
 
+        # #1216: a check from the receipt of the disc's burn names the
+        # place the disc was burned for.  Moved since, the disc is not
+        # there: a pass was recorded as a new disc that does not exist,
+        # and a failure against none.
+        moved = (
+            discs_moved_away(conn, vol.volume_id, location)
+            if check_only and not opts.allow_other_location
+            and not discs_of_volume_at(conn, vol.volume_id, location,
+                                       ("ACTIVE",))
+            else [])
+        if moved:
+            places = sorted({d.location for d in moved})
+            logger.error(
+                f"Receipt '{receipt_file}': no disc of '{label}' is in "
+                f"service at {location}: its disc was moved from there to "
+                f"{' and '.join(places)}.  Nothing was recorded; skipping.  "
+                f"{_check_again(places)}  If the disc you checked is "
+                f"another one, kept at {location}, import this receipt "
+                f"again with --allow-other-location."
+            )
+            return Imported.REFUSED
+
         # #666: never turn a disc recorded lost, destroyed or out of
         # service back into an in-service one, unless this receipt is
         # for a disc burned after that was recorded (a real re-burn).
@@ -784,8 +835,7 @@ class ReceiptImport:
         # there: it is that disc that passed or failed, not a new one.
         checked = (
             discs_of_volume_at(conn, vol.volume_id, location, ("ACTIVE",))
-            if (verify_failed or verify_passed)
-            and receipt.raw.get("verify_only") is True
+            if (verify_failed or verify_passed) and check_only
             else [])
         if checked and verify_passed:
             self._record_passed_check(

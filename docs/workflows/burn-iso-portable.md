@@ -183,6 +183,11 @@ is refused, and so is a receipt or `.iso.staged` file without
 `--verify-only`: nothing can be burned from it. Import the new receipt on
 the computer with the catalog as below.
 
+The location is the one the old receipt names. For a disc moved since
+(`lcsas location move`), or whose location was renamed or merged, give its
+present place with `--location <place> --allow-other-location`; the import
+refuses the receipt otherwise.
+
 A drive that shows no disc at all (no volume ID: an empty tray, a drive
 that has not noticed the disc) has checked nothing (#1318): `burn-iso`
 says so, prints `Verify: NOT DONE`, writes **no** receipt and exits 1.
@@ -202,8 +207,13 @@ stayed in service, #1216):
   recorded as a new disc and the old number was deprecated). With two or
   more in service there no disc is stamped, and the message names `lcsas
   verify <label> --location <location> --disc-number N`;
-- passing, with no disc of the volume in service there: the disc is
-  recorded, burned on the day of the check (a lost burn receipt);
+- passing or failing, with no disc of the volume in service there
+  because it was moved from there to another place where it is in service
+  (`discs_moved_away`): refused, naming that place and the check that
+  records it. `--allow-other-location` says that the disc checked is
+  another one, kept there;
+- passing, with no disc of the volume in service there otherwise: the disc
+  is recorded, burned on the day of the check (a lost burn receipt);
 - failing, while a disc of the volume is in service at that location: a
   `VERIFY_FAIL` is recorded against that disc, the message names `lcsas
   disc deprecate <label> <location>` and the stage that replaces it, and
@@ -549,7 +559,8 @@ the command exits non-zero (#669).
   has no `iso_sha256`, or no hash was recorded at staging, as for the
   newest burn session after a `catalog rebuild`). Check the disc first.
 - `--allow-other-location` — accept a first disc at a location other
-  than the one its volume was staged for.
+  than the one its volume was staged for, or a `--verify-only` receipt of
+  another disc at a location that the volume's disc was moved from.
 
 **Steps:**
 

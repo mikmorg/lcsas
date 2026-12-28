@@ -610,6 +610,29 @@ def move_volume_copy(
     return disc
 
 
+def discs_moved_away(
+    conn: sqlite3.Connection, volume_id: int, location: str,
+) -> list[VolumeCopy]:
+    """The volume's discs in service that ``location move`` (or a merge)
+    took from *location* and that are at another place now, by disc
+    number (#1216): the receipt of such a disc's burn still names
+    *location*."""
+    moved: set[int | None] = set()
+    for (detail,) in conn.execute(
+        "SELECT detail FROM volume_events "
+        "WHERE volume_id = ? AND event_type = 'LOCATION_MOVE'", (volume_id,),
+    ):
+        try:
+            move = json.loads(detail or "")
+        except ValueError:
+            continue
+        if isinstance(move, dict) and move.get("from_location") == location:
+            # None: a move recorded before discs had numbers.
+            moved.add(move.get("disc_number"))
+    return [d for d in get_copies_for_volume(conn, volume_id)
+            if d.location != location and (d.id in moved or None in moved)]
+
+
 def touch_last_verified(
     conn: sqlite3.Connection,
     volume_id: int,
