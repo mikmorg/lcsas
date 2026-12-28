@@ -310,7 +310,7 @@ Procedure after any password change:
 The annual READINESS drill (`docs/development/recovery/READINESS_CHECKLIST.txt` in the source repository,
 "PASSWORD REDUNDANCY") runs that same `lcsas password verify` so a silent
 rotation drift is caught within a year, not at restore time. It is part
-of the [owner schedule](workflows/verify-and-audit.md#owner-schedule).
+of the [owner schedule](guides/occasional-tasks.md#the-monthly-and-yearly-checks).
 
 #### A SHARE CARD IS LOST
 
@@ -449,8 +449,7 @@ carries `combine_shares.py`, so share cards can be combined with no META disc.
 
 - [ ] **Read your discs back on schedule, and re-burn any disc that shows
   a read error.** Follow the
-  [owner schedule](workflows/verify-and-audit.md#owner-schedule) in
-  `docs/workflows/verify-and-audit.md`: it says how often to read discs
+  [owner schedule](guides/occasional-tasks.md#the-monthly-and-yearly-checks): it says how often to read discs
   back, when to re-burn, and when to run the test restore, the drill and
   `lcsas password verify`, with the commands for each.
 - [ ] **Know the long-term schedule.** Whoever holds the archive after you
@@ -464,6 +463,33 @@ carries `combine_shares.py`, so share cards can be combined with no META disc.
 - [ ] **If your archive uses 100 GB BDXL media, check the stored drive is
   BDXL-capable** — many ordinary BD drives are NOT, and a non-BDXL drive
   reads none of the 100 GB discs
+
+### 6. When Blanks or Drives Are No Longer Sold
+
+Discs do not have to be replaced because they are old. But one kind of
+blank, or the drives that read it, can go off the market. That will most
+likely happen first to 100 GB discs: far fewer drives read them (BDXL)
+than read 25 GB and 50 GB discs.
+
+- [ ] **Keep a spare.** Put a second drive that reads your discs with the
+  offsite discs, and a few blank discs of each kind you use with it. If you
+  use 100 GB discs, the drive must be a BDXL one. Each time you read the
+  offsite discs, read one of them in the spare drive.
+- [ ] **When you can no longer buy your blanks, change the media type.** Set
+  `media_type` (or `media_types`) of the collection in `lcsas.toml` to one you
+  can buy; without collections, `media_type` in `[defaults]`. Only new discs
+  change. The discs you have stay good, and a restore reads both kinds.
+- [ ] **When drives that read your discs become hard to find, move the data
+  while you still have two that work.** Set the new media type first. Then
+  burn the data again onto the new kind of disc, for every location, as in
+  [Re-burn the archive onto fresh discs](guides/occasional-tasks.md#re-burn-the-archive-onto-fresh-discs).
+  With collections on different media types, do one collection at a time:
+  `lcsas consolidate --all --collection NAME --execute`. The data comes
+  from the mirror, so the old discs are not read. Keep the old discs until
+  every new one is burned and read back, and longer if you want the backups
+  that were pruned from the mirror: only the old discs hold those.
+- [ ] **Tell your heirs which drive the discs need**, in the letter, and that
+  the spare one is with the offsite discs.
 
 ---
 
@@ -534,7 +560,7 @@ Why this is acceptable:
   steps are in `recovery/docs/RESTORE_STANDARD_TOOLS.txt`.
 - **The silent risk is the share code.** A bug there could write share
   cards that do not rebuild the password. The yearly `lcsas password verify` in
-  the [owner schedule](workflows/verify-and-audit.md#owner-schedule) tests
+  the [owner schedule](guides/occasional-tasks.md#the-monthly-and-yearly-checks) tests
   exactly that: it rebuilds the password from the cards and checks that it
   unlocks the repository.
 

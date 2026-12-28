@@ -981,20 +981,22 @@ transparently (re-burning a `VERIFIED` volume only adds a new
 - **Media type** — all.
 - **Multi-repository** — combine `--for-location` with `--repo` to restrict
   further (`BurnOrchestrator._gather_packs_for_staging`). See also
-  [`docs/workflows/multi-tenant.md`](multi-tenant.md).
+  [`docs/workflows/repositories.md`](repositories.md).
 
 **Test coverage:**
 
 - `tests/unit/test_session_pipeline.py` —
-  `test_stage_for_location_*`, `test_for_location_combined_with_repo`.
+  `test_stage_for_location_*`.
 - `tests/unit/test_location_queries.py` —
   `get_unarchived_or_missing_at_location` logic.
 - `tests/unit/test_rc7_staged_for_1204.py` — a session staged by
   v1.0.0-rc7 or older after an upgrade: `status`, `burn` and
   `stage --for-location` (#1204).
-- Gaps: no automated test exercises a multi-location plan where the same
-  volume appears as a re-burn on one location and a fresh burn on another
-  in the same session.
+- `tests/unit/test_stage_full_copy_1292.py` — a stage for one location and
+  one repository, and which snapshots its discs carry (#1292).
+- Gaps: no test exercises a multi-location plan where the same volume
+  appears as a re-burn on one location and a fresh burn on another in the
+  same session.
 
 **Source refs:** `cmd_stage` (`--for-location`) and `cmd_burn_session`
 (`--location`) in `src/lcsas/cli/commands/burn.py` and `src/lcsas/cli/commands/stage.py`; `BurnOrchestrator.stage` and

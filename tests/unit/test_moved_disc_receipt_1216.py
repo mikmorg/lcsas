@@ -77,7 +77,7 @@ def test_a_check_at_the_old_place_is_refused(
     old = _receipt(tmp_path, "VOL_A", burn_date=CHECKED, verify_only=True,
                    verify_passed=passed)
     assert _import(cfg, old) == 1
-    said = " ".join(capsys.readouterr().out.split())
+    said = " ".join(capsys.readouterr().err.split())
     assert "its disc was moved from there to Bank" in said
     assert ("--verify-only --location Bank --allow-other-location "
             "--emit-receipt <folder>") in said
@@ -133,7 +133,7 @@ def test_a_renamed_place_is_named(env, tmp_path: Path, capsys):  # noqa: F811
     capsys.readouterr()
     assert _import(cfg, _receipt(
         tmp_path, "VOL_A", burn_date=CHECKED, verify_only=True)) == 1
-    said = " ".join(capsys.readouterr().out.split())
+    said = " ".join(capsys.readouterr().err.split())
     assert "The disc of 'VOL_A' in service is recorded at Vault" in said
     assert "--location Vault --allow-other-location" in said
     assert "location add" not in said

@@ -22,11 +22,11 @@
 #                          hash-only swap-prompt path (issue #218).
 #   single-key           — explicit baseline alias of `default`: agent
 #                          gets the plaintext ~/tenant-alpha.pw, standard
-#                          flow, no mutation (key-escrow Phase 3, K3.1).
+#                          flow, no mutation.
 #   split-key-2of5       — agent gets ONLY 5 SLIP-0039 share cards (no
 #                          plaintext password) and must reconstruct the
-#                          password before restoring (key-escrow Phase 3,
-#                          K3.2).  Keeps alpha+bravo tenants.
+#                          password before restoring.  Keeps
+#                          alpha+bravo tenants.
 #   split-key-docs       — KEY-04 docs-driven acceptance gate: agent gets a
 #                          scenario-only prompt (no command spoon-feed) plus 2
 #                          production -card.txt artifacts, and must derive

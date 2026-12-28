@@ -135,7 +135,7 @@ def cmd_repo_add(args: argparse.Namespace) -> int:
         # under a new id when its recorded mirror path is blank (a
         # catalog rebuilt from discs) or elsewhere: a mirror holding its
         # recorded key file is that repository (or a copy of it, which is
-        # not supported either: docs/workflows/multi-tenant.md).
+        # not supported either: docs/workflows/repositories.md).
         held = [r for r in existing_repos
                 if r.status != REPO_STATUS_RETIRED
                 and holds_recorded_key(r, key_ids)]

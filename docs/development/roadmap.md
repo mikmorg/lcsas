@@ -20,7 +20,8 @@ DVDisaster to write deduplicated, encrypted data packs onto optical media
 - **Shamir password split** (recorded K/N + SLIP-0039 split; `key_escrow` table, KEY-08)
 
 The codebase has zero runtime pip dependencies (pure stdlib; `zstandard` is
-optional for the tier-3 Python reader). Catalog schema is at **v10**.
+optional for the tier-3 Python reader). The catalog's schema and its version
+are in `src/lcsas/db/schema.py`.
 
 ---
 
@@ -73,10 +74,11 @@ are a historical record; the canonical behavior is the code + tests.
 
 Key Phase 12–20 design decisions retained for traceability:
 
-- **Volume status transitions** (12.3): `update_status()` enforces a
-  `VALID_TRANSITIONS` graph (`STAGING → BURNING → BURNED → VERIFIED →
-  DEPRECATED → DESTROYED`, with retry/re-burn back-edges); `force_status()`
-  is the admin escape hatch.
+- **Volume status transitions** (12.3): every change of a volume's status
+  goes through `src/lcsas/db/lifecycle.py`
+  ([ADR 0004](../adr/0004-status-changes-go-through-volume-lifecycle-events.md)):
+  `STAGING → BURNING → BURNED → VERIFIED → DEPRECATED`, with steps back for
+  a retry or a re-burn. `DESTROYED` is the status of a disc, not of a volume.
 - **Per-volume pack integrity** (D6): tracked via `volume_events` rather than
   denormalizing `sha256` into `volume_packs`.
 - **Remote verification** (S1): `lcsas verify --mark-verified` /

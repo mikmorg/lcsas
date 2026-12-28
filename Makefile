@@ -183,12 +183,12 @@ BLIND_SUDO = sudo env $(foreach v,$(BLIND_ENV_VARS),$(if $(filter environment co
 # reads; a full score while still listed there fails too, so that the
 # line is removed.
 
-# Password-split (key-escrow plan) Phase 3 blind variants.  Each is one
+# Password-split blind variants.  Each is one
 # blind run (same cost guard as blind-restore).
 #
-#   blind-restore-single-key  — K3.1: explicit unsplit-password baseline
+#   blind-restore-single-key  — explicit unsplit-password baseline
 #                               (alias of default; plaintext password).
-#   blind-restore-split-2of5  — K3.2: agent gets only 5 SLIP-0039 share
+#   blind-restore-split-2of5  — agent gets only 5 SLIP-0039 share
 #                               cards and must reconstruct the password
 #                               (variant split-key-2of5) before restoring.
 blind-restore-single-key:

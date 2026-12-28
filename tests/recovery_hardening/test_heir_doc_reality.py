@@ -48,7 +48,7 @@ _HEIR_TEXTS = (
     REPO_ROOT / "src" / "lcsas" / "meta" / "combine_shares.py",
     REPO_ROOT / "src" / "lcsas" / "staging" / "metadata.py",
     REPO_ROOT / "docs" / "RECOVERY_GUIDE.md",
-    REPO_ROOT / "docs" / "guides" / "recovery-runbook.md",
+    REPO_ROOT / "docs" / "TROUBLESHOOTING.md",
 )
 
 # A bare relative file name (no / ~ $ < or drive) after --password-file, or as the

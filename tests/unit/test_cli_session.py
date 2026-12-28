@@ -256,9 +256,9 @@ class TestCmdSessionAbort:
         rc = main(["--config", cfg, "stage", "--clean",
                    "--session", "sess-abort-001"])
         assert rc == 1
-        out = capsys.readouterr().out
-        assert "never burned" in out
-        assert "session abort" in out
+        err = capsys.readouterr().err
+        assert "never burned" in err
+        assert "session abort" in err
 
         rc = main(["--config", cfg, "stage", "--clean", "--force",
                    "--session", "sess-abort-001"])

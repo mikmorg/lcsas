@@ -66,7 +66,9 @@ args=( --rm -i )
 
 # Only allocate a TTY when there actually is one; -t breaks under cron, pipes
 # and CI.  -i stays on regardless: restore and multi-repository paths prompt.
-if [ -t 0 ] && [ -t 1 ]; then
+# #1221: stderr counts too.  With -t Docker sends the container's stderr to
+# stdout, so "2>errors.log" typed at a terminal would leave that file empty.
+if [ -t 0 ] && [ -t 1 ] && [ -t 2 ]; then
     args+=( -t )
 fi
 
@@ -99,8 +101,9 @@ done
 
 # #1299: a path outside the mounts is a path inside the throwaway container.
 # What is written there is gone when the command ends, though the command said
-# it was written; what is read there is not found.  So refuse an absolute path
-# argument (alone or after --option=) that no mount holds.  "." and ".." are
+# it was written; what is read there is not found.  So refuse a path argument
+# (alone, after --option= or right after a short option, -o/tmp/x) that no
+# mount holds: an absolute one, or one with ".." in it.  "." and ".." are
 # resolved as text; symlinks are not, as the container cannot follow one out
 # of a mount either.  /dev is left to LCSAS, which names a missing drive.
 clean_path() {
@@ -132,8 +135,14 @@ for arg in "$@"; do
     case "$arg" in
         /*) path="$arg" ;;
         --*=/*) path="${arg#*=}" ;;
-        ../*) path="$ROOT/$arg" ;;          # the container starts in $ROOT
-        --*=../*) path="$ROOT/${arg#*=}" ;;
+        -[!-]/*) path="${arg#-?}" ;;        # -o/tmp/x: a short option, no space
+        ../*|..) path="$ROOT/$arg" ;;       # the container starts in $ROOT
+        --*=../*|--*=..) path="$ROOT/${arg#*=}" ;;
+        -[!-]../*|-[!-]..) path="$ROOT/${arg#-?}" ;;
+        # #1302: ".." further on in a path: sub/../../../tmp/x.
+        --*=*/../*|--*=*/..) path="$ROOT/${arg#*=}" ;;
+        -[!-]*/../*|-[!-]*/..) path="$ROOT/${arg#-?}" ;;
+        */../*|*/..) path="$ROOT/$arg" ;;
         *) continue ;;
     esac
     in_a_mount "$path" || {

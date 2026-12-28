@@ -60,7 +60,10 @@ def _print_card(cfg: Path, tmp_path: Path) -> None:
 
 def test_no_record_after_a_burn_reminds(tmp_path, capsys):
     cfg = _archive(tmp_path)
-    lines = _status(cfg, capsys)
+    capsys.readouterr()
+    assert main(["--config", str(cfg), "status"]) == 0
+    # Both lines on stderr: a job that keeps only stderr gets the step too.
+    lines = capsys.readouterr().err.rstrip("\n").splitlines()
     assert lines[-1] == REMINDER.format(cfg=cfg)
     assert lines[-2] == ("No printed estate card is on record for this "
                          "catalog: the heir starts from it.")

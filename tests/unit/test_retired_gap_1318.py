@@ -109,8 +109,10 @@ def _lost_disc_of_a_retired_set(tmp_path: Path) -> tuple[Path, Path, int]:
     return cfg, db, failed
 
 
-def _out(capsys: pytest.CaptureFixture[str]) -> str:
-    return " ".join(capsys.readouterr().out.split())
+def _said(capsys: pytest.CaptureFixture[str]) -> tuple[str, str]:
+    """What the command said on stdout and on stderr, each on one line."""
+    got = capsys.readouterr()
+    return " ".join(got.out.split()), " ".join(got.err.split())
 
 
 # -- the facts ----------------------------------------------------------------
@@ -184,15 +186,15 @@ def test_status_stops_asking_for_the_re_burn_once_the_live_sets_are_back(
         conn.close()
     capsys.readouterr()
     assert main(["--config", str(cfg), "status"]) == 0
-    out = _out(capsys)
-    assert "needs re-burn" not in out
+    out, err = _said(capsys)
+    assert "needs re-burn" not in err
     assert (
         "Bank_Box lacks 1 pack of the retired set 'work': restore it from "
         "Home_Shelf. A stage never burns a retired repository again, so no "
         "new volume gives them back; the estate card says the same."
     ) in out
-    assert "WARNING: Bank_Box lacks" not in out
-    assert "Bank_Box is behind" not in out
+    assert "WARNING: Bank_Box lacks" not in out + err
+    assert "Bank_Box is behind" not in out + err
 
 
 def test_the_lost_disc_line_does_not_speak_for_the_retired_set(
@@ -210,21 +212,21 @@ def test_the_lost_disc_line_does_not_speak_for_the_retired_set(
     assert main(["--config", str(cfg), "status"]) == 0
     # 'fam' (2 packs) is what a stage gives back; 'work' is not counted.
     assert "Bank_Box lacks 2 of their pack(s): run 'lcsas stage " \
-           "--collection bank' and burn the new volume" in _out(capsys)
+           "--collection bank' and burn the new volume" in _said(capsys)[1]
 
     _volume(db, "T_BANK_0003", "Bank_Box", ("fam",), 4)
     assert main(["--config", str(cfg), "status"]) == 0
-    out = _out(capsys)
+    out, err = _said(capsys)
     assert ("Discs recorded as lost (whereabouts unknown): T_BANK_0002 at "
             "Bank_Box. Every pack on them that a stage can burn again is on "
             "another disc in service at the same location.") in out
-    assert "of their pack(s)" not in out
+    assert "of their pack(s)" not in err
     assert "Bank_Box lacks 1 pack of the retired set 'work'" in out
     # The pack of 'work' is on one disc only, and the stage that line
     # names does not take it.
-    assert "WARNING: 1 pack(s) (64 bytes) exist on only one disc." in out
+    assert "WARNING: 1 pack(s) (64 bytes) exist on only one disc." in err
     assert ("1 of them are of a retired repository, which no stage burns "
-            "again.") in out
+            "again.") in err
 
 
 def test_location_list_counts_the_retired_set_apart(tmp_path, capsys) -> None:
@@ -232,7 +234,7 @@ def test_location_list_counts_the_retired_set_apart(tmp_path, capsys) -> None:
     _volume(db, "T_BANK_0003", "Bank_Box", ("fam",), 4)
     capsys.readouterr()
     assert main(["--config", str(cfg), "location", "list"]) == 0
-    out = _out(capsys)
+    out, _err = _said(capsys)
     assert "Bank_Box 1 volumes, 2 packs, all current, lacks 1 of a " \
            "retired set" in out
     assert "packs behind" not in out
@@ -270,7 +272,7 @@ def test_location_list_names_a_set_held_in_part(tmp_path, capsys) -> None:
     _retire_work(cfg, db)
     capsys.readouterr()
     assert main(["--config", str(cfg), "location", "list"]) == 0
-    out = _out(capsys)
+    out, _err = _said(capsys)
     assert "all current, lacks 1 of a retired set" in out
     assert (
         "Bank_Box lacks 1 pack of the retired set 'work': restore it from "
@@ -368,7 +370,7 @@ def test_the_collection_stage_says_what_it_leaves_out(tmp_path, capsys) -> None:
     _retire_work(cfg, db)
     capsys.readouterr()
     assert _stage(cfg, "--collection", "bank") == 0
-    out = _out(capsys)
+    out, _err = _said(capsys)
     assert (
         "Not staging 1 pack(s) of retired repository 'work' for Bank_Box: "
         "a stage never burns a retired repository again. Its packs stay on "
@@ -391,7 +393,7 @@ def test_the_collection_stage_says_what_it_leaves_out(tmp_path, capsys) -> None:
     finally:
         conn.close()
     assert _stage(cfg, "--collection", "bank") == 0
-    out = _out(capsys)
+    out, _err = _said(capsys)
     assert (
         "No packs need staging for Bank_Box: the only packs it lacks are "
         "those of retired repository 'work', which a stage never burns "
@@ -410,21 +412,21 @@ def test_the_collection_stage_is_not_refused_over_a_retired_set(
     capsys.readouterr()
     assert _stage(cfg, "--for-location", "Bank_Box") == 1
     assert ("Repository 'work' is retired, and 1 of its pack(s) are on no "
-            "disc in service.") in _out(capsys)
+            "disc in service.") in _said(capsys)[1]
     assert _volumes(db) == []
 
     assert _stage(cfg, "--collection", "bank") == 0
-    out = _out(capsys)
+    _out, err = _said(capsys)
     assert (
         "WARNING: 1 pack(s) of retired repository 'work' are on no disc in "
         "service, and a stage of collection 'bank' does not take them: a "
         "stage never burns a retired repository. Its mirror is still at "
-    ) in out
+    ) in err
     assert ("run 'lcsas repo activate work', run 'lcsas stage "
             "--for-location Bank_Box --repo work --media-type <media type>' and "
             "burn, then run 'lcsas repo retire work' and remove the "
-            "table.") in out
-    assert "its mirror is gone" not in out
+            "table.") in err
+    assert "its mirror is gone" not in err
     [(_label, _media, location, repos)] = _volumes(db)
     assert (location, repos) == ("Bank_Box", {"fam"})
 

@@ -111,10 +111,10 @@ def test_status_reports_staged_unburned_bucket(tmp_path, capsys):
 
     result = main(["--catalog", str(db), "status"])
     assert result == 0
-    out = capsys.readouterr().out
-    assert "2 staged (NOT yet on disc)" in out
-    assert "never" in out and "burned" in out
-    assert "catalog reconcile" in out
+    got = capsys.readouterr()
+    assert "2 staged (NOT yet on disc)" in got.out
+    assert "never" in got.err and "burned" in got.err
+    assert "catalog reconcile" in got.err
 
 
 def _give_staged_iso(db: str, tmp_path, label: str = "GHOST_VOL", *,
@@ -156,11 +156,11 @@ def test_status_says_waiting_not_reconcile_while_the_iso_exists(tmp_path, capsys
     capsys.readouterr()
 
     assert main(["--catalog", str(db), "status"]) == 0
-    out = capsys.readouterr().out
-    assert "2 staged (NOT yet on disc)" in out
-    assert "waiting to be burned" in out and "GHOST_VOL" in out
-    assert "import-receipts" in out
-    assert "reconcile" not in out
+    got = capsys.readouterr()
+    assert "2 staged (NOT yet on disc)" in got.out
+    assert "waiting to be burned" in got.err and "GHOST_VOL" in got.err
+    assert "import-receipts" in got.err
+    assert "reconcile" not in got.err
 
 
 def test_status_names_what_reconcile_fix_deletes_once_the_iso_is_gone(
@@ -173,18 +173,18 @@ def test_status_names_what_reconcile_fix_deletes_once_the_iso_is_gone(
     capsys.readouterr()
 
     assert main(["--catalog", str(db), "status"]) == 0
-    out = capsys.readouterr().out
-    assert "ISOs are gone: GHOST_VOL" in out
-    assert "'lcsas catalog reconcile --fix' deletes them" in out
-    assert "waiting to be burned" not in out
+    err = capsys.readouterr().err
+    assert "ISOs are gone: GHOST_VOL" in err
+    assert "'lcsas catalog reconcile --fix' deletes them" in err
+    assert "waiting to be burned" not in err
     # #1299: a disc burned elsewhere leaves the same trace, and a deleted
     # volume takes no receipt: the receipts come first.
-    assert out.index("import their receipts first") < out.index(
+    assert err.index("import their receipts first") < err.index(
         "catalog reconcile --fix")
     assert main(["--catalog", str(db), "catalog", "reconcile",
                  "--older-than-hours", "0"]) == 1
-    out = capsys.readouterr().out
-    assert out.index("import its receipt first") < out.index(
+    err = capsys.readouterr().err
+    assert err.index("import its receipt first") < err.index(
         "Run 'lcsas catalog reconcile --fix'")
 
 
@@ -202,15 +202,15 @@ def test_status_names_a_killed_stage_with_its_way_out(tmp_path, capsys):
     capsys.readouterr()
 
     assert main(["--catalog", str(db), "status"]) == 0
-    out = capsys.readouterr().out
-    assert "the stage of burn session sess-GHOST_VOL did not finish" in out, out
-    assert "has no session.json. Do not burn it (GHOST_VOL)" in out, out
-    assert "'lcsas session abort sess-GHOST_VOL'" in out, out
-    assert "then run 'lcsas stage' again" in out, out
-    assert "waiting to be burned" not in out, out
-    assert "reconcile" not in out, out
+    err = capsys.readouterr().err
+    assert "the stage of burn session sess-GHOST_VOL did not finish" in err, err
+    assert "has no session.json. Do not burn it (GHOST_VOL)" in err, err
+    assert "'lcsas session abort sess-GHOST_VOL'" in err, err
+    assert "then run 'lcsas stage' again" in err, err
+    assert "waiting to be burned" not in err, err
+    assert "reconcile" not in err, err
     # The #665 warning (an ISO never finished) is not given as well.
-    assert "INCOMPLETE" not in out, out
+    assert "INCOMPLETE" not in err, err
 
     assert main(["--catalog", str(db), "status", "--json"]) == 0
     doc = json.loads(capsys.readouterr().out)
@@ -239,8 +239,8 @@ def test_status_ignores_a_cleaned_session_without_session_json(
     capsys.readouterr()
 
     assert main(["--catalog", str(db), "status"]) == 0
-    out = capsys.readouterr().out
-    assert "did not finish" not in out, out
+    err = capsys.readouterr().err
+    assert "did not finish" not in err, err
 
 
 def _fma05_catalog(db_path, volumes):

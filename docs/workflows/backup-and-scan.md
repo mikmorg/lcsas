@@ -89,9 +89,9 @@ ECC, and burn.
 ### One snapshot per backup
 
 Each backup run must make **one snapshot per repository**, holding every
-folder of that repository: one `rustic backup` command with all the paths,
-as in the README's monthly cycle (`rustic backup ... /srv/family1
-/srv/family2`). The heir's default restore takes one snapshot, the newest
+folder of that repository: one `rustic backup` command with all the paths
+(`rustic backup ... /srv/family1 /srv/family2`). With the Docker image,
+`docker/lcsas-backup` does this from the `sources` in the config (#1302). The heir's default restore takes one snapshot, the newest
 of the repository ("latest"; tiers 1, 2 and 3 alike), so a run that makes
 two snapshots — two `rustic backup` commands, or a rustic profile with two
 `[[backup.snapshots]]` entries — gives the heir only the folder backed up
@@ -176,8 +176,9 @@ catalogued yet?" command.
       (`DeltaAnalyzer.split_gone`, `src/lcsas/packs/mirror_damage.py`).
       Without a `password_file`, or when the index cannot be read, the
       check is skipped (scan says so) and the pack is recorded as pruned,
-      as before.  Repair: see `docs/TROUBLESHOOTING.md`, "Mirror of ... is
-      damaged".
+      as before.  Repair: see
+      [occasional-tasks.md](../guides/occasional-tasks.md#when-a-command-stops),
+      "Mirror of ... is damaged".
    e. Compute unarchived totals via `get_unarchived` /
       `get_total_unarchived_bytes` (`DeltaAnalyzer`,
       `src/lcsas/packs/delta.py`), after steps c and d, so the count is
@@ -205,7 +206,7 @@ catalogued yet?" command.
   unavailable) flip back to `is_pruned = 0`, and the next `lcsas stage`
   selects them if they are not on a disc (#667).
 - Snapshots are upserted into the `snapshots` table.
-- stdout per repository:
+- stdout per repository (warnings and errors go to stderr, #1221):
   ```
   <name>:
     Packs on disk:  N
@@ -614,6 +615,6 @@ This is the `.packs` field of the `MirrorScanResult` returned by
 `docs/workflows/` for sibling docs covering bin-packing, staging, ISO
 mastering, ECC, burning, restore, consolidation, and META disc
 workflows. For the system-level picture (storage stages, disc catalog,
-schema v12), see [`docs/architecture.md`](../architecture.md); for the Rustic
+the schema), see [`docs/architecture.md`](../architecture.md); for the Rustic
 on-disk pack format the scanner walks, see
 [`docs/RESTIC_FORMAT_SPEC.md`](../RESTIC_FORMAT_SPEC.md).*

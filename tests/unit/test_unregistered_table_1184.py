@@ -110,9 +110,9 @@ def test_scan_ends_with_the_repo_add_and_exits_1(
     capsys.readouterr()
     assert main(["--config", str(config_path), "--catalog", str(db_path),
                  "scan", "--no-snapshots"]) == 0
-    out = capsys.readouterr().out
-    assert "no catalog repository is joined" not in out
-    assert "Next: stage the 2 pack(s)" in out
+    printed = capsys.readouterr()
+    assert "no catalog repository is joined" not in printed.err
+    assert "Next: stage the 2 pack(s)" in printed.out
 
 
 def test_scan_still_says_its_other_closing_lines(
@@ -252,9 +252,9 @@ def test_scan_repo_of_a_registered_set_says_nothing_of_the_other(
     rc = main(["--config", str(config_path), "--catalog", str(db_path),
                "scan", "--no-snapshots", "--repo", "alpha"])
     assert rc == 0
-    out = capsys.readouterr().out
-    assert "no catalog repository is joined" not in out
-    assert "Next: stage the 1 pack(s)" in out
+    got = capsys.readouterr()
+    assert "no catalog repository is joined" not in got.err
+    assert "Next: stage the 1 pack(s)" in got.out
 
 
 # ---------------------------------------------------------------------------

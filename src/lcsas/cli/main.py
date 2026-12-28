@@ -661,7 +661,8 @@ def main(argv: list[str] | None = None) -> int:
         # print() output still in the buffer meets a closed pipe here, not
         # as "Exception ignored ... BrokenPipeError" at exit (#968).
         try:
-            sys.stdout.flush()
+            if sys.stdout is not None:  # None: the shell closed it (`>&-`)
+                sys.stdout.flush()
         except BrokenPipeError:
             silence_stdout()
         return rc

@@ -871,8 +871,8 @@ disc catalog this tier relies on.
 | `cmd_restore_from_disc` validation paths | `tests/unit/test_restore_from_disc.py::TestFromDiscValidation` | Covered |
 | `cmd_restore_from_disc` hands the reader its search paths | `tests/unit/test_restore_from_disc.py::TestFromDiscHandsTheReader` | Covered |
 | `cmd_restore_from_disc` E2E, read-only discs, one and two discs | `tests/integration/test_owner_restore_commands.py` | Covered |
-| Generated `python_reader.py` run as subprocess | — | **Gap** |
-| `volume_info.json` shape | — | **Gap** (existence only) |
+| Generated `python_reader.py` run as a program | `tests/integration/test_tier3_heir_journey.py`, `tests/integration/test_restore_instructions_run.py` | Covered |
+| `volume_info.json` shape | `tests/unit/test_staging.py`, `tests/unit/test_left_off_note_1317.py` | Covered |
 | Single-file extraction API | — | **Gap** (by design — not exposed) |
 
 ---

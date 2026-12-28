@@ -14,9 +14,12 @@ process, a real SIGINT, a real pipe; real rustic and xorriso behind it.
 from __future__ import annotations
 
 import os
+import re
+import select
 import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -154,3 +157,103 @@ def test_closed_stdout_under_print_is_quiet(inst: ScratchInstall) -> None:
     assert "Exception ignored" not in err, err
     assert rc in (0, 141), err
     assert len(list((inst.root / "shares").glob("alpha-share-*-card.txt"))) == 5
+
+
+# ── Ctrl-C in the middle of ``restore exec`` (docs sweep, doc-4) ─────
+
+
+class _Terminal:
+    """``lcsas`` with a terminal for its questions: ``restore exec`` asks
+    for a disc only when a person can answer."""
+
+    def __init__(self, inst: ScratchInstall, *argv: str) -> None:
+        self._keys, stdin = os.openpty()
+        try:
+            self.proc = subprocess.Popen(
+                [sys.executable, "-m", "lcsas", "--config", str(inst.config),
+                 *argv],
+                stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                env=_env(inst), preexec_fn=_default_sigint,
+            )
+        finally:
+            os.close(stdin)
+        self.out = ""
+
+    def until(self, pattern: str, seconds: float = 120) -> re.Match[str]:
+        """Read on until what was printed since the last match has
+        *pattern*; a prompt ends with no newline, so by bytes."""
+        assert self.proc.stdout is not None
+        fd = self.proc.stdout.fileno()
+        seen = ""
+        deadline = time.monotonic() + seconds
+        while True:
+            found = re.search(pattern, seen)
+            if found:
+                return found
+            left = deadline - time.monotonic()
+            ready = select.select([fd], [], [], max(left, 0))[0]
+            chunk = os.read(fd, 4096).decode() if ready else ""
+            assert chunk, f"no {pattern!r} in: {self.out}"
+            seen += chunk
+            self.out += chunk
+
+    def type(self, line: str) -> None:
+        os.write(self._keys, f"{line}\n".encode())
+
+    def close(self) -> None:
+        if self.proc.poll() is None:
+            self.proc.kill()
+        rest, _ = self.proc.communicate(timeout=120)
+        self.out += (rest or b"").decode()
+        os.close(self._keys)
+
+
+@pytest.mark.parametrize("keep_cache", [False, True])
+def test_ctrl_c_during_restore_exec_leaves_no_cache_behind(
+    tmp_path: Path, keep_cache: bool,
+) -> None:
+    """One disc is read, the restore waits for the next one, and Ctrl-C
+    comes: exit 130, nothing in the restore folder, and the temporary
+    cache (as large as the backup) is gone from the staging area.  A cache
+    named with ``--cache-dir`` stays, so that a new run need not read that
+    disc again."""
+    inst = ScratchInstall(tmp_path / "install", repos=("alpha",))
+    # Two packs that do not fit on one TEST_TINY disc.
+    for name in ("one.bin", "two.bin"):
+        inst.backup("alpha", name, size=700_000)
+    inst.add_repos()
+    assert inst.lcsas("scan") == 0
+    assert inst.lcsas("stage") == 0
+    (session,) = inst.sessions()
+    inst.mark_burned(session)
+    discs = inst.disc_trees()
+    assert len(discs) == 2, sorted(discs)
+
+    target = tmp_path / "restored"
+    cache = tmp_path / "cache"
+    flags = ["--cache-dir", str(cache)] if keep_cache else []
+    asks = r"Mount disc '(\w+)' and enter mount path [^:]*: "
+    term = _Terminal(inst, "restore", "exec", "--repo", "alpha", *flags,
+                     "latest", str(target))
+    try:
+        first = term.until(asks)[1]
+        term.type(str(discs[first]))
+        second = term.until(asks)[1]
+        assert second != first, term.out
+        temporary = list(inst.staging.glob("lcsas-restore-*"))
+        folder = cache if keep_cache else temporary[0]
+        assert len(temporary) == (0 if keep_cache else 1), temporary
+        copied = [p for p in (folder / "data").rglob("*") if p.is_file()]
+        assert copied, "no pack was copied before the interrupt"
+        term.proc.send_signal(signal.SIGINT)
+        term.proc.wait(timeout=120)
+    finally:
+        term.close()
+
+    assert term.proc.returncode == 130, term.out
+    assert "Traceback" not in term.out, term.out
+    assert "KeyboardInterrupt" not in term.out, term.out
+    assert list(inst.staging.glob("lcsas-restore-*")) == []
+    assert not [p for p in target.rglob("*") if p.is_file()]
+    if keep_cache:
+        assert all(p.is_file() for p in copied)

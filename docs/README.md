@@ -49,10 +49,11 @@ Task-oriented walkthroughs for running an archive and restoring from it:
   afterwards: the monthly and yearly checks, a new repository or location,
   a damaged or lost disc, a password change, a lost master catalog, a lost
   mirror, a lost computer, consolidation, a new META disc.
-- [guides/recovery-runbook.md](guides/recovery-runbook.md) — owner-side Linux
-  restore context. The heir's steps are `recovery/docs/RESTORE.txt`.
-- [TROUBLESHOOTING.md](TROUBLESHOOTING.md) — diagnosing and
-  fixing common failures.
+- [../recovery/docs/RESTORE.txt](../recovery/docs/RESTORE.txt) and
+  [RESTORE_WINDOWS.txt](../recovery/docs/RESTORE_WINDOWS.txt) — the heir's
+  steps for a restore, also on the META disc.
+- [TROUBLESHOOTING.md](TROUBLESHOOTING.md) — when a restore stops with an
+  error.
 - [RECOVERY_GUIDE.md](RECOVERY_GUIDE.md) — emergency router to the OS-specific
   restore path (Linux, macOS, Windows, live USB, disc-only fallback).
 - [ESTATE_PLANNING.md](ESTATE_PLANNING.md) — handing the archive to an heir.
@@ -64,9 +65,12 @@ Task-oriented walkthroughs for running an archive and restoring from it:
 
 ## Workflows
 
-- [WORKFLOWS.md](WORKFLOWS.md) — the workflow matrix: the catalog of every
-  supported workflow, the variant-axis registry, and one detail file per
-  workflow under [workflows/](workflows/).
+The maintainer's reference. An owner follows the guides above.
+
+- [WORKFLOWS.md](WORKFLOWS.md) — which page covers which command, and the
+  variants. One page for each group of commands is under
+  [workflows/](workflows/): what each step does in the code, and which test
+  covers what.
 
 ## Development
 
@@ -113,5 +117,6 @@ heir on a machine with nothing else installed:
 
 ## Project root
 
-- [../README.md](../README.md) — developer intro and usage guide.
+- [../README.md](../README.md) — the front page: what LCSAS is, the META disc,
+  development.
 - `CLAUDE.md` at the top of the source repository (not on this disc) — architecture map and contributor guidance.

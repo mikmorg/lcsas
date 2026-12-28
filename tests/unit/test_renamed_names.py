@@ -222,7 +222,7 @@ def test_removed_config_key_is_an_error_saying_what_to_do(tmp_path, text, messag
 def test_old_config_key_fails_a_command_with_the_message(tmp_path, capsys):
     cfg = _toml(tmp_path, '[paths]\ndatabase = "x.db"\n')
     assert main(["--config", str(cfg), "status"]) == 1
-    assert "[paths] database was renamed: use catalog" in capsys.readouterr().out
+    assert "[paths] database was renamed: use catalog" in capsys.readouterr().err
 
 
 def test_new_config_keys_load(tmp_path):

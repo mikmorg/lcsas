@@ -115,7 +115,7 @@ def test_ambiguous_name_asks_for_the_id(tmp_path: Path, capsys) -> None:
     conn.close()
     # "FAMILY" matches both case-insensitively.
     assert main(["--catalog", str(db), "repo", "retire", "FAMILY"]) == 1
-    assert "matches 2 repositories" in capsys.readouterr().out
+    assert "matches 2 repositories" in capsys.readouterr().err
 
 
 def test_consolidate_takes_labels(tmp_path: Path, capsys) -> None:
@@ -134,4 +134,4 @@ def test_consolidate_takes_labels(tmp_path: Path, capsys) -> None:
     rc_id = main(["--catalog", str(db), "consolidate", str(vol.volume_id)])
     assert rc_label == rc_id
     assert main(["--catalog", str(db), "consolidate", "LCSAS_NOPE_0001"]) == 1
-    assert "Volume 'LCSAS_NOPE_0001' not found" in capsys.readouterr().out
+    assert "Volume 'LCSAS_NOPE_0001' not found" in capsys.readouterr().err

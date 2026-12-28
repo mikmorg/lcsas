@@ -626,10 +626,10 @@ class TestMigrateV4ToV5:
         conn.close()
 
         assert main(["--catalog", str(db), "init"]) == 1
-        out = capsys.readouterr().out
-        assert "Unexpected error" not in out
-        assert "schema is v4" in out
-        assert "v1.0.0-rc9" in out
+        err = capsys.readouterr().err
+        assert "Unexpected error" not in err
+        assert "schema is v4" in err
+        assert "v1.0.0-rc9" in err
         conn = sqlite3.connect(db)
         assert get_schema_version(conn) == 4
         conn.close()

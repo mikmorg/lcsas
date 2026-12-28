@@ -1008,7 +1008,7 @@ class TestReburnVerifyFailOnV5Catalog:
 
 
 # =========================================================================
-# KEY-08: key-escrow drift abort + override
+# KEY-08: password-split drift abort + override
 # =========================================================================
 
 

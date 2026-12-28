@@ -218,7 +218,7 @@ def test_every_nothing_to_stage_message_has_the_words_the_script_looks_for(
 
 def test_the_guides_install_and_name_it() -> None:
     install = (REPO / "docs" / "guides" / "docker-install.md").read_text()
-    assert "install -m 0755 ./lcsas ./rustic-c ./lcsas-stage-all ~/bin/" in install
+    assert "./lcsas-stage-all ~/bin/" in install
     assert "| `LCSAS_STAGE_ORDER` |" in install
     routine = (REPO / "docs" / "guides" / "two-media-routine.md").read_text()
     assert 'export LCSAS_STAGE_ORDER="offsite home"' in routine

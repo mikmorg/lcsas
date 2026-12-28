@@ -185,9 +185,9 @@ def test_damaged_master_names_the_file_and_the_rebuild(
     damaged = inst.root / "damaged.db"
     before = damaged.read_bytes()
     assert main(["--catalog", str(damaged), "status"]) == 1
-    out = capsys.readouterr().out
-    assert f"The catalog at {damaged} is damaged or is not a catalog" in out
-    assert "lcsas catalog rebuild --output" in out
+    err = capsys.readouterr().err
+    assert f"The catalog at {damaged} is damaged or is not a catalog" in err
+    assert "lcsas catalog rebuild --output" in err
     assert damaged.read_bytes() == before
 
 
@@ -197,9 +197,9 @@ def test_v3_master_is_refused_by_a_read_only_command(
     """`status` reads without migrating; it now meets the same refusal as
     `init` (#822) instead of "no such column: vc.last_verified_at"."""
     assert main(["--catalog", str(inst.root / "v3.db"), "status"]) == 1
-    out = capsys.readouterr().out
-    assert "no such column" not in out
-    assert "This LCSAS build migrates catalogs from schema v5 on" in out
+    err = capsys.readouterr().err
+    assert "no such column" not in err
+    assert "This LCSAS build migrates catalogs from schema v5 on" in err
 
 
 def test_location_refusals_change_nothing(
@@ -229,4 +229,4 @@ def test_unexpected_error_is_kept_for_real_bugs(
 
     monkeypatch.setattr(status_mod, "_cmd_status", _boom)
     assert main(["--catalog", str(tmp_path / "c.db"), "status"]) == 1
-    assert "Unexpected error" in capsys.readouterr().out
+    assert "Unexpected error" in capsys.readouterr().err

@@ -897,9 +897,9 @@ def test_reconcile_warns_when_a_ghost_has_a_burned_sibling(
     capsys.readouterr()
 
     assert main(["--catalog", str(db), "catalog", "reconcile"]) == 1
-    out = capsys.readouterr().out
-    assert "Burned volume(s) of the same burn session: TEST_A_0005." in out
-    assert "name TEST_A_0006" in out
+    err = capsys.readouterr().err
+    assert "Burned volume(s) of the same burn session: TEST_A_0005." in err
+    assert "name TEST_A_0006" in err
 
 
 def test_an_abort_with_nothing_burned_says_nothing_of_lists(

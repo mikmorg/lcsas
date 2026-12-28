@@ -570,21 +570,21 @@ class TestSplitRecordsState:
             "password", "split", "--repo", "alpha",
             "--password-file", str(pw_file), "--output", str(out),
         ]) == 1
-        # Reminder still printed; plus a loud "not recorded" error (the
-        # CLI logger writes to stdout, see lcsas.log._StdoutHandler).
+        # Reminder still printed; plus a loud "not recorded" error, on
+        # stderr.
         captured = capsys.readouterr()
         assert "NEXT STEP" in captured.out
-        assert "was NOT recorded" in captured.out
+        assert "was NOT recorded" in captured.err
         # The cards stay valid: never "split again", which would make
         # cards that cannot combine with these (#1087).
         assert len(_share_mnemonic_files(out)) == 5
-        assert "Re-run with --config" not in captured.out
-        assert "Do NOT run 'password split' again" in captured.out
+        assert "Re-run with --config" not in captured.err
+        assert "Do NOT run 'password split' again" in captured.err
         assert (
             "password split --repo alpha --record-existing --share-file "
             f"{out / 'alpha-share-1-card.txt'}"
-        ) in captured.out
-        assert captured.out.rstrip().endswith("alpha-share-1-card.txt")
+        ) in captured.err
+        assert captured.err.rstrip().endswith("alpha-share-1-card.txt")
 
     def test_catalog_write_failure_advice_records_the_same_split(
         self, tmp_path: Path, capsys, monkeypatch,
@@ -615,7 +615,7 @@ class TestSplitRecordsState:
             "--config", str(cfg),
             "password", "split", "--repo", "alpha", "--output", str(out),
         ]) == 1
-        text = capsys.readouterr().out
+        text = capsys.readouterr().err
         assert "The split was NOT recorded in the catalog: database or disk is full." in text
         assert "re-run 'lcsas --config ... password split --repo" not in text
         assert "Do NOT run 'password split' again" in text
@@ -659,7 +659,7 @@ class TestSplitRecordsState:
             "password", "split", "--repo", "alpha", "-k", "2", "-n", "3",
             "--output", str(out),
         ]) == 1
-        text = capsys.readouterr().out
+        text = capsys.readouterr().err
         assert ("First set split = true, split_threshold = 2 and "
                 "split_shares = 3 under [repos.alpha]") in text
 
@@ -823,16 +823,16 @@ class TestSplitRecordedUnderRepoId:
             "--config", str(cfg),
             "password", "split", "--repo", "alpha", "--output", str(out),
         ]) == 1
-        msg = capsys.readouterr().out
+        got = capsys.readouterr()
         db = (tmp_path / "catalog.db").resolve()
         mirror = (tmp_path / "mirror").resolve()
         assert (
             f"Repository 'alpha' is not registered in the catalog at {db}. "
             f"Register it first with 'lcsas --config ... repo add alpha "
             f"{mirror}', then split again. No shares were written."
-        ) in msg
+        ) in got.err
         assert not out.exists()
-        assert "Wrote" not in msg
+        assert "Wrote" not in got.out
 
     def test_no_catalog_refused_before_any_share(
         self, tmp_path: Path, capsys
@@ -843,7 +843,7 @@ class TestSplitRecordedUnderRepoId:
             "--config", str(cfg),
             "password", "split", "--repo", "alpha", "--output", str(out),
         ]) == 1
-        msg = capsys.readouterr().out
+        msg = capsys.readouterr().err
         db = (tmp_path / "catalog.db").resolve()
         mirror = (tmp_path / "mirror").resolve()
         assert (
@@ -867,7 +867,7 @@ class TestSplitRecordedUnderRepoId:
             "--config", str(cfg),
             "password", "split", "--repo", "alpha", "--output", str(out),
         ]) == 1
-        msg = capsys.readouterr().out
+        msg = capsys.readouterr().err
         assert "More than one repository in the catalog has the mirror path" in msg
         assert "No shares were written." in msg
         assert not out.exists()
@@ -885,7 +885,7 @@ class TestSplitRecordedUnderRepoId:
             "--config", str(cfg),
             "password", "split", "--repo", "alpha", "--output", str(out),
         ]) == 1
-        msg = capsys.readouterr().out
+        msg = capsys.readouterr().err
         assert "Could not open the catalog at" in msg
         assert "No shares were written." in msg
         assert "Split succeeded but recording it in the catalog failed" not in msg
@@ -913,7 +913,7 @@ class TestSplitRecordedUnderRepoId:
             "--config", str(cfg),
             "password", "split", "--repo", "alpha", "--output", str(out),
         ]) == 1
-        msg = capsys.readouterr().out
+        msg = capsys.readouterr().err
         assert f"Could not open the catalog at {db}: {damage}" in msg
         assert "No shares were written." in msg
         assert "Unexpected error" not in msg
@@ -956,14 +956,14 @@ class TestSplitRecordedUnderRepoId:
 class TestSplitErrors:
     def test_no_password_source_no_config(self, tmp_path: Path, capsys) -> None:
         assert main(["password", "split", "--repo", "alpha"]) == 1
-        assert "No password source" in capsys.readouterr().out
+        assert "No password source" in capsys.readouterr().err
 
     def test_repo_not_in_config(self, tmp_path: Path, capsys) -> None:
         cfg = _config_file(tmp_path)
         assert main([
             "--config", str(cfg), "password", "split", "--repo", "ghost",
         ]) == 1
-        assert "not defined in the config" in capsys.readouterr().out
+        assert "not defined in the config" in capsys.readouterr().err
 
     def test_repo_has_no_password_file(self, tmp_path: Path, capsys) -> None:
         mirror = tmp_path / "mirror"
@@ -980,14 +980,14 @@ class TestSplitErrors:
         assert main([
             "--config", str(cfg), "password", "split", "--repo", "alpha",
         ]) == 1
-        assert "no password_file configured" in capsys.readouterr().out
+        assert "no password_file configured" in capsys.readouterr().err
 
     def test_password_file_missing(self, tmp_path: Path, capsys) -> None:
         assert main([
             "password", "split", "--repo", "alpha",
             "--password-file", str(tmp_path / "nope"),
         ]) == 1
-        assert "Password file does not exist" in capsys.readouterr().out
+        assert "Password file does not exist" in capsys.readouterr().err
 
     def test_keyshare_error_surfaced(self, tmp_path: Path, capsys) -> None:
         # threshold > shares is invalid -> KeyShareError from split_secret.
@@ -997,7 +997,7 @@ class TestSplitErrors:
             "--threshold", "5", "--shares", "2",
             "--password-file", str(pw_file), "--output", str(tmp_path / "s"),
         ]) == 1
-        assert "Could not split password" in capsys.readouterr().out
+        assert "Could not split password" in capsys.readouterr().err
 
     def test_oversized_password_surfaced(self, tmp_path: Path, capsys) -> None:
         pw_file = tmp_path / "big"
@@ -1006,7 +1006,7 @@ class TestSplitErrors:
             "password", "split", "--repo", "alpha",
             "--password-file", str(pw_file), "--output", str(tmp_path / "s"),
         ]) == 1
-        assert "Could not split password" in capsys.readouterr().out
+        assert "Could not split password" in capsys.readouterr().err
 
     def test_password_too_long_for_a_card_is_refused(
         self, tmp_path: Path, capsys,
@@ -1022,8 +1022,8 @@ class TestSplitErrors:
                 "--password-file", str(pw_file), "--output", str(out_dir),
             ]) == 1
             assert out_dir.exists() is fits
-            out = capsys.readouterr().out
-            assert ("too long for share cards" in out) is not fits
+            err = capsys.readouterr().err
+            assert ("too long for share cards" in err) is not fits
 
     def test_missing_repo_arg_exits(self, tmp_path: Path) -> None:
         # argparse 'required=True' -> SystemExit(2).
@@ -1201,7 +1201,7 @@ class TestCombineErrors:
 class TestKeyRouter:
     def test_key_no_subcommand(self, capsys) -> None:
         assert main(["password"]) == 2
-        assert "Usage: lcsas password" in capsys.readouterr().out
+        assert "Usage: lcsas password" in capsys.readouterr().err
 
 
 # --------------------------------------------------------------------------
@@ -1353,7 +1353,7 @@ class TestSplitVerifiesAtWrite:
         ])
         assert rc == 1
         captured = capsys.readouterr()
-        assert "FAILED VERIFICATION" in captured.out
+        assert "FAILED VERIFICATION" in captured.err
         assert "Wrote" not in captured.out
 
     def test_split_rejects_wrong_repo_password(
@@ -1368,7 +1368,7 @@ class TestSplitVerifiesAtWrite:
             "--output", str(out),
         ])
         assert rc == 1
-        err = capsys.readouterr().out
+        err = capsys.readouterr().err
         assert "does NOT unlock repository 'alpha'" in err
         assert "keys" in err
         assert "--allow-unchecked-password" in err
@@ -1399,7 +1399,7 @@ class TestSplitVerifiesAtWrite:
             "--output", str(out),
         ])
         assert rc == 1
-        err = capsys.readouterr().out
+        err = capsys.readouterr().err
         assert "keys directory not found" in err
         assert str(tmp_path / "mirror" / "keys") in err
         assert not out.exists() or not list(out.glob("*"))
@@ -1421,7 +1421,7 @@ class TestSplitVerifiesAtWrite:
             "--output", str(out),
         ])
         assert rc == 1
-        err = capsys.readouterr().out
+        err = capsys.readouterr().err
         assert "unreadable or corrupt" in err
         assert "does NOT unlock" not in err
         assert "--allow-unchecked-password" in err
@@ -1452,7 +1452,7 @@ class TestSplitVerifiesAtWrite:
             "--output", str(tmp_path / "shares"),
         ])
         assert rc == 1
-        err = capsys.readouterr().out
+        err = capsys.readouterr().err
         assert "does NOT unlock repository 'alpha' (1 key file(s) checked" in err
         assert "1 more could not be read" in err
         assert "00" * 32 in err
@@ -1471,11 +1471,11 @@ class TestSplitVerifiesAtWrite:
                  "verify": ["--password-file", str(tmp_path / "alpha.pw")]}
         assert main(["--config", str(cfg), "password", command, "--repo",
                      "alpha", *extra[command]]) == 1
-        out = capsys.readouterr().out
-        assert "does NOT unlock repository 'alpha' (1 key file(s) checked" in out
-        assert "could not be read" not in out
-        assert "Repair" not in out
-        assert "Thumbs.db" not in out
+        err = capsys.readouterr().err
+        assert "does NOT unlock repository 'alpha' (1 key file(s) checked" in err
+        assert "could not be read" not in err
+        assert "Repair" not in err
+        assert "Thumbs.db" not in err
 
     def test_only_stray_files_is_no_key_file(
         self, tmp_path: Path, capsys,
@@ -1488,7 +1488,7 @@ class TestSplitVerifiesAtWrite:
         assert main(["--config", str(cfg), "password", "verify", "--repo",
                      "alpha", "--password-file",
                      str(tmp_path / "alpha.pw")]) == 1
-        assert f"no key files under {keys}" in capsys.readouterr().out
+        assert f"no key files under {keys}" in capsys.readouterr().err
         # The card is made, and says that nothing was checked.
         assert main(["--config", str(cfg), "password", "card"]) == 0
         said = capsys.readouterr()
@@ -1707,17 +1707,17 @@ class TestKeyVerify:
         verify = ["--config", str(cfg), "password", "verify", "--repo",
                   "alpha", "--password-file", str(tmp_path / "alpha.pw")]
         assert main(verify) == 0
-        assert "key files" not in capsys.readouterr().out
+        assert "key files" not in capsys.readouterr().err
         other = "0b" * 32
         _make_key_file(tmp_path / "mirror" / "keys", b"another one", other)
         assert main(verify) == 0
-        out = capsys.readouterr().out
-        assert "OK: the password unlocks 'alpha'" in out
+        got = capsys.readouterr()
+        assert "OK: the password unlocks 'alpha'" in got.out
         assert ("Repository 'alpha' has 2 key files, and every disc carries "
                 f"them all. This password does not open 1 of them: {other}."
-                ) in out
+                ) in got.err
         assert (f"--password-file {tmp_path / 'alpha.pw'} key remove ID"
-                ) in out
+                ) in got.err
 
     def test_key_verify_of_an_old_password_never_offers_the_key_in_use(
         self, tmp_path: Path, capsys
@@ -1733,20 +1733,20 @@ class TestKeyVerify:
         verify = ["--config", str(cfg), "password", "verify", "--repo",
                   "alpha", "--password-file", str(old_file)]
         assert main(verify) == 0
-        out = capsys.readouterr().out
+        err = capsys.readouterr().err
         assert (f"This password opens {old}, and the password in use, in "
                 f"{tmp_path / 'alpha.pw'}, does not: it opens {in_use}. "
                 "Remove neither until password_file holds the password you "
-                "keep.") in out
-        assert "key remove" not in out
+                "keep.") in err
+        assert "key remove" not in err
         # One that neither opens may go: with the password in use.
         _make_key_file(keys, b"another one", third)
         assert main(verify) == 0
-        out = capsys.readouterr().out
-        assert f"Neither password opens 1 of them: {third}." in out
+        err = capsys.readouterr().err
+        assert f"Neither password opens 1 of them: {third}." in err
         assert (f"--password-file {tmp_path / 'alpha.pw'} key remove ID"
-                ) in out
-        assert str(old_file) not in out
+                ) in err
+        assert str(old_file) not in err
 
     def test_key_verify_gives_no_removal_command_without_the_password_in_use(
         self, tmp_path: Path, capsys
@@ -1759,10 +1759,10 @@ class TestKeyVerify:
         _make_key_file(tmp_path / "mirror" / "keys", b"another one", other)
         assert main(["--config", str(cfg), "password", "verify", "--repo",
                      "alpha", "--password-file", str(good)]) == 0
-        out = capsys.readouterr().out
-        assert f"This password does not open 1 of them: {other}." in out
-        assert "key remove" not in out
-        assert "set password_file to the password you keep" in out
+        err = capsys.readouterr().err
+        assert f"This password does not open 1 of them: {other}." in err
+        assert "key remove" not in err
+        assert "set password_file to the password you keep" in err
 
     def test_key_verify_detects_stale_shares(
         self, tmp_path: Path, capsys
@@ -1791,7 +1791,7 @@ class TestKeyVerify:
             "--share-file", str(cards[0]), "--share-file", str(cards[1]),
         ])
         assert rc != 0
-        assert "does NOT unlock repository 'alpha'" in capsys.readouterr().out
+        assert "does NOT unlock repository 'alpha'" in capsys.readouterr().err
 
     def test_key_verify_reconstruction_failure(
         self, tmp_path: Path, capsys
@@ -1812,13 +1812,13 @@ class TestKeyVerify:
             "--share-file", str(cards[0]),
         ])
         assert rc != 0
-        assert "Reconstruction failed" in capsys.readouterr().out
+        assert "Reconstruction failed" in capsys.readouterr().err
 
     def test_key_verify_requires_config(self, tmp_path: Path, capsys) -> None:
         rc = main(["password", "verify", "--repo", "alpha",
                    "--password-file", str(tmp_path / "x")])
         assert rc == 1
-        assert "A config is required for" in capsys.readouterr().out
+        assert "A config is required for" in capsys.readouterr().err
 
     def test_key_verify_requires_exactly_one_source(
         self, tmp_path: Path, capsys
@@ -1827,7 +1827,7 @@ class TestKeyVerify:
         # Neither source.
         rc = main(["--config", str(cfg), "password", "verify", "--repo", "alpha"])
         assert rc == 2
-        assert "EITHER" in capsys.readouterr().out
+        assert "EITHER" in capsys.readouterr().err
         # Both sources.
         out = tmp_path / "shares"
         main([
@@ -1844,7 +1844,7 @@ class TestKeyVerify:
             "--share-file", str(cards[0]),
         ])
         assert rc == 2
-        assert "EITHER" in capsys.readouterr().out
+        assert "EITHER" in capsys.readouterr().err
 
     def test_key_verify_unknown_repo(self, tmp_path: Path, capsys) -> None:
         cfg = _config_file(tmp_path)
@@ -1854,11 +1854,11 @@ class TestKeyVerify:
             "--password-file", str(tmp_path / "alpha.pw"),
         ])
         assert rc == 1
-        assert "not defined in the config" in capsys.readouterr().out
+        assert "not defined in the config" in capsys.readouterr().err
 
     def test_key_router_lists_verify(self, capsys) -> None:
         assert main(["password"]) == 2
-        assert "verify" in capsys.readouterr().out
+        assert "verify" in capsys.readouterr().err
 
 
 # --------------------------------------------------------------------------
@@ -1927,13 +1927,13 @@ class TestKeyCard:
     def test_key_card_requires_config(self, capsys) -> None:
         rc = main(["password", "card", "--repo", "alpha"])
         assert rc == 1
-        assert "config" in capsys.readouterr().out.lower()
+        assert "config" in capsys.readouterr().err.lower()
 
     def test_key_card_unknown_repo(self, tmp_path: Path, capsys) -> None:
         cfg = _config_file(tmp_path)
         rc = main(["--config", str(cfg), "password", "card", "--repo", "ghost"])
         assert rc == 1
-        assert "not defined in the config" in capsys.readouterr().out
+        assert "not defined in the config" in capsys.readouterr().err
 
     def test_key_card_check_mode(self, tmp_path: Path, capsys) -> None:
         pw_file = _write_pw_file(tmp_path / "typed.pw")
@@ -1960,7 +1960,7 @@ class TestKeyCard:
         pw_file = _write_pw_file(tmp_path / "typed.pw")
         rc = main(["password", "card", "--check", str(pw_file)])
         assert rc == 2
-        assert "--code" in capsys.readouterr().out
+        assert "--code" in capsys.readouterr().err
 
     def test_key_card_check_missing_file(self, tmp_path: Path, capsys) -> None:
         rc = main([
@@ -1968,12 +1968,12 @@ class TestKeyCard:
             "--code", "abcd",
         ])
         assert rc == 1
-        assert "does not exist" in capsys.readouterr().out
+        assert "does not exist" in capsys.readouterr().err
 
     def test_key_card_code_without_check(self, capsys) -> None:
         rc = main(["password", "card", "--code", "abcd"])
         assert rc == 2
-        assert "--check" in capsys.readouterr().out
+        assert "--check" in capsys.readouterr().err
 
     def test_key_card_missing_password_file(self, tmp_path: Path, capsys) -> None:
         cfg = _config_file(tmp_path)
@@ -1981,11 +1981,11 @@ class TestKeyCard:
         (tmp_path / "alpha.pw").unlink()
         rc = main(["--config", str(cfg), "password", "card", "--repo", "alpha"])
         assert rc == 1
-        assert "does not exist" in capsys.readouterr().out
+        assert "does not exist" in capsys.readouterr().err
 
     def test_key_card_router_lists_card(self, capsys) -> None:
         assert main(["password"]) == 2
-        assert "card" in capsys.readouterr().out
+        assert "card" in capsys.readouterr().err
 
 
 class TestPerRepoDefaults:

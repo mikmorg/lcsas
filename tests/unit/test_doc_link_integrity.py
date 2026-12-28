@@ -127,3 +127,94 @@ def test_doc_cross_references_resolve() -> None:
         "doc cross-references that no longer resolve (a rename rotted the "
         "link; repoint it to the file's current path):\n" + "\n".join(broken)
     )
+
+
+# ── #anchors (docs sweep, doc-2) ────────────────────────────────────
+
+_FENCE = re.compile(r"\s*(?:```|~~~)")
+_INLINE_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+
+
+def _prose_lines(text: str) -> list[tuple[int, str]]:
+    """The numbered lines outside fenced code."""
+    out: list[tuple[int, str]] = []
+    inside = False
+    for n, line in enumerate(text.splitlines(), 1):
+        if _FENCE.match(line):
+            inside = not inside
+        elif not inside:
+            out.append((n, line))
+    return out
+
+
+def _anchors(text: str) -> set[str]:
+    """The anchor GitHub gives each heading; a repeated one gets -1, -2."""
+    seen: dict[str, int] = {}
+    found: set[str] = set()
+    for _n, line in _prose_lines(text):
+        m = re.match(r"#{1,6} +(.+?)\s*#*$", line)
+        if not m:
+            continue
+        words = _INLINE_LINK.sub(r"\1", m.group(1)).lower()
+        slug = re.sub(r"[^\w\- ]", "", words).replace(" ", "-")
+        count = seen.get(slug, 0)
+        seen[slug] = count + 1
+        found.add(slug if not count else f"{slug}-{count}")
+    return found
+
+
+def test_anchor_rules() -> None:
+    text = "# A `b c` / d\n## A `b c` / d\n```\n# not one\n```\n## [X y](z.md)!\n"
+    assert _anchors(text) == {"a-b-c--d", "a-b-c--d-1", "x-y"}
+
+
+def test_doc_anchors_resolve() -> None:
+    """A link to a section must name a heading that is there, in the same
+    page or in another one.  Two links of location-management.md still
+    named the ``lcsas copy`` commands after they became ``lcsas disc``."""
+    docs = [REPO_ROOT / "README.md", *sorted((REPO_ROOT / "docs").rglob("*.md"))]
+    broken: list[str] = []
+    checked = 0
+    for doc in docs:
+        for n, line in _prose_lines(doc.read_text(encoding="utf-8")):
+            for target in _MD_LINK.findall(line):
+                path, hash_, anchor = target.partition("#")
+                if not hash_ or "://" in target:
+                    continue
+                page = (doc.parent / path).resolve() if path else doc
+                if page.suffix != ".md" or not page.is_file():
+                    continue  # a missing file fails the test above
+                checked += 1
+                if anchor not in _anchors(page.read_text(encoding="utf-8")):
+                    broken.append(f"{doc.relative_to(REPO_ROOT)}:{n}: {target}")
+    assert checked > 100, f"only {checked} anchors found: scanner broken?"
+    assert not broken, "links to a section that is not there:\n" + "\n".join(broken)
+
+
+def _wrong_way_links(text: str) -> list[str]:
+    """Links that say "below" or "above" to a section on the other side."""
+    lines = _prose_lines(text)
+    at: dict[str, int] = {}
+    for n, line in lines:
+        m = re.match(r"#{1,6} +", line)
+        if m:
+            for slug in _anchors(line):
+                at.setdefault(slug, n)
+    bad = []
+    for n, line in lines:
+        for word, slug in re.findall(r"\[(below|above)\]\(#([^)]+)\)", line):
+            if slug in at and (at[slug] > n) != (word == "below"):
+                bad.append(f"{n}: [{word}](#{slug})")
+    return bad
+
+
+def test_below_and_above_point_the_right_way() -> None:
+    """A page read as plain text on the META disc has no links to click:
+    "see below" must be below (#1224, owner-docs-4)."""
+    assert _wrong_way_links("[below](#a)\n# A\n[above](#a)\n") == []
+    assert _wrong_way_links("[above](#a)\n# A\n[below](#a)\n") == [
+        "1: [above](#a)", "3: [below](#a)"]
+    bad = [f"{doc.relative_to(REPO_ROOT)}:{hit}"
+           for doc in sorted((REPO_ROOT / "docs").rglob("*.md"))
+           for hit in _wrong_way_links(doc.read_text(encoding="utf-8"))]
+    assert not bad, "the section is on the other side:\n" + "\n".join(bad)

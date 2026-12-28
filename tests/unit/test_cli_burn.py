@@ -14,8 +14,8 @@ class TestCmdBurnSession:
     def test_burn_session_requires_config(self, capsys):
         result = main(["burn", "--session", "latest"])
         assert result == 1
-        out = capsys.readouterr().out
-        assert "required" in out.lower()
+        err = capsys.readouterr().err
+        assert "required" in err.lower()
 
     def test_burn_session_is_optional(self):
         """#1009: `--session` defaults to the one session waiting to be
@@ -94,8 +94,8 @@ class TestCmdBurnIso:
         result = main(["burn-iso", str(iso),
                        "--emit-receipt", str(tmp_path / "r")])
         assert result == 2
-        out = capsys.readouterr().out
-        assert "--location" in out
+        err = capsys.readouterr().err
+        assert "--location" in err
 
     def test_burn_iso_label_defaults_to_the_iso_volume_id(self, tmp_path):
         """#514: `lcsas stage` writes <session>/<LABEL>.iso, so the parent

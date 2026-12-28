@@ -86,10 +86,10 @@ class TestBurnLocationStrict:
 
         assert result == 1, "burn must exit non-zero on unknown location"
 
-        out = capsys.readouterr().out
-        assert "home-safe" in out, "error message must mention the typo'd name"
+        err = capsys.readouterr().err
+        assert "home-safe" in err, "error message must mention the typo'd name"
         # Error should hint at the close match.
-        assert "home_safe" in out, (
+        assert "home_safe" in err, (
             "error message should suggest the close existing location"
         )
 

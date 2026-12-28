@@ -1,8 +1,9 @@
 """The re-verification schedules have one home (Q21).
 
-``docs/workflows/verify-and-audit.md`` ("Re-verification schedules") is
-the one place that says how often to read discs back and when to
-re-burn.  Every disc carries the long-term schedule in DISC_CARE.txt
+``docs/guides/occasional-tasks.md`` ("The monthly and yearly checks") has
+the owner schedule (#1224), and ``docs/workflows/verify-and-audit.md``
+("Re-verification schedules") the long-term one and a pointer to the
+owner's.  Every disc carries the long-term schedule in DISC_CARE.txt
 (``HolographicInjector.write_disc_care``), so the two texts must say the
 same thing.  The READINESS checklist follows the owner schedule.
 
@@ -27,6 +28,7 @@ from lcsas.staging.metadata import HolographicInjector
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 VERIFY_DOC = REPO_ROOT / "docs" / "workflows" / "verify-and-audit.md"
+OWNER_DOC = REPO_ROOT / "docs" / "guides" / "occasional-tasks.md"
 CHECKLIST = REPO_ROOT / "docs" / "development" / "recovery" / "READINESS_CHECKLIST.txt"
 
 
@@ -150,8 +152,40 @@ def test_no_disc_is_reburned_on_a_time_interval(tmp_path: Path) -> None:
         assert not any("Even M-DISC ages" in b for b in bullets), bullets
 
 
+def _owner_schedule() -> str:
+    text = OWNER_DOC.read_text(encoding="utf-8")
+    start = text.index("\n## The monthly and yearly checks\n")
+    return text[start:text.index("\n## ", start + 1)]
+
+
+def test_the_owner_schedule_is_whole_in_the_owner_guide() -> None:
+    """#1224 (owner-docs-4), #1226 (cli-ux-15): it was split over two
+    pages with different commands."""
+    text = _owner_schedule()
+    for heading in ("Every month: read some discs back",
+                    "Every month: a test restore",
+                    "Every year: check the cards and the META disc",
+                    "Every year: the drill", "When the server has no drive"):
+        assert f"\n### {heading}\n" in text, heading
+    flat = _squash(text)
+    assert "At once after any read error" in flat
+    assert "that lists only the overdue ones" in flat
+    assert "`verify_days = 1095`" in flat
+    on_a_timer = [s for s in _sentences(text)
+                  if _REBURN.search(s) and _INTERVAL.search(s)]
+    assert not on_a_timer, on_a_timer
+    # The maintainer's page keeps the heading and gives no second copy.
+    pointer = _doc_schedules_section()
+    pointer = pointer[pointer.index("\n### Owner schedule\n"):
+                      pointer.index("\n### Long-term schedule\n")]
+    assert "occasional-tasks.md#the-monthly-and-yearly-checks" in pointer
+    assert "occasional-tasks.md#when-the-server-has-no-drive" in pointer
+    assert "```" not in pointer
+
+
 def test_checklist_follows_the_owner_schedule() -> None:
     text = CHECKLIST.read_text(encoding="utf-8")
+    assert "docs/guides/occasional-tasks.md" in text
     assert "docs/workflows/verify-and-audit.md" in text
     item = text[text.index("[ ] DISC READABILITY SCAN"):]
     item = item[: item.index("[ ] OFFSITE COPY CHECK")]

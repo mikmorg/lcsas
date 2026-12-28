@@ -157,9 +157,9 @@ def test_a_disc_recorded_lost_is_not_read(cfg, monkeypatch, capsys) -> None:  # 
     capsys.readouterr()
     assert main(["--config", str(cfg), "verify", "V2",
                  "--location", "Home"]) == 1
-    out = " ".join(capsys.readouterr().out.split())
-    assert "the disc there is recorded as lost" in out
-    assert "lcsas disc reinstate V2 Home" in out
+    err = " ".join(capsys.readouterr().err.split())
+    assert "the disc there is recorded as lost" in err
+    assert "lcsas disc reinstate V2 Home" in err
 
 
 # -- fates --------------------------------------------------------------------
@@ -174,7 +174,7 @@ def test_destroy_asks_when_an_old_disc_is_there_too(cfg, capsys) -> None:  # noq
     capsys.readouterr()
     assert main(["--config", str(cfg), "disc", "destroy", "V1", "Home",
                  "--yes"]) == 1
-    assert "--disc-number" in capsys.readouterr().out
+    assert "--disc-number" in capsys.readouterr().err
     assert _discs(cfg, 1, "Home") == before
     assert main(["--config", str(cfg), "disc", "destroy", "V1", "Home",
                  "--disc-number", "1", "--yes"]) == 0
@@ -210,5 +210,5 @@ def test_a_wrong_label_is_refused_before_the_disc_is_spent(
                         lambda *_a, **_k: pytest.fail("a program was run"))
     assert main(["burn-iso", str(iso), "--device", str(drive),
                  "--label", "V8", "--allow-no-staged-file", *mode]) == 1
-    out = " ".join(capsys.readouterr().out.split())
-    assert "--label says V8" in out and "holds the volume V9" in out
+    err = " ".join(capsys.readouterr().err.split())
+    assert "--label says V8" in err and "holds the volume V9" in err

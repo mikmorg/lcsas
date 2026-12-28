@@ -1,3 +1,8 @@
+Kept as written: a dated record of May 2026, last changed in 2026-12, and
+not current.  Some of its commands never existed in this form, and its
+checklist was done long ago.  What the harness does now is in
+tests/e2e/cdemu_blind_restore/README.md.
+
 # LCSAS — Blind-Agent Disaster Recovery Test Plan
 
 **Version: v2 (Interactive driver — May 2026)**

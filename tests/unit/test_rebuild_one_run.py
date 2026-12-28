@@ -352,9 +352,10 @@ def _newest_session(base: Path) -> tuple[Path, Path]:
     return disc("a", 2), disc("b", 3)
 
 
-def _said(capsys: pytest.CaptureFixture[str]) -> str:
-    """What the command printed, its lines joined."""
-    return " ".join(capsys.readouterr().out.split())
+def _said(capsys: pytest.CaptureFixture[str]) -> tuple[str, str]:
+    """What the command said on stdout and on stderr, its lines joined."""
+    got = capsys.readouterr()
+    return " ".join(got.out.split()), " ".join(got.err.split())
 
 
 def test_the_one_drive_way_lists_every_disc_to_record(
@@ -375,10 +376,10 @@ def test_the_one_drive_way_lists_every_disc_to_record(
 
     assert main(["catalog", "rebuild", str(b), "--output", str(output)]) == 0
 
-    said = _said(capsys)
+    out, err = _said(capsys)
     for label in (_label(2), _label(3)):
         assert (f"lcsas --catalog {output} verify {label} --disc "
-                f"--location <where it is kept>") in said
+                f"--location <where it is kept>") in err
     assert (
         f"Labels continue after number 0003 ({_label(3)}), the highest "
         f"number any disc read here knows (discs read: {_label(3)}). If you "
@@ -386,7 +387,7 @@ def test_the_one_drive_way_lists_every_disc_to_record(
         f"from it before staging: move catalog.db, catalog.db-wal and catalog.db-shm "
         f"(those that are there) out of {output.parent}, then "
         f"{ONE_DRIVE.format(output=output)}"
-    ) in said
+    ) in out
     with pytest.raises(RebuildRefusedError):
         rebuild_catalog([a], output)
 
@@ -510,6 +511,6 @@ def test_a_partial_rebuild_says_to_move_its_output(
         f"and catalog.db-shm (those that are there) out of {output.parent} "
         f"(a partial rebuild: you may delete them instead), then run the "
         f"rebuild again with every disc."
-    ) in _said(capsys)
+    ) in _said(capsys)[1]
     with pytest.raises(RebuildRefusedError):
         rebuild_catalog([b], output)

@@ -34,8 +34,8 @@ class TestCmdLocation:
     def test_location_requires_config(self, capsys):
         result = main(["location", "list"])
         assert result == 1
-        out = capsys.readouterr().out
-        assert "required" in out.lower()
+        err = capsys.readouterr().err
+        assert "required" in err.lower()
 
     def test_location_add_and_list(self, tmp_path, capsys):
         cfg = _write_config(tmp_path)
@@ -63,8 +63,8 @@ class TestCmdLocation:
 
         result = main(["--config", str(cfg), "location", "add", "../../etc"])
         assert result == 1
-        out = capsys.readouterr().out
-        assert "unsafe" in out.lower() or "error" in out.lower()
+        err = capsys.readouterr().err
+        assert "unsafe" in err.lower() or "error" in err.lower()
 
     def test_location_status(self, tmp_path, capsys):
         cfg = _write_config(tmp_path)
@@ -92,8 +92,8 @@ class TestCmdLocation:
             "--from", "A", "--to", "B",
         ])
         assert result == 1
-        out = capsys.readouterr().out
-        assert "not found" in out.lower()
+        err = capsys.readouterr().err
+        assert "not found" in err.lower()
 
     def _catalog_with_disc(self, tmp_path: Path) -> Path:
         from lcsas.db.locations import create_location
@@ -123,11 +123,11 @@ class TestCmdLocation:
         ])
 
         assert result == 1
-        out = capsys.readouterr().out
-        assert "Unexpected error" not in out
-        assert "already recorded" not in out
-        assert "'Bank_Box' is not registered" in out
-        assert "lcsas location add Bank_Box" in out
+        err = capsys.readouterr().err
+        assert "Unexpected error" not in err
+        assert "already recorded" not in err
+        assert "'Bank_Box' is not registered" in err
+        assert "lcsas location add Bank_Box" in err
         conn = get_connection(tmp_path / "catalog.db")
         rows = conn.execute("SELECT location FROM volume_copies").fetchall()
         conn.close()
@@ -157,6 +157,6 @@ class TestCmdLocation:
         ])
 
         assert result == 1
-        out = capsys.readouterr().out
-        assert "Unexpected error" not in out
-        assert "No in-service disc" in out
+        err = capsys.readouterr().err
+        assert "Unexpected error" not in err
+        assert "No in-service disc" in err

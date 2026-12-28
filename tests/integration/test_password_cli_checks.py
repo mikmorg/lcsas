@@ -110,7 +110,7 @@ def test_verify_of_a_wrong_password_says_so_in_verify_words(
     wrong.write_text("not the password\n")
     assert main(["--config", str(inst.config), "password", "verify",
                  "--repo", "alpha", "--password-file", str(wrong)]) == 1
-    said = capsys.readouterr().out
+    said = capsys.readouterr().err
     assert "the password in this file does NOT unlock repository 'alpha'" in said
     assert "You were about to split" not in said
     assert "--allow-unchecked-password" not in said
@@ -132,7 +132,7 @@ def test_verify_of_wrong_shares_names_the_shares(
     for card in cards:
         argv += ["--share-file", str(card)]
     assert main(argv) == 1
-    said = capsys.readouterr().out
+    said = capsys.readouterr().err
     assert "the password these 2 share(s) rebuild does NOT unlock" in said
     assert "--allow-unchecked-password" not in said
 
@@ -145,7 +145,7 @@ def test_verify_with_no_keys_folder_does_not_offer_a_split_flag(
     assert main(["--config", str(inst.config), "password", "verify",
                  "--repo", "alpha", "--password-file",
                  str(inst.key("alpha"))]) == 1
-    said = capsys.readouterr().out
+    said = capsys.readouterr().err
     assert "keys directory not found" in said
     assert "--allow-unchecked-password" not in said
 

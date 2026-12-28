@@ -22,7 +22,10 @@ scripts do, and fit the page for an archive of a production shape.
 
 from __future__ import annotations
 
+import hashlib
+import os
 import re
+import subprocess
 from pathlib import Path
 
 from lcsas.cli.main import _CARD_WIDTH, _estate_card_text
@@ -170,11 +173,61 @@ def test_restore_disc_only_lists_the_share_combiner_files() -> None:
         assert name in rows[0], name
 
 
-def test_runbook_waits_for_the_closing_line() -> None:
-    text = _read(REPO_ROOT / "docs" / "guides" / "recovery-runbook.md")
-    assert "## Step 4 — Wait for `restore complete`" not in text
-    assert "## Step 4 — Wait for \"The restore is finished\"" in text
+def test_restore_txt_ends_at_the_closing_line() -> None:
+    text = _read(RECOVERY_DOCS / "RESTORE.txt")
     assert FINISHED in text
+    asks = text[text.index("\nWHAT restore.sh ASKS\n"):
+                text.index("\nCASCADE DETAILS\n")]
+    at = asks.index("A run that ends after a complete restore says so last of all:")
+    assert FINISHED in asks[at:]
+
+
+def test_one_linux_walkthrough() -> None:
+    """#1224 (owner-docs-10): guides/recovery-runbook.md told the steps of
+    RESTORE.txt a second time and had drifted from it."""
+    assert not (REPO_ROOT / "docs" / "guides" / "recovery-runbook.md").exists()
+    [linux] = [ln for ln in _read(GUIDE).splitlines()
+               if ln.startswith("| Linux (any distro) |")]
+    assert "(../recovery/docs/RESTORE.txt)" in linux
+
+
+def test_troubleshooting_checks_the_restored_files(tmp_path: Path) -> None:
+    """#1224 (owner-docs-10): the runbook's "Check the restore" step.  Its
+    commands are run as printed, on a list made in the original folder."""
+    text = _read(REPO_ROOT / "docs" / "TROUBLESHOOTING.md")
+    section = text.split("## Are the restored files right?\n", 1)[1]
+    section = section.split("\n---\n", 1)[0]
+    count, compare = re.findall(r"```sh\n(.*?)```", section, re.S)
+
+    folder = tmp_path / "restored" / "var" / "lib" / "foo"
+    folder.mkdir(parents=True)
+    (folder / "a.txt").write_text("a")
+    (folder / "b.txt").write_text("b")
+    sums = tmp_path / "manifest.sha256"
+    sums.write_text("".join(
+        f"{hashlib.sha256(name.encode()).hexdigest()}  ./{name}.txt\n"
+        for name in ("a", "b")))
+    compare = compare.replace("/path/to/manifest.sha256", f"'{sums}'")
+
+    def sh(script: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["sh", "-c", script], capture_output=True, text=True, timeout=30,
+            env={**os.environ, "HOME": str(tmp_path), "LC_ALL": "C"})
+
+    assert sh(count).stdout.strip() == "2"
+    good = sh(compare)
+    assert good.returncode == 0, good.stderr
+    assert good.stdout.splitlines() == ["./a.txt: OK", "./b.txt: OK"]
+    (folder / "b.txt").write_text("damaged")
+    assert sh(compare).returncode != 0
+
+
+def test_recovery_guide_names_every_tier_before_the_python_reader() -> None:
+    text = _read(GUIDE)
+    wont_run = text[text.index("### The bundled binary won't run"):
+                    text.index("### Tier 3 (the Python reader)")]
+    at = [wont_run.index(w) for w in ("tier 2)", "tier 2b)", "tier 3,")]
+    assert at == sorted(at)
 
 
 # ── D6-2: FORMAT.txt ────────────────────────────────────────────────

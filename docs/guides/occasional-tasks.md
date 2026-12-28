@@ -6,6 +6,8 @@ for the first time, follow [getting-started.md](getting-started.md) first.
 
 - [What state is my archive in?](#what-state-is-my-archive-in)
 - [The monthly and yearly checks](#the-monthly-and-yearly-checks)
+- [Run it from cron](#run-it-from-cron)
+- [Restore files or one folder](#restore-files-or-one-folder)
 - [Add a repository](#add-a-repository)
 - [Add a location](#add-a-location)
 - [A disc is damaged, destroyed or lost](#a-disc-is-damaged-destroyed-or-lost)
@@ -18,6 +20,8 @@ for the first time, follow [getting-started.md](getting-started.md) first.
 - [Consolidate old volumes](#consolidate-old-volumes)
 - [Re-burn the archive onto fresh discs](#re-burn-the-archive-onto-fresh-discs)
 - [Make a new META disc](#make-a-new-meta-disc)
+- [When a command stops](#when-a-command-stops)
+- [How LCSAS finds the config and the passwords](#how-lcsas-finds-the-config-and-the-passwords)
 
 ## How to read this page
 
@@ -63,6 +67,11 @@ lcsas burn --session latest --location Offsite_Safe
 lcsas stage --clean --session latest
 lcsas status
 ```
+
+Name every folder of a repository in one `rustic backup` command. An heir
+gets the newest backup by default, so with one command for each folder they
+would get only the last folder
+([why](../workflows/backup-and-scan.md#one-snapshot-per-backup)).
 
 `lcsas stage` says `No packs need staging.` when the backup added nothing
 new; then there is nothing to burn.
@@ -139,7 +148,19 @@ lcsas config check
 ## The monthly and yearly checks
 
 A disc that is never read may have gone bad without anyone knowing. These
-checks are the owner's schedule.
+checks are the **owner's schedule**, for as long as you look after the
+archive:
+
+| When | What |
+|---|---|
+| Every month | [Read back a twelfth of the discs](#every-month-read-some-discs-back), so that each one is read once a year |
+| Every month | [A test restore](#every-month-a-test-restore) |
+| At once after any read error | [Burn that disc's data again](#a-disc-is-damaged-destroyed-or-lost) |
+| Every year | [The cards and the META disc](#every-year-check-the-cards-and-the-meta-disc), and [the drill](#every-year-the-drill) |
+
+Whoever keeps the discs after you has a slower
+[long-term schedule](../workflows/verify-and-audit.md#long-term-schedule),
+which is on every disc in `DISC_CARE.txt`.
 
 ### Every month: read some discs back
 
@@ -148,6 +169,11 @@ List every disc in service, the ones never read first:
 ```bash
 lcsas status --stale-discs --older-than-days 0
 ```
+
+`--older-than-days 0` lists them all. Plain `lcsas status` names
+`lcsas status --stale-discs` when a disc is overdue, and that lists only
+the overdue ones: not read for a year, or for the `verify_days` of the
+collection kept at their location.
 
 Read back the discs at the top of the list, about a twelfth of them, so
 that every disc is read once a year. Put a disc in the drive and run, with
@@ -173,16 +199,17 @@ Without `--location` it asks for every disc of every location, one location
 after the other. Put in the disc of the place it names: two discs of one
 volume have the same label, and the check is recorded for that one.
 
-When the computer with the catalog has no drive, check the discs on another
-one with their burn receipts:
-[two-media-routine.md](two-media-routine.md#read-the-discs-back).
-
 With no disc in the drive, these commands read nothing and say so.
 `lcsas verify LABEL --iso` checks only the ISO image in the staging area
 and reads no disc.
 
-If a disc fails, replace it now: see
+If a disc fails, replace it now, not next month: see
 [A disc is damaged, destroyed or lost](#a-disc-is-damaged-destroyed-or-lost).
+A disc that still reads well stays in service, however old it is.
+
+How long it takes to read a disc is in
+[verify-and-audit.md](../workflows/verify-and-audit.md#how-long-reading-takes):
+for example, about 25 minutes for a 25 GB disc at 4x.
 
 ### Every month: a test restore
 
@@ -264,8 +291,98 @@ root: it still passes, with a warning that the files outside `recovery/`
 were not checked. One built by an earlier LCSAS fails with `ABSENT` lines,
 because it lacks files a META disc now holds.
 
-The full schedule, with the yearly drill, is the owner schedule in
-[verify-and-audit.md](../workflows/verify-and-audit.md#owner-schedule).
+### Every year: the drill
+
+Restore as your heirs would have to: on a computer that is not yours or
+that holds nothing of the archive, with no network, from the discs, the
+printed cards and the letter only. Best is to let somebody do it who has
+never done it, and to help only when they are stuck. Start with
+`START_HERE.txt` on the META disc, restore one backup set, and open some of
+the files. Write down the date, how long it took and what was not clear,
+and correct the letter.
+
+Do the drill also after you made a new META disc with a newer LCSAS. The
+maintainer's longer list is
+`docs/development/recovery/READINESS_CHECKLIST.txt` in the source
+repository (not on the discs).
+
+### When the server has no drive
+
+When the discs are burned and read on another computer (the one with the
+drive), do the same checks there, and record the result on the server with
+burn receipts. The commands are in
+[two-media-routine.md](two-media-routine.md#read-the-discs-back).
+
+- **Discs kept at home:** read each one once a year.
+- **Discs kept offsite:** read them on each visit, and each one at least
+  once in three years. Take a computer with a drive along (for 100 GB
+  discs, a BDXL drive), or take some of the discs home and bring them back
+  on the next visit. `lcsas status` warns of a disc not read for 365 days,
+  offsite or not. Set `verify_days = 1095` in the offsite collection
+  ([collections.md](../workflows/collections.md#the-config)), and it warns
+  about a disc there only after three years.
+- **The monthly test restore:** on the computer with the drive, from the
+  META disc, as an heir would.
+- **The META disc:** `lcsas meta verify` there, whenever you read the
+  other discs of its location.
+
+## Run it from cron
+
+`rustic backup` and `lcsas scan` can run every night without you. A stage
+and a burn need someone who puts discs in.
+
+- `lcsas scan` exits with 0 when all is well, with 75 when it should be
+  run again later ([below](#lcsas-scan-exits-75)), and with 1 when you must
+  look at it now.
+- `--lock-timeout 600`, before `scan`, makes it give up with 75 after ten
+  minutes when another `lcsas` command holds the catalog. Without it, the
+  job waits.
+- `lcsas status --json` prints the state of the archive for a script: how
+  much waits to be staged or burned, and how many discs are overdue. The fields
+  are in [collections.md](../workflows/collections.md#status---json).
+- Cron does not read your profile. Give the full path of each program, or
+  set `PATH` in the crontab, and `LCSAS_CONFIG` if your config is not in the
+  usual place.
+- Schedule `rustic forget --prune` so that it never runs while a stage may
+  ([why](getting-started.md#11-the-cycle-back-up-stage-burn)).
+
+With the Docker image, [docker-install.md](docker-install.md) has the
+scripts for it.
+
+## Restore files or one folder
+
+While the mirror is good, no disc is needed: rustic restores from it. List
+the backups, then restore one folder of one of them, written
+`BACKUP:FOLDER`:
+
+```bash
+rustic snapshots --repo ~/lcsas/mirror/family --password-file ~/lcsas/passwords/family.txt
+rustic restore latest:$HOME/Documents ~/lcsas/restored --repo ~/lcsas/mirror/family --password-file ~/lcsas/passwords/family.txt
+```
+
+From the discs, with the catalog and the mirror's list of backups still
+there, first see which discs an older backup needs, by its ID from the list:
+
+```bash
+lcsas restore plan 1a2b3c4d --repo family
+lcsas restore exec 1a2b3c4d ~/lcsas/restored --repo family --cache-dir ~/lcsas/restore-cache
+```
+
+A disc of any location will do: the plan takes each volume from a disc that
+is in service, so once you record a damaged disc
+([below](#a-disc-is-damaged-destroyed-or-lost)) it names another one.
+
+`restore exec` restores the whole backup. If you want one folder of it in
+another place, take it from the cache that `--cache-dir` kept, then delete
+the cache:
+
+```bash
+rustic restore 1a2b3c4d:$HOME/Documents ~/lcsas/one-folder --repo ~/lcsas/restore-cache --password-file ~/lcsas/passwords/family.txt
+rm -rf ~/lcsas/restore-cache
+```
+
+When the mirror is lost too, see
+[The mirror of a repository is lost](#the-mirror-of-a-repository-is-lost).
 
 ## Add a repository
 
@@ -399,6 +516,12 @@ Print an estate card for the new location, and keep a META disc there:
 burn one more from the ISO image of your last META disc if you kept it, or
 make a new one ([below](#make-a-new-meta-disc)).
 
+When you carry a disc from one location to another, record it:
+
+```bash
+lcsas location move ARCHIVE_BD25_2026_0001 --from Home_Shelf --to Bank_Box
+```
+
 ## A disc is damaged, destroyed or lost
 
 First record what happened to the disc, with its label and the location it
@@ -458,7 +581,8 @@ locked key files.
 
 When the disc was the last one of its volume, `lcsas status` shows the
 volume as `LOST`. Any pack that no other volume holds is then burned again
-from the mirror by the next plain `lcsas stage`.
+from the mirror by the next plain `lcsas stage`. A pack that was also pruned
+from the mirror is gone; the command says so.
 
 **A stage never burns a [retired repository](#retire-a-repository)
 again.** If the damaged disc holds packs of a retired repository, the
@@ -888,9 +1012,6 @@ copy of the catalog as it was when that disc was made.
 
    `status` must list the volumes you hold. Compare `location list` with
    the discs that are really at each location before you burn anything.
-
-The README's section "The master catalog is lost" gives the same rebuild
-command in short.
 
 ### With no drive on the catalog computer
 
@@ -1352,3 +1473,134 @@ later (for a new location); otherwise delete it too:
 ```bash
 rm -rf ~/lcsas/meta ~/lcsas/meta.iso
 ```
+
+## When a command stops
+
+Most messages say themselves what to do. These need more words. For a restore
+that stops, see [TROUBLESHOOTING.md](../TROUBLESHOOTING.md).
+
+### `Waiting for the catalog lock: held by '...' (pid N, ...)`
+
+Another `lcsas` command holds the catalog lock — commonly a
+`lcsas burn` that runs for hours.  Your command is queued and will
+proceed automatically when the holder finishes.
+
+- **Ctrl-C is safe for the *waiting* command** — it cancels only the
+  command you just started, never the one holding the lock.
+- **Do NOT kill the holding process.** The named pid may be mid-burn;
+  killing it can abort a burn.  Let it finish, or wait at another time.
+- For scripts that must not block forever, pass `--lock-timeout <seconds>`
+  (or set `LCSAS_LOCK_TIMEOUT`).  On expiry the command exits with code
+  **75** (`EX_TEMPFAIL`) so the caller can retry later, instead of hanging.
+  (`lcsas scan` also exits 75 for reasons of its own: see
+  [below](#lcsas-scan-exits-75).)
+
+The lock lives in `<catalog>.lock`.  **Never delete it manually.**  The
+kernel releases the underlying `flock` automatically the instant the
+holding process exits (even on a crash or `kill -9`); the file itself is
+inert and removing it does not unstick anything — it only discards the
+holder-identity stamp the next waiter would have read.
+
+### The `lcsas` exit codes
+
+| Code | Means |
+|---|---|
+| 0 | Done, or nothing to do: `lcsas stage` with nothing new to stage says `No packs need staging.` and exits 0. |
+| 1 | A problem to fix. The messages say which. So does a stage that finds nothing to take because volumes staged earlier still wait for their discs: that location is not up to date. |
+| 2 | The command line is wrong, whatever the archive holds, and nothing was done: an unknown or renamed option or command, a command that needs a subcommand, a missing option, options that do not go together, or a value out of range. Also `lcsas restore from-disc` refusing an older disc when a newer one is there. |
+| 75 | Try again later: the catalog lock was not free in time (`--lock-timeout`), or `lcsas scan` must run again. |
+| 130 | You stopped it with Ctrl-C. |
+| 141 | The program reading its output went away (`lcsas ... \| head`). |
+
+`lcsas --help` ends with the same list. `lcsas recovery verify` exits with `make`'s code.
+
+`lcsas restore from-disc` exits as the Python reader on the discs does: 4 when it finished but could not restore some items (`RESTORE_FAILURES.txt` in the restore folder lists them), 74 when the disk is full, 75 when you stopped it at a disc prompt, and 77 for a wrong password. Its 75 also means "run the same command again".
+
+### `lcsas scan` exits 75
+
+Exit code 75 (`EX_TEMPFAIL`) means "try again", not "broken".
+The last lines of the scan say which of two things happened:
+
+- `The scan of <set> was incomplete`: part of the mirror could not be
+  read (a permission error, or a mirror that is not mounted and shows no
+  pack at all).  Packs under the unreadable path were not registered,
+  and none was recorded as pruned.  Mount the mirror (or fix its
+  permissions) and run `lcsas scan` again.
+- `Packs of <set> are gone from the mirror and were NOT recorded as
+  pruned`: more packs vanished than one scan may record as pruned
+  (more than 10, and more than 20% of the set's packs).  That is usually
+  a half-mounted mirror: mount it and scan again.  If you really ran
+  `rustic prune` and it removed that many, confirm with
+  `lcsas scan --yes-prune`.
+
+A cron job that runs `lcsas scan` after each backup can treat 75 as
+"retry later" and 1 as "look at this now".
+
+### `Mirror of '<set>' is damaged: N pack file(s) are missing but its index still needs ...`
+
+A pack file went missing from a mirror's `data/` folder while the mirror's index
+still lists it: a disk fault, an fsck, a stray delete.  It is not a
+prune, so LCSAS does not record it as pruned: `scan` exits 1,
+and `stage` refuses when the lost file holds a tree of a snapshot, or
+when it would have to stage the lost file.
+
+The message lists each lost pack with its path and the discs that hold
+it.  To repair, mount one of those discs and copy each file back:
+
+    cp /mnt/disc/data/98/98f010e8...  <mirror>/data/98/98f010e8...
+    rustic -r <mirror> --password-file <password file> check
+    lcsas scan
+
+`rustic check` must report no missing pack, and `lcsas scan` then runs
+clean.  A pack that is on no disc cannot be copied back; repair the
+mirror from its own backup, or let rustic rebuild what it can
+(`rustic repair index`, then a new backup) and expect the snapshots
+that needed the pack to be incomplete.
+
+### `Mirror of '<set>' is damaged: N pack file(s) are CORRUPT ...`
+
+A pack file is in the
+mirror, but its content no longer matches its name: a disk fault, or a
+copy cut short.  `stage` reads every pack before it burns it, so the
+damage does not reach a disc; a pack that is on discs already is not read
+again until something stages it.  The message lists each pack with the
+discs that hold a good copy.
+
+- **On a disc:** mount that disc and copy the file back over the bad one,
+  as for a missing pack above.
+- **On no disc:** take the file from the mirror's own backup.  Without
+  one, move it out of the mirror (keep it: part of it may be readable),
+  run `rustic repair index`, then back up again with `rustic backup
+  --force` (it reads every file again); what your files still hold is
+  stored again, and older snapshots that needed the pack stay
+  incomplete.
+
+Then run `rustic check --read-data`, `lcsas scan` and `lcsas stage`.  To
+find such damage while discs and files can still repair it, read a part
+of the mirror each month, for example
+`rustic check --read-data-subset 1/12` in January, `2/12` in February.
+
+## How LCSAS finds the config and the passwords
+
+**The config.** `--config FILE` if you give it, before the command; else the
+file named by the environment variable `LCSAS_CONFIG`; else
+`~/.config/lcsas/lcsas.toml` (`$XDG_CONFIG_HOME/lcsas/lcsas.toml` when that
+variable is set).
+
+**The catalog.** `--catalog FILE`, else `catalog` in the `[paths]` table of the
+config. Only `lcsas init` makes a new catalog. Any other command says
+`No catalog at ...` when there is none; do not answer that with `lcsas init` on
+an archive that has discs, see
+[The master catalog is lost](#the-master-catalog-is-lost).
+
+**The passwords.** `password_file` in the `[repos.NAME]` table names the file
+that holds the repository's password on its first line. LCSAS gives that file's
+name to rustic, with `--password-file`. It takes no password on the command
+line, and reads none from `LCSAS_PASSWORD` or `RESTIC_PASSWORD`. (`restore.sh`
+on the META disc does read `LCSAS_PASSWORD`.) Password files are never copied
+to a disc, so the cards are the only other copy.
+
+**A test archive.** Give it another `label_prefix` than your real one. Two
+archives with the same prefix have discs whose labels look alike. The restore
+scripts refuse a data disc of another archive, but a person cannot tell them
+apart by the label.

@@ -65,10 +65,11 @@ docker save lcsas:1.0.0 | gzip > lcsas-1.0.0.tar.gz
 sha256sum lcsas-1.0.0.tar.gz > lcsas-1.0.0.tar.gz.sha256
 ```
 
-Copy to the server these two files and the three scripts `docker/lcsas`,
-`docker/rustic-c` (the two wrappers) and `docker/lcsas-stage-all`. **Keep the `.tar.gz` of every release
-you have used**, also somewhere off the server: it is the only exact copy
-of that image, and going back needs it.
+Copy to the server these two files and the four scripts `docker/lcsas`,
+`docker/rustic-c` (the two wrappers), `docker/lcsas-backup` and
+`docker/lcsas-stage-all`. **Keep the `.tar.gz` of every release you have
+used**, also somewhere off the server: it is the only exact copy of that
+image, and going back needs it.
 
 On the server:
 
@@ -77,11 +78,13 @@ sha256sum -c lcsas-1.0.0.tar.gz.sha256
 docker load -i lcsas-1.0.0.tar.gz
 docker tag lcsas:1.0.0 lcsas:host-a
 mkdir -p ~/bin
-install -m 0755 ./lcsas ./rustic-c ./lcsas-stage-all ~/bin/
+install -m 0755 ./lcsas ./rustic-c ./lcsas-backup ./lcsas-stage-all ~/bin/
 ```
 
 The wrappers run the image called `lcsas:host-a`; that name always points
 at the release in use. They do not run until the folder of step 3 exists.
+`lcsas-backup` backs up every repository and scans
+([the routine, step 1](two-media-routine.md#1-back-up-on-the-server)).
 `lcsas-stage-all` stages your collections in the order you set once
 ([the routine, step 3](two-media-routine.md#3-stage-each-collection-on-the-server)).
 
@@ -108,6 +111,20 @@ The last line must print the release, `lcsas 1.0.0`. If it says
   well ([the routine, step 1](two-media-routine.md#1-back-up-on-the-server)).
 - Keep the mirrors and the staging area both under `/srv/lcsas`, on one
   filesystem. Mounted apart, every volume is copied instead of linked.
+  Keep the password files there too: `rustic-c` sees no other folder than
+  this one and the folders it backs up.
+- The config and the catalog may be in another folder, for example one that
+  your server's own backup covers. Name that folder in `LCSAS_EXTRA` and the
+  config in `LCSAS_CONFIG`, in `~/.profile` and in the crontab:
+
+  ```bash
+  export LCSAS_EXTRA=/srv/config/lcsas
+  export LCSAS_CONFIG=/srv/config/lcsas/lcsas.toml
+  ```
+
+  and give the catalog's path there under `[paths]` in the config:
+  `catalog = "/srv/config/lcsas/catalog.db"`. Read `/srv/config/lcsas/`
+  for `/srv/lcsas/` wherever these pages name the config or the catalog.
 
 The wrappers read these variables, when they are set:
 
@@ -121,10 +138,11 @@ The wrappers read these variables, when they are set:
 | `LCSAS_HOSTNAME` | the computer name in each backup | the server's name |
 | `LCSAS_STAGE_ORDER` | the collections `lcsas-stage-all` stages, in this order, separated by spaces: the one whose location takes everything last | none: it must be set |
 
-Set `LCSAS_SRC` before any `rustic-c` command, `rustic-c init` in step 4
-included, for example `export LCSAS_SRC="/srv/documents /srv/photos"`. The
-folders must exist. A cron job does not read your profile: set the variable
-in the crontab too.
+`lcsas-backup` takes the folders to back up from `sources` in the config
+and needs no `LCSAS_SRC`. Set it before a `rustic-c backup` that you type
+yourself, for example `export LCSAS_SRC="/srv/documents /srv/photos"`; the
+folders must exist. A cron job does not read your profile: set the variables
+in the crontab too, and `PATH`, so that it finds the scripts in `~/bin`.
 
 `rustic-c` runs rustic without its cache: the container has no home folder
 to keep one in. To use one, pass `--cache-dir` with a folder under
@@ -186,6 +204,9 @@ min_fill_pct = 50
 verify_days  = 1095
 repos        = ["documents", "photos"]
 ```
+
+`sources` names every folder that belongs to a repository. `lcsas-backup`
+backs up what it says, in one snapshot.
 
 Replace each `EDIT ME` text, then:
 
@@ -263,7 +284,7 @@ docker tag lcsas:1.0.1 lcsas:host-a
 lcsas --version
 ```
 
-Copy the two wrapper scripts of the new release as well. Then make the
+Copy the four scripts of the new release as well. Then make the
 changes the release notes ask for, and check:
 
 ```bash
@@ -308,7 +329,7 @@ cp /srv/lcsas/backup/lcsas-before-1.0.1.toml /srv/lcsas/lcsas.toml
 grep -E '^ *(catalog|database) *=' /srv/lcsas/lcsas.toml
 ```
 
-Put the old wrapper scripts back too. The `grep` prints the file in which
+Put the old scripts back too. The `grep` prints the file in which
 the old release looks for its catalog: `catalog.db`, or `archive.db` for a
 release before v1.0.0-rc11. The catalog must be there under that name. What
 to do depends on whether the upgrade left a `-before-upgrade` file of that
@@ -366,7 +387,7 @@ open a newer one.
 | v1.0.0-rc15 (there was no rc14) | **v11** | Commands and flags, [below](#v100-rc15-commands-and-flags) |
 | v1.0.0-rc16 | **v12** | Flags and new refusals, [below](#v100-rc16-flags-and-refusals) |
 | v1.0.0-rc17 | v12 | No name and no format changes. A dvdisaster older than 0.79.6 is refused; the image has 0.79.10. An image built from an earlier release cannot stage 100 GB discs. New refusals and a changed copy command, [below](#v100-rc17-refusals-and-the-copy-to-the-writer-computer) |
-| v1.0.0-rc18 | v12 | Config keys, flags and exit codes, [below](#v100-rc18-config-keys-flags-and-exit-codes): scripts and cron jobs may need a change. Copy `lcsas-stage-all` too. Run `lcsas config check` after the upgrade. |
+| v1.0.0-rc18 | v12 | Config keys, flags, exit codes and where messages go, [below](#v100-rc18-config-keys-flags-and-exit-codes): scripts and cron jobs may need a change. Copy `lcsas` and `lcsas-stage-all` too, and the new `lcsas-backup`. Run `lcsas config check` after the upgrade. |
 | v1.0.0 | v12 | The last release candidate with the version changed |
 
 Every release: make a new META disc. No disc already burned has to be burned
@@ -493,6 +514,11 @@ Exit codes, for scripts and cron jobs (`lcsas --help` ends with the list):
   Copy the `lcsas-stage-all` of this release together with its image: the
   old one calls such a collection `done`, and the new one calls it `NOT up
   to date` when it runs an older image.
+- New: `lcsas-backup` makes one snapshot of each repository, from the
+  `sources` in the config, and scans
+  ([the routine, step 1](two-media-routine.md#1-back-up-on-the-server)). It
+  can take the place of a backup script of your own. Check first that each
+  `[repos.NAME]` table lists every folder your script backs up.
 - A wrong command line exits 2 where some exited 1: a command with no
   subcommand (`lcsas repo`), options that do not go together, a missing
   option or label, and a value out of range.
@@ -502,4 +528,22 @@ Exit codes, for scripts and cron jobs (`lcsas --help` ends with the list):
   and `CLEANED`, in capitals or not. Any other word found nothing.
 - `lcsas meta build` stops when its config does not load or its catalog is
   not there.
+
+Where the messages go: every `lcsas` command now prints its warnings and
+errors on stderr, and the rest on stdout. They were all on stdout. A check
+that fails (`Verify: FAIL`, `Verify: NOT DONE`) is an error too. For your own
+scripts and cron jobs:
+
+- A script that searches the output for an error or a warning, or that keeps
+  the output in a file, needs both: write `lcsas scan >> scan.log 2>&1`, or
+  `lcsas scan 2>&1 | grep WARNING`.
+- `2>/dev/null` now hides the errors: take it out.
+- `lcsas verify --all --iso > /dev/null` in a crontab now does what you may
+  want: cron mails you only when there is a warning or an error.
+- Copy the `docker/lcsas` of this release too: with the old one,
+  `lcsas scan 2> errors.log` typed at a terminal leaves `errors.log` empty
+  and shows the errors on the screen.
+- `lcsas status --json` is as before: stdout is the JSON document alone.
+- `lcsas-stage-all` still prints what each stage says, its errors too, on
+  stdout.
 

@@ -351,9 +351,9 @@ def test_iso_damaged_in_transit_is_rejected_at_import(site_a, site_b, capsys):
     capsys.readouterr()
 
     assert site_a.lcsas("catalog", "import-receipts", str(receipt_path)) == 1
-    out = capsys.readouterr().out
-    assert "does not match the ISO staged" in out
-    assert site_a.staged_iso_record()["iso_sha256"] in out
+    err = capsys.readouterr().err
+    assert "does not match the ISO staged" in err
+    assert site_a.staged_iso_record()["iso_sha256"] in err
     assert site_a.volume()["status"] == "STAGING"
     assert site_a.copies() == []
     assert site_a.events("BURN_RECEIPT_IMPORTED") == []

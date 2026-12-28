@@ -89,18 +89,19 @@ repos        = ["family"]
 | `min_fill_pct` | no | 0 to 100. A last volume filled less than this is not staged; its packs wait. Default: 0 (no minimum: the last volume is staged however full). |
 | `max_volumes` | no | 1 or more. Stage at most this many volumes per run; the rest of the packs wait for the next run ([stage-and-burn.md](stage-and-burn.md#staging-space-and---max-volumes)). `--max-volumes` overrides it. Default: no limit. |
 | `fill_last_volume` | no | `true` or `false`. Fill the space left on the last volume with extra copies of packs the location already has ([below](#extra-copies-on-the-last-disc)). `--fill` and `--no-fill` override it. Default: `[defaults] fill_last_volume`, which is `true` when it is not set. |
-| `verify_days` | no | 1 to 36500. `lcsas status` warns of a disc kept at the location that was not read for this many days. Default: 365. For discs offsite, `1095` is the three years of the [owner schedule](verify-and-audit.md#when-the-server-has-no-drive). Of two collections at one location the shorter time counts, and one without the key counts as 365. |
+| `verify_days` | no | 1 to 36500. `lcsas status` warns of a disc kept at the location that was not read for this many days. Default: 365. For discs offsite, `1095` is the three years of the [owner schedule](../guides/occasional-tasks.md#when-the-server-has-no-drive). Of two collections at one location the shorter time counts, and one without the key counts as 365. |
 
 The location's name is printed on the estate card and on the discs, so
 register an offsite location under a neutral name (`offsite`, not the
 name or address of the place).
 
 `sources` in a `[repos.<name>]` table is optional: the folders backed up
-into that repository, as a list of strings. **It is descriptive only.**
-LCSAS does not run backups; you run `rustic backup` yourself (see
-[backup-and-scan.md](backup-and-scan.md)). LCSAS shows the list in
-`lcsas repo list`, so one file describes each repository fully. It is
-never written to a disc.
+into that repository, as a list of strings. **To LCSAS it is a note.**
+No `lcsas` command runs backups; you run `rustic backup` yourself (see
+[backup-and-scan.md](backup-and-scan.md)). With the Docker image,
+`docker/lcsas-backup` reads the list and backs up every folder in it, in
+one snapshot. LCSAS shows the list in `lcsas repo list`, so one file
+describes each repository fully. It is never written to a disc.
 
 Every command loads the config, so every command refuses one in which a
 collection has no location or no repositories, names a repository with
@@ -110,6 +111,11 @@ twice or names a test type (`TEST_TINY`, `TEST_SMALL`) beside real
 ones, a minimum fill outside 0 to 100, a `max_volumes` below 1, a
 `verify_days` outside 1 to 36500, or a `fill_last_volume` that is not
 `true` or `false`. The error names the collection and the key.
+
+To change to another disc type, change `media_type` here. Only discs staged
+from then on are of the new type; the discs already burned stay valid and
+are still counted. What to do when blanks or drives of a type are no longer
+sold: [ESTATE_PLANNING.md](../ESTATE_PLANNING.md#6-when-blanks-or-drives-are-no-longer-sold).
 
 **Source refs:** `load_config`, `_load_collections`,
 `_collection_media_types`, `CollectionConfig`

@@ -291,3 +291,30 @@ def test_the_backup_steps_say_what_a_warn_line_means() -> None:
     for page in (ROUTINE_GUIDE, GUIDES / "getting-started.md"):
         flat = " ".join(page.read_text(encoding="utf-8").split())
         assert "`[WARN] ignoring error`" in flat, page.name
+
+
+def test_the_readme_sends_an_owner_to_the_guides() -> None:
+    """#1224 (owner-docs-3): the README held a second setup and burn guide,
+    which drifted from getting-started.md.  It names the guides, and keeps
+    the section the ``catalog rebuild`` message sends the reader to."""
+    usage = _section(GUIDES.parents[1] / "README.md", "## Usage Guide\n",
+                     "## Restoring After a Disaster (Meta Disc)\n")
+    assert _blocks(usage) == []
+    for page in ("getting-started", "docker-install", "debian-packages",
+                 "two-media-routine", "occasional-tasks"):
+        assert f"(docs/guides/{page}.md)" in usage, page
+    lost = usage[usage.index("### The master catalog is lost\n"):]
+    assert "Do **not** run `lcsas init`" in lost
+    assert "occasional-tasks.md#the-master-catalog-is-lost" in lost
+
+
+def test_a_new_media_type_is_burned_for_every_location() -> None:
+    """#1302 (years-long-maintenance-7): a volume is consolidated once, so
+    without collections the new discs are burned for every location before
+    ``consolidate --deprecate``.  Only collections go one at a time."""
+    page = GUIDES.parent / "ESTATE_PLANNING.md"
+    section = " ".join(_section(
+        page, "### 6. When Blanks or Drives Are No Longer Sold\n", "\n---\n").split())
+    assert "for every location, as in [Re-burn the archive" in section
+    assert "one location at a time" not in section
+    assert "`lcsas consolidate --all --collection NAME --execute`" in section

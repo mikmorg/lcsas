@@ -106,7 +106,7 @@ def test_readiness_checklist_has_cadence_indicators():
     )
     assert "annually" in _TEXT.lower(), (
         "READINESS_CHECKLIST.txt does not mention 'annually'. "
-        "The annual drill and key-escrow review cadence must be documented."
+        "The annual drill and password storage review cadence must be documented."
     )
 
 

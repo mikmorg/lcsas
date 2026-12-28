@@ -92,9 +92,9 @@ def test_a_damaged_copy_is_refused_before_the_burn(
     with _drive() as burn:
         assert _run(iso, tmp_path, "--no-verify") == 1
     burn.assert_not_called()
-    out = capsys.readouterr().out
-    assert "is not the ISO that was staged" in out
-    assert "Nothing was burned" in out
+    err = capsys.readouterr().err
+    assert "is not the ISO that was staged" in err
+    assert "Nothing was burned" in err
 
 
 def test_an_unreadable_file_is_refused_before_the_burn(
@@ -104,7 +104,7 @@ def test_an_unreadable_file_is_refused_before_the_burn(
     with _drive() as burn:
         assert _run(iso, tmp_path) == 1
     burn.assert_not_called()
-    assert "copy both files again" in capsys.readouterr().out
+    assert "copy both files again" in capsys.readouterr().err
 
 
 def test_the_location_and_session_come_from_the_file(
@@ -133,7 +133,7 @@ def test_another_location_is_an_error_naming_both(
     with _drive() as burn:
         assert _run(iso, tmp_path, *args) == 1
     burn.assert_not_called()
-    text = capsys.readouterr().out
+    text = capsys.readouterr().err
     assert "Bankbox" in text and "Bank_Box" in text
     # A disc for one more location is asked for by name.
     with _drive() as burn:
@@ -164,7 +164,7 @@ def test_an_iso_with_no_file_is_refused_before_the_burn(
     burn.assert_not_called()
     hashed.assert_not_called()  # refused before the ISO is read
     assert not out.exists()
-    text = " ".join(capsys.readouterr().out.split())
+    text = " ".join(capsys.readouterr().err.split())
     assert (
         f"There is no {_LABEL}.iso.staged beside the ISO. 'lcsas stage' "
         "writes that file when the stage has finished, so without it this "
@@ -186,13 +186,13 @@ def test_an_iso_with_no_file_burns_with_the_flag_and_warns(
     with _drive() as burn:
         assert _run(iso, tmp_path, flag, "--emit-receipt", f"{out}/") == 2
         burn.assert_not_called()  # no location known: --location needed
-        assert "--location is required" in capsys.readouterr().out
+        assert "--location is required" in capsys.readouterr().err
         assert _run(iso, tmp_path, flag, "--emit-receipt", f"{out}/",
                     "--location", "Home_Shelf") == 0
     burn.assert_called_once()
-    text = capsys.readouterr().out
-    assert f"there is no {_LABEL}.iso.staged beside the ISO" in text
-    assert f"{_LABEL}        (location: Home_Shelf)" in text
+    got = capsys.readouterr()
+    assert f"there is no {_LABEL}.iso.staged beside the ISO" in got.err
+    assert f"{_LABEL}        (location: Home_Shelf)" in got.out
 
 
 def test_a_check_of_a_burned_disc_needs_no_file(
@@ -204,7 +204,7 @@ def test_a_check_of_a_burned_disc_needs_no_file(
         assert _run(iso, tmp_path, "--verify-only") == 0
     burn.assert_not_called()
     assert f"there is no {_LABEL}.iso.staged beside the ISO" in (
-        capsys.readouterr().out)
+        capsys.readouterr().err)
 
 
 def test_a_meta_disc_iso_says_how_to_record_the_disc(
@@ -215,12 +215,12 @@ def test_a_meta_disc_iso_says_how_to_record_the_disc(
     catalog never learned of it."""
     with _drive("LCSAS_META"):
         assert _run(iso, tmp_path, "--label", "LCSAS_META") == 0
-    text = capsys.readouterr().out
-    assert ".staged" not in text
-    assert "write on it now" in text
-    assert "\n    LCSAS_META\n" in text
+    got = capsys.readouterr()
+    assert ".staged" not in got.err
+    assert "write on it now" in got.out
+    assert "\n    LCSAS_META\n" in got.out
     assert ("\n    lcsas meta record --location <where it is kept>\n"
-            in text)
+            in got.out)
 
     with _drive("LCSAS_META"):
         assert _run(iso, tmp_path, "--label", "LCSAS_META",
@@ -262,9 +262,9 @@ def test_a_failed_disc_is_not_to_be_labelled(
     _staged(iso)
     with _drive():
         assert _run(iso, tmp_path, disc=bytes(iso.stat().st_size)) == 1
-    text = capsys.readouterr().out
-    assert "write on it now" not in text
-    assert "Do not write a label on this disc" in text
+    got = capsys.readouterr()
+    assert "write on it now" not in got.out
+    assert "Do not write a label on this disc" in got.err
 
 
 # -- #1312: the volume's media type travels with the ISO ---------------------
@@ -376,9 +376,11 @@ def test_a_disc_is_checked_without_its_iso(
     assert receipt["iso_size_bytes"] == size
     assert receipt["verify_only"] is True
     assert receipt["verify_passed"] is good
-    text = capsys.readouterr().out
-    assert ("matches the recorded checksum" if good
-            else "does not match the recorded checksum") in text
+    got = capsys.readouterr()
+    if good:
+        assert "matches the recorded checksum" in got.out
+    else:
+        assert "does not match the recorded checksum" in got.err
 
 
 @pytest.mark.parametrize("changes", [
@@ -392,9 +394,9 @@ def test_a_receipt_that_does_not_say_what_to_check_is_refused(
     record = _burned_receipt(iso, tmp_path / "receipts", **changes)
     with _drive():
         assert _check(record, disc, tmp_path, "--verify-only") == 1
-    text = capsys.readouterr().out
-    assert "cannot be checked against it" in text
-    assert "Verify:" not in text
+    got = capsys.readouterr()
+    assert "cannot be checked against it" in got.err
+    assert "Verify:" not in got.out + got.err
 
 
 def test_a_receipt_is_not_burned(
@@ -406,7 +408,7 @@ def test_a_receipt_is_not_burned(
     with _drive() as burn:
         assert _check(record, disc, tmp_path, "--allow-no-staged-file") == 1
     burn.assert_not_called()
-    text = capsys.readouterr().out
+    text = capsys.readouterr().err
     assert "is not an ISO image" in text
     assert "Nothing was burned" in text
 
@@ -421,7 +423,7 @@ def test_the_receipt_checked_against_is_never_overwritten(
         assert _check(record, disc, tmp_path, "--verify-only",
                       "--emit-receipt", str(record)) == 1
     assert record.read_bytes() == before
-    assert "it is kept as it is" in capsys.readouterr().out
+    assert "it is kept as it is" in capsys.readouterr().err
 
 
 def test_another_location_than_the_receipts_is_refused(
@@ -432,4 +434,4 @@ def test_another_location_than_the_receipts_is_refused(
     with _drive():
         assert _check(record, disc, tmp_path, "--verify-only",
                       "--location", "Home_Shelf") == 1
-    assert "this disc is for location Bank_Box" in capsys.readouterr().out
+    assert "this disc is for location Bank_Box" in capsys.readouterr().err

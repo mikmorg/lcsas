@@ -22,7 +22,7 @@ disc is in hand.
 2. [`lcsas location list`](#lcsas-location-list)
 3. [`lcsas location status`](#lcsas-location-status) (and `lcsas location discs`, `lcsas location copies`)
 4. [`lcsas location move`](#lcsas-location-move) (and `lcsas location merge`)
-5. [`lcsas disc deprecate` / `lcsas disc destroy`](#lcsas-copy-deprecate--lcsas-copy-destroy) (and `lcsas disc reinstate`)
+5. [`lcsas disc deprecate` / `lcsas disc destroy`](#lcsas-disc-deprecate--lcsas-disc-destroy) (and `lcsas disc reinstate`)
 6. [Multi-copy sync via `--for-location`](#multi-copy-sync-via---for-location)
 7. [How `volume_copies` and `locations` interact](#how-volume_copies-and-locations-interact)
 8. [Gaps & multi-copy edge cases](#gaps--multi-copy-edge-cases)
@@ -208,9 +208,9 @@ Location: Offsite_Safe
 - Existing: `tests/unit/test_location_queries.py::TestLocationQueries`
   covers `get_packs_at_location` and `get_packs_missing_at_location`
   exhaustively (empty, partial, full coverage).
-- Gap: no CLI test asserts the per-repository grouping in the output;
-  no test covers an unknown location name (currently silently returns
-  empty sets, instead of raising).
+- `tests/integration/test_location_messages.py` (one line for each
+  repository, by name) and `tests/integration/test_cli_refusals.py` (an
+  unknown location is an error).
 
 **Source refs:**
 - the `location` subparser in `build_parser()` and the `"status"` branch
@@ -713,27 +713,22 @@ operating LCSAS in a multi-location production setup:
    still names the location, or a volume staged for it waits for its
    first disc (#1227).
 
-3. **`location status` doesn't check that the location exists.**
-   The `"status"` branch of `cmd_location()` passes an arbitrary name
-   straight to queries (`src/lcsas/cli/commands/location.py`); an unknown location
-   yields `0 archived / 0 missing` rather than an error.
-
-4. **`location move` swaps need `--disc-number` (fixed in schema
+3. **`location move` swaps need `--disc-number` (fixed in schema
    v11, #969).** Until v10 the UNIQUE `(volume_id, location)` constraint
    meant swapping disc A (`Home` → `Vault`) and disc B of the same volume
    (`Vault` → `Home`) needed a third location to park one in. Now each
    disc is its own row: after the first move two discs are at `Vault`,
    and the second move names B with `--disc-number`.
 
-5. **`location move` operates on `ACTIVE` discs only.**
+4. **`location move` operates on `ACTIVE` discs only.**
    A `DEPRECATED` or `DESTROYED` disc at the source location is invisible
    to `move_volume_copy` and the command reports
    `No in-service disc of <label> at '<from>'`
    (the zero-row check in `move_volume_copy()`,
-   `src/lcsas/db/volume_copies.py`). Putting a deprecated disc back in
-   service requires a manual SQL update.
+   `src/lcsas/db/volume_copies.py`). `lcsas disc reinstate` puts such a
+   disc back in service; then move it.
 
-6. **`--for-location` always pulls `is_pruned = 0` packs.**
+5. **`--for-location` always pulls `is_pruned = 0` packs.**
    `get_unarchived_or_missing_at_location` filters out pruned packs
    (the `is_pruned = 0` predicate in its query,
    `src/lcsas/db/queries.py`), so a freshly-pruned pack cannot be
@@ -741,7 +736,7 @@ operating LCSAS in a multi-location production setup:
    mirror. For off-site discs on a long rotation, run `--for-location`
    *before* `rustic forget --prune`.
 
-7. **`lcsas burn --location` rejects unknown names (fixed in #19).**
+6. **`lcsas burn --location` rejects unknown names (fixed in #19).**
    The CLI resolves `--location` via
    `resolve_location(conn, name, create=args.create_location)`
    (`src/lcsas/db/locations.py`). Unknown names abort with a
@@ -753,7 +748,7 @@ operating LCSAS in a multi-location production setup:
    non-CLI callers, but in the CLI path the row is guaranteed to exist
    by then.
 
-8. **Per-location counts ignore volumes that are not durable** (the
+7. **Per-location counts ignore volumes that are not durable** (the
    `HELD_AT_LOCATION` rule in `src/lcsas/db/pack_copies.py`): a
    `DEPRECATED` volume (for example one superseded by consolidation) or a
    never-burned one holds nothing, even while its disc records are still
@@ -762,17 +757,17 @@ operating LCSAS in a multi-location production setup:
    archived pack (#680). The location row remains in the registry until
    explicitly deleted.
 
-9. **Recording a disc's fate is supported via `lcsas disc`.**
+8. **Recording a disc's fate is supported via `lcsas disc`.**
    The catalog layer's `deprecate_copy` / `destroy_copy`
    (`src/lcsas/db/volume_copies.py`) are wired into the CLI as
    `lcsas disc deprecate` and `lcsas disc destroy` (`cmd_copy` in
    `src/lcsas/cli/commands/copy.py`). Marking a damaged, destroyed or lost disc
    (`disc destroy --lost`) no longer requires a Python REPL or direct
-   SQL — see the [`lcsas disc`](#lcsas-copy-deprecate--lcsas-copy-destroy)
+   SQL — see the [`lcsas disc`](#lcsas-disc-deprecate--lcsas-disc-destroy)
    section. `location move` never takes a disc out of service, so only
    `lcsas disc` can make a volume a lost volume.
 
-10. **`media_serial` holds the disc's media batch (#1097).**
+9. **`media_serial` holds the disc's media batch (#1097).**
     The schema reserves `media_serial` and `last_verified_at` columns
     (the `volume_copies` DDL in `src/lcsas/db/schema.py`).
     `last_verified_at` is written at burn time — the

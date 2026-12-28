@@ -88,8 +88,8 @@ the META disc; this doc is the heir-facing companion.
    disc's bundled CPython at
    `recovery/bin/<platform>/python/bin/python3`.  See
    [`docs/SHARE_FORMAT.md`](../SHARE_FORMAT.md) for the share
-   format and [`docs/guides/recovery-runbook.md`](../guides/recovery-runbook.md) for
-   the full runbook.
+   format and [`recovery/docs/RESTORE.txt`](../../recovery/docs/RESTORE.txt),
+   "SHARE CARDS (SPLIT PASSWORDS)", for the heir's steps.
 
 4. Tier 1 (prebuilt C89 `lcsas-restore`) runs.  If it succeeds, restored
    files land in `~/Restored/`.  Tier 2 (`rustic-static`) and

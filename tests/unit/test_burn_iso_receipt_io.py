@@ -150,9 +150,9 @@ class TestEmitReceiptCreatesParents:
         assert rc == 1
         burn.assert_not_called()
         assert receipt.read_text() == stale
-        out = capsys.readouterr().out
-        assert "refusing to overwrite" in out
-        assert "STALE" in out
+        err = capsys.readouterr().err
+        assert "refusing to overwrite" in err
+        assert "STALE" in err
 
 
 # ---------------------------------------------------------------------------
@@ -212,7 +212,7 @@ class TestEmitReceiptMissingFolder:
         assert rc == 1
         burn.assert_not_called()
         assert target.read_text() == old
-        assert "is a file, not a folder" in capsys.readouterr().out
+        assert "is a file, not a folder" in capsys.readouterr().err
 
     def test_existing_file_without_extension_is_still_the_file(self, tmp_path, iso):
         """An existing file is never turned into a folder; it is replaced
