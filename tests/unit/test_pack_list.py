@@ -24,6 +24,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from lcsas.burn.clean import SessionCleaner
 from lcsas.burn.operator import NullOperatorPrompt
 from lcsas.burn.orchestrator import BurnOrchestrator
 from lcsas.config.media import MediaType
@@ -844,7 +845,7 @@ def test_the_abort_question_and_dry_runs_show_the_warning(
         monkeypatch.setattr(session_cmd, "_confirm", _no)
         with caplog.at_level(logging.WARNING, logger="lcsas"):
             assert session_cmd._confirm_abort(
-                orch, args, never_burned=False) == 0
+                SessionCleaner(orch._conn), args, never_burned=False) == 0
         [shown] = asked
         assert len(shown) == 1 and second in shown[0], volume
 

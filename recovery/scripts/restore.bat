@@ -3068,10 +3068,15 @@ REM %SP_MIB%, not !SP_MIB!: wine's for /f does not expand !VAR! there.
 for /f "delims=." %%M in ("%SP_MIB%") do set "SP_MIB=%%M"
 call :sp_digits SP_MIB
 if not defined SP_MIB goto :eof
-REM 9 digits or more (100 TB) would not fit set /a below.  Padded
-REM first: wine gives the whole value for !V:~8! of a shorter one.
+REM 9 digits or more (100 TB) would not fit set /a below: anything but
+REM zeros before the last 8 digits.  (Not the ninth digit alone: that is
+REM 0 in 4000000000, 4000 TB.)  Padded first: wine gives the whole value
+REM for !V:~0,-8! of a shorter one; %SP_P%, as %SP_MIB% above.
 set "SP_P=000000000!SP_MIB!"
-if not "!SP_P:~-9,1!"=="0" goto :sp_huge
+set "SP_P=!SP_P:~0,-8!"
+set "SP_BIG="
+for /f "delims=0" %%M in ("%SP_P%") do set "SP_BIG=1"
+if defined SP_BIG goto :sp_huge
 REM Rounded up (the digits after the point went above).
 set /a "SP_REQ=SP_MIB + 1"
 REM What each still needs.
@@ -4971,12 +4976,13 @@ for %%I in ("%TARGET%") do set "SP_TDRV=%%~dI"
 if defined CACHE_OK for %%I in ("%LCSAS_PACK_CACHE_DIR%") do set "SP_CDRV=%%~dI"
 if "%RC%"=="74" if defined SP_CDRV if /i "!SP_TDRV!"=="!SP_CDRV!" set "CACHE_ROOM=1"
 if not "!SP_TDRV:~1!"==":" set "CACHE_ROOM="
-if defined CACHE_ROOM (
-    echo  The pack cache, the copies of the discs read so far, is in
-    echo    !LCSAS_PACK_CACHE_DIR!
-    echo  What is in it can be deleted to make room; the restore then
-    echo  asks for those discs again.
-)
+REM Not in a ( ) block: wine's cmd refuses these lines there.
+if not defined CACHE_ROOM goto :cache_room_said
+echo  The pack cache, the copies of the discs read so far, is in
+echo    !LCSAS_PACK_CACHE_DIR!
+echo  What is in it can be deleted to make room; the restore then
+echo  asks for those discs again.
+:cache_room_said
 echo.
 echo  The files restored so far are kept in:
 echo    !TARGET!
