@@ -792,12 +792,6 @@ class _NoOpRustic:
     used for RestoreExecutor.prepare_cache / ingest_volume which
     never call any rustic methods."""
 
-    def init_repo(self, *a, **kw):
-        pass
-
-    def backup(self, *a, **kw):
-        pass
-
     def snapshots(self, *a, **kw):
         return []
 

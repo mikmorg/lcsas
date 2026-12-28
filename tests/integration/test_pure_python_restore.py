@@ -164,8 +164,6 @@ class _TestXorrisoRunner:
 class _NoOpRustic:
     """Stub for RestoreExecutor (only prepare_cache is used)."""
 
-    def init_repo(self, *a, **kw): pass
-    def backup(self, *a, **kw): pass
     def snapshots(self, *a, **kw): return []
     def restore(self, *a, **kw): pass
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import subprocess
 from pathlib import Path
 from unittest.mock import patch
@@ -74,50 +75,6 @@ class TestRun:
         assert result.stdout == "output"
 
 
-class TestInitRepo:
-    @patch("lcsas.rustic.wrapper.subprocess.run")
-    def test_init_basic(self, mock_run, runner):
-        mock_run.return_value = subprocess.CompletedProcess(
-            args=[], returncode=0, stdout="", stderr=""
-        )
-        runner.init_repo(REPO, PW)
-
-        cmd = mock_run.call_args[0][0]
-        assert "init" in cmd
-        assert "--repo-hot" not in cmd
-
-    @patch("lcsas.rustic.wrapper.subprocess.run")
-    def test_init_with_hot_repo(self, mock_run, runner):
-        mock_run.return_value = subprocess.CompletedProcess(
-            args=[], returncode=0, stdout="", stderr=""
-        )
-        hot = Path("/tmp/hot_repo")
-        runner.init_repo(REPO, PW, hot_repo_path=hot)
-
-        cmd = mock_run.call_args[0][0]
-        assert "--repo-hot" in cmd
-        assert str(hot) in cmd
-
-
-class TestBackup:
-    @patch("lcsas.rustic.wrapper.subprocess.run")
-    def test_backup_command_and_parsing(self, mock_run, runner):
-        """Backup calls --json and parses output."""
-        mock_run.return_value = subprocess.CompletedProcess(
-            args=[], returncode=0,
-            stdout='{"snapshot_id":"abc123","files_new":5,"data_added":1024}',
-            stderr="",
-        )
-        result = runner.backup([Path("/data")], REPO, PW)
-
-        cmd = mock_run.call_args[0][0]
-        assert "backup" in cmd
-        assert "--json" in cmd
-        assert "/data" in cmd
-        assert result.snapshot_id == "abc123"
-        assert result.files_new == 5
-
-
 class TestSnapshots:
     @patch("lcsas.rustic.wrapper.subprocess.run")
     def test_snapshots_parse(self, mock_run, runner):
@@ -147,20 +104,32 @@ class TestRestore:
 class TestPasswordPathMasking:
     """Tests for password-path masking in exceptions (R3-H6)."""
 
+    # #1228: the name of the file says nothing: only one ending in .key,
+    # .password and the like was masked in the command.
+    @pytest.mark.parametrize("name", ["family.txt", "family.key", "file"])
     @patch("lcsas.rustic.wrapper.subprocess.run")
-    def test_exception_masks_password_path_in_stderr(self, mock_run, runner):
-        """Password path should be masked in stderr of the raised exception."""
-        pw_file = Path("/very/secret/password/file.txt")
-        exc = subprocess.CalledProcessError(
-            1, ["rustic", "-r", str(REPO), "--password-file", str(pw_file), "init"],
-            stderr=f"fatal error with password file {pw_file}",
-        )
-        mock_run.side_effect = exc
+    def test_password_path_is_in_no_message(self, mock_run, runner, name, caplog):
+        """Not in the raised command, stdout or stderr, nor in the log."""
+        pw_file = Path("/very/secret/folder") / name
 
-        with pytest.raises(subprocess.CalledProcessError) as exc_info:
-            runner._run(["init"], REPO, pw_file, check=True)
+        def _fail(cmd, **_kwargs):
+            raise subprocess.CalledProcessError(
+                1, cmd, output=f"read {pw_file}\n",
+                stderr=f"fatal error with password file {pw_file}",
+            )
 
-        # The password path should be masked in stderr
-        if exc_info.value.stderr:
-            assert str(pw_file) not in exc_info.value.stderr
-            assert "***" in exc_info.value.stderr
+        mock_run.side_effect = _fail
+        with (
+            caplog.at_level(logging.DEBUG, logger="lcsas"),
+            pytest.raises(subprocess.CalledProcessError) as exc_info,
+        ):
+            runner._run(["snapshots"], REPO, pw_file)
+
+        exc = exc_info.value
+        assert exc.cmd == [
+            "rustic", "-r", str(REPO), "--password-file", "***", "snapshots"]
+        assert exc.stderr == "fatal error with password file ***"
+        assert exc.output == "read ***\n"
+        assert "fatal error with password file ***" in caplog.text
+        assert str(pw_file) not in caplog.text
+        assert str(pw_file) not in str(exc)

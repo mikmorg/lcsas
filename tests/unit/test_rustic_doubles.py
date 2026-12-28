@@ -18,7 +18,7 @@ _TESTS = Path(__file__).resolve().parents[1]
 
 #: The runner's operations: a class defining two or more of these is
 #: taken for a rustic double.
-_RUNNER_OPS = {"init_repo", "backup", "snapshots", "restore"}
+_RUNNER_OPS = {"snapshots", "restore"}
 
 
 def _public_methods(cls: type) -> set[str]:

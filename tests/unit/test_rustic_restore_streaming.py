@@ -131,10 +131,13 @@ def test_a_set_timeout_kills_rustic(tmp_path, fake_rustic, monkeypatch):
     assert time.monotonic() - started < 20
 
 
-def test_failure_masks_the_password_path(tmp_path, fake_rustic, monkeypatch):
+@pytest.mark.parametrize("name", ["repo.password", "family.txt"])
+def test_failure_masks_the_password_path(tmp_path, fake_rustic, monkeypatch, name):
     monkeypatch.setenv("FAKE_RUSTIC_MODE", "fail")
     out = io.StringIO()
-    repo, pw, target = _args(tmp_path)
+    repo, _pw, target = _args(tmp_path)
+    pw = tmp_path / name  # #1228: masked whatever its name
+    pw.write_text("pw\n")
     with pytest.raises(subprocess.CalledProcessError) as info:
         SubprocessRusticRunner(fake_rustic, output=out).restore(
             "snap1", repo, pw, target,

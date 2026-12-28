@@ -4,13 +4,8 @@ from __future__ import annotations
 
 import hashlib
 
-import pytest
-
 from lcsas.db.models import Pack
-from lcsas.rustic.parser import (
-    parse_backup_output,
-    parse_snapshots_output,
-)
+from lcsas.rustic.parser import parse_snapshots_output
 from lcsas.staging.builder import StagingBuilder
 from lcsas.utils.labels import generate_volume_label
 
@@ -20,21 +15,6 @@ from lcsas.utils.labels import generate_volume_label
 
 
 class TestParserEdgeCases:
-    def test_backup_no_snapshot_id_field(self):
-        """Dict without any snapshot ID field raises ValueError."""
-        with pytest.raises(ValueError, match="Could not extract snapshot_id"):
-            parse_backup_output('{"status": "ok"}')
-
-    def test_backup_empty_output(self):
-        with pytest.raises(ValueError, match="Could not extract snapshot_id"):
-            parse_backup_output("")
-
-    def test_backup_multiline_with_summary_last(self):
-        """Parser searches lines in reverse to find the summary."""
-        output = '{"status": "scanning"}\n{"snapshot_id": "abc123", "files_new": 10}'
-        result = parse_backup_output(output)
-        assert result.snapshot_id == "abc123"
-
     def test_snapshots_single_object_not_array(self):
         """Parser wraps single dict in a list."""
         output = '{"id": "snap1", "time": "2026-01-01", "hostname": "box", "paths": [], "tags": []}'
