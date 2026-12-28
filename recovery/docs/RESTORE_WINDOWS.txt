@@ -146,8 +146,8 @@ below), and run restore.bat again.  The script names each file as it copies it:
                        ...
      [lcsas-restore] copied recovery files to C:\Users\<you>\AppData\Local\lcsas-tools
 
-The tools folder stays until the restore has finished, and is then
-deleted.  If a tools folder from an earlier run is there and was
+The tools folder stays until the restore has finished and you have
+pressed a key at its last line, and is then deleted.  If a tools folder from an earlier run is there and was
 copied from this same META disc, the script uses it as it is
 ("using the recovery files already copied to ...").  One copied
 from another META disc, or by another version, is replaced.  To
@@ -399,10 +399,13 @@ and uses the tools folder that is already there.
 
 When the restore has finished, and you have said no to restoring
 another backup set (see "MORE THAN ONE BACKUP SET"), the script
-deletes the tools folder and "Resume LCSAS restore.bat" (both
-copies).  To give up a restore
-you do not want to finish, delete the folder
-%LOCALAPPDATA%\lcsas-tools and the file on your Desktop yourself.
+deletes "Resume LCSAS restore.bat" from your Desktop, says "The
+restore is finished." and waits for a key.  Press one: only then is
+the tools folder deleted.  If you close the window instead, the
+folder stays; the restored files are whole, and you may delete the
+folder %LOCALAPPDATA%\lcsas-tools yourself.  To give up a restore you
+do not want to finish, delete that folder and the file on your
+Desktop yourself.
 
 ────────────────────────────────────────────────────────────────────
 FILES LARGER THAN 4 GiB (multi-extent ISO 9660 limitation)

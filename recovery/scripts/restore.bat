@@ -2637,13 +2637,15 @@ REM left one, and .done (relocated) deletes all of TOOLS_TOP.
 call :t2_clear "%TOOLS_TOP%"
 call :t2_clear "%TOOLS_TOP%\in-place"
 set "T2_LEFT="
+set "CLOSE_ELSE="
 if exist "%TOOLS_TOP%\tier2-repo\" set "T2_LEFT=1"
 if exist "%TOOLS_TOP%\in-place\tier2-repo\" set "T2_LEFT=1"
 if not defined LCSAS_RELOCATED goto :all_done_in_place
 if defined T2_LEFT goto :all_done_t2_left
 (2>nul > "%TOOLS%\.done" echo.) 2>nul
 set "CLOSE_DIR=!TOOLS!"
-set "CLOSE_SAYS=is removed when this script ends"
+set "CLOSE_SAYS=is removed once you press a key here"
+set "CLOSE_ELSE=1"
 goto :all_done_end
 :all_done_t2_left
 set "CLOSE_DIR=!TOOLS!"
@@ -2667,7 +2669,9 @@ if defined TT_FULL set "CLOSE_SAYS=was kept: it holds other files"
 :all_done_end
 REM #1002: the run ended after a complete restore with no closing line.
 REM Not after a restore that could not restore every entry (PARTIAL).
-REM Relocated, the folder goes once this copy has returned (.done).
+REM Relocated, the folder goes once this copy has returned (.done), after
+REM the pause below: a window closed at the pause leaves it (#1227), and
+REM the line says so (CLOSE_ELSE).
 REM Run from the disc itself (STAYING_ON_DISC, or LCSAS_NO_RELOCATE=1
 REM with this script on a disc it cannot write to), cmd still reads
 REM this file from the disc until the window closes (pre-tag review
@@ -2687,6 +2691,7 @@ echo.
 if defined ON_DISC echo The restore is finished.  Take the disc out once this window has closed.
 if not defined ON_DISC echo The restore is finished.  You may take the disc out of the drive.
 if defined CLOSE_DIR echo The tools folder ^(!CLOSE_DIR!^) !CLOSE_SAYS!.
+if defined CLOSE_ELSE echo If you close the window instead, you may delete that folder yourself.
 :all_done_said
 pause
 if defined PARTIAL exit /b 4

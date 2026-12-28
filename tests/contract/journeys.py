@@ -1716,8 +1716,8 @@ _OLDER_BANNER = (r"This was an OLDER backup \(disc LCSAS_\w+_0001\)\.\s+If you f
 _SAME_DISC = r"No newer data disc found: this is still the disc labelled LCSAS_\w+_0001\."
 #: #1002: the last lines of a run that ends after a complete restore.
 _CLOSING = (r"The restore is finished\.\s+You may take the disc out of the drive\.\s+"
-            r"The tools folder \([^)\r\n]+\) (?:was removed|is removed when this "
-            r"script ends)\.")
+            r"The tools folder \([^)\r\n]+\) (?:was removed|is removed once you "
+            r"press a key here)\.")
 #: #1002: the share card question's first line (see :data:`_CARD_QUESTION`).
 _CARDS_SO_FAR = r"Share cards typed so far: {} of the 2 needed\."
 

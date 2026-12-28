@@ -1443,6 +1443,27 @@ def test_restore_bat_marker_names_the_set_and_guards_another_set():
     assert "already holds the restore of ANOTHER backup set.  Files" in "\n".join(code)
 
 
+def test_restore_bat_says_when_the_tools_folder_goes():
+    """#1227 (restore-bat-14): the last lines said that the tools folder
+    "is removed when this script ends", but the relaunch line removes it
+    only after the pause under them: a window closed there leaves it.
+    They now say what each does, only when the relaunch line is to delete
+    it.  Static: wine runs no relaunch line, so it never gets there."""
+    code = _code(RESTORE_BAT.read_text())
+    assert "when this script ends" not in "\n".join(code)
+    says = code.index('set "CLOSE_SAYS=is removed once you press a key here"')
+    assert code[says + 1] == 'set "CLOSE_ELSE=1"'
+    assert code.count('set "CLOSE_ELSE=1"') == 1
+    # Relocated only, with .done written for the relaunch line.
+    assert code.index('(2>nul > "%TOOLS%\\.done" echo.) 2>nul') < says
+    assert (code.index('set "CLOSE_ELSE="')
+            < code.index("if not defined LCSAS_RELOCATED goto :all_done_in_place") < says)
+    line = code.index("if defined CLOSE_ELSE echo If you close the window "
+                      "instead, you may delete that folder yourself.")
+    assert code[line - 1].endswith("!CLOSE_SAYS!.")
+    assert code[line + 1:line + 3] == [":all_done_said", "pause"]
+
+
 def test_restore_bat_names_only_sections_its_guide_has():
     """#1219 (restore-bat-9): after a restore with items left out the
     script pointed to "ITEMS NOT RESTORED" in RESTORE.txt, a guide it
