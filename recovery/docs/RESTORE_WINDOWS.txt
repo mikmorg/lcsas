@@ -1635,6 +1635,11 @@ If the disc itself is unreadable (cracks, scratches, drive errors):
      for one more copy of the image.  If the space runs out, the
      repair stops and leaves disc.iso exactly as it was.
 
+     For a full disc the check and the repair can take hours; every
+     ten seconds a line says how far they are, in percent.  You may
+     stop it: the image is then as it was, and you can delete the
+     unfinished copy (disc.iso.part).
+
   3. Then mount the repaired .iso via Windows' built-in mount
      (right-click -> Mount) and re-run restore.bat against the
      mounted drive.

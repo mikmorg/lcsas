@@ -1236,6 +1236,9 @@ if [ -n "$CHECK_DISC_IMG" ]; then
     fi
 
     printf '[check-disc] repairing in place with %s ...\n' "$cd_ecc_bin" >&2
+    # #1219: silence for hours looked like a hang.
+    printf '[check-disc] For a full disc this can take hours.  You may stop it: the image\n' >&2
+    printf '[check-disc] is then as it was, and %s.part can be deleted.\n' "$CHECK_DISC_IMG" >&2
     cd_fix_rc=0
     "$cd_ecc_bin" fix "$CHECK_DISC_IMG" || cd_fix_rc=$?
     case "$cd_fix_rc" in

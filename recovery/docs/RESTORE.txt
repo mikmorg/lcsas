@@ -993,6 +993,11 @@ If the disc returns I/O errors:
 
          sh /mnt/restore.sh --check-disc /media/$USER/USBDISK/disc.iso
 
+     For a full disc the check and the repair can take hours; every
+     ten seconds a line says how far they are, in percent.  You may
+     stop it: the image is then as it was, and you can delete the
+     unfinished copy beside it (disc.iso.part).
+
      It takes the image file, not the drive: given /dev/sr0 it says
      so.  (Or call the tool directly:
          /mnt/recovery/bin/<arch>/lcsas-ecc verify /media/$USER/USBDISK/disc.iso

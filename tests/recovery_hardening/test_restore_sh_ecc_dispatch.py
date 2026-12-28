@@ -163,6 +163,9 @@ def test_damage_autofix_success(tmp_path: Path) -> None:
     assert "ECC-CALL: verify" in res.stdout
     assert "ECC-CALL: fix" in res.stdout
     assert "repair succeeded" in res.stderr
+    # #1219: a repair of hours, and what one that was stopped leaves.
+    assert "this can take hours" in res.stderr
+    assert f"{img}.part can be deleted" in res.stderr
 
 
 # ── damage + autofix uncorrectable: verify 1, fix 1 → exit 1 ──────────

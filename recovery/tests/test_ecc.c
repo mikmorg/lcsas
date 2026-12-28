@@ -469,6 +469,65 @@ static void test_repair(void)
     round_trip("CRC sector + parity it leaves unverified", 1, v, 2, 0);
 }
 
+/* ---- progress (#1219) ----------------------------------------------- */
+
+static int g_stage, g_runs[4], g_ended[4], g_wrong;
+static unsigned long g_done;
+
+static void note_progress(int stage, unsigned long done,
+                          unsigned long total)
+{
+    if (stage < 1 || stage > 3 || total != SPL || done > total) {
+        g_wrong++;
+        return;
+    }
+    if (done == 0) {
+        if (g_stage != 0) {
+            g_wrong++;           /* the stage before did not end */
+        }
+        g_stage = stage;
+        g_runs[stage]++;
+    } else if (stage != g_stage || done <= g_done) {
+        g_wrong++;
+    }
+    g_done = done;
+    if (done == total) {
+        g_ended[stage]++;
+        g_stage = 0;
+    }
+}
+
+static void test_progress(void)
+{
+    rs03_layout L;
+    size_t len;
+    unsigned char *img = image_copy(&L, &len, 1), *bad;
+
+    if (!img) { fails++; return; }
+    bad = (unsigned char *) malloc(RS03_BITMAP_BYTES(L.total_sectors));
+    if (!bad) { free(img); fails++; return; }
+    /* A CRC sector and a data sector it covers: verify needs both of its
+     * passes. */
+    zero_sector(img, L.first_crc_pos + 1);
+    flip_sector(img, 7UL * SPL + 2);
+    rs03_set_progress(note_progress);
+    CHECK(mem_verify(img, len, &L, bad) > 0, "progress: damage found");
+    CHECK(g_runs[RS03_STAGE_CHECK] == 1 && g_ended[RS03_STAGE_CHECK] == 1,
+          "progress: verify's check starts and ends once");
+    CHECK(g_runs[RS03_STAGE_DAMAGE] == 1 && g_ended[RS03_STAGE_DAMAGE] == 1,
+          "progress: verify's second pass starts and ends once");
+    CHECK(g_runs[RS03_STAGE_REPAIR] == 0, "progress: verify repairs nothing");
+    CHECK(mem_fix(img, len, &L, bad) == 0, "progress: repaired");
+    CHECK(g_runs[RS03_STAGE_REPAIR] == 1 && g_ended[RS03_STAGE_REPAIR] == 1,
+          "progress: the repair starts and ends once");
+    CHECK(g_wrong == 0, "progress: each stage grows to its total");
+    rs03_set_progress(NULL);
+    CHECK(mem_verify(img, len, &L, bad) == 0, "progress: clean after");
+    CHECK(g_runs[RS03_STAGE_CHECK] == 1, "progress: off again");
+    free(bad);
+    free(img);
+}
+
 /* ---- the unverified data cannot be resolved ------------------------- */
 
 static void test_crc_damage_beyond_capacity(void)
@@ -1869,6 +1928,7 @@ int main(void)
     test_calc_layout();
     test_verify_clean();
     test_repair();
+    test_progress();
     test_crc_damage_beyond_capacity();
     test_uncorrectable();
     test_uncorrectable_late_byte();

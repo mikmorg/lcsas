@@ -29,7 +29,11 @@
  * written to "<target>.part", flushed to disk, and only then renamed
  * over the target (#1071): a full disk or an I/O error part-way leaves
  * the original image -- perhaps the heir's only readable copy of the
- * disc -- exactly as it was.
+ * disc -- exactly as it was.  So does a run stopped with Ctrl-C, which
+ * leaves the .part file: it can be deleted.
+ *
+ * verify and fix say on stderr how far they have got, at most every ten
+ * seconds (#1219).
  *
  * Damage past the parity at some codeword positions does not stop the
  * repair of the others (#1188).  fix writes a position only when its
@@ -75,6 +79,39 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+
+/* ---- progress (#1219) ----------------------------------------------- */
+
+#define STAGE_COPY  0            /* copy_image; the rest: RS03_STAGE_* */
+#define TICK_SECONDS 10
+
+/* A line on stderr at most every TICK_SECONDS, so a run of hours does
+ * not look hung; a stage that takes less prints nothing. */
+static void tick(int stage, unsigned long done, unsigned long total)
+{
+    static const char *const names[] = {
+        "making the repaired copy", "checking",
+        "checking the damaged places", "repairing"
+    };
+    static time_t last;
+    static int said;
+    time_t now = time(NULL);
+
+    if (done == 0) {
+        last = now;
+        said = 0;
+        return;
+    }
+    if (difftime(now, last) < TICK_SECONDS && !(said && done >= total)) {
+        return;
+    }
+    fprintf(stderr, "lcsas-ecc: %s: %d %%\n", names[stage],
+            total ? (int) (100.0 * (double) done / (double) total) : 100);
+    fflush(stderr);
+    last = now;
+    said = 1;
+}
 
 /* ---- 64-bit file I/O ------------------------------------------------ */
 
@@ -415,6 +452,7 @@ static int copy_image(rs03_io *src, FILE *dst, unsigned long total)
         return -1;
     }
     for (s = 0; s < total; s += n) {
+        tick(STAGE_COPY, s, total);
         n = total - s < BATCH ? total - s : BATCH;
         avail = 0;
         if (s < src->nsec) {
@@ -433,6 +471,7 @@ static int copy_image(rs03_io *src, FILE *dst, unsigned long total)
             return -1;
         }
     }
+    tick(STAGE_COPY, total, total);
     free(buf);
     return 0;
 }
@@ -777,6 +816,9 @@ int main(int argc, char **argv)
 
     if (info) {
         return cmd_info(argv[2]);
+    }
+    if (!augment) {
+        rs03_set_progress(tick);
     }
     if (verify) {
         return cmd_verify(argv[2], map);

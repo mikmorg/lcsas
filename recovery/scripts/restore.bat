@@ -598,6 +598,9 @@ if /i "%~1"=="--check-disc" (
         exit /b 1
     )
     echo [check-disc] repairing in place with !ECC_BIN! ...
+    REM #1219: silence for hours looked like a hang.
+    echo [check-disc] For a full disc this can take hours.  You may stop it: the image
+    echo [check-disc] is then as it was, and !CHECK_IMG!.part can be deleted.
     "!ECC_BIN!" fix "!CHECK_IMG!"
     set "FRC=!ERRORLEVEL!"
     if !FRC! equ 0 (
