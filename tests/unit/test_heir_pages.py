@@ -572,12 +572,13 @@ def test_restore_txt_says_how_to_swap_a_disc_mounted_by_hand() -> None:
 
 
 def test_restore_txt_lists_what_is_on_the_meta_disc() -> None:
-    from tests.unit.test_meta_top_level import META_TOP_LEVEL
+    from tests.unit.test_meta_top_level import META_TOP_LEVEL, SOURCE_TOP_LEVEL
 
     table = _section(_restore_txt(), "WHAT'S ON THE META DISC")
     names = {ln.split()[0] for ln in table[1:]
              if ln.startswith("  ") and not ln.startswith("   ")}
-    assert names == set(META_TOP_LEVEL) | {"recovery/scripts/restore_auto.sh"}, names
+    assert names == set(META_TOP_LEVEL | SOURCE_TOP_LEVEL) | {
+        "recovery/scripts/restore_auto.sh"}, names
     assert "docs/" not in names
     flat = " ".join(" ".join(table).split())
     assert ("source/ The LCSAS source's project files and documentation "
