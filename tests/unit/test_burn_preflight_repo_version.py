@@ -302,6 +302,44 @@ def test_a_pack_missing_from_the_mirror_is_not_sampled(tmp_path):
     assert check_repo_recoverable(repo, _password_file(tmp_path)) is None
 
 
+def test_the_newest_planned_pack_is_sampled(tmp_path):
+    """#1226: the blob read was the first of the index, a pack burned long
+    ago.  A repository whose new packs no reader can open passed, and
+    they were burned."""
+    layout: dict[str, list[str]] = {}
+    repo = build_repo(tmp_path, {"a": b"alpha\n", "b": b"bravo\n"},
+                      pack_per_blob=True, layout=layout)
+    packs = sorted({p for ids in layout.values() for p in ids})
+    assert len(packs) >= 3
+    pw = _password_file(tmp_path)
+    for bad in packs:
+        good = [p for p in packs if p != bad]
+        path = repo / "data" / bad[:2] / bad
+        whole = path.read_bytes()
+        damage(path, _IN_CIPHERTEXT)
+        with pytest.raises(FormatDriftError, match="a blob the pinned readers"):
+            check_repo_recoverable(repo, pw, [bad, *good])
+        # Not the first planned pack: this one says what is written now.
+        assert check_repo_recoverable(repo, pw, [*good, bad]) is None
+        # The first one is not in the mirror, or not in the index.
+        assert check_repo_recoverable(repo, pw, ["0" * 64, *good]) is None
+        path.unlink()
+        assert check_repo_recoverable(repo, pw, [bad, *good]) is None
+        path.write_bytes(whole)
+
+
+def test_no_planned_pack_in_the_mirror_samples_any(tmp_path):
+    """#1226: with nothing planned that can be read, any pack is read, as
+    before; the lost packs have their own message."""
+    layout: dict[str, list[str]] = {}
+    repo = build_repo(tmp_path, {"a": b"alpha\n"},
+                      pack_per_blob=True, layout=layout)
+    for pack_id in {p for ids in layout.values() for p in ids}:
+        damage(repo / "data" / pack_id[:2] / pack_id, _IN_CIPHERTEXT)
+    with pytest.raises(FormatDriftError):
+        check_repo_recoverable(repo, _password_file(tmp_path), ["0" * 64])
+
+
 def test_a_mirror_with_none_of_its_pack_files_skips_the_blob_proof(
     tmp_path, caplog,
 ):
@@ -403,6 +441,50 @@ def test_stage_aborts_on_v3_before_iso(tmp_path):
         tmp_path, version=3, password_file=_password_file(tmp_path),
     )
     with pytest.raises(FormatDriftError):
+        orch.stage()
+    xorriso.create_iso.assert_not_called()
+
+
+def test_stage_names_its_packs_newest_first(tmp_path, monkeypatch):
+    """#1226: each repository's own planned packs, the last scanned first."""
+    orch, _xorriso = _orch_env(
+        tmp_path, version=2, password_file=_password_file(tmp_path),
+    )
+    conn = orch._conn
+    (sha,) = [r[0] for r in conn.execute("SELECT sha256 FROM packs")]
+    first = register_pack(conn, sha256=sha, size_bytes=1, repo_id="family")
+    register_repo(conn, "other", "Other", str(tmp_path / "other"))
+    other = register_pack(conn, sha256="ee" * 32, size_bytes=9, repo_id="other")
+    last = register_pack(conn, sha256="11" * 32, size_bytes=5, repo_id="family")
+    seen: list[list[str]] = []
+    monkeypatch.setattr(
+        "lcsas.burn.format_preflight.check_repo_recoverable",
+        lambda mirror, password_file, planned: seen.append(planned),
+    )
+
+    orch._format_preflight(["family"], [first, other, last])
+    assert seen == [["11" * 32, sha]]
+
+
+def test_stage_refuses_a_new_pack_the_readers_cannot_open(tmp_path):
+    """#1226, from stage: the old pack is on a disc, the new one does not
+    open."""
+    orch, xorriso = _orch_env(
+        tmp_path, version=2, password_file=_password_file(tmp_path),
+    )
+    conn = orch._conn
+    layout: dict[str, list[str]] = {}
+    shutil.rmtree(tmp_path / "mirror" / "family")
+    repo = build_repo(tmp_path / "mirror", {"a": b"alpha\n", "b": b"bravo\n"},
+                      name="family", pack_per_blob=True, layout=layout)
+    packs = sorted({p for ids in layout.values() for p in ids})
+    conn.execute("DELETE FROM packs")
+    for pack_id in packs:
+        register_pack(
+            conn, sha256=pack_id, repo_id="family",
+            size_bytes=(repo / "data" / pack_id[:2] / pack_id).stat().st_size)
+    damage(repo / "data" / packs[-1][:2] / packs[-1], _IN_CIPHERTEXT)
+    with pytest.raises(FormatDriftError, match="a blob the pinned readers"):
         orch.stage()
     xorriso.create_iso.assert_not_called()
 

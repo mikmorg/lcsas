@@ -1585,12 +1585,15 @@ class BurnOrchestrator:
             detail=f"{detail}; staged with --allow-low-redundancy",
         )
 
-    def _format_preflight(self, repo_ids: list[str]) -> None:
+    def _format_preflight(
+        self, repo_ids: list[str], planned: Iterable[Pack] = (),
+    ) -> None:
         """Prove every participating repository is readable by the pinned readers.
 
         FMT-03: before any ISO is mastered, decode-prove each repository with
         the tier-3 Python reader's :class:`Repository` (config version
-        1-2 + index + one blob).  A repository whose live rustic has outrun
+        1-2 + index + one blob, of the newest of its *planned* packs,
+        #1226).  A repository whose live rustic has outrun
         the pinned recovery readers (e.g. a future v3 format) is refused here,
         so no disc that no shipped reader can open is ever burned.
 
@@ -1608,6 +1611,7 @@ class BurnOrchestrator:
         from lcsas.db.repos import get_repo
 
         join = self._join()
+        newest_first = sorted(planned, key=lambda p: p.pack_id, reverse=True)
         for repo_id in sorted(set(repo_ids)):
             repo = get_repo(self._conn, repo_id)
             repo_cfg = join.table(repo_id)
@@ -1639,7 +1643,9 @@ class BurnOrchestrator:
                     repo_id, None, [],
                     detail="neither the config nor the catalog places it",
                 )
-            check_repo_recoverable(mirror, password_file)
+            check_repo_recoverable(
+                mirror, password_file,
+                [p.sha256 for p in newest_first if p.repo_id == repo_id])
 
     def _join(self, *, name_key_files: bool = False) -> TableJoin:
         """The config join of this config and catalog, as they are now
@@ -2262,7 +2268,9 @@ class BurnOrchestrator:
         # recovery readers BEFORE any burn-session/staging/ISO side effect.  A
         # repository whose live rustic has outrun the readers (e.g. a v3
         # format) is refused here, never burned.
-        self._format_preflight(sorted(participating_repos))
+        self._format_preflight(
+            sorted(participating_repos),
+            [p for packs, _b in volume_plans for p in packs])
         # #1322: a set with only extra copies on the disc is held to the
         # same proof, but never fails the stage.
         if chooser is not None:

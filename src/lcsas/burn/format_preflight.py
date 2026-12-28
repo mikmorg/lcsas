@@ -18,8 +18,9 @@ and it exercises the same v1/v2 assumptions tier-1 hard-codes:
 
   1. decrypt + parse ``config``; assert ``version`` in SUPPORTED_REPO_VERSIONS;
   2. load one index file (proves index crypto + framing decode);
-  3. fetch + MAC-verify + content-hash-verify one blob (proves blob crypto +
-     compression framing decode).
+  3. fetch + MAC-verify + content-hash-verify one blob, of the newest pack
+     about to be burned (proves blob crypto + compression framing decode, as
+     the live rustic writes them now).
 
 A failure here raises :class:`FormatDriftError`, which the orchestrator turns
 into a hard refusal to burn.
@@ -28,6 +29,7 @@ into a hard refusal to burn.
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from pathlib import Path
 
 # The tier-3 reader on purpose (see above).  restic_fallback is a leaf: it
@@ -70,7 +72,10 @@ class FormatDriftError(StagingError):
     """
 
 
-def check_repo_recoverable(mirror_path: Path, password_file: Path) -> None:
+def check_repo_recoverable(
+    mirror_path: Path, password_file: Path,
+    planned_packs: Sequence[str] = (),
+) -> None:
     """Raise :class:`FormatDriftError` unless *mirror_path* decodes with the
     pinned readers (see :func:`_check_repo_recoverable`).
 
@@ -79,13 +84,16 @@ def check_repo_recoverable(mirror_path: Path, password_file: Path) -> None:
     (#1009), as the result line is.
     """
     if _logger.isEnabledFor(logging.DEBUG):
-        _check_repo_recoverable(mirror_path, password_file)
+        _check_repo_recoverable(mirror_path, password_file, planned_packs)
         return
     with quiet_log():
-        _check_repo_recoverable(mirror_path, password_file)
+        _check_repo_recoverable(mirror_path, password_file, planned_packs)
 
 
-def _check_repo_recoverable(mirror_path: Path, password_file: Path) -> None:
+def _check_repo_recoverable(
+    mirror_path: Path, password_file: Path,
+    planned_packs: Sequence[str] = (),
+) -> None:
     """Raise :class:`FormatDriftError` unless *mirror_path* decodes with the
     pinned readers.
 
@@ -93,6 +101,9 @@ def _check_repo_recoverable(mirror_path: Path, password_file: Path) -> None:
         mirror_path: Root of the Rustic mirror repository (the directory
             containing ``config``, ``keys/``, ``index/``, ``data/``).
         password_file: File whose first line is the repository password.
+        planned_packs: Pack IDs about to be burned, newest first.  The blob
+            read is one of the first of them that is in the index and the
+            mirror; with none, of any pack.
 
     Raises:
         FormatDriftError: config version unsupported, an unknown compression
@@ -168,10 +179,22 @@ def _check_repo_recoverable(mirror_path: Path, password_file: Path) -> None:
     # the mirror lost is mirror damage, which scan and stage report with
     # the discs that hold it; it is not a format the readers cannot decode.
     data = mirror_path / "data"
+
+    def in_mirror(pack_id: str) -> bool:
+        return ((data / pack_id[:2] / pack_id).is_file()
+                or (data / pack_id).is_file())
+
+    # #1226: a pack about to be burned, the newest first: a rustic that
+    # was updated writes new packs, and an old one proves nothing of them.
+    wanted = set(planned_packs)
+    blob_of = {loc.pack_id: bid for bid, loc in blob_index.items()
+               if loc.pack_id in wanted}
     sample_blob_id = next(
-        (bid for bid, loc in blob_index.items()
-         if (data / loc.pack_id[:2] / loc.pack_id).is_file()
-         or (data / loc.pack_id).is_file()),
+        (blob_of[pack_id] for pack_id in planned_packs
+         if pack_id in blob_of and in_mirror(pack_id)),
+        None,
+    ) or next(
+        (bid for bid, loc in blob_index.items() if in_mirror(loc.pack_id)),
         None,
     )
     if sample_blob_id is None:
