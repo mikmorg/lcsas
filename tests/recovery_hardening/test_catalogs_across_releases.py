@@ -67,7 +67,7 @@ FIXTURES = ROOT / "tests" / "fixtures" / "catalogs"
 COMMITTED_TIER1 = ROOT / "recovery" / "bin" / "x86_64" / "lcsas-restore"
 
 #: Rebuild's words for a disc it refuses because the catalog is newer.
-NEWER = "written by a newer LCSAS (schema v13)"
+NEWER = "written by a newer LCSAS (schema v14)"
 
 
 @dataclass(frozen=True)
@@ -83,13 +83,13 @@ class Expect:
 KINDS: dict[str, Expect] = {
     "": Expect(10),
     "migrated": Expect(10),
-    "next-row": Expect(13),
-    "next-columns": Expect(13),
-    "next-table-index": Expect(13),
-    "next-media-type": Expect(13),
-    "next-volume-status": Expect(13, "volumes.status holds 'SHELVED'"),
-    "next-disc-status": Expect(13, "volume_copies.status holds 'LENT'"),
-    "next-event-type": Expect(13, "volume_events.event_type holds 'RELABELLED'"),
+    "next-row": Expect(14),
+    "next-columns": Expect(14),
+    "next-table-index": Expect(14),
+    "next-media-type": Expect(14),
+    "next-volume-status": Expect(14, "volumes.status holds 'SHELVED'"),
+    "next-disc-status": Expect(14, "volume_copies.status holds 'LENT'"),
+    "next-event-type": Expect(14, "volume_events.event_type holds 'RELABELLED'"),
 }
 
 
@@ -344,7 +344,7 @@ def test_catalog_rebuild_reads_the_disc(
 
 def _migrated(name: str, dst: Path) -> Path:
     """The release's catalog as this LCSAS migrates it on first write
-    (schema v12), then given a second disc of its first volume at
+    (schema v13), then given a second disc of its first volume at
     that volume's location and a META disc: what a disc staged after the
     owner upgraded carries."""
     from lcsas.db.connection import get_connection

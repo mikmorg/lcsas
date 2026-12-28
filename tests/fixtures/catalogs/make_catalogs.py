@@ -32,7 +32,8 @@ backup set and the snapshots.
 
 ``--next`` makes the synthetic next-version catalogs from a release's
 one: what a next version may do and every older reader must live
-with.  Each is the release catalog with a row 13 appended to
+with.  Each is the release catalog, migrated to this LCSAS's schema (a
+next version has all its columns), with a row 14 appended to
 ``schema_version`` and one change; a CHECK is widened the way a real
 migration would (the table's DDL changed, the rows kept).
 
@@ -40,9 +41,10 @@ The catalogs are gzipped, with no file time: a disc catalog is mostly
 empty pages.  ``--next`` remakes the same bytes from the same release
 catalog; ``--release`` makes a new install each time (new ids, packs
 and times), so a release's catalog is made once, at its tag, and kept.
-The next version is the one after this LCSAS's schema (v12 since #1183):
-when a v13 is real, the row 13 here (``NEXT_ROW``) and the version the
-test expects of the next-version catalogs become 14.  The v1.0 catalog
+The next version is the one after this LCSAS's schema (v13 since #1334):
+when a v14 is real, the row 14 here (``NEXT_ROW``) and the version the
+test expects of the next-version catalogs become 15, and ``--next`` is
+run again.  The v1.0 catalog
 is v10, made before schema v11; a v11 catalog is tested by migrating
 it (test_catalogs_across_releases.py).
 
@@ -76,11 +78,12 @@ if TYPE_CHECKING:
 HERE = Path(__file__).resolve().parent
 
 #: name -> (what it is, SQL run on a copy of the release catalog).  Each
-#: also gets the row 13 (``NEXT_ROW``) but the ``migrated`` one.
+#: is first migrated and gets the row 14 (``NEXT_ROW``) but the
+#: ``migrated`` one.
 #: Every time a next-version change writes is given, so ``--next`` remakes
 #: the same bytes from the same release catalog.
 NEXT_ROW = ("INSERT INTO schema_version (version, applied_at) "
-            "VALUES (13, '2030-01-01 00:00:00');")
+            "VALUES (14, '2030-01-01 00:00:00');")
 NEXT: dict[str, tuple[str, str]] = {
     "migrated": (
         "this release's catalog as a master migrated from v5 leaves it: "
@@ -91,19 +94,19 @@ NEXT: dict[str, tuple[str, str]] = {
         "(7, '2026-05-01 00:00:00'), (8, '2026-06-01 00:00:00'), "
         "(9, '2026-07-01 00:00:00'), (10, '2026-08-01 00:00:00');",
     ),
-    "next-row": ("a row 13 appended, nothing else", ""),
+    "next-row": ("a row 14 appended, nothing else", ""),
     "next-columns": (
         "extra nullable columns on volumes and packs, with values",
         "ALTER TABLE volumes ADD COLUMN future_note TEXT;"
         "ALTER TABLE packs ADD COLUMN future_tier INTEGER;"
-        "UPDATE volumes SET future_note = 'from v13';"
+        "UPDATE volumes SET future_note = 'from v14';"
         "UPDATE packs SET future_tier = 3;",
     ),
     "next-table-index": (
         "an extra table, with a row, and extra indexes",
         "CREATE TABLE future_things (thing_id INTEGER PRIMARY KEY, "
         "volume_id INTEGER REFERENCES volumes (volume_id), what TEXT);"
-        "INSERT INTO future_things (volume_id, what) VALUES (1, 'v13');"
+        "INSERT INTO future_things (volume_id, what) VALUES (1, 'v14');"
         "CREATE INDEX idx_future_things_volume ON future_things (volume_id);"
         "CREATE INDEX idx_packs_size ON packs (size_bytes);",
     ),
@@ -126,7 +129,7 @@ NEXT: dict[str, tuple[str, str]] = {
         "@widen volume_events|'NOTE'|'NOTE', 'RELABELLED'\n"
         "INSERT INTO volume_events (volume_id, event_type, event_date, "
         "detail) VALUES (1, 'RELABELLED', '2030-01-01T00:00:00.000+00:00', "
-        "'from v13');",
+        "'from v14');",
     ),
 }
 
@@ -247,6 +250,26 @@ def make_release(release: str, work: Path) -> None:
     }, indent=2) + "\n")
 
 
+def _migrate(db: Path) -> None:
+    """This LCSAS's schema, with fixed times and disc uuids, so the bytes
+    are the same each time."""
+    from lcsas.db.connection import get_connection
+    from lcsas.db.schema import migrate
+
+    conn = get_connection(db)
+    try:
+        migrate(conn)
+        conn.execute("UPDATE schema_version SET applied_at = "
+                     "'2029-01-01 00:00:00'")
+        conn.execute("UPDATE volume_copies SET uuid = printf('%032x', id)")
+        conn.commit()
+        conn.execute("PRAGMA journal_mode = DELETE")
+        # The free pages keep rows of the migration's own times.
+        conn.execute("VACUUM")
+    finally:
+        conn.close()
+
+
 def make_next(release: str, work: Path) -> None:
     src = work / "release.db"
     with gzip.open(HERE / f"{release}.db.gz", "rb") as f:
@@ -254,6 +277,8 @@ def make_next(release: str, work: Path) -> None:
     for name, (_what, script) in NEXT.items():
         db = work / f"{name}.db"
         shutil.copy(src, db)
+        if name != "migrated":
+            _migrate(db)
         _apply(db, script if name == "migrated" else NEXT_ROW + "\n" + script)
         _gzip_to(db, HERE / f"{release}-{name}.db.gz")
 
