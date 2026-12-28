@@ -209,6 +209,7 @@ def test_restore_bat_relaunch_reads_nothing_more_from_the_disc():
     code = _code_lines(block)
     assert code[-1].startswith(
         '(goto) 2>nul & cd /d %SystemDrive%\\ & set "LCSAS_RELOCATED=%~d0\\" '
+        '& set "LCSAS_PASSWORD_FILE_ARG=%PWFILE_ARG%" '
         '& call "%TOOLS%\\recovery\\scripts\\restore.bat" %* & '
     ), code[-1]
     assert not any(ln.startswith('call "%TOOLS%') for ln in code), code
@@ -260,8 +261,10 @@ def test_restore_bat_takes_the_relocation_sentinel_out_of_the_callers_env():
     content = RESTORE_BAT.read_text()
     code = _code_lines(content, ("REM", "@"))
     assert code[0] == (
-        'for %%R in ("%LCSAS_RELOCATED%") do (set "LCSAS_RELOCATED=" & '
-        'setlocal enabledelayedexpansion & set "LCSAS_RELOCATED=%%~R")'
+        'for %%R in ("%LCSAS_RELOCATED%") do for %%P in ("%LCSAS_PASSWORD_FILE_ARG%") do '
+        '(set "LCSAS_RELOCATED=" & set "LCSAS_PASSWORD_FILE_ARG=" & '
+        'setlocal enabledelayedexpansion & set "LCSAS_RELOCATED=%%~R" & '
+        'set "LCSAS_PASSWORD_FILE_ARG=%%~P")'
     ), code[0]
     assert "setlocal enabledelayedexpansion" not in code[1:], (
         "a second setlocal would bring the caller's LCSAS_RELOCATED back"
@@ -270,6 +273,17 @@ def test_restore_bat_takes_the_relocation_sentinel_out_of_the_callers_env():
 
 def _code(content: str) -> list[str]:
     return _code_lines(content, ("REM", "@"))
+
+
+def test_restore_bat_runs_no_program_from_the_current_folder():
+    """#1226 (restore-bat-12): cmd looks for findstr, attrib or chcp in the
+    current folder before Windows' own, so a findstr.bat beside a file
+    the reader downloaded ran instead.  The switch that stops it is set
+    right after the setlocal, before any program runs.  What it does is
+    proved only on real cmd (windows-e2e's hand-over leg has decoys in
+    the current folder); wine does not read it."""
+    code = _code(RESTORE_BAT.read_text())
+    assert code[1] == 'set "NoDefaultCurrentDirectoryInExePath=1"', code[:3]
 
 
 def test_restore_bat_searches_the_meta_disc_letter_after_a_swap():
@@ -1282,11 +1296,22 @@ def test_restore_bat_marker_names_the_set_and_guards_another_set():
 def test_restore_bat_takes_password_file():
     """#953: restore.sh takes --password-file FILE; restore.bat refused
     it as an unknown argument.  It sets LCSAS_PASSWORD_FILE (a full
-    path, kept by the copy in the tools folder), and a file that is not
-    there stops at once with exit 2, as in restore.sh."""
+    path), and a file that is not there stops at once with exit 2, as in
+    restore.sh.
+
+    #1219 (restore-bat-5): the copy in the tools folder runs from C:\\,
+    so it takes the full path the disc's copy made, which the relaunch
+    line hands over in LCSAS_PASSWORD_FILE_ARG; an LCSAS_PASSWORD_FILE the
+    reader had set never wins over the word on the command line.
+    Functional proof: test_restore_bat_journey_wine.py (the copy's half)
+    and windows-e2e's hand-over leg (the relaunch line too)."""
     code = _code(RESTORE_BAT.read_text())
     assert 'if /i "%~1"=="--password-file" goto :pa_password_file' in code
-    assert 'set "LCSAS_PASSWORD_FILE=%~f2"' in code
+    at = code.index('set "LCSAS_PASSWORD_FILE=%~f2"')
+    assert code[at + 1:at + 3] == [
+        'if defined LCSAS_RELOCATED if defined LCSAS_PASSWORD_FILE_ARG '
+        'set "LCSAS_PASSWORD_FILE=!LCSAS_PASSWORD_FILE_ARG!"',
+        'set "PWFILE_ARG=!LCSAS_PASSWORD_FILE!"'], code[at:at + 3]
     assert ('if defined PWFILE_ARG if not exist "!LCSAS_PASSWORD_FILE!" '
             'goto :arg_pwfile_bad') in code
 

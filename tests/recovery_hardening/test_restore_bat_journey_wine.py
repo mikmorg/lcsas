@@ -1647,6 +1647,49 @@ def test_password_file_with_the_right_password_restores_and_is_kept(
     assert (tools / ".done").is_file()
 
 
+def test_the_copy_takes_the_password_file_the_command_line_named(
+    fresh: _Wine, tmp_path: Path,
+) -> None:
+    """#1219 (restore-bat-5): "--password-file pw.txt" typed in the folder
+    of pw.txt.  The disc's copy checks it and hands its full path over in
+    LCSAS_PASSWORD_FILE_ARG; the copy in the tools folder gets the same
+    words but runs from another folder, with the LCSAS_PASSWORD_FILE the
+    reader had set (here one with a wrong password).  It used that one,
+    or looked for pw.txt in C:\\ and stopped.  wine runs no relaunch
+    line, so the test hands the path over as that line does; windows-e2e's
+    hand-over leg runs the line itself."""
+    wine = fresh
+    docs = _docs()
+    _build_set(tmp_path, docs)
+    meta = tmp_path / "meta"
+    _write_meta(meta, [docs])
+    disc_b = tmp_path / "disc_b"
+    _write_disc(disc_b, LABEL_B, [docs], [docs],
+                _catalog(tmp_path / "cat.db", [docs], None))
+    _tools_folder(wine, _Archive(meta, {LABEL_B: disc_b}, [docs]), "lcsas-handed")
+    _map_drive(wine.prefix, "d", disc_b)
+    mine = wine.drive_c / "my files"
+    mine.mkdir()
+    (mine / "pw.txt").write_bytes(docs.password.encode())
+    (wine.drive_c / "other-pw.txt").write_bytes(b"not the password")
+    run = _Run(wine, ["C:\\lcsas-handed\\recovery\\scripts\\restore.bat",
+                      "--password-file", "pw.txt"],
+               {"LCSAS_RELOCATED": "D:\\",
+                "LCSAS_PASSWORD_FILE_ARG": "C:\\my files\\pw.txt",
+                "LCSAS_PASSWORD_FILE": "C:\\other-pw.txt"})
+    try:
+        run.answer("Newest data disc: ", "")
+        run.answer("Restore to which folder?", "C:\\docs-handed")
+        run.expect("Restore complete")
+    finally:
+        rc = run.finish()
+    out = run.text
+    _assert_clean(out)
+    assert rc == 0, f"rc={rc}\n{out}"
+    assert "That password is wrong" not in out, out
+    _assert_restored(wine.drive_c / "docs-handed", docs, out)
+
+
 def test_q_at_a_disc_prompt_stops_a_set_with_its_own_data(
     fresh: _Wine, tmp_path: Path,
 ) -> None:

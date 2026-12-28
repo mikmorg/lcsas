@@ -266,7 +266,13 @@ layout) or several.
      writes `.done` after a restore that finished), and hands back the
      copy's exit code with `cmd /c exit` (#532, #545). The relocated
      copy takes `LCSAS_RELOCATED` into its own `setlocal` scope and out
-     of the caller's environment.
+     of the caller's environment. The full path of the file given with
+     `--password-file` goes over the same way, in
+     `LCSAS_PASSWORD_FILE_ARG` (#1219): the copy runs from
+     `%SystemDrive%\`, where a name without its folder is another file.
+     The script also sets `NoDefaultCurrentDirectoryInExePath` in its own
+     scope, so `cmd` never runs a `findstr.bat` or the like from the
+     folder it was started in (#1226).
 6. **The newest data disc** (section "The newest data disc", #605; C2).
    The META disc's copy of each backup set is as old as the META disc,
    and with one drive no data disc is in at the start. So, run from a
@@ -846,6 +852,11 @@ owner's #627 decisions):
     password — exit 77 survives the cleanup*: exit 77, no tier-2
     fall-through, the "That password is wrong" line and the stop's
     "none of its files were restored this time" (#1029), no partial tree.
+  - *Hand-over leg — --password-file from another folder, decoy
+    programs beside it* (#1219, #1226): run from a folder of the
+    reader's own with `--password-file "my pw.txt"` and an
+    `LCSAS_PASSWORD_FILE` that is wrong; exit 0, and none of the
+    `findstr.bat`, `attrib.bat` and the like in that folder ran.
   - *Eject leg — relocated restore survives a meta-disc eject*: the
     meta ISO is dismounted once the relocated copy is up; exit 0, no
     "The system cannot find the path specified." (#532).

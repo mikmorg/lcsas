@@ -390,6 +390,13 @@ function Get-TempNames {
 # -PasswordFile (#967): the fixture file whose password is typed (default
 # repo.pw); repo-typed.pw holds the set's second password, with ! % ^.
 # -EnvPassword gives it in LCSAS_PASSWORD instead (#1062: repo-env.pw).
+#
+# -HandOver (#1219, #1226): run from a folder of the reader's own, not the
+# disc, with --password-file and a file named without its folder, while
+# LCSAS_PASSWORD_FILE names a file with a wrong password.  The copy in the
+# tools folder runs from C:\, so only the relaunch line can hand it the
+# right file, and only real cmd runs that line.  That folder also holds
+# findstr.bat, attrib.bat and others: restore.bat must run none of them.
 # ---------------------------------------------------------------------
 function Invoke-RelocationLeg {
     param(
@@ -404,7 +411,8 @@ function Invoke-RelocationLeg {
         [string]$PickBy = 'id',
         [string]$PasswordFile = 'repo.pw',
         # Give the password in LCSAS_PASSWORD, not as an answer (#1062).
-        [switch]$EnvPassword
+        [switch]$EnvPassword,
+        [switch]$HandOver
     )
     $ErrorActionPreference = 'Stop'
     $PSNativeCommandUseErrorActionPreference = $false
@@ -443,7 +451,7 @@ function Invoke-RelocationLeg {
     # answer is ENTER at "The disc in the drive is ...", keeping it.
     $lines = @('', $target)
     if ($WrongFirst) { $lines += 'definitely-the-wrong-password' }
-    if (-not $EnvPassword) { $lines += $pw }
+    if (-not $EnvPassword -and -not $HandOver) { $lines += $pw }
     $lines += @('', '', '', '', '', '')
     $lines | Set-Content -Path $answers -Encoding ascii
     $outFile = Join-Path $env:RUNNER_TEMP "out-$TargetName.txt"
@@ -455,16 +463,33 @@ function Invoke-RelocationLeg {
     }
 
     $pwBefore  = Get-TempNames 'lcsas-pw-*'
+    $workDir = "${meta}:\"
+    $batArgs = ''
+    if ($HandOver) {
+        $workDir = Join-Path $env:RUNNER_TEMP "my files $TargetName"
+        if (Test-Path -LiteralPath $workDir) { Remove-Item -Recurse -Force -LiteralPath $workDir }
+        New-Item -ItemType Directory -Force -Path $workDir | Out-Null
+        [IO.File]::WriteAllText((Join-Path $workDir 'my pw.txt'), $pw)
+        foreach ($n in 'findstr', 'attrib', 'xcopy', 'fc', 'reg', 'chcp', 'doskey') {
+            Set-Content -LiteralPath (Join-Path $workDir "$n.bat") -Encoding ascii `
+                -Value "@echo $n>>`"%~dp0DECOY_RAN.txt`"& exit /b 1"
+        }
+        $batArgs = ' --password-file "my pw.txt"'
+    }
 
-    Write-Host "Running (no LCSAS_NO_RELOCATE, cwd ${meta}:\): $bat"
-    Push-Location -LiteralPath "${meta}:\"
+    Write-Host "Running (no LCSAS_NO_RELOCATE, cwd $workDir): $bat$batArgs"
+    Push-Location -LiteralPath $workDir
     try {
         if ($EnvPassword) { $env:LCSAS_PASSWORD = $pw }
-        cmd /c "`"$bat`" < `"$answers`" > `"$outFile`" 2>&1"
+        if ($HandOver) {
+            $env:LCSAS_PASSWORD_FILE = Join-Path $env:RUNNER_TEMP "other-pw-$TargetName.txt"
+            [IO.File]::WriteAllText($env:LCSAS_PASSWORD_FILE, 'definitely-the-wrong-password')
+        }
+        cmd /c "`"$bat`"$batArgs < `"$answers`" > `"$outFile`" 2>&1"
         $rc = $LASTEXITCODE
     } finally {
         Pop-Location
-        Remove-Item Env:LCSAS_PASSWORD -ErrorAction SilentlyContinue
+        Remove-Item Env:LCSAS_PASSWORD, Env:LCSAS_PASSWORD_FILE -ErrorAction SilentlyContinue
     }
     $out = Get-Content $outFile -Raw
     Write-Host '----- restore.bat output -----'
@@ -504,6 +529,15 @@ function Invoke-RelocationLeg {
     }
     if ($EnvPassword -and $out -notmatch 'using the password in LCSAS_PASSWORD') {
         $problems.Add('restore.bat did not take the password from LCSAS_PASSWORD (#1062)')
+    }
+    if ($HandOver) {
+        if ($out -match 'That password is wrong') {
+            $problems.Add('the copy did not read the file --password-file named (#1219)')
+        }
+        $decoys = Join-Path $workDir 'DECOY_RAN.txt'
+        if (Test-Path -LiteralPath $decoys) {
+            $problems.Add("programs in the current folder ran (#1226): $((Get-Content -LiteralPath $decoys) -join ', ')")
+        }
     }
     Assert-OnlyThisPlatform -Out $out -Problems $problems
     Assert-NoAccessDenied -Out $out -Problems $problems

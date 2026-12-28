@@ -55,8 +55,15 @@ REM relaunches this one, see the end of the guard below) into the local
 REM scope and out of the caller's environment.  The relaunch runs after
 REM the copy on the disc has ended, so it sets the variable in the caller's
 REM own environment; without this a later run from the same prompt
-REM would think it had already been relocated.
-for %%R in ("%LCSAS_RELOCATED%") do (set "LCSAS_RELOCATED=" & setlocal enabledelayedexpansion & set "LCSAS_RELOCATED=%%~R")
+REM would think it had already been relocated.  LCSAS_PASSWORD_FILE_ARG, the
+REM file --password-file named (#1219), comes and goes the same way.
+for %%R in ("%LCSAS_RELOCATED%") do for %%P in ("%LCSAS_PASSWORD_FILE_ARG%") do (set "LCSAS_RELOCATED=" & set "LCSAS_PASSWORD_FILE_ARG=" & setlocal enabledelayedexpansion & set "LCSAS_RELOCATED=%%~R" & set "LCSAS_PASSWORD_FILE_ARG=%%~P")
+REM cmd runs a program named without a folder (findstr, attrib, chcp)
+REM from the current folder first, before Windows' own.  Started from a
+REM downloads folder or a disc, a file of that name there would run
+REM instead.  With this set, cmd does not look in the current folder.
+REM In this script's own scope only: every program started here gets it.
+set "NoDefaultCurrentDirectoryInExePath=1"
 REM The script's own state, never taken from the caller's environment.
 for %%V in (CACHE_SET_HERE ANOTHER_PASS STAYING_ON_DISC METADATA_SET_HERE PW_NOTE_SAID NEWEST_ROOT LIST_SNAPSHOTS OLDER_LABEL) do set "%%V="
 REM The ids of the backup sets restored in this run, and how many (#966).
@@ -490,7 +497,8 @@ REM %%-expanded, still runs in the caller's context, and the exit code
 REM is the copy's.  Ending the batch also undoes setlocal, which puts
 REM the cwd back on the disc (blocking Explorer's Eject), so cd off it
 REM here, and set LCSAS_RELOCATED (the disc's drive letter, e.g. "E:\")
-REM here too.  Measured on windows-latest with every other placement of
+REM here too, with LCSAS_PASSWORD_FILE_ARG (the full path of the file given with
+REM --password-file, or nothing).  Measured on windows-latest with every other placement of
 REM the exit.
 REM
 REM When the copy returns, the tools folder goes only if the restore
@@ -513,7 +521,7 @@ REM missing", skips the rest of the line and goes on with the next one,
 REM so under wine the run carries on from the disc, not relocated.  The
 REM wine tests check the copy that way; windows-e2e runs this line.
 :relaunch
-(goto) 2>nul & cd /d %SystemDrive%\ & set "LCSAS_RELOCATED=%~d0\" & call "%TOOLS%\recovery\scripts\restore.bat" %* & call set "LCSAS_RC=%%ERRORLEVEL%%" & (if exist "%TOOLS%\.done" if exist "%TOOLS%\.lcsas-tools" (rmdir /s /q "%TOOLS%"&if exist "%TOOLS%\" (ping -n 3 127.0.0.1 >nul&rmdir /s /q "%TOOLS%"))) 2>nul & cmd /c exit %%LCSAS_RC%%
+(goto) 2>nul & cd /d %SystemDrive%\ & set "LCSAS_RELOCATED=%~d0\" & set "LCSAS_PASSWORD_FILE_ARG=%PWFILE_ARG%" & call "%TOOLS%\recovery\scripts\restore.bat" %* & call set "LCSAS_RC=%%ERRORLEVEL%%" & (if exist "%TOOLS%\.done" if exist "%TOOLS%\.lcsas-tools" (rmdir /s /q "%TOOLS%"&if exist "%TOOLS%\" (ping -n 3 127.0.0.1 >nul&rmdir /s /q "%TOOLS%"))) 2>nul & cmd /c exit %%LCSAS_RC%%
 
 :after_relocate
 REM ----- Auto-discover recovery root from this script's path --------
@@ -2803,12 +2811,15 @@ goto :eof
 :pa_password_file
 set "PA_FIRST="
 if "%~2"=="" goto :pa_password_file_missing
-REM As a full path: the copy in the tools folder runs from %SystemDrive%\
-REM and gets the same arguments, so it keeps the path this run made.
-set "PWFILE_ARG=1"
-if defined LCSAS_RELOCATED if defined LCSAS_PASSWORD_FILE goto :pa_password_file_kept
+REM As a full path.  The copy in the tools folder gets the same words
+REM but runs from %SystemDrive%\, where a file named without its folder
+REM is another file: the relaunch line hands the full path over in
+REM LCSAS_PASSWORD_FILE_ARG, and the copy takes that.  Not LCSAS_PASSWORD_FILE:
+REM the reader may have set it to another file, and the word on the
+REM command line wins (#1219).
 set "LCSAS_PASSWORD_FILE=%~f2"
-:pa_password_file_kept
+if defined LCSAS_RELOCATED if defined LCSAS_PASSWORD_FILE_ARG set "LCSAS_PASSWORD_FILE=!LCSAS_PASSWORD_FILE_ARG!"
+set "PWFILE_ARG=!LCSAS_PASSWORD_FILE!"
 shift
 shift
 goto :pa_next

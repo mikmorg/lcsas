@@ -46,8 +46,8 @@ the end lists them apart from the variables you may set.
       LCSAS_BLIND_ACK_COST, LCSAS_RECOVERY_CACHE, LCSAS_OPTIONAL_ARCHES
   Internal: the scripts set them for their own next run (see INTERNAL
   VARIABLES below):
-      LCSAS_RELOCATED, LCSAS_RESUME, LCSAS_ANOTHER_PASS,
-      LCSAS_NEXT_FOLDER, LCSAS_SETS_RESTORED
+      LCSAS_RELOCATED, LCSAS_PASSWORD_FILE_ARG, LCSAS_RESUME,
+      LCSAS_ANOTHER_PASS, LCSAS_NEXT_FOLDER, LCSAS_SETS_RESTORED
 
 ────────────────────────────────────────────────────────────────────
 VARIABLE               DEFAULT   SINCE   WHAT IT DOES
@@ -827,6 +827,13 @@ LCSAS_RELOCATED
   disc's original mount path or drive letter.  Not a knob; do not set
   manually.  (restore.sh's relocation also exports LCSAS_TOOLS_DIR with
   the folder it used.)
+
+LCSAS_PASSWORD_FILE_ARG
+  Internal: restore.bat sets it when it runs its copy in the tools
+  folder, to the full path of the file given with --password-file
+  (empty without one).  The copy runs from another folder, so the name
+  as it was typed may not lead to the file there.  Not a knob; do not
+  set manually: LCSAS_PASSWORD_FILE is the one to set.
 
 LCSAS_RESUME
   Internal: resume.sh sets it to 1 when the tools folder holds the

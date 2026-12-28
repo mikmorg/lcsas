@@ -558,6 +558,22 @@ jobs:
             -BatRel 'restore.bat' -TargetName 'restored-env-password' `
             -PasswordFile 'repo-env.pw' -EnvPassword
 
+      # ---- #1219, #1226: from the reader's own folder ------------------------
+      # restore.bat --password-file "my pw.txt", run in the folder that holds
+      # that file, with LCSAS_PASSWORD_FILE naming a wrong one.  The copy in
+      # the tools folder runs from C:\: up to rc17 it took the wrong one, or
+      # looked for the file in C:\.  wine cannot run the relaunch line that
+      # hands the full path over.  findstr.bat, attrib.bat and others lie in
+      # the same folder: cmd would run them before Windows' own programs.
+      - name: Hand-over leg — --password-file from another folder, decoy programs beside it
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          $ErrorActionPreference = "Stop"
+          . (Join-Path $env:GITHUB_WORKSPACE 'repo/tests/e2e/windows_e2e_lib.ps1')
+          Invoke-RelocationLeg -Fixture (Join-Path $PWD 'fixture') `
+            -BatRel 'restore.bat' -TargetName 'restored-hand-over' -HandOver
+
       # ---- #517: eject the meta disc after relocation ------------------------
       # LAST before the dismount step, because it ejects the meta ISO (the
       # wrong-password step re-finds the meta drive by scanning volumes).
