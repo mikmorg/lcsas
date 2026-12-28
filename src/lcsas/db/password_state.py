@@ -957,19 +957,25 @@ def old_password_locations(
         OldPasswordLocation(config_names.get(str(r[0]), str(r[1])),
                             config_names.get(str(r[0])), str(r[2]), str(r[3]))
         for r in conn.execute(
-            """SELECT DISTINCT r.repo_id, r.name, d.location, r.key_changed_at
-               FROM repositories r
-               JOIN packs p ON p.repo_id = r.repo_id
-               JOIN volume_packs vp ON vp.pack_id = p.pack_id
-               JOIN volume_copies d ON d.volume_id = vp.volume_id
-                    AND d.status = 'ACTIVE'
+            # The newest volume of each location first, once: asked again for
+            # each pack, a settled change cost seconds on every status.  No
+            # readable date there (NULL) is no volume made since.
+            """WITH newest AS (
+                   SELECT d.location, MAX(julianday(v.created_at)) AS made
+                   FROM volume_copies d
+                   JOIN volumes v ON v.volume_id = d.volume_id
+                   WHERE d.status = 'ACTIVE'
+                   GROUP BY d.location)
+               SELECT r.repo_id, r.name, n.location, r.key_changed_at
+               FROM repositories r CROSS JOIN newest n
                WHERE r.key_changed_at IS NOT NULL AND r.status = 'active'
-                 AND NOT EXISTS (
-                     SELECT 1 FROM volume_copies n
-                     JOIN volumes nv ON nv.volume_id = n.volume_id
-                     WHERE n.location = d.location AND n.status = 'ACTIVE'
-                       AND julianday(nv.created_at)
-                           >= julianday(r.key_changed_at))""")]
+                 AND COALESCE(n.made >= julianday(r.key_changed_at), 0) = 0
+                 AND EXISTS (
+                     SELECT 1 FROM volume_copies d
+                     JOIN volume_packs vp ON vp.volume_id = d.volume_id
+                     JOIN packs p ON p.pack_id = vp.pack_id
+                     WHERE d.location = n.location AND d.status = 'ACTIVE'
+                       AND p.repo_id = r.repo_id)""")]
     return sorted(found, key=lambda o: (o.name, o.location))
 
 

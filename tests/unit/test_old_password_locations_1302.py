@@ -17,6 +17,7 @@ from unittest.mock import patch
 import pytest
 
 from lcsas.db.connection import get_connection
+from lcsas.db.password_state import old_password_locations
 from lcsas.db.repos import (
     get_repo,
     register_repo,
@@ -223,3 +224,66 @@ def test_what_counts_as_a_change(
     assert (after.key_changed_at is not None) is changed
     restore_key_record(memory_db, before)
     assert get_repo(memory_db, "r") == before
+
+
+def _three_locations(
+    conn: sqlite3.Connection, packs: int, dates: dict[str, list[str]],
+) -> None:
+    """A repository whose password changed on 2026-06-01, its *packs* packs
+    each on one volume; *dates*: when the volumes of a location were made."""
+    register_repo(conn, "r", "photos", "/m", KEY_NOW)
+    conn.execute("UPDATE repositories SET key_changed_at = "
+                 "'2026-06-01T00:00:00.000+00:00'")
+    vids = []
+    for where, made in dates.items():
+        conn.execute("INSERT OR IGNORE INTO locations (name) VALUES (?)",
+                     (where,))
+        for date in made:
+            vid = conn.execute(
+                "INSERT INTO volumes (label, uuid, media_type, "
+                "capacity_bytes, status, created_at) VALUES "
+                "(?, ?, 'BD25', 1, 'VERIFIED', ?)",
+                (f"V{len(vids)}", f"u{len(vids)}", date)).lastrowid
+            conn.execute(
+                "INSERT INTO volume_copies (volume_id, location, burn_date) "
+                "VALUES (?, ?, '2026-01-02')", (vid, where))
+            vids.append(vid)
+    for n in range(packs):
+        pack = conn.execute(
+            "INSERT INTO packs (sha256, repo_id, size_bytes) "
+            "VALUES (?, 'r', 1)", (f"{n:064x}",)).lastrowid
+        conn.execute("INSERT INTO volume_packs (volume_id, pack_id) "
+                     "VALUES (?, ?)", (vids[n % len(vids)], pack))
+
+
+@pytest.mark.parametrize("newest", ["2026-01-01", "2026-07-01"])
+def test_the_answer_does_not_cost_a_walk_for_each_pack(
+    memory_db: sqlite3.Connection, newest: str,
+) -> None:
+    """A change stays on record for good, so every later ``status`` asks.
+    Each pack once walked the discs of its location: with 60,000 packs that
+    was 18 seconds.  Counted in SQLite's own steps, not in seconds."""
+    _three_locations(memory_db, 2000, {
+        where: ["2026-01-01"] * 19 + [newest]
+        for where in ("Bank", "Home", "Loft")})
+    thousands = []
+    memory_db.set_progress_handler(lambda: thousands.append(1), 1000)
+    found = old_password_locations(memory_db, {})
+    memory_db.set_progress_handler(None, 0)
+    assert [o.location for o in found] == (
+        ["Bank", "Home", "Loft"] if newest < "2026-06" else [])
+    assert len(thousands) < 100
+
+
+def test_an_unreadable_date_is_no_newer_disc(
+    memory_db: sqlite3.Connection,
+) -> None:
+    _three_locations(memory_db, 6, {
+        "Bank": ["no date"], "Home": ["no date", "2026-01-01"],
+        "Loft": ["no date", "2026-07-01"]})
+    assert [o.location for o in old_password_locations(memory_db, {})] == [
+        "Bank", "Home"]
+    # Nor is anything known to be made since a change with no readable date.
+    memory_db.execute("UPDATE repositories SET key_changed_at = 'no date'")
+    assert [o.location for o in old_password_locations(memory_db, {})] == [
+        "Bank", "Home", "Loft"]
