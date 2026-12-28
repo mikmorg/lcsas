@@ -10,6 +10,7 @@ import pytest
 from lcsas.cli.main import main
 from lcsas.db.connection import get_connection
 from lcsas.db.schema import create_all
+from lcsas.db.sessions import get_session
 from lcsas.db.volume_copies import get_copies_for_volume
 from lcsas.db.volume_events import get_events_for_volume
 from lcsas.db.volumes import create_volume, get_volume_by_label
@@ -814,8 +815,9 @@ class TestCmdCatalogImport:
         conn.close()
 
     def test_import_persists_receipt_provenance(self, tmp_path):
-        """Issue #18: imported receipts must persist iso_sha256, session_id,
-        device, and pack_ids — currently silently dropped.
+        """Issue #18: imported receipts must persist iso_sha256, session_id
+        and device.  #1216: not the pack row numbers of an old receipt,
+        which still imports.
         """
         cfg = _write_config(tmp_path)
         db = tmp_path / "catalog.db"
@@ -861,12 +863,12 @@ class TestCmdCatalogImport:
             "carrying the receipt provenance"
         )
         ev = events[0]
-        # All four provenance fields must be recoverable from the event detail
+        # The three provenance fields must be recoverable from the event detail
         detail = json.loads(ev.detail)
         assert detail["iso_sha256"] == iso_hash
         assert detail["session_id"] == session_id
         assert detail["device"] == device
-        assert detail["pack_ids"] == pack_ids
+        assert "pack_ids" not in detail
         conn.close()
 
     def test_import_rejects_hash_mismatch(self, tmp_path):
@@ -2142,9 +2144,7 @@ class TestFailedBurnNextStep:
         assert _status(db, "VOL_NEW") == "VERIFIED"
         conn = get_connection(db)
         try:
-            assert conn.execute(
-                "SELECT status FROM burn_sessions WHERE session_id = "
-                "'sess-1'").fetchone()[0] == "COMPLETE"
+            assert get_session(conn, "sess-1").status == "COMPLETE"
             vol = get_volume_by_label(conn, "VOL_NEW")
             assert vol is not None
             [disc] = get_copies_for_volume(conn, vol.volume_id)
@@ -2206,9 +2206,7 @@ class TestFailedBurnNextStep:
             ).fetchone()[0]
             assert why_disc_not_passed(conn, disc) is not None
             # No disc of it failed its burn: the session is not PARTIAL.
-            assert conn.execute(
-                "SELECT status FROM burn_sessions WHERE session_id = "
-                "'sess-1'").fetchone()[0] == "COMPLETE"
+            assert get_session(conn, "sess-1").status == "COMPLETE"
         finally:
             conn.close()
         text = " ".join(caplog.text.split())
@@ -2290,9 +2288,7 @@ class TestFailedBurnNextStep:
                 "ORDER BY julianday(event_date), event_id",
                 (vol.volume_id,))] == [
                     ("VERIFY_PASS", disc.id), ("VERIFY_FAIL", disc.id)]
-            assert conn.execute(
-                "SELECT status FROM burn_sessions WHERE session_id = "
-                "'sess-1'").fetchone()[0] == "COMPLETE"
+            assert get_session(conn, "sess-1").status == "COMPLETE"
         finally:
             conn.close()
         assert main(["--config", str(cfg), "status"]) == 0

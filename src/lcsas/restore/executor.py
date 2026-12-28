@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
-from lcsas.exceptions import RestoreError
+from lcsas.exceptions import RestoreError, ToolError
 from lcsas.log import get_logger
 from lcsas.rustic.wrapper import RusticRunner
 from lcsas.utils.fs import copy_file, ensure_dir
@@ -55,22 +55,35 @@ class RestoreExecutor:
         iso_path: Path,
         expected_sha256: str | None = None,
     ) -> bool:
-        """Verify an ISO's integrity.
+        """Check an ISO before packs are read from it; repair it when it
+        is damaged and holds error-correction data (#1216).
 
-        Order of preference:
-        1. ECC runner if configured (DVDisaster RS03; can detect AND
-           repair bit-rot).
-        2. SHA-256 compare against ``expected_sha256`` if supplied
-           (Phase 21.2.b — portable, detect-only fallback used on
-           macOS / Windows restore hosts where dvdisaster isn't
-           bundled).
-        3. Skip with a "not verified" log when neither is available.
+        1. ``expected_sha256`` (the hash recorded when it was staged),
+           when given: a match is the whole answer, and quicker than the
+           ECC tool.
+        2. On a mismatch, or with no hash, the ECC runner if there is
+           one: verify, and on damage repair in place.  With no runner a
+           mismatch is damage.
+        3. An image with no ECC data, or a tool that failed or timed out,
+           says nothing by itself: the mismatch stands, and with no hash
+           the ISO is "not verified", which is no reason to stop (every
+           pack is checked against its ID after the copy).
 
-        Returns True if verification passed (or could not be performed
-        because no integrity source was available).  Returns False only
-        when an integrity source was attempted and reported corruption.
+        Returns False only when the ISO is damaged and was not repaired.
         """
-        if self._ecc is not None:
+        if expected_sha256 and verify_iso_sha256(iso_path, expected_sha256):
+            return True
+        if self._ecc is None:
+            if expected_sha256:
+                return False
+            logger.info(
+                "No ECC runner configured and no expected SHA-256 supplied — "
+                "disc integrity not verified for %s",
+                iso_path.name,
+            )
+            return True
+
+        try:
             logger.info(f"Verifying ECC on {iso_path.name}")
             if self._ecc.verify_iso(iso_path):
                 logger.info(f"ECC verification passed: {iso_path.name}")
@@ -82,19 +95,18 @@ class RestoreExecutor:
             if self._ecc.repair_iso(iso_path):
                 logger.info(f"ECC repair succeeded: {iso_path.name}")
                 return True
+        except ToolError as exc:  # EccImageError too: no ECC data
+            if expected_sha256:
+                logger.error(f"{iso_path.name} could not be repaired: {exc}")
+                return False
+            logger.warning(
+                f"{iso_path.name} was not verified: {exc} Each pack is "
+                f"checked after it is copied."
+            )
+            return True
 
-            logger.error(f"ECC repair failed for {iso_path.name}")
-            return False
-
-        if expected_sha256:
-            return verify_iso_sha256(iso_path, expected_sha256)
-
-        logger.info(
-            "No ECC runner configured and no expected SHA-256 supplied — "
-            "disc integrity not verified for %s",
-            iso_path.name,
-        )
-        return True
+        logger.error(f"ECC repair failed for {iso_path.name}")
+        return False
 
     def prepare_cache(
         self,
@@ -165,19 +177,17 @@ class RestoreExecutor:
             collect_failures: If True, collect corrupt/missing pack IDs in
                 IngestionResult.failed instead of raising PackCorruptionError.
             iso_path: Optional path to the underlying ISO file backing this
-                mount.  When supplied along with a configured ECC runner, the
-                ISO's DVDisaster RS03 ECC is verified (and repaired if needed)
-                before any pack is read — repairs bit-rot transparently when
-                it lies within the repair margin.
+                mount.  It is checked before any pack is read
+                (:meth:`verify_iso`), and repaired with its DVDisaster RS03
+                ECC when it is damaged within the repair margin.
             media_type: Optional media type of the volume.  Currently used
-                only for diagnostics; ECC verify is always attempted when an
-                ECC runner and ``iso_path`` are supplied.
+                only for diagnostics.
             expected_sha256: Optional ISO SHA-256 hash recorded at burn time
                 (Phase 21.3 — sourced from ``session_volumes.iso_sha256`` or
-                ``volume_copies.iso_sha256``).  When supplied without an ECC
-                runner, the verifier falls back to a portable SHA-256 compare
-                (detect-only; cannot repair) — covers macOS / Windows restore
-                hosts where DVDisaster isn't bundled.
+                ``volume_copies.iso_sha256``).  Compared first; a match
+                needs no ECC tool.  Without one a mismatch cannot be
+                repaired (macOS / Windows restore hosts, where DVDisaster
+                isn't bundled).
 
         Returns:
             IngestionResult with ingested count and (optionally) failed pack IDs.
@@ -192,9 +202,9 @@ class RestoreExecutor:
         """
         # ── ISO integrity check before reading any pack ─────────────
         # Issue #20 + Phase 21.3: verify the mounted ISO's integrity
-        # using the strongest mechanism available (ECC > SHA-256
-        # fallback) so bit-rot is caught before it propagates to a
-        # restored file.  Guards (no-op cases):
+        # (the recorded SHA-256, then ECC, which can repair) so bit-rot
+        # is caught before it propagates to a restored file.  Guards
+        # (no-op cases):
         #   * ``iso_path is None`` — caller has no ISO handle (e.g.
         #     reading from a pre-extracted directory in tests).
         #   * No ECC runner AND no expected_sha256 — there's nothing
@@ -210,7 +220,8 @@ class RestoreExecutor:
                 msg = (
                     f"ECC verification and repair both failed for "
                     f"'{iso_path.name}'. The disc is damaged beyond "
-                    f"DVDisaster RS03's repair margin."
+                    f"DVDisaster RS03's repair margin, or its "
+                    f"error-correction data could not be used."
                 )
             else:
                 msg = (
@@ -404,8 +415,7 @@ def verify_iso_sha256(iso_path: Path, expected_sha256: str) -> bool:
     actual = sha256_file(iso_path).lower()
     if actual == expected:
         logger.info(
-            "SHA-256 verification passed: %s (no ECC runner; detect-only)",
-            iso_path.name,
+            "SHA-256 verification passed: %s", iso_path.name,
         )
         return True
     logger.error(

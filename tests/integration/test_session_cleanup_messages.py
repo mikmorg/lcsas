@@ -18,6 +18,8 @@ from pathlib import Path
 
 import pytest
 
+from lcsas.db.connection import get_connection
+from lcsas.db.sessions import get_session
 from tests.integration.scratch_install import ScratchInstall
 
 pytestmark = [
@@ -46,9 +48,11 @@ def _staged(root: Path) -> ScratchInstall:
 
 
 def _session_status(inst: ScratchInstall, session: str) -> str:
-    ((status,),) = inst.query(
-        "SELECT status FROM burn_sessions WHERE session_id = ?", session)
-    return str(status)
+    conn = get_connection(inst.db)
+    try:
+        return get_session(conn, session).status
+    finally:
+        conn.close()
 
 
 # -- 16 ----------------------------------------------------------------------

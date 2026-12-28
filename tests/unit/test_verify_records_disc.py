@@ -104,12 +104,8 @@ def iso_says(monkeypatch: pytest.MonkeyPatch) -> dict[str, bool]:
     """The ISO image check passes when ``iso_says["ok"]``."""
     said = {"ok": True}
 
-    class _Runner:
-        def verify_iso(self, iso: Any) -> bool:
-            return said["ok"]
-
-    monkeypatch.setattr("lcsas.ecc.dvdisaster.select_ecc_runner",
-                        lambda: _Runner())
+    monkeypatch.setattr("lcsas.restore.executor.verify_iso_sha256",
+                        lambda _iso, _expected: said["ok"])
     return said
 
 
@@ -194,9 +190,10 @@ def test_an_iso_check_does_not_clear_a_disc_failure(
     assert events == [
         ("VERIFY_FAIL", "Home", 1, "Disc verify"),
         ("CONDITION_CHECK", None, None,
-         f"ISO image check passed (ECC): {LABEL}.iso; no disc was read"),
+         f"ISO image check passed (SHA-256): {LABEL}.iso; "
+         f"no disc was read"),
         ("CONDITION_CHECK", None, None,
-         f"ISO image check passed (batch, ECC): {LABEL}.iso; "
+         f"ISO image check passed (batch, SHA-256): {LABEL}.iso; "
          f"no disc was read"),
     ]
     capsys.readouterr()

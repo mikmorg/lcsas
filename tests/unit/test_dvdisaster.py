@@ -22,6 +22,7 @@ from lcsas.ecc.dvdisaster import (
     rs03_staged_image_bytes,
     smallest_fitting_medium_bytes,
 )
+from lcsas.exceptions import EccImageError
 
 
 class TestEffectiveRedundancyWarning:
@@ -103,6 +104,25 @@ class TestDVDisasterMocked:
         iso = tmp_path / "test.iso"
         iso.write_bytes(b"\x00" * 1024)
         assert runner.verify_iso(iso) is False
+
+    @pytest.mark.parametrize("check", ["verify_iso", "repair_iso"])
+    @patch("lcsas.ecc.dvdisaster.subprocess.run")
+    def test_an_image_with_no_ecc_data_is_no_pass(self, mock_run, tmp_path,
+                                                  check):
+        """#1216: ``dvdisaster -t`` exits 0 for an image that holds no
+        error-correction data, and that was reported as a pass.  The text
+        is dvdisaster 0.79.10's, read in English whatever the locale."""
+        mock_run.return_value = MagicMock(returncode=0, stdout=(
+            "test.iso: present, contains 512 medium sectors.\n"
+            "- good image       : all sectors present\n"
+            "- image md5sum     : b6d81b360a5672d80c27430f39153e2c\n\n"
+            "medium.ecc: not present\n"))
+        iso = tmp_path / "test.iso"
+        iso.write_bytes(b"\x00" * 1024)
+        with pytest.raises(EccImageError, match="no error-correction data"):
+            getattr(SubprocessDVDisasterRunner(), check)(iso)
+        env = mock_run.call_args.kwargs["env"]
+        assert env["LC_ALL"] == "C" and "PATH" in env
 
     @patch("lcsas.ecc.dvdisaster.subprocess.run")
     def test_repair_clean_exit_then_verifies_clean(self, mock_run, tmp_path):

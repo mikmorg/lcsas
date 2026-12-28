@@ -35,7 +35,7 @@ from lcsas.config.restage import (
     restage_command,
     stage_command,
 )
-from lcsas.constants import SESSION_CLEANED
+from lcsas.constants import SESSION_CLEANED, SESSION_PARTIAL
 from lcsas.db.disc_failures import UNKNOWN_LOCATION, ReburnNeed
 from lcsas.db.disc_failures import reburn_needs as _reburn_needs
 from lcsas.db.first_disc import staged_for_unknown_ids
@@ -60,12 +60,21 @@ _STAGE_REFUSALS = frozenset({RefusalKind.STAGE_INCOMPLETE,
                              RefusalKind.STAGE_UNFINISHED})
 
 
+#: #1216: the yearly check on a computer with a drive and no catalog.
+_CHECK_ELSEWHERE = (
+    "on a computer with a drive and no catalog: 'lcsas burn-iso <receipt> "
+    "--verify-only --emit-receipt <folder>' with each disc's burn receipt, "
+    "then import here the receipts it writes ('lcsas catalog "
+    "import-receipts <receipt files>')."
+)
+
+
 def _print_stale_copies(conn: sqlite3.Connection, older_than_days: int) -> int:
     """Report ACTIVE discs overdue for re-verification (FMA-05)."""
     from datetime import UTC, datetime
 
     from lcsas.db.volume_copies import find_stale_copies
-    from lcsas.utils.timestamps import parse_utc
+    from lcsas.utils.timestamps import is_ahead, parse_utc
 
     stale = find_stale_copies(conn, older_than_days)
     if not stale:
@@ -85,11 +94,15 @@ def _print_stale_copies(conn: sqlite3.Connection, older_than_days: int) -> int:
             age = "never verified"
         elif when is None:
             age = f"unreadable date ({last_verified_at})"
+        elif is_ahead(last_verified_at, now):
+            age = (f"on a date in the future ({when.date().isoformat()}): "
+                   f"a computer's clock was wrong")
         else:
             days = (now - when).days
             age = f"{days} days ago ({when.date().isoformat()})"
         logger.info(f"  {label:<25} {location:<15} {age}")
     logger.info("Re-verify with: lcsas verify --all --disc")
+    logger.info(f"Or {_CHECK_ELSEWHERE}")
     return 0
 
 
@@ -598,16 +611,6 @@ def _split_on_json(made: SplitDate) -> str:
     return "unknown" if made.precision == "unknown" else made.day_text
 
 
-def _partial_step(conn: sqlite3.Connection, session_id: str) -> str:
-    """The step a PARTIAL session's warning names: burn it again, or,
-    when ``burn`` refuses that, the refusal's fix (a split's, #1150, or
-    any other: O1 fork 1)."""
-    plan = plan_burn(conn, session_id, ANY_LOCATION)
-    if plan.refused:
-        return plan.next_step
-    return f"Re-run: {plan.command}"
-
-
 def _outside_collections(
     config: LCSASConfig | None, join: TableJoin | None,
 ) -> list[str]:
@@ -984,7 +987,10 @@ def _cmd_status(args: argparse.Namespace) -> int:
         # its volumes: they are neither incomplete nor killed.
         running = _running_stage(conn, db_path)
         lost = _lost_discs(conn, running)
-        partial_sessions = list_sessions(conn, status_filter="PARTIAL")
+        # In the JSON only: the lines below name each volume of such a
+        # session with its step.
+        partial_sessions = [s.session_id for s in list_sessions(
+            conn, status_filter=SESSION_PARTIAL)]
         # #647: never-burned volumes split by whether their ISO is still in
         # the staging area (waiting to be burned) or gone (a ghost).
         # Not the burn plan's Why (lcsas.burn.next_step), on purpose: Why
@@ -1004,8 +1010,8 @@ def _cmd_status(args: argparse.Namespace) -> int:
         failed_labels = {label for label, _, _ in needs_reburn}
         # #728: one next step per failed burn.  The needs-re-burn line
         # names it (burn the session again while its ISO is kept, else
-        # stage again), so a PARTIAL session holding one of those volumes
-        # gets no second, different line.
+        # stage again), so the refusal of a session holding one of those
+        # volumes gets no second, different line.
         reburn_hints: dict[tuple[str, str], str] = {}
         covered_sessions: set[str] = set()
         for label, loc, has_disc in needs_reburn:
@@ -1151,13 +1157,12 @@ def _cmd_status(args: argparse.Namespace) -> int:
         # refusal gets its split warning (split_late); any other gets its
         # fix in place of the burn line (owner, 2026-12-18, the O1 S5
         # question), once, and only where no other line gives it: a
-        # needs-re-burn line or a PARTIAL session's line (their sessions)
-        # or the INCOMPLETE and killed-stage warnings (a stage that did
-        # not finish, of their sessions).  A session staged by rc7 or
+        # needs-re-burn line (its sessions) or the INCOMPLETE and
+        # killed-stage warnings (a stage that did not finish, of their
+        # sessions).  A session staged by rc7 or
         # older (#1204) keeps its text, which names the location the
         # burn needs: its plan at no location refuses volumes a burn at
         # the right location would skip.
-        said = covered_sessions | {s.session_id for s in partial_sessions}
         stage_warned = {*incomplete_sessions, *killed_ids}
 
         def _gives_its_fix(plan: BurnPlan) -> bool:
@@ -1166,7 +1171,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
 
         refused_fixes = list(dict.fromkeys(
             r.fix for plan, _ in burn_cmds
-            if _gives_its_fix(plan) and plan.session_id not in said
+            if _gives_its_fix(plan) and plan.session_id not in covered_sessions
             for r in plan.refusals
             if not (r.kind in _STAGE_REFUSALS
                     and plan.session_id in stage_warned)
@@ -1181,10 +1186,6 @@ def _cmd_status(args: argparse.Namespace) -> int:
                                          _typed_globals(args))
             for plan, labels in burn_cmds if plan.location_unknown
         ]
-        partial_steps = {
-            s.session_id: _partial_step(conn, s.session_id)
-            for s in partial_sessions if s.session_id not in covered_sessions
-        }
         single_disc_burn = _single_disc_burn(single.labels, anywhere)
         waiting_off_disc = off_disc_clause(conn, waiting) if waiting else ""
         unknown_ids = staged_for_unknown_ids(conn)
@@ -1237,7 +1238,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
                 ghost_labels=ghost_labels,
                 burned_unrecorded=[label for label, _ in burned_unrecorded],
                 burn_unknown=burn_unknown,
-                partial_sessions=[s.session_id for s in partial_sessions],
+                partial_sessions=partial_sessions,
                 needs_reburn=reburn_needs,
                 single_disc_packs=single.packs,
                 stale_count=stale_count,
@@ -1408,14 +1409,6 @@ def _cmd_status(args: argparse.Namespace) -> int:
             "burned. See 'lcsas catalog reconcile'.",
             summary["staged"],
         )
-    for s in partial_sessions:
-        if s.session_id in covered_sessions:
-            continue
-        logger.warning(
-            "WARNING: session %s is PARTIAL — at least one burn failed "
-            "verification and recorded no disc. %s",
-            s.session_id, partial_steps[s.session_id],
-        )
     for need in reburn_needs:
         label, loc, has_disc = need.label, need.location, need.has_disc
         # #1183: the disc check to run names the place, and the disc
@@ -1534,8 +1527,8 @@ def _cmd_status(args: argparse.Namespace) -> int:
         logger.warning(
             "WARNING: %d disc(s) not verified in the last %d "
             "days — run 'lcsas status --stale-discs' to list them and "
-            "'lcsas verify --all --disc' to re-verify.",
-            stale_count, args.older_than_days,
+            "'lcsas verify --all --disc' to re-verify. Or %s",
+            stale_count, args.older_than_days, _CHECK_ELSEWHERE,
         )
     # #1184: a table never registered: none of its backups reaches a disc.
     for u in unregistered:
@@ -1572,7 +1565,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
             next_stage_command(),
         )
     elif not (waiting or incomplete or ghost_labels or burned_unrecorded
-              or burn_unknown or killed or needs_reburn or partial_sessions
+              or burn_unknown or killed or needs_reburn
               or running or summary["staged"] or unregistered
               or unchecked):
         logger.info(

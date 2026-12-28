@@ -545,7 +545,10 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     burniso_p.set_defaults(func=cmd_burn_iso)
-    burniso_p.add_argument("iso_path", type=Path, help="Path to .iso file.")
+    burniso_p.add_argument("iso_path", type=Path,
+                           help="Path to .iso file. With --verify-only also "
+                                "its .iso.staged file, or a burn receipt of "
+                                "the disc: the ISO need not be kept.")
     burniso_p.add_argument("--device", type=str, default=None,
                            help="Optical device path (overrides config; "
                                 "default /dev/sr0 when neither is set).")
@@ -556,14 +559,19 @@ def build_parser() -> argparse.ArgumentParser:
     burniso_p.add_argument("--verify-only", action="store_true", default=False,
                            help="Do not burn: check the disc already in the "
                                 "drive against the ISO, as --verify does, and "
-                                "write a receipt for it (a lost receipt).")
+                                "write a receipt for it (a lost receipt, or "
+                                "a yearly check). Given a receipt or an "
+                                ".iso.staged file, against the checksum in "
+                                "it.")
     # str, not Path: Path() drops a trailing separator, which marks a folder.
     burniso_p.add_argument("--emit-receipt", type=str, default=None,
                            help="Write a burn receipt JSON for later catalog "
                                 "import.  A folder (existing, ending in a "
                                 "path separator, or a name with no extension) "
                                 "gets <label>_<location>.json and is created "
-                                "if missing; any other path is the file.")
+                                "if missing; any other path is the file. A "
+                                "disc checked from a receipt gets "
+                                "<label>_<location>_CHECKED_<date>.json.")
     burniso_p.add_argument("--label", type=str, default=None,
                            help="Volume label for the receipt. Defaults to the "
                                 "ISO's volume ID (the label `lcsas stage` "

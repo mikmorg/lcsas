@@ -18,6 +18,7 @@ from lcsas.cli.common import (
     _resolve_device,
     _typed_globals,
     _validate_config_or_exit,
+    unknown_location_message,
 )
 from lcsas.log import get_logger
 
@@ -91,7 +92,11 @@ def cmd_burn_session(args: argparse.Namespace) -> int:
             resolve_location(conn, location)
         except UnknownLocationError as exc:
             if not getattr(args, "create_location", False):
-                logger.error(str(exc))
+                logger.error(
+                    "--location: %s Add it first with 'lcsas location add "
+                    "%s', or pass --create-location to create it during the "
+                    "burn. Nothing was burned.",
+                    unknown_location_message(exc), location)
                 return 1
             try:
                 check_new_location_name(location)
@@ -173,18 +178,15 @@ def cmd_burn_session(args: argparse.Namespace) -> int:
             )
     failed = [r for r in receipts if not r.verify_passed]
     if failed:
-        # BURN-05: the session stays PARTIAL; re-burning at the same
-        # location records the disc normally once verification passes.
-        # #1207: a failed re-burn leaves the session as it was, and its
-        # re-run needs --reburn again (the disc there is verified).
-        partial = any(not r.disc_kept for r in failed)
+        # BURN-05: re-burning at the same location records the disc
+        # normally once verification passes.  #1207: the re-run of a
+        # failed re-burn needs --reburn again (the disc there is
+        # verified).
         logger.error(
-            "%d volume(s) failed verification%s. "
+            "%d volume(s) failed verification. "
             "Inspect the disc/drive and re-run: "
             "lcsas burn --session %s --location %s%s%s%s",
             len(failed),
-            f" — session {failed[0].session_id} is PARTIAL" if partial
-            else "",
             failed[0].session_id, location,
             " --reburn" if reburn else "",
             # #1090: the re-run needs the same confirmation.
@@ -497,26 +499,47 @@ def cmd_burn_iso(args: argparse.Namespace) -> int:
 
     With ``--verify-only`` nothing is burned: the disc already in the drive
     is checked against the ISO and a receipt is written for it, which
-    replaces a receipt that was lost (#673).
+    replaces a receipt that was lost (#673).  The ISO's ``.iso.staged``
+    file or the disc's burn receipt can stand in for the ISO then (#1216).
     """
-    from lcsas.iso.xorriso import SubprocessXorrisoRunner
-
-    iso_path = args.iso_path
-    if not iso_path.exists():
-        logger.error(f"ISO file not found: {iso_path}")
-        return 1
-
-    emit_receipt = getattr(args, "emit_receipt", None)
-    verify_only = bool(getattr(args, "verify_only", False))
-    # #1299: the staged ISO's hash and location, when they came with it.
     from lcsas.burn.iso_sidecar import (
         IsoSidecarError,
+        checking_file,
+        read_checking_file,
         read_sidecar,
         sidecar_path,
     )
+    from lcsas.iso.xorriso import SubprocessXorrisoRunner
+
+    iso_path = args.iso_path
+    emit_receipt = getattr(args, "emit_receipt", None)
+    verify_only = bool(getattr(args, "verify_only", False))
+    # #1216: a small file that says what the disc must hold, given in
+    # place of the ISO.
+    record = checking_file(iso_path)
+    if record is not None and not verify_only and record == iso_path:
+        logger.error(
+            "%s is not an ISO image: it only says what the ISO was. A disc "
+            "can be checked against it (add --verify-only), not burned from "
+            "it. Nothing was burned.", iso_path)
+        return 1
+    if not iso_path.exists() and (record is None or not verify_only):
+        logger.error(f"ISO file not found: {iso_path}")
+        return 1
+    # What the ISO must be is said there: the text names that file.
+    said_in = record or sidecar_path(iso_path)
+
+    # #1299: the staged ISO's hash and location, when they came with it.
     try:
-        staged = read_sidecar(iso_path)
+        staged = (read_checking_file(record) if record is not None
+                  else read_sidecar(iso_path))
     except IsoSidecarError as exc:
+        if record is not None:
+            logger.error(
+                "%s, so the disc cannot be checked against it. Give another "
+                "receipt of this disc, the ISO's .iso.staged file or the "
+                "ISO. Nothing was checked.", exc)
+            return 1
         logger.error(
             "%s. It says what the staged ISO must be, so the ISO may be "
             "damaged too: copy both files again from the computer that "
@@ -527,12 +550,12 @@ def cmd_burn_iso(args: argparse.Namespace) -> int:
     if (staged is not None and staged.location and location != staged.location
             and not getattr(args, "allow_other_location", False)):
         logger.error(
-            "--location says %s, but this ISO was staged for location %s "
+            "--location says %s, but this %s for location %s "
             "(%s). Leave out --location to use %s. If this disc really is "
             "for %s, run again with --allow-other-location. Nothing was "
             "burned or checked.",
-            location, staged.location, sidecar_path(iso_path),
-            staged.location, location,
+            location, "ISO was staged" if record is None else "disc is",
+            staged.location, said_in, staged.location, location,
         )
         return 1
     if emit_receipt is not None and not location:
@@ -570,14 +593,15 @@ def cmd_burn_iso(args: argparse.Namespace) -> int:
     # writes <session>/<LABEL>.iso, so that gave the session name and the
     # identity check below then failed.  The ISO's PVD volume ID is the
     # label it was mastered with, wherever the file sits.
-    volume_id = _iso_volume_id(iso_path)
+    volume_id = (_iso_volume_id(iso_path) if record is None or staged is None
+                 else staged.volume_label)
     if args.label and volume_id and args.label != volume_id:
         # The disc is identified by the ISO's volume ID after the burn, so
         # another --label was refused only once the disc was spent.
         logger.error(
             "--label says %s, but %s holds the volume %s. Leave --label "
             "out: it is only for an ISO that has no volume ID. Nothing was "
-            "burned or read.", args.label, iso_path, volume_id)
+            "burned or read.", args.label, record or iso_path, volume_id)
         return 1
     label = args.label or volume_id or iso_path.parent.name
     from lcsas.db.meta_discs import META_LABEL
@@ -607,7 +631,10 @@ def cmd_burn_iso(args: argparse.Namespace) -> int:
     # us, and the hash the disc is read back against (#664).
     iso_sha256 = ""
     iso_size_bytes: int | None = None
-    if emit_receipt is not None or args.verify or staged is not None:
+    if record is not None and staged is not None:
+        iso_sha256 = staged.iso_sha256
+        iso_size_bytes = staged.iso_size_bytes
+    elif emit_receipt is not None or args.verify or staged is not None:
         from lcsas.utils.hashing import sha256_file
         iso_sha256 = sha256_file(iso_path)
         iso_size_bytes = iso_path.stat().st_size
@@ -641,10 +668,23 @@ def cmd_burn_iso(args: argparse.Namespace) -> int:
     # burn: a refusal after it would leave a disc with no receipt.
     out_path: Path | None = None
     if emit_receipt is not None:
-        from lcsas.burn.receipt import burn_iso_receipt_path, overwrite_refusal
+        from lcsas.burn.receipt import (
+            burn_iso_receipt_path,
+            overwrite_refusal,
+            receipt_now,
+        )
 
         assert location is not None  # refused above
-        out_path = burn_iso_receipt_path(str(emit_receipt), label, location)
+        out_path = burn_iso_receipt_path(
+            str(emit_receipt), label, location,
+            checked_date=receipt_now() if record is not None else None)
+        if (record is not None and out_path.exists()
+                and out_path.samefile(record)):
+            logger.error(
+                "--emit-receipt names %s, the file the disc is checked "
+                "against; it is kept as it is. Give --emit-receipt a folder "
+                "or another file name. Nothing was checked.", record)
+            return 1
         refusal = overwrite_refusal(out_path, label, location)
         if refusal is not None:
             logger.error(refusal)
@@ -653,7 +693,8 @@ def cmd_burn_iso(args: argparse.Namespace) -> int:
     if verify_only:
         logger.info(
             f"--verify-only: checking the disc in {device} against "
-            f"{iso_path}; nothing is burned."
+            f"{iso_path if record is None else f'the checksum in {record}'}"
+            f"; nothing is burned."
         )
     else:
         # FUP-01 mitigation 2: blank-media pre-check (behind --verify). A
@@ -709,6 +750,7 @@ def cmd_burn_iso(args: argparse.Namespace) -> int:
         verify_passed, device_sha256, unseen = _burn_iso_readback(
             runner, device, label, iso_sha256, iso_size_bytes,
             just_burned=not verify_only, location=location,
+            against="the ISO" if record is None else "the recorded checksum",
         )
         if unseen:
             # #1318: not a failed disc, so no FAILED receipt: imported,
@@ -848,8 +890,11 @@ def _burn_iso_readback(
     *,
     just_burned: bool = False,
     location: str | None = None,
+    against: str = "the ISO",
 ) -> tuple[bool, str | None, bool]:
     """burn-iso's check of the disc in *device* against the ISO (#664).
+    *against* names what the hash and size come from: the ISO, or a file
+    that recorded them (#1216).
 
     The same steps as the direct burn path
     (:func:`~lcsas.burn.disc_check.check_disc`): the PVD volume ID equals
@@ -944,12 +989,12 @@ def _burn_iso_readback(
     device_sha256 = check.device_sha256 or ""
     if check.found is not Found.MATCH:
         logger.error(
-            f"The disc in {device} does not match the ISO: read back "
+            f"The disc in {device} does not match {against}: read back "
             f"SHA-256 {device_sha256}, ISO SHA-256 {iso_sha256}."
         )
         return False, device_sha256, False
     logger.info(f"  Read back {iso_size_bytes:,} bytes; SHA-256 matches "
-                f"the ISO ({device_sha256[:16]}..).")
+                f"{against} ({device_sha256[:16]}..).")
     return True, device_sha256, False
 
 

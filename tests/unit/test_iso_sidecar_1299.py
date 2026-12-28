@@ -270,3 +270,128 @@ def test_burn_iso_names_the_blank_the_iso_was_staged_for(
     with caplog.at_level("INFO"), _drive():
         assert _run(iso, tmp_path) == 0
     assert "was staged for the media type" not in caplog.text
+
+
+# ---------------------------------------------------------------------------
+# #1216: a disc is checked from its receipt or .iso.staged file, without the
+# ISO.  Before, burn-iso took the small file itself for the ISO, or stopped
+# with "ISO file not found".
+# ---------------------------------------------------------------------------
+
+
+def _burned_receipt(iso: Path, out: Path, **changes: object) -> Path:
+    """The receipt of a burn at Bank_Box; the ISO is then deleted."""
+    receipt = {
+        "volume_label": _LABEL, "session_id": _SESSION,
+        "location": "Bank_Box", "device": "/dev/sr0",
+        "burn_date": "2026-12-01T11:00:00.000000+00:00",
+        "iso_sha256": sha256_file(iso), "iso_size_bytes": iso.stat().st_size,
+        "verify_passed": True, **changes,
+    }
+    out.mkdir(exist_ok=True)
+    path = out / f"{_LABEL}_Bank_Box.json"
+    path.write_text(json.dumps(receipt, indent=2))
+    iso.unlink()
+    return path
+
+
+def _check(record: Path, disc: bytes, tmp_path: Path, *extra: str) -> int:
+    device = tmp_path / "drive.img"
+    device.write_bytes(disc)
+    return main(["burn-iso", str(record), "--device", str(device), *extra])
+
+
+@pytest.mark.parametrize("given", ["receipt", "staged file", "iso path"])
+@pytest.mark.parametrize("good", [True, False])
+def test_a_disc_is_checked_without_its_iso(
+    iso: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+    given: str, good: bool,
+) -> None:
+    disc = bytearray(iso.read_bytes())
+    want = sha256_file(iso)
+    size = len(disc)
+    if not good:
+        disc[5000] ^= 1
+    out = tmp_path / "receipts"
+    if given == "receipt":
+        record = kept = _burned_receipt(iso, out)
+    else:
+        _staged(iso)
+        iso.unlink()
+        kept = sidecar_path(iso)
+        record = kept if given == "staged file" else iso
+    before = kept.read_bytes()
+
+    with _drive() as burn:
+        rc = _check(record, bytes(disc), tmp_path, "--verify-only",
+                    "--emit-receipt", f"{out}/")
+
+    assert rc == (0 if good else 1)
+    burn.assert_not_called()
+    assert kept.read_bytes() == before
+    (new,) = out.glob(f"{_LABEL}_Bank_Box_CHECKED_*.json")
+    receipt = json.loads(new.read_text())
+    assert receipt["volume_label"] == _LABEL
+    assert receipt["location"] == "Bank_Box"
+    assert receipt["session_id"] == _SESSION
+    assert receipt["iso_sha256"] == want
+    assert receipt["iso_size_bytes"] == size
+    assert receipt["verify_only"] is True
+    assert receipt["verify_passed"] is good
+    text = capsys.readouterr().out
+    assert ("matches the recorded checksum" if good
+            else "does not match the recorded checksum") in text
+
+
+@pytest.mark.parametrize("changes", [
+    {"iso_sha256": ""}, {"iso_size_bytes": None}, {"volume_label": ""},
+])
+def test_a_receipt_that_does_not_say_what_to_check_is_refused(
+    iso: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+    changes: dict[str, object],
+) -> None:
+    disc = iso.read_bytes()
+    record = _burned_receipt(iso, tmp_path / "receipts", **changes)
+    with _drive():
+        assert _check(record, disc, tmp_path, "--verify-only") == 1
+    text = capsys.readouterr().out
+    assert "cannot be checked against it" in text
+    assert "Verify:" not in text
+
+
+def test_a_receipt_is_not_burned(
+    iso: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """With --allow-no-staged-file the JSON file itself went to the disc."""
+    disc = iso.read_bytes()
+    record = _burned_receipt(iso, tmp_path / "receipts")
+    with _drive() as burn:
+        assert _check(record, disc, tmp_path, "--allow-no-staged-file") == 1
+    burn.assert_not_called()
+    text = capsys.readouterr().out
+    assert "is not an ISO image" in text
+    assert "Nothing was burned" in text
+
+
+def test_the_receipt_checked_against_is_never_overwritten(
+    iso: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    disc = iso.read_bytes()
+    record = _burned_receipt(iso, tmp_path / "receipts")
+    before = record.read_bytes()
+    with _drive():
+        assert _check(record, disc, tmp_path, "--verify-only",
+                      "--emit-receipt", str(record)) == 1
+    assert record.read_bytes() == before
+    assert "it is kept as it is" in capsys.readouterr().out
+
+
+def test_another_location_than_the_receipts_is_refused(
+    iso: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    disc = iso.read_bytes()
+    record = _burned_receipt(iso, tmp_path / "receipts")
+    with _drive():
+        assert _check(record, disc, tmp_path, "--verify-only",
+                      "--location", "Home_Shelf") == 1
+    assert "this disc is for location Bank_Box" in capsys.readouterr().out

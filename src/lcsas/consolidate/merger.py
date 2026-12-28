@@ -63,7 +63,8 @@ def consolidation_sources(
                  SELECT 1 FROM volume_events newer
                  WHERE newer.volume_id = e.volume_id
                    AND newer.event_type = 'NOTE'
-                   AND newer.event_id > e.event_id
+                   AND (julianday(newer.event_date), newer.event_id)
+                       > (julianday(e.event_date), e.event_id)
                    AND newer.detail LIKE ?)
            ORDER BY v.label""",
         (consolidation_note(session_id), consolidation_note("%")),

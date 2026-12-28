@@ -506,8 +506,11 @@ output of plain `lcsas status` is unchanged.
 - `waiting` lists the same volumes as the text "waiting to be burned"
   warning: never burned, staging finished, ISO still in the staging
   area, and no failed verify.
-- `incomplete`, `ghosts`, `partial_sessions` and `needs_reburn` match
-  the other warnings of the text output. An entry of `needs_reburn`
+- `partial_sessions` lists the burn sessions `lcsas session list` shows
+  as `PARTIAL`: some of their volumes have no good disc yet, and burning
+  has started. The text names the volumes instead.
+- `incomplete`, `ghosts` and `needs_reburn` match the other warnings of
+  the text output. An entry of `needs_reburn`
   with `replacement_failed: true` is a burn whose new disc failed where
   a disc of the volume stays in service: the disc there did not fail,
   and the location's own `needs_reburn` does not list it for that

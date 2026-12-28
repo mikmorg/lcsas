@@ -44,6 +44,7 @@ import json
 import re
 import sqlite3
 from dataclasses import dataclass
+from datetime import timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -133,7 +134,8 @@ def _failed_check_date(
     when a disc was last read and passed: only when that is after
     *checked_at* for every disc is a later-dated pass really later.
     """
-    from lcsas.utils.timestamps import parse_utc, utc_now
+    from lcsas.db.volume_events import event_now
+    from lcsas.utils.timestamps import parse_utc
 
     when = parse_utc(checked_at)
     if when is None:
@@ -152,7 +154,8 @@ def _failed_check_date(
         "ORDER BY julianday(event_date) DESC LIMIT 1",
         (volume_id, location)).fetchone()
     newest = parse_utc(row[0]) if row is not None else None
-    return utc_now() if newest is not None and newest >= when else checked_at
+    return (event_now(conn, volume_id)
+            if newest is not None and newest >= when else checked_at)
 
 
 def _passed_check_date(
@@ -164,11 +167,12 @@ def _passed_check_date(
 
     A failure is as old as its event, or as the "(checked DATE)" in its
     detail when :func:`_failed_check_date` had to date it later."""
-    from lcsas.utils.timestamps import parse_utc, utc_now
+    from lcsas.db.volume_events import event_now
+    from lcsas.utils.timestamps import parse_utc
 
     when = parse_utc(checked_at)
     if when is None:
-        return utc_now()
+        return event_now(conn, disc.volume_id)
     for row in conn.execute(
             "SELECT event_date, detail FROM volume_events "
             "WHERE volume_id = ? AND event_type = 'VERIFY_FAIL' "
@@ -179,7 +183,26 @@ def _passed_check_date(
         failed = parse_utc(said.group(1) if said else row["event_date"])
         if failed is not None and failed > when:
             return checked_at
-    return utc_now()
+    return event_now(conn, disc.volume_id)
+
+
+def _burned_before_stage(burn_date: object, staged_at: object) -> str:
+    """The warning for a receipt whose *burn_date* is before its volume
+    was staged, *staged_at* (#1334): the clock of the computer that
+    burned the disc was behind.  "" otherwise.  The dates of a receipt
+    are recorded as it gives them, so an older check may look newer."""
+    from lcsas.utils.timestamps import parse_utc
+
+    burned, staged = parse_utc(burn_date), parse_utc(staged_at)
+    if burned is None or staged is None or staged - burned < timedelta(
+            minutes=1):
+        return ""
+    return (
+        f"it is dated {burned.isoformat()[:19].replace('T', ' ')}, before "
+        f"its volume was staged "
+        f"({staged.isoformat()[:19].replace('T', ' ')}). The clock of the "
+        f"computer that burned the disc was wrong then: set it before the "
+        f"next burn. The date was recorded as the receipt gives it.")
 
 
 def _receipt_verified_at(burn_date: object) -> str:
@@ -197,6 +220,17 @@ def _receipt_verified_at(burn_date: object) -> str:
     if when is None or now is None or when >= now:
         return now_text
     return to_utc_iso(burn_date) or now_text
+
+
+def _check_again(places: Sequence[str]) -> str:
+    """How to check a disc again from its receipt when it is at another
+    place than the receipt says, one of *places* (#1216)."""
+    where = places[0] if len(places) == 1 else "<its place>"
+    return (
+        f"Check the disc again and say where it is kept now: 'lcsas "
+        f"burn-iso <receipt> --verify-only --location {where} "
+        f"--allow-other-location --emit-receipt <folder>', then import the "
+        f"receipt that writes.")
 
 
 def _timestamp(value: object) -> float | None:
@@ -350,10 +384,10 @@ class ReceiptImport:
         #: Passed checks that no disc could be marked with (two or more
         #: discs of the volume at the location).
         self.unmarked = 0
-        # (volume_id, receipt file, receipt, failed, a disc of the volume
-        # stays in service at the receipt's location) of each import.
+        # (volume_id, receipt file, receipt, failed, a later check of a
+        # recorded disc that passed) of each import.
         self._recorded: list[
-            tuple[int, Path, ReceiptFile, bool, bool, bool]] = []
+            tuple[int, Path, ReceiptFile, bool, bool]] = []
         # #1152: the volume labels of the receipts refused, but for a
         # refusal whose message ends with the split's fix (#1265: the
         # warning would otherwise say to do that fix, then its own).
@@ -432,13 +466,16 @@ class ReceiptImport:
         )
         from lcsas.db.sessions import get_staged_iso
         from lcsas.db.volume_copies import (
+            discs_moved_away,
             discs_of_volume_at,
             fill_missing_iso,
+            get_copies_for_volume,
             get_copy_at_location,
             get_disc_retired_at,
         )
         from lcsas.db.volume_events import add_event, get_events_for_volume
         from lcsas.db.volumes import get_volume_by_label
+        from lcsas.utils.timestamps import is_ahead
 
         conn = self._conn
         opts = self._options
@@ -450,6 +487,8 @@ class ReceiptImport:
         burn_date = receipt.burn_date
         receipt_size = receipt.iso_size_bytes
         name = Path(receipt_file).name
+        # burn-iso --verify-only: a disc burned earlier was read.
+        check_only = receipt.raw.get("verify_only") is True
 
         vol = get_volume_by_label(conn, label)
         if vol is None:
@@ -520,6 +559,20 @@ class ReceiptImport:
                 return Imported.REFUSED
             hint = (f" Did you mean: {', '.join(exc.suggestions)}?"
                     if exc.suggestions else "")
+            held = sorted({d.location for d in get_copies_for_volume(
+                conn, vol.volume_id)})
+            if check_only and held:
+                # #1216: a check from the receipt of the disc's burn
+                # names the place by its name then.  Registering that
+                # name again would record a disc that does not exist.
+                logger.error(
+                    f"Receipt '{receipt_file}': unknown location "
+                    f"'{location}'.{hint} The disc of '{label}' in service "
+                    f"is recorded at {' and at '.join(held)}: the place may "
+                    f"have a new name, or the disc was moved.  Nothing was "
+                    f"recorded; skipping.  {_check_again(held)}"
+                )
+                return Imported.REFUSED
             logger.error(
                 f"Receipt '{receipt_file}': unknown location "
                 f"'{location}'.{hint} Known locations: "
@@ -682,6 +735,28 @@ class ReceiptImport:
                 f"against the ISO staged for '{label}' was SKIPPED."
             )
 
+        # #1216: a check from the receipt of the disc's burn names the
+        # place the disc was burned for.  Moved since, the disc is not
+        # there: a pass was recorded as a new disc that does not exist,
+        # and a failure against none.
+        moved = (
+            discs_moved_away(conn, vol.volume_id, location)
+            if check_only and not opts.allow_other_location
+            and not discs_of_volume_at(conn, vol.volume_id, location,
+                                       ("ACTIVE",))
+            else [])
+        if moved:
+            places = sorted({d.location for d in moved})
+            logger.error(
+                f"Receipt '{receipt_file}': no disc of '{label}' is in "
+                f"service at {location}: its disc was moved from there to "
+                f"{' and '.join(places)}.  Nothing was recorded; skipping.  "
+                f"{_check_again(places)}  If the disc you checked is "
+                f"another one, kept at {location}, import this receipt "
+                f"again with --allow-other-location."
+            )
+            return Imported.REFUSED
+
         # #666: never turn a disc recorded lost, destroyed or out of
         # service back into an in-service one, unless this receipt is
         # for a disc burned after that was recorded (a real re-burn).
@@ -714,11 +789,16 @@ class ReceiptImport:
         # --disc --location' after a rebuild has none).  A failing one
         # records no VERIFY_FAIL_REBURN: the newer disc is what is
         # there.  The import event makes a re-run "already imported".
+        # #1216: a burn date in the future (a clock that was ahead) does
+        # not show that the recorded disc is the newer one, when the
+        # receipt's own date is possible: the receipt counts.
         if old_copy is not None and old_copy.status == "ACTIVE":
             recorded_ts = _timestamp(old_copy.burn_date)
             burn_ts = _timestamp(burn_date)
+            no_proof = (is_ahead(old_copy.burn_date)
+                        and not is_ahead(burn_date))
             if (recorded_ts is not None and burn_ts is not None
-                    and burn_ts < recorded_ts):
+                    and burn_ts < recorded_ts and not no_proof):
                 filled = ""
                 if not verify_failed and (
                     (receipt_hash and not old_copy.iso_sha256)
@@ -755,8 +835,7 @@ class ReceiptImport:
         # there: it is that disc that passed or failed, not a new one.
         checked = (
             discs_of_volume_at(conn, vol.volume_id, location, ("ACTIVE",))
-            if (verify_failed or verify_passed)
-            and receipt.raw.get("verify_only") is True
+            if (verify_failed or verify_passed) and check_only
             else [])
         if checked and verify_passed:
             self._record_passed_check(
@@ -863,10 +942,13 @@ class ReceiptImport:
             commit=False,
         )
         conn.commit()
+        early = _burned_before_stage(burn_date, vol.created_at)
+        if early:
+            logger.warning(f"Receipt '{receipt_file}': {early}")
         # No new disc was recorded, whatever the receipt's date says.
         rechecked = bool(checked) and verify_passed
         self._recorded.append((vol.volume_id, Path(receipt_file), receipt,
-                               verify_failed, disc_kept, rechecked))
+                               verify_failed, rechecked))
         return Imported.FAILED_DISC if verify_failed else Imported.DISC
 
     def _record_passed_check(
@@ -921,40 +1003,28 @@ class ReceiptImport:
         """What a local burn leaves that an import of its receipts did
         not (#968).
 
-        - The burn session's status: PARTIAL when a disc of it failed
-          verification in this import and left its location with no disc
-          of the volume (a failed re-burn there does not, #1207), else
-          COMPLETE once every volume of it has a disc in service (a
-          session with receipts still to come stays STAGED).  A CLEANED
-          session stays CLEANED.
-        - A durable copy of each imported receipt in *receipts_dir* (the
-          catalog's ``receipts`` folder), named as the local burn names
-          its own (a failed disc's with its burn date, so it never
-          replaces a good disc's, #1207), so ``catalog import-receipts
-          <catalog dir>/receipts/*.json`` replays it onto a rebuilt
-          catalog.  A receipt imported from there is not copied onto
-          itself.
+        A durable copy of each imported receipt in *receipts_dir* (the
+        catalog's ``receipts`` folder), named as the local burn names its
+        own (a failed disc's with its burn date, so it never replaces a
+        good disc's, #1207), so ``catalog import-receipts <catalog
+        dir>/receipts/*.json`` replays it onto a rebuilt catalog.  A
+        receipt imported from there is not copied onto itself.  The burn
+        session's status needs nothing: it is worked out from its volumes
+        (:mod:`lcsas.db.sessions`).
 
         #1152: then a WARNING for the discs recorded here that ``burn``
         would have refused: burned after a password split from a session
         staged before it.  They stay recorded (they exist); the warning
         says to deprecate them and stage the packs again.
         """
-        from lcsas.constants import SESSION_CLEANED
-        from lcsas.db.sessions import get_session, update_session_status
-
         conn = self._conn
-        failed_in: dict[str, bool] = {}
         # (session, location) -> [(label, burn date)] of the discs recorded.
         discs_from: dict[tuple[str, str], list[tuple[str, str]]] = {}
-        for (volume_id, source, receipt, failed, kept,
-             rechecked) in self._recorded:
+        for volume_id, source, receipt, failed, rechecked in self._recorded:
             session_id = receipt_session(conn, volume_id,
                                          receipt.raw.get("session_id"))
             if session_id is None:
                 continue
-            failed_in[session_id] = (failed_in.get(session_id, False)
-                                     or (failed and not kept))
             if not failed and not rechecked:
                 # A failed disc is not recorded; its message already
                 # gives the fix of a refused re-burn (reburn_hint).  A
@@ -980,21 +1050,6 @@ class ReceiptImport:
                 f"Burn receipt: {target} — a copy kept beside the catalog; "
                 f"keep the receipt files on another computer too."
             )
-
-        for session_id, failed in sorted(failed_in.items()):
-            if get_session(conn, session_id).status == SESSION_CLEANED:
-                continue
-            if failed:
-                update_session_status(conn, session_id, "PARTIAL")
-                continue
-            (without,) = conn.execute(
-                "SELECT COUNT(*) FROM session_volumes sv WHERE sv.session_id = ? "
-                "AND NOT EXISTS (SELECT 1 FROM volume_copies vc WHERE "
-                "vc.volume_id = sv.volume_id AND vc.status = 'ACTIVE')",
-                (session_id,),
-            ).fetchone()
-            if without == 0:
-                update_session_status(conn, session_id, "COMPLETE")
 
         self._warn_split_after_stage(discs_from)
 

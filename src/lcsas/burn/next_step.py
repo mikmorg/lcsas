@@ -1068,8 +1068,8 @@ class Action(Enum):
 
     BURN = "burn"
     SKIP = "skip"
-    #: The loop stops there: a stage that did not finish is refused
-    #: before it, and an ISO that is gone stops the burn (#968).
+    #: The burn cannot take it, and refuses the session before the first
+    #: disc: a stage that did not finish, or an ISO that is gone.
     STOP = "stop"
 
 
@@ -1111,11 +1111,12 @@ class VolumeStep:
         if self.why is Why.DONE:
             return f"  (verified disc at {self.location}: skipped)"
         if self.why is Why.ISO_GONE:
-            return (
-                "  (its ISO is gone: the session's staging area was "
-                "cleaned; a burn stops here. Stage it again with "
-                f"'{restage_command(self.location)}')"
-            )
+            # A never-burned volume holds its packs until it is deleted,
+            # so a stage would not take them: the refusal gives its step.
+            again = ("" if self.never_burned else
+                     f". Stage it again with "
+                     f"'{restage_command(self.location)}'")
+            return f"  (its ISO is gone: a burn refuses this session{again})"
         return ""
 
 
@@ -1130,7 +1131,8 @@ class RefusalKind(Enum):
     :data:`STAGE_UNFINISHED`, #862), a volume is BURNING with a disc
     recorded (#668), a volume it would burn may not be burned
     (:data:`MAY_NOT_BURN`, #905), or the ISO of one is not on this
-    computer (:data:`ISO_NOT_HERE`, #958).
+    computer (:data:`ISO_NOT_HERE`: no path recorded, #958, or the file
+    is gone, #1221).
     """
 
     SPLIT_NEVER_BURNED = "split_never_burned"
@@ -1457,8 +1459,9 @@ def _other_refusal(
     none or one.  The texts are those ``burn`` always gave.
 
     #665, #862 and a BURNING volume with a disc are asked of the whole
-    session, a skipped volume too; #905 and #958 only of the volumes the
-    burn would burn (:attr:`BurnPlan.to_burn`).
+    session, a skipped volume too; #905, #958 and an ISO that is gone
+    (#1221) only of the volumes the burn would burn
+    (:attr:`BurnPlan.to_burn`).
     """
     from lcsas.burn.orchestrator import unfinished_stage_refusal
     from lcsas.db.lifecycle import VolumeLifecycle
@@ -1521,7 +1524,53 @@ def _other_refusal(
             f"again: {restage_command(location)}, then "
             f"lcsas burn --session latest --location {location}.",
         ),)
+    gone = [v for v in to_burn if v.why is Why.ISO_GONE]
+    if gone:
+        return (_iso_gone_refusal(conn, location, to_burn, gone),)
     return ()
+
+
+def _iso_gone_refusal(
+    conn: sqlite3.Connection, location: str,
+    to_burn: list[VolumeStep], gone: list[VolumeStep],
+) -> Refusal:
+    """The refusal of a burn of *to_burn* while the ISOs of *gone*, some of
+    them, are not in the staging area (#1221): said before the first
+    disc, not when the burn reaches such a volume.
+
+    A volume never burned, no disc of which failed, holds its packs until
+    it is deleted, so staging again is no step for it: its receipt, or
+    ``catalog reconcile --fix``, as ``status`` says.  Any other is staged
+    again for the location."""
+    ghosts = [v.label for v in gone
+              if v.never_burned and not _verify_failed(conn, v.volume_id)]
+    again = [v.label for v in gone if v.label not in ghosts]
+    hints = []
+    if ghosts:
+        one = len(ghosts) == 1
+        hints.append(
+            f"If {', '.join(ghosts)} {'was' if one else 'were'} burned on "
+            f"another computer, import the receipt{'' if one else 's'} "
+            f"(lcsas catalog import-receipts <receipt files>). If not, "
+            f"'lcsas catalog reconcile --fix' deletes "
+            f"{'it' if one else 'them'} from the catalog, and the next "
+            f"'lcsas stage' takes the packs again.")
+        if len(gone) < len(to_burn):
+            hints.append("The other volumes of this session can be burned "
+                         "after that.")
+    if again:
+        hints.append(
+            f"To burn a disc of {', '.join(again)}, stage "
+            f"{'it' if len(again) == 1 else 'them'} again: "
+            f"{restage_command(location)}, then lcsas burn --session latest "
+            f"--location {location}.")
+    return _refusal(
+        RefusalKind.ISO_NOT_HERE,
+        f"The ISO of {', '.join(v.label for v in gone)} is not in the "
+        f"staging area: 'lcsas stage --clean' removed it, or the file was "
+        f"deleted.{_NOTHING_BURNED}",
+        " ".join(hints),
+    )
 
 
 def restage_hint(location: str) -> str:

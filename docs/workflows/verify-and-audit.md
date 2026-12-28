@@ -14,10 +14,10 @@ This document covers the observability/integrity commands and the policies that 
 - Reading the `volume_events` audit trail — the immutable lifecycle log
 
 The integrity model has three layers that this doc threads together: the
-**RS03 ECC** layer (repair bit-rotted sectors — `verify` tries dvdisaster
-first, then the in-house `lcsas-ecc`, FMT-01), the **SHA-256** content
-layer (check the bytes when no ECC tool is present, or device
-read-back of a disc), and the **`volume_events`** audit trail (record
+**RS03 ECC** layer (repair bit-rotted sectors — with dvdisaster, else the
+in-house `lcsas-ecc`, FMT-01), the **SHA-256** content layer (`verify`
+compares a disc read back, or an ISO image, with the hash recorded when
+it was staged), and the **`volume_events`** audit trail (record
 the result immutably). See [`docs/architecture.md`](../architecture.md) and
 [`docs/workflows/recovery-toolchain.md`](recovery-toolchain.md) for the full
 disc-integrity / tier story.
@@ -70,8 +70,8 @@ one place that decides it
 7. **Manual-marking branch (`--mark-failed`):** append a `VERIFY_FAIL` event with `detail` text; do not change status. The event names the disc that failed, as a disc check does (#1183): at `--location`, or at the one location where the volume has discs in service (several such locations and no `--location` is refused, and nothing is recorded); with several discs in service there, `--disc-number N` says which. A volume with no disc in service gets an event with no location, as before.
 8. **ISO path:** with a bare `--iso`, look up the most-recent `session_volumes.iso_path` for the volume; bail, naming `--iso PATH` and the disc check, if none is recorded.  `lcsas verify --iso LABEL` (the label after the flag, so `--iso` took it as its PATH) is refused with the order to use: `lcsas verify LABEL --iso`.
 9. Without `--iso` (the disc check): resolve which disc is in the drive (`--location`, or the volume's sole ACTIVE disc; a volume with no disc recorded needs `--location`, as `--mark-verified` does (#673, #906), and is refused before the drive is read; the refusal names `lcsas verify <label> --iso`), then run `_check_disc_for_volume` (`src/lcsas/cli/commands/verify.py`, through `check_disc` in `src/lcsas/burn/disc_check.py`, the check `lcsas burn` and `burn-iso` run too): an **identity gate** first (read the disc's ISO 9660 Volume ID; another label, or no written disc in the drive, records *nothing* — FMA-03; a written disc whose Volume ID cannot be read is `UNREADABLE` and records a `VERIFY_FAIL`, #1084), then a **device read-back SHA-256** compared against the hash recorded at stage time (BURN-04). The read-back reads every byte of the image, so it proves readability too; `verify_disc` (`-check_media`, timed for the volume's medium) runs only for a volume with no hash on record (#1081). A volume with no verified disc whose stage did not finish is refused before the drive is read, unless `--allow-incomplete-staging` (#1080). A PASS stamps `last_verified_at` on the disc (FMA-05). When two in-service discs of the volume are at that location (schema v11, #969), `--disc-number N` names the one in the drive (`lcsas location discs` lists the numbers); without it the run is refused before the drive is read, and says `Nothing was read.`  No written disc in the drive (no Volume ID read: an empty drive, a blank, no drive at all) records nothing and ends `No disc was read.  Put the disc of <label> in <device> and run it again, or check its ISO image instead: 'lcsas verify <label> --iso'.` (#1009).
-10. Else (ISO mode, `--iso`): confirm the ISO image exists, then **FMT-01 ECC chain** via `select_ecc_runner()` — prefer real `dvdisaster` (RS03 verify, can detect *and* repair); else fall back to the bundled in-house `lcsas-ecc` (decode-only); if *neither* ECC tool is present, fall back to a portable **SHA-256** compare against the catalog-recorded hash (detect-only).
-11. A disc check appends a `VERIFY_PASS` or `VERIFY_FAIL` event at the disc's location that names the disc read (`volume_events.disc_id`, schema v12, #1183). An ISO check appends a `CONDITION_CHECK` instead, never a disc's verify result: its detail is `ISO image check passed (ECC): <ISO file name>; no disc was read` (or `FAILED`, or `SHA-256`), the ISO named by its file name only, as the events go onto every later disc (#1202). The valid event types come from `VALID_EVENT_TYPES` (`src/lcsas/db/volume_events.py`) and the underlying insert is `add_event`.
+10. Else (ISO mode, `--iso`): confirm the ISO image exists, then compare its **SHA-256** with the one recorded when it was staged; that is the verdict (`_check_iso_image`, the same check for one volume and for `--all`, #1216). A mismatch says that the image is damaged, not to burn it, and that staging the packs again makes a new one. Only a volume with no hash on record (staged by an early version) is checked with an ECC tool instead (`select_ecc_runner()`: `dvdisaster`, else the in-house `lcsas-ecc`); an image with no RS03 data then fails, although `dvdisaster -t` exits 0 for it. With no hash and no working tool nothing is recorded and the exit code is `1`.
+11. A disc check appends a `VERIFY_PASS` or `VERIFY_FAIL` event at the disc's location that names the disc read (`volume_events.disc_id`, schema v12, #1183). An ISO check appends a `CONDITION_CHECK` instead, never a disc's verify result: its detail is `ISO image check passed (SHA-256): <ISO file name>; no disc was read` (or `FAILED`, or `ECC`), the ISO named by its file name only, as the events go onto every later disc (#1202). The valid event types come from `VALID_EVENT_TYPES` (`src/lcsas/db/volume_events.py`) and the underlying insert is `add_event`.
 12. If a disc check passed *and* the volume was `BURNED`, promote it to `VERIFIED`: the `VolumeLifecycle` event `disc_check_passed` (`src/lcsas/db/lifecycle.py`) decides; a disc check that just recorded the disc of a `STAGING`/`BURNING` volume promotes it too (#678).  The disc record, the event and the status are one commit (#1216).  An ISO check changes no status: `VERIFIED` means a disc was read back (#906), so a `BURNED` volume whose ISO passes stays `BURNED` and the command says so.
 13. **An ISO-mode run says that it read no disc (#1005).** Pass or fail, its last line is `Checked the ISO image in the staging area. No disc was read. To read a disc back: lcsas verify <label> [--location NAME]` (with `--iso PATH`: `Checked the ISO image at PATH. ...`). When the ISO is gone (`ISO file not found: ...`, the normal state after `stage --clean`), the next line is `No disc was read. To read a disc back: ...`: a missing ISO says nothing about the disc (`_no_disc_read`, `src/lcsas/cli/commands/verify.py`).
 14. Return `0` on pass, `1` on fail.
@@ -118,15 +118,15 @@ one place that decides it
 **Prerequisites:**
 - Same catalog prerequisites as the single-volume form.
 - ISO mode: a reachable ISO image recorded in `session_volumes.iso_path`. `lcsas stage --clean` removes the ISO images after the burn, so for burned volumes the *normal* state is "ISO gone" — those are reported and you're pointed at `lcsas verify --all` (not silently failed).
-- ISO mode ECC: an ECC tool is *preferred* but not required — `select_ecc_runner()` picks `dvdisaster` or the in-house `lcsas-ecc` (FMT-01); with neither, it falls back to SHA-256 against the catalog-recorded hash (volumes with no recorded hash are skipped, never silently passed).
+- ISO mode: the recorded SHA-256 is the check, so no ECC tool is needed. A volume with no recorded hash needs `dvdisaster` or `lcsas-ecc`; without one it is skipped, never silently passed (#1216).
 - Disc mode: an optical drive at `--device`; `xorriso` on `$PATH`.
 
 **Steps (ISO mode):**
 1. `cmd_verify` checks `args.verify_all`; `--mark-verified` or `--mark-failed` with it is refused (exit `2`, #1222); with `--iso` it calls `_verify_all`, else `_verify_all_disc` (`src/lcsas/cli/commands/verify.py`).
 2. `_verify_all` pulls all `BURNED` + `VERIFIED` volumes (optionally filtered by `--location` via `volume_copies`).
-3. Probe the ECC tool ONCE up front with `select_ecc_runner()` (FMT-01); if absent, log that the whole sweep falls back to SHA-256.
-4. For each candidate, look up the most-recent `session_volumes.iso_path`; if missing/gone, report and point at `lcsas verify --all`.
-5. Run `ecc_runner.verify_iso(iso_path)` (or the SHA-256 fallback), append a `CONDITION_CHECK` event (`ISO image check passed (batch, ECC): <ISO file name>; no disc was read`, or `FAILED`, or `batch, SHA-256`). Before schema v12 this was a `VERIFY_PASS` / `VERIFY_FAIL` with no location and the ISO's full path (`"Batch ISO verify: <path>"` / `"Batch SHA-256 verify: <path>"`); such old events still count as no disc's check (#1183), and a disc catalog cuts their path to the file name (#1202).
+3. Pick the ECC tool once with `select_ecc_runner()`, for the volumes with no recorded hash.
+4. For each candidate, look up the ISO path of its newest burn session (`get_staged_iso_path`); if missing/gone, report and point at `lcsas verify --all`.
+5. Check the image as step 10 above, append a `CONDITION_CHECK` event (`ISO image check passed (batch, SHA-256): <ISO file name>; no disc was read`, or `FAILED`, or `batch, ECC`). Before schema v12 this was a `VERIFY_PASS` / `VERIFY_FAIL` with no location and the ISO's full path (`"Batch ISO verify: <path>"` / `"Batch SHA-256 verify: <path>"`); such old events still count as no disc's check (#1183), and a disc catalog cuts their path to the file name (#1202).
 6. A pass changes no status: a `BURNED` volume stays `BURNED` until a disc of it is read back (#906).
 7. Print a summary line: passed / failed / skipped.  The last line then says that no disc was read (#1005): `Checked the ISO images in the staging area. No disc was read. To read the discs back: lcsas verify --all` (with the `--location` given, if any); when every volume was skipped it starts at `No disc was read.`
 8. Exit `1` if any volume failed *or* if every candidate was skipped; `0` otherwise.
@@ -140,7 +140,7 @@ one place that decides it
 - No status changes: `BURNED` volumes that passed stay `BURNED` (an ISO check does not verify a disc, #906).
 
 **Variant axes that apply:**
-- **Media type:** ECC verification only, so this works equally well for BD25 / MDISC100 / TEST_TINY ISO images.
+- **Media type:** only the image file is read, so this works equally well for BD25 / MDISC100 / TEST_TINY ISO images.
 - **Multi-repository:** Repository-blind, like the single form. A single sweep covers every repository's data at once.
 - **Optical drive count:** ISO mode has no drive involvement (it reads the ISO images); it runs on any host that can mount the staging area. Disc mode (plain `--all`) uses the optical drive at `--device` and is serial on single-drive setups.
 - **Multi-copy:** ISO mode operates on the volume, checking the *ISO image* once regardless of how many copies were burned. **Disc mode (plain `--all`) iterates the discs** (one `volume_copies` row at a time), stamping `last_verified_at` per disc — that is the multi-copy-aware path. Use `--location` to restrict either mode to one location.
@@ -212,7 +212,7 @@ one place that decides it
 
 **Purpose:** One-shot human-readable summary of the archive: how many packs total / archived / staged / unarchived / pruned, a table of every volume, and **redundancy / staleness warnings** that flag the data-loss risks worth acting on this week. Two focused report flags drill in further:
 
-- `--stale-discs [--older-than-days N]` — list ACTIVE discs never verified or overdue (default 365 days; FMA-05).
+- `--stale-discs [--older-than-days N]` — list ACTIVE discs never verified or overdue (default 365 days; FMA-05). A disc whose last check is dated in the future (a computer's clock was wrong) is listed too, until it is read again (#1216).
 - `--redundancy [--min-copies N]` — blast-radius report: under-replicated packs grouped by the disc that holds them (default threshold 2; FMA-08).
 - `--json` — the same summary as one JSON document on stdout, for scripts (#701). Messages go to stderr, so stdout holds only the document. Its `locations` table lists, per location, the disc count, the volumes waiting to be burned for it (`label`, `media_type`, `data_bytes`, `session_id`) and the volumes that need a re-burn there. The `format` field is 1; it changes only when a field changes meaning or is removed. Not with `--stale-discs` or `--redundancy`. See [collections.md](collections.md#status---json). The text output is unchanged.
 
@@ -226,7 +226,7 @@ one place that decides it
 3. `cmd_status` opens an existing catalog via `_open_existing_catalog` (read-only; errors if uninitialized).
 4. If `--stale-discs`, delegate to `_print_stale_copies` (FMA-05) and return. If `--redundancy`, delegate to `_print_redundancy_report` (FMA-08) and return.
 5. Otherwise: query `get_archive_status_summary`, `list_volumes`, the lost volumes (`get_lost_volume_ids`), partial sessions, the FMA-08 packs on only one disc (`single_disc_packs` in `src/lcsas/db/pack_copies.py`, added up in the catalog, #1225), the "needs re-burn" locations (`reburn_needs` in `src/lcsas/db/disc_failures.py`: the newest of `VERIFY_PASS`, `VERIFY_FAIL` and `VERIFY_FAIL_REBURN` is a failure; other events, an ISO image check among them, do not count, #671, #1183. A check that names its disc (schema v12) counts for that disc alone, and a later pass of another disc does not clear it; a check that names no disc counts for its location, cleared by a later pass there that names no disc either or by a pass since of every disc in service there; one with no location either counts for the volume's one location with discs in service, or, with several, until every disc of the volume in service has passed since. Once the volume's packs were staged again for that location, or are on another disc there, it is no longer listed unless a disc of it is still recorded there. A burn whose new disc failed while a disc of the volume stays in service there (`VERIFY_FAIL_REBURN`, and the read-back's `VERIFY_FAIL` of the same date) says nothing about that disc: it is left out of the rules above, so an earlier failure there is still listed, and it is listed on its own as a failed replacement, with the command to burn it again, while the session's ISO is in the staging area and no disc of the volume there has passed a check since, and not at all once the ISO is gone; `--json` gives it an entry of its own marked `replacement_failed`, #1207), and `find_stale_copies`.
-6. Print the pack-stats line, the per-volume table, and any **WARNING** lines: staged-never-burned packs (ghosts are only volumes never burned whose ISO is gone; a volume burned but with no disc recorded, by `burn_evidence` or as `BURNED`/`VERIFIED` with no disc, is listed separately with how to record its disc, #751, and so is one a catalog rebuild left with no record of whether it was burned, #758), PARTIAL sessions, volumes needing re-burn (with one next step, the same one the burn command and the import message print, #728: while the session's ISO is still in the staging area, `lcsas burn --session <id> --location <location>`; once it is gone, `lcsas stage --for-location <location>`; a volume listed there is not also listed as waiting to be burned or as a ghost, and its PARTIAL session gets no second line), single-disc packs (→ `status --redundancy`), packs with two or more discs that are all at one location though they belong at two (→ `location list`), and stale discs (→ `status --stale-discs` / `verify --all --disc`).
+6. Print the pack-stats line, the per-volume table, and any **WARNING** lines: staged-never-burned packs (ghosts are only volumes never burned whose ISO is gone; a volume burned but with no disc recorded, by `burn_evidence` or as `BURNED`/`VERIFIED` with no disc, is listed separately with how to record its disc, #751, and so is one a catalog rebuild left with no record of whether it was burned, #758), volumes needing re-burn (with one next step, the same one the burn command and the import message print, #728: while the session's ISO is still in the staging area, `lcsas burn --session <id> --location <location>`; once it is gone, `lcsas stage --for-location <location>`; a volume listed there is not also listed as waiting to be burned or as a ghost), single-disc packs (→ `status --redundancy`), packs with two or more discs that are all at one location though they belong at two (→ `location list`), and stale discs (→ `status --stale-discs` / `verify --all --disc`).
 7. Return `0`.
 
 **Expected outcome:**
@@ -264,7 +264,7 @@ one place that decides it
 2. Dispatch: `args.command == "session"` and `args.session_command == "list"` → `cmd_session_list` (`src/lcsas/cli/commands/session.py`).
 3. Refuse to run without `--config`.
 4. Load config, open a connection on `config.db_path`.
-5. Call `list_sessions(conn, status_filter=args.status)` which translates to a `SELECT * FROM burn_sessions [WHERE status = ?] ORDER BY created_at` (`src/lcsas/db/sessions.py`).
+5. Call `list_sessions(conn, status_filter=args.status)` which reads every burn session in the order it was made, with its status worked out from its volumes (#1216), and keeps those with the status asked for (`src/lcsas/db/sessions.py`).
 6. For each session, also fetch `get_session_volumes` (`src/lcsas/db/sessions.py`) and render a one-line header plus an indented `volumes(N): ...` line.
 7. Return `0`.
 
@@ -280,7 +280,7 @@ one place that decides it
 - **Storage stage:** None; catalog-only.
 
 **Test coverage:**
-- Existing: `tests/unit/test_cli_session.py::TestCmdSessionList::test_session_list_prints_volume_labels` (#748) checks the volumes line names labels, not ids. `tests/unit/test_db_sessions.py::TestSessionCRUD` covers `list_sessions` (`tests/unit/test_db_sessions.py:80-94`), including the status filter, plus all neighbouring CRUD ops (`tests/unit/test_db_sessions.py:23-100`). Session-volume linkage is covered by `TestSessionVolumes` (`tests/unit/test_db_sessions.py:103-140`).
+- Existing: `tests/unit/test_cli_session.py::TestCmdSessionList::test_session_list_prints_volume_labels` (#748) checks the volumes line names labels, not ids. `tests/unit/test_db_sessions.py::TestSessionCRUD` covers `list_sessions` (`tests/unit/test_db_sessions.py:80-94`), including the status filter, `TestSessionProgress` the status of each state of its volumes, plus all neighbouring CRUD ops (`tests/unit/test_db_sessions.py:23-100`). Session-volume linkage is covered by `TestSessionVolumes` (`tests/unit/test_db_sessions.py:103-140`).
 - Gaps:
   - No test for the `--config required` error path.
 
@@ -319,6 +319,7 @@ lcsas --config lcsas.toml session abort [REF] [--volume LABEL]
 
 **Expected outcome:**
 - The session's never-burned STAGING volumes are deleted and their packs return to the unarchived pool (re-selectable by `lcsas stage`). Exit 0; exit 1 if the session is not abortable (including a burned volume with no disc recorded) or `--config` is missing.
+- A burned volume of the session is kept, but its ISO image goes too; the question names each one whose ISO is still there.
 
 **Variant axes that apply:**
 - **Multi-repository:** repository-blind — aborting a session reclaims packs from every repository it staged.
@@ -402,7 +403,7 @@ Follow this schedule while you, the owner, maintain the archive.
 
 The commands above need a disc drive on the computer that holds the catalog. When the discs are burned and read on another computer (the writer computer, `burn-iso`), the same checks are done there and only the result is recorded in the catalog:
 
-- **Discs kept at home:** read every one once a year, on the writer computer. Record each with a `burn-iso --verify-only` receipt.
+- **Discs kept at home:** read every one once a year, on the writer computer. Record each with a `burn-iso --verify-only` receipt; the disc's burn receipt stands in for the ISO, which need not be kept.
 - **Discs kept offsite:** read them on each visit, and every one at least once in three years. Take a computer with a drive along (for 100 GB discs, a BDXL drive), or bring some of the discs home and return them on the next visit. `lcsas status` warns about any disc not read for 365 days, so it will list offsite discs that are on this schedule: that is expected.
 - **The monthly test restore:** on the writer computer, from the META disc (`restore.sh` or `restore.bat`), as an heir would.
 - **The META disc:** `lcsas meta verify <MOUNT>` on the writer computer, whenever you read the discs of its location.
@@ -459,7 +460,7 @@ For the owner, re-burning all the data is `lcsas consolidate --all --execute`, t
 
 **Steps (current state — there is no `lcsas events` CLI; querying is via Python or sqlite3):**
 1. The valid event vocabulary is fixed at module load in `VALID_EVENT_TYPES`: `VERIFY_PASS`, `VERIFY_FAIL`, `VERIFY_FAIL_REBURN`, `ECC_REPAIR`, `LOCATION_MOVE`, `CONDITION_CHECK`, `NOTE`, `BURN_RECEIPT_IMPORTED` (`src/lcsas/db/volume_events.py`). The schema enforces this with a `CHECK` constraint.
-2. Append events via `add_event(conn, volume_id, event_type, location=None, detail="", event_date=None, disc_id=None)` — invalid event types raise `ValueError`. `disc_id` (schema v12, #1183) is the disc the event is about (`volume_copies.id`, its disc number), when one is known: a burn's check names the disc it recorded, a disc check the disc it read, a receipt import the disc it recorded, a disc's fate note and move that disc. A burn whose new disc failed names none: no disc of it was recorded.
+2. Append events via `add_event(conn, volume_id, event_type, location=None, detail="", event_date=None, disc_id=None)` — invalid event types raise `ValueError`. `disc_id` (schema v12, #1183) is the disc the event is about (`volume_copies.id`, its disc number), when one is known: a burn's check names the disc it recorded, a disc check the disc it read, a receipt import the disc it recorded, a disc's fate note and move that disc. A burn whose new disc failed names none: no disc of it was recorded. With no `event_date` the event is dated now (`event_now`, #1216): never before the volume's newest event or disc check, so that a computer whose clock is behind cannot hide a failed check. It warns once when its clock is more than a minute behind. Readers order by `event_date`, then `event_id`.
 3. Read all events for one volume, newest-first: `get_events_for_volume(conn, volume_id, event_type=None)`.
 4. Read just the most-recent event (overall, or filtered by type) for a volume: `get_latest_event(conn, volume_id, event_type=None)`. This is the building block of "when was this volume last verified?"
 5. Single-event lookup by primary key: `get_event(conn, event_id)`.

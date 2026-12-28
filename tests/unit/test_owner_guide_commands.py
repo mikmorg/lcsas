@@ -260,12 +260,14 @@ def test_the_routine_s_burns_type_no_location() -> None:
     for line in burns:
         assert "--location" not in line, line
         assert "--emit-receipt ~/burn/receipts/" in line
-    # An image read back from a disc has no .iso.staged file: there the
-    # location is typed.
+    # A read-back takes it from the disc's receipt (#1216); only for a
+    # disc that was moved since is its present place typed.
     back = _section(ROUTINE_GUIDE, "## Read the discs back", "## The monthly")
-    [check] = [ln for b in _blocks(back) for ln in b.splitlines()
-               if ln.startswith("lcsas burn-iso")]
-    assert "--verify-only --location home-shelf" in check
+    [check, moved] = [ln for b in _blocks(back) for ln in b.splitlines()
+                      if ln.startswith("lcsas burn-iso")]
+    assert "_home-shelf.json --verify-only " in check
+    assert "--location" not in check
+    assert "--verify-only --location offsite --allow-other-location" in moved
 
 
 def test_the_backup_steps_say_what_a_warn_line_means() -> None:

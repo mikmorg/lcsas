@@ -299,7 +299,9 @@ machine, transfer ISOs to a faster burner, then import the emitted receipts
 back with 'catalog import-receipts'.
 
 positional arguments:
-  iso_path              Path to .iso file.
+  iso_path              Path to .iso file. With --verify-only also its
+                        .iso.staged file, or a burn receipt of the disc: the
+                        ISO need not be kept.
 
 options:
   -h, --help            show this help message and exit
@@ -310,12 +312,16 @@ options:
                         its SHA-256 with the ISO's (use --no-verify to skip).
   --verify-only         Do not burn: check the disc already in the drive
                         against the ISO, as --verify does, and write a receipt
-                        for it (a lost receipt).
+                        for it (a lost receipt, or a yearly check). Given a
+                        receipt or an .iso.staged file, against the checksum
+                        in it.
   --emit-receipt EMIT_RECEIPT
                         Write a burn receipt JSON for later catalog import. A
                         folder (existing, ending in a path separator, or a
                         name with no extension) gets <label>_<location>.json
                         and is created if missing; any other path is the file.
+                        A disc checked from a receipt gets
+                        <label>_<location>_CHECKED_<date>.json.
   --label LABEL         Volume label for the receipt. Defaults to the ISO's
                         volume ID (the label `lcsas stage` mastered it with);
                         for an ISO with none, the name of its folder.

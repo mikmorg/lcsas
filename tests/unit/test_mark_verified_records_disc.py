@@ -177,7 +177,7 @@ def test_a_mistyped_location_is_refused_not_created(tmp_path, capsys):
                  "--location", "Ofsite_Safe", "--allow-unhashed",
                  "--allow-other-location"]) == 1
     out = capsys.readouterr().out
-    assert "Unknown location 'Ofsite_Safe'" in out
+    assert "--location: location 'Ofsite_Safe' is not registered" in out
     assert "Offsite_Safe" in out  # the close match
     assert _locations(db) == ["Home", "Offsite_Safe"]
     _assert_unchanged(db)
