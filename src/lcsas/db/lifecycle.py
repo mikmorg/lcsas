@@ -830,13 +830,17 @@ class VolumeLifecycle:
         #906): a BURNED volume becomes VERIFIED.  With
         *disc_recorded* (the check recorded that disc, #678), so does a
         STAGING or BURNING one: the same evidence a burn's own check
-        gives.  Commits.  Returns the volume when its status changed,
-        else None."""
+        gives.  Does not commit: the caller commits the disc, the
+        ``VERIFY_PASS`` and this together, so a kill never leaves a
+        verified disc on a volume no later check promotes (#1216).
+        Returns the volume when its status changed, else None."""
         status = get_volume_by_id(self._conn, volume_id).status
         if status == STATUS_BURNED:
-            _update_status(self._conn, volume_id, STATUS_VERIFIED)
+            _update_status(self._conn, volume_id, STATUS_VERIFIED,
+                           commit=False)
         elif disc_recorded and status in (STATUS_STAGING, STATUS_BURNING):
-            _update_status(self._conn, volume_id, STATUS_VERIFIED, force=True)
+            _update_status(self._conn, volume_id, STATUS_VERIFIED,
+                           force=True, commit=False)
         else:
             return None
         return get_volume_by_id(self._conn, volume_id)
