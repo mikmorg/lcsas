@@ -276,6 +276,28 @@ class TestNegativeConfig:
         assert "mirror_base" in caplog.text
         assert "not set" in caplog.text
 
+    def test_no_mirror_base_beside_a_table_does_not_warn(self, tmp_path, caplog):
+        """#1222: with a [repos] table nothing reads mirror_base."""
+        import logging
+
+        from lcsas.config.settings import validate_config
+
+        for sub in ("staging", "family"):
+            (tmp_path / sub).mkdir()
+        config_file = tmp_path / "no_mirror_base.toml"
+        config_file.write_text(textwrap.dedent(f"""\
+            [paths]
+            staging = "{tmp_path / 'staging'}"
+            catalog = "{tmp_path / 'test.db'}"
+
+            [repos.family]
+            mirror_path = "{tmp_path / 'family'}"
+        """))
+        with caplog.at_level(logging.WARNING, logger="lcsas"):
+            config = load_config(config_file)
+        assert caplog.text == ""
+        assert validate_config(config) == []
+
     def test_missing_staging_warns(self, tmp_path, caplog):
         """Omitting paths.staging emits a warning about defaulting."""
         import logging

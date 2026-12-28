@@ -67,6 +67,19 @@ def cmd_repo_add(args: argparse.Namespace) -> int:
             same_mirror_path,
         )
 
+        # Advisory only: a config that is absent or does not load says
+        # nothing here or below, and the registration stands.
+        config = _config_if_loadable(args)
+        table_path = _table_path_of(config, mirror)
+        # The catalog may record this mirror as it was typed or as its
+        # table names it (a symlink), not only resolved (#1217).
+        here = [mirror, args.mirror_path.absolute(),
+                *([table_path] if table_path is not None else [])]
+
+        def at_mirror(r: Repository) -> bool:
+            return bool(r.mirror_path) and any(
+                same_mirror_path(r.mirror_path, p) for p in here)
+
         existing_repos = list_repos(conn)
         for existing in existing_repos:
             if existing.status != REPO_STATUS_RETIRED:
@@ -74,12 +87,12 @@ def cmd_repo_add(args: argparse.Namespace) -> int:
             if existing.encryption_key_id and key_ids:
                 same_repo = holds_recorded_key(existing, key_ids)
             else:
-                same_repo = same_mirror_path(existing.mirror_path, mirror)
+                same_repo = at_mirror(existing)
             if same_repo:
                 # #1156: the word --repo finds it by (its catalog ID when
                 # another repository's table has its name).
                 word = TableJoin.of(
-                    conn, _config_if_loadable(args), reads=Reads.NONE,
+                    conn, config, reads=Reads.NONE,
                 ).ref(existing.repo_id)
                 logger.error(
                     f"The mirror {mirror} is the retired repository "
@@ -99,7 +112,12 @@ def cmd_repo_add(args: argparse.Namespace) -> int:
         for existing in existing_repos:
             if existing.name == args.name:
                 clash = f"name '{args.name}'"
-            elif same_mirror_path(existing.mirror_path, mirror):
+            elif existing.name.lower() == args.name.lower():
+                # #1217: a table or a --repo word is also found ignoring
+                # case, so the two would be mistaken for each other.
+                clash = (f"name '{existing.name}', which differs from "
+                         f"'{args.name}' only by case,")
+            elif at_mirror(existing):
                 clash = f"mirror path {mirror}"
             else:
                 continue
@@ -128,12 +146,12 @@ def cmd_repo_add(args: argparse.Namespace) -> int:
             conn,
             repo_id=repo_id,
             name=args.name,
-            mirror_path=str(mirror),
+            # #1217: as its table names it, which is what scan would
+            # record: the commands that compare paths as text only (repo
+            # retire, --repo) then find the table before the first scan.
+            mirror_path=str(table_path or mirror),
             encryption_key_id=encryption_key_id,
         )
-        # Advisory only: a config that is absent or does not load says
-        # nothing below, and the registration stands.
-        config = _config_if_loadable(args)
         join = (None if config is None else
                 TableJoin.of(conn, config, reads=Reads.PATHS))
     logger.info(f"Registered repository '{args.name}' (id: {repo_id})")
@@ -143,6 +161,20 @@ def cmd_repo_add(args: argparse.Namespace) -> int:
         _remind_password_card(args, config, join.table(repo_id))
     logger.info(estate_card_reminder(args, f"so it names set {args.name}"))
     return 0
+
+
+def _table_path_of(
+    config: LCSASConfig | None, mirror: Path,
+) -> Path | None:
+    """The ``mirror_path`` of the one repository table whose mirror is the
+    resolved path *mirror*; None when none is, or more than one."""
+    from lcsas.config.table_join import resolved_path
+
+    if config is None:
+        return None
+    found = [cfg.mirror_path for cfg in config.repositories.values()
+             if resolved_path(cfg.mirror_path) == mirror]
+    return found[0] if len(found) == 1 else None
 
 
 def _refuse_registered_key(

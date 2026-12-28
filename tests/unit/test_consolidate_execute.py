@@ -23,6 +23,7 @@ from lcsas.db.schema import create_all
 from lcsas.db.volume_copies import add_volume_copy
 from lcsas.db.volume_packs import bulk_link_packs
 from lcsas.db.volumes import create_volume, get_volume_by_label
+from tests.unit.unverified_stage import ALLOW
 from tests.unit.volume_status import force_status
 
 
@@ -82,7 +83,6 @@ def archive(tmp_path):
         'label_prefix = "NEW"\n'
         'location = "Home"\n'
         "metadata_reserve_mb = 1\n"
-        "allow_unverified_repo_format = true\n"
         "\n"
         "[repos.test]\n"
         f'mirror_path = "{mirror}"\n'
@@ -98,7 +98,7 @@ def _consolidate(cfg: str, *extra: str, answer: str = "yes") -> tuple[int, Magic
               _fake_create_iso),
     ):
         rc = main(["--config", cfg, "consolidate", "OLD_0", "OLD_1",
-                   "--media-type", "TEST_TINY", "--execute", *extra])
+                   "--media-type", "TEST_TINY", "--execute", ALLOW, *extra])
     return rc, prompt
 
 

@@ -3442,7 +3442,9 @@ REM %~1 = a backup set's folder, %~2 = its id.  When the set is retired
 REM (#992), #959's sentence: the disc to start it from, or the highest
 REM one the estate card lists for it (#1019, #1010).  Once a run for
 REM each set.  The name is its marker's name_cmd, as the menu shows it,
-REM printed with delayed expansion (never run); else its id.
+REM printed with delayed expansion (never run); else its id.  A "-" label
+REM (its discs are all out of service, or it was never burned, #1217):
+REM one may still be in the drive now, so say to use it.
 if defined RTS_SAID_%~2 goto :eof
 call :retired_line "%~2"
 if not defined RT_HIT goto :eof
@@ -3452,7 +3454,9 @@ set "RT_NAME=!MK_NC!"
 if not defined RT_NAME set "RT_NAME=%~2"
 echo.
 echo A retired backup set:
-if not defined RT_LABEL echo   !RT_NAME!: retired.  None of its backups is on a disc.
+if not defined RT_LABEL echo   !RT_NAME!: retired.  The archive lists no disc in service for it.
+if not defined RT_LABEL echo   If you have discs of it, use the highest-numbered one you have
+if not defined RT_LABEL echo   as the newest data disc.
 if not defined RT_LABEL goto :eof
 echo   !RT_NAME!: retired after !RT_DATE!.  Its backups are on the discs
 echo   up to !RT_LABEL!.  To restore it,

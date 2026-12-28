@@ -35,6 +35,7 @@ from lcsas.db.packs import list_packs
 from lcsas.db.repos import set_repo_status
 from tests.unit.test_collections import _BANK, _setup, _stage
 from tests.unit.test_restage_collection_1299 import _with_disc
+from tests.unit.unverified_stage import with_password_files
 
 _BOTH = """
     [collections.bank]
@@ -230,7 +231,10 @@ def test_config_check_and_status_warn_of_a_set_in_no_collection(
     )
     assert warning == f"WARNING: {no_collection_warning('work')}"
     capsys.readouterr()
+    plain = cfg.read_text()
+    with_password_files(cfg, tmp_path)
     assert main(["--config", str(cfg), "config", "check"]) == 0
+    cfg.write_text(plain)  # no password opens these mirrors
     out = " ".join(capsys.readouterr().out.split())
     assert warning in out
     assert "repository 'fam' is in no collection" not in out
@@ -254,6 +258,7 @@ def test_a_retired_set_in_no_collection_is_not_warned_of(
     finally:
         conn.close()
     capsys.readouterr()
+    with_password_files(cfg, tmp_path)
     assert main(["--config", str(cfg), "config", "check"]) == 0
     assert "is in no collection" not in capsys.readouterr().out
     assert "is in no collection" not in _status(cfg, capsys)

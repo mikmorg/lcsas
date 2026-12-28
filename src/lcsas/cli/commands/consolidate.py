@@ -46,6 +46,7 @@ def _resolve_volume_refs(
 def cmd_consolidate(args: argparse.Namespace) -> int:
     """Plan and optionally execute volume consolidation."""
     from lcsas.config.media import MediaType
+    from lcsas.config.settings import allow_unverified_formats
     from lcsas.consolidate.merger import VolumeMerger
     from lcsas.db.volumes import get_volume_by_id
 
@@ -60,6 +61,9 @@ def cmd_consolidate(args: argparse.Namespace) -> int:
         return 1
 
     config = _load_config_opt(args)
+    if config is not None:
+        config = allow_unverified_formats(
+            config, getattr(args, "allow_unverified_repo_format", False))
     with _open_catalog(args, config) as conn:
         # #1009: the configured media type, as stage uses, not a fixed
         # MDISC100 the plan showed whatever the config said.

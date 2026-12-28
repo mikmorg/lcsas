@@ -258,11 +258,12 @@ VOLUME LAYOUT (LCSAS data disc)
                              it as the newest data disc to restore
                              the set); date: the day that disc was
                              prepared, YYYY-MM-DD; "-" for both when
-                             none of its files is on a disc; name:
-                             the rest of the line.  restore.sh and
-                             restore.bat count these ids among the
-                             archive's sets, so a disc that holds
-                             only retired sets is not taken for
+                             no disc in service holds its files;
+                             name: the rest of the line.
+                             restore.sh and restore.bat count these
+                             ids among the archive's sets, so a disc
+                             that holds only retired sets is not
+                             taken for
                              another archive's.  No set line: none
                              retired.  Older discs have no file.
   /catalog.db                the disc catalog (see LCSAS CATALOG)

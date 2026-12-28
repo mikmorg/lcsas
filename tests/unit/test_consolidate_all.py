@@ -24,6 +24,7 @@ from lcsas.db.volumes import create_volume
 from lcsas.utils.timestamps import utc_now
 from tests.unit.test_consolidate_execute import _fake_create_iso
 from tests.unit.test_consolidate_execute import archive as archive  # noqa: F401 - fixture
+from tests.unit.unverified_stage import ALLOW
 from tests.unit.volume_status import force_status
 
 
@@ -33,7 +34,7 @@ def _run(cfg: str, *argv: str, answer: str = "yes") -> int:
         patch("lcsas.iso.xorriso.SubprocessXorrisoRunner.create_iso",
               _fake_create_iso),
     ):
-        return main(["--config", cfg, "consolidate", *argv])
+        return main(["--config", cfg, "consolidate", ALLOW, *argv])
 
 
 def _statuses(db) -> dict[str, str]:

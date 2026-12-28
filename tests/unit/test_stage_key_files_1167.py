@@ -4,8 +4,8 @@ A catalog rebuilt from discs, before any scan, holds two active sets:
 ``photos`` (key file KA) and ``docs`` (KD).  ``[repos.photos]`` points at
 the docs mirror (a typo, or a copy-paste).  ``lcsas scan`` joins at
 ``Reads.KEY_FILES`` and refuses that table by rule (b): a table placed
-by its name is refused when its mirror holds the key file of exactly one
-other row.  ``lcsas stage`` joined at ``Reads.PATHS`` only, so it placed
+by its name is refused when its mirror holds the key file of another row
+and not its own row's.  ``lcsas stage`` joined at ``Reads.PATHS`` only, so it placed
 the table by its name and registered docs' packs under photos' ID,
 recorded docs' key id on photos' row and wrote docs' metadata as
 photos'.
@@ -35,6 +35,7 @@ from lcsas.db.repos import register_repo
 from lcsas.db.schema import create_all
 from lcsas.utils import fs
 from lcsas.utils.fs import MIRROR_PROBE_TIMEOUT_S
+from tests.unit.unverified_stage import STAGE
 
 KA = "a" * 64
 KD = "d" * 64
@@ -106,6 +107,33 @@ def test_a_table_at_another_sets_mirror_is_refused_as_scan_refuses_it(
     assert join.with_status("D", "active").refused == join.refused
     with pytest.raises(RefusedTablesError, match="Nothing was staged.$"):
         join.refuse_any("Nothing was staged.")
+
+
+def test_a_mirror_holding_the_key_files_of_two_other_sets_is_refused(
+    tmp_path: Path,
+) -> None:
+    """#1217: the key files of one other set refused the table, those of
+    two let it through, and stage wrote their packs as its own.  With its
+    own key file among them it is placed, as before."""
+    conn = _catalog(("A", "photos", "", KA), ("D", "docs", "", KD),
+                    ("M", "music", "", "c" * 64))
+    wrong = _keys_mirror(tmp_path, "wrong", KD, "c" * 64)
+    cfg = _config(tmp_path, photos=wrong)
+    for join in (_checked(conn, cfg),
+                 TableJoin.of(conn, cfg, reads=Reads.KEY_FILES)):
+        assert _placed(join) == {}
+        assert join.refused == {"photos": (
+            "[repos.photos]: its name is the name of catalog repository "
+            f"'photos' (A), but its mirror {wrong} holds the key files of "
+            "catalog repositories 'docs' (D) and 'music' (M), and not its "
+            "own. Which repository it is is not guessed; nothing was done "
+            "for [repos.photos]. Point its mirror_path at its own "
+            "repository's mirror.")}
+    (wrong / "keys" / KA).write_text("{}")
+    for join in (_checked(conn, cfg),
+                 TableJoin.of(conn, cfg, reads=Reads.KEY_FILES)):
+        assert _placed(join) == {"photos": "A"}
+        assert join.refused == {}
 
 
 def test_swapped_mirrors_refuse_both_tables(tmp_path: Path) -> None:
@@ -313,9 +341,7 @@ def test_a_table_named_after_a_retired_set_beside_a_refused_one(
     """#1167 review: once rule (b) refuses [repos.photos], the active set
     'photos' has no table, so the line of [repos.old] (named after a
     retired set) offers the scan first, as the key files of its mirror
-    were not read; the stage's hint says so too.  Scan's own line has
-    read them, so it does not."""
-    from lcsas.config.table_join import SCAN_FIRST
+    were not read.  Scan's own line has read them, so it does not."""
     from lcsas.db.repos import set_repo_status
 
     conn = _catalog(("A", "photos", "", KA), ("D", "docs", "", KD),
@@ -324,9 +350,9 @@ def test_a_table_named_after_a_retired_set_beside_a_refused_one(
     old = _keys_mirror(tmp_path, "old")
     cfg = _config(tmp_path, photos=_keys_mirror(tmp_path, "docs-copy", KD),
                   docs=_keys_mirror(tmp_path, "docs", KD), old=old)
-    scan_clause = (f"If its mirror {old} holds the key files of a catalog "
-                   "repository no other table is joined to, 'lcsas scan' "
-                   "joins the table to it by them; run it first.")
+    scan_clause = (f"(1) if its mirror {old} holds the key files of a "
+                   "catalog repository no other table is joined to, run "
+                   "'lcsas scan', which joins the table to it by them; (2) ")
     plain = TableJoin.of(conn, cfg, reads=Reads.PATHS)
     join = _checked(conn, cfg)
     scan = TableJoin.of(conn, cfg, reads=Reads.KEY_FILES)
@@ -336,11 +362,9 @@ def test_a_table_named_after_a_retired_set_beside_a_refused_one(
     assert join.refused["photos"] == scan.refused["photos"]
     assert scan_clause in join.refused["old"]
     assert scan_clause not in scan.refused["old"]
-    assert join.refused["old"].replace(f" {scan_clause}", "") == (
-        scan.refused["old"])
-    with pytest.raises(RefusedTablesError) as exc:
-        join.refuse_any("Nothing was staged.")
-    assert SCAN_FIRST in exc.value.recovery_hint
+    # The rest of the list is the same.
+    assert join.refused["old"].replace(scan_clause, "(1) ").replace(
+        "(3)", "(2)").replace("(4)", "(3)") == scan.refused["old"]
 
 
 def test_a_keys_folder_that_cannot_be_read_keeps_the_name(
@@ -426,7 +450,6 @@ password_hints = "Test hint: sealed envelope"
 media_type = "TEST_TINY"
 metadata_reserve_mb = 0
 label_prefix = "T"
-allow_unverified_repo_format = true
 
 [repos.{table}]
 mirror_path = "{photos_at}"
@@ -503,7 +526,7 @@ def test_stage_refuses_the_table_and_writes_nothing(
     with patch("lcsas.iso.xorriso.SubprocessXorrisoRunner.create_iso",
                _fake_create_iso), \
             caplog.at_level(logging.INFO, logger="lcsas"):
-        rc = main(["--config", str(cfg), "stage", *extra])
+        rc = main(["--config", str(cfg), *STAGE, *extra])
     # rc 1 alone does not tell master from this: master's
     # '--repo photos --dry-run' exits 1 too (its plan leaves photos'
     # unregistered packs out, so nothing needs staging).  The sentence
@@ -567,12 +590,12 @@ def test_stage_stages_as_before(
 ) -> None:
     cfg, db, staging = _archive(tmp_path, state)
     with caplog.at_level(logging.INFO, logger="lcsas"):
-        assert main(["--config", str(cfg), "stage", "--dry-run"]) == 0, (
+        assert main(["--config", str(cfg), *STAGE, "--dry-run"]) == 0, (
             caplog.text)
     with patch("lcsas.iso.xorriso.SubprocessXorrisoRunner.create_iso",
                _fake_create_iso), \
             caplog.at_level(logging.INFO, logger="lcsas"):
-        rc = main(["--config", str(cfg), "stage"])
+        rc = main(["--config", str(cfg), *STAGE])
     assert rc == 0, caplog.text
     packs, keys, sessions, staged = _written(db, staging)
     assert packs == {"A": 3, "D": 4}

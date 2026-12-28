@@ -109,9 +109,8 @@ echo "smoke test password" > "$LCSAS_ROOT/passwords/documents.txt"
 chmod 600 "$LCSAS_ROOT/passwords/documents.txt"
 cat > "$LCSAS_CONFIG" <<TOML
 [paths]
-mirror_base = "$LCSAS_ROOT/mirror"
-staging     = "$LCSAS_ROOT/staging"
-catalog     = "$LCSAS_ROOT/catalog.db"
+staging = "$LCSAS_ROOT/staging"
+catalog = "$LCSAS_ROOT/catalog.db"
 
 [defaults]
 media_type          = "TEST_TINY"

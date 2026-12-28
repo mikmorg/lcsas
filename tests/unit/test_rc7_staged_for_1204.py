@@ -43,6 +43,7 @@ from lcsas.db.first_disc import (
 from lcsas.db.volumes import get_volume_by_id
 from tests.unit.test_stage_cli_checks import _counts, _fake_create_iso
 from tests.unit.test_stage_cli_checks import _setup as _stage_setup
+from tests.unit.unverified_stage import STAGE
 from tests.unit.volume_status import force_status
 
 #: As SQLite's CURRENT_TIMESTAMP writes it: what rc7 stored.
@@ -57,7 +58,7 @@ def _messages(caplog: pytest.LogCaptureFixture) -> str:
 def _stage(cfg: Path, location: str) -> int:
     with patch("lcsas.iso.xorriso.SubprocessXorrisoRunner.create_iso",
                _fake_create_iso):
-        return main(["--config", str(cfg), "stage", "--for-location",
+        return main(["--config", str(cfg), *STAGE, "--for-location",
                      location])
 
 
@@ -256,7 +257,7 @@ def test_stage_for_a_location_refuses_while_it_waits(rc7, caplog, dry_run,
     before = _counts(rc7["db"])
     g = rc7["globals"]
     with caplog.at_level(logging.INFO, logger="lcsas"):
-        rc = main(["--config", str(rc7["cfg"]), "stage", "--for-location",
+        rc = main(["--config", str(rc7["cfg"]), *STAGE, "--for-location",
                    location, *(["--dry-run"] if dry_run else [])])
     assert rc == 1
     text = _messages(caplog)
@@ -327,7 +328,7 @@ def _status_and_stage(env, caplog) -> tuple[str, str]:
     caplog.clear()
     before = _counts(env["db"])
     with caplog.at_level(logging.INFO, logger="lcsas"):
-        assert main(["--config", cfg, "stage", "--for-location",
+        assert main(["--config", cfg, *STAGE, "--for-location",
                      "Bank_Box", "--dry-run"]) == 1
     stage = _messages(caplog)
     assert _counts(env["db"]) == before

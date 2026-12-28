@@ -151,7 +151,9 @@ _Avoid_: config block, repo config
 
 **Table name**:
 The `<name>` of a repository table, what `--repo` usually takes. It may
-differ from the catalog name.
+differ from the catalog name. The discs and the cards name a backup set by
+it, except a table named by the catalog ID: that set is named by its catalog
+name there, unless another set has that name.
 _Avoid_: config key, table key ("key" means a key file)
 
 **Catalog name**, **catalog ID**:
@@ -162,7 +164,10 @@ catalog ID is the one name that never collides.
 Which catalog repository each repository table is. One ordered rule decides
 it: the mirror path first; then the catalog name of an active repository,
 then the catalog ID, then the catalog name of an active repository ignoring
-case; then, for `scan`, the key files in the mirror. A table the join cannot
+case; then, for `scan`, the key files in the mirror. Each step looks only at
+the tables the steps before it left open. A table joined by its name whose
+mirror holds another repository's key file, and not its own, is refused where
+the key files are read: a name never outweighs them. A table the join cannot
 place without guessing is refused, naming every candidate, and `stage` and
 `meta build` then refuse to run. One repository has at most one table.
 _Avoid_: resolve, match (for this decision)

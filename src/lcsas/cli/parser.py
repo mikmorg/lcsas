@@ -533,6 +533,13 @@ def build_parser() -> argparse.ArgumentParser:
                               "its content exceeds the medium's usable "
                               "bytes. Recorded as a volume event. NOT "
                               "recommended.")
+    stage_p.add_argument("--allow-unverified-repo-format",
+                         action="store_true", default=False,
+                         help="Stage even though a repository cannot be "
+                              "checked: it has no password_file, or its "
+                              "snapshots cannot be read. The discs may then "
+                              "hold backups that no restore can read. NOT "
+                              "recommended.")
 
     # --- burn-iso ---
     burniso_p = subparsers.add_parser(
@@ -1067,6 +1074,12 @@ def build_parser() -> argparse.ArgumentParser:
                              "[survivability] password_hints is missing, "
                              "empty or a placeholder. Recorded as a volume "
                              "event.")
+    cons_p.add_argument("--allow-unverified-repo-format",
+                        action="store_true", default=False,
+                        help="With --execute: stage even though a "
+                             "repository cannot be checked (it has no "
+                             "password_file, or its snapshots cannot be "
+                             "read). NOT recommended.")
     cons_p.add_argument("--allow-fewer-locations", action="store_true",
                         default=False,
                         help="With --deprecate: deprecate even though a "

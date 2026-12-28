@@ -6,7 +6,7 @@ import logging
 import math
 import os
 import tomllib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -25,7 +25,9 @@ class LCSASConfig:
     """
 
     # Core paths
-    mirror_base_path: Path          # Root of the local mirrors
+    # [paths] mirror_base: the one mirror of a config with no [repos.*]
+    # table; not read once there is one (#1222).
+    mirror_base_path: Path
     staging_path: Path              # The staging area
     db_path: Path                   # The master catalog (catalog.db by default)
 
@@ -62,11 +64,13 @@ class LCSASConfig:
     key_split: bool = False
 
     # ── Format-drift gate (FMT-03) ───────────────────────────────
-    # Burn refuses to master discs from a repository it cannot prove
+    # Stage refuses to master discs from a repository it cannot prove
     # restorable by the pinned recovery readers (config version 1-2 + an
-    # in-process decode proof).  Set true to burn anyway when a repository
-    # has no password_file configured — strongly discouraged: such discs are
-    # unproven at burn time and may be unrestorable.
+    # in-process decode proof).  True stages anyway when a repository has
+    # no password_file configured — strongly discouraged: such discs are
+    # unproven at burn time and may be unrestorable.  Not a config key
+    # (#1302): --allow-unverified-repo-format sets it for one run
+    # (allow_unverified_formats).
     allow_unverified_repo_format: bool = False
 
     # #1322: ``lcsas stage`` fills the space left on its last volume with
@@ -114,7 +118,6 @@ class RepositoryConfig:
     name: str
     mirror_path: Path               # e.g. /mnt/mirror/family
     password_file: Path | None = None
-    encryption_key_id: str = ""
     # Per-repository password split (#587).  None = use the [defaults]
     # value; LCSASConfig.repo_split resolves the pair.
     key_split: bool | None = None
@@ -196,16 +199,33 @@ _RETIRED_REPO_KEYS = (
     ("key_threshold", "split_threshold"),
     ("key_shares", "split_shares"),
 )
+# Config keys removed before v1.0.0, with what to do instead.
+_REMOVED_KEYS = (
+    # #1302: a config that has it switched the check off for good.
+    ("defaults", "allow_unverified_repo_format",
+     "delete the line. To stage a repository without the check, give that "
+     "one 'lcsas stage' or 'lcsas consolidate --execute' "
+     "--allow-unverified-repo-format"),
+)
+_REMOVED_REPO_KEYS = (
+    # #1222: no command read it; the catalog records the key file itself.
+    ("encryption_key_id", "delete the line"),
+)
 
 
 def retired_toml_key_errors(raw: dict[str, Any]) -> list[str]:
     """One error per retired config key, in the form ``[section] OLD was
-    renamed: use NEW``.  An old key is never ignored."""
+    renamed: use NEW``, or ``[section] OLD was removed: WHAT TO DO``.  An
+    old key is never ignored."""
     found: list[str] = []
     for section, old, new in _RETIRED_KEYS:
         table = raw.get(section, {})
         if isinstance(table, dict) and old in table:
             found.append(f"[{section}] {old} was renamed: use {new}")
+    for section, old, instead in _REMOVED_KEYS:
+        table = raw.get(section, {})
+        if isinstance(table, dict) and old in table:
+            found.append(f"[{section}] {old} was removed: {instead}")
     repos = raw.get("repos", {})
     if isinstance(repos, dict):
         for name, cfg in repos.items():
@@ -214,6 +234,9 @@ def retired_toml_key_errors(raw: dict[str, Any]) -> list[str]:
             for old, new in _RETIRED_REPO_KEYS:
                 if old in cfg:
                     found.append(f"[repos.{name}] {old} was renamed: use {new}")
+            for old, instead in _REMOVED_REPO_KEYS:
+                if old in cfg:
+                    found.append(f"[repos.{name}] {old} was removed: {instead}")
     return found
 
 
@@ -235,15 +258,15 @@ def unknown_toml_keys(raw: dict[str, Any]) -> list[str]:
         "media_type", "ecc_redundancy_pct", "location",
         "optical_device", "label_prefix", "metadata_reserve_mb",
         "split_threshold", "split_shares", "split",
-        "allow_unverified_repo_format", "fill_last_volume",
+        "fill_last_volume",
     }
     known_survive = {
         "archive_owner", "archive_description",
         "password_hints", "technical_contact",
     }
     known_repo_keys = {
-        "mirror_path", "password_file", "encryption_key_id",
-        "split", "split_threshold", "split_shares", "sources",
+        "mirror_path", "password_file", "split", "split_threshold",
+        "split_shares", "sources",
     }
 
     unknown_sections = set(raw.keys()) - known_sections
@@ -297,16 +320,15 @@ _DEFAULTS_TYPES = {
     "optical_device": "str", "label_prefix": "str",
     "metadata_reserve_mb": "number", "split_threshold": "int",
     "split_shares": "int", "split": "bool",
-    "allow_unverified_repo_format": "bool", "fill_last_volume": "bool",
+    "fill_last_volume": "bool",
 }
 _SURVIVE_TYPES = {
     "archive_owner": "str", "archive_description": "str",
     "password_hints": "str", "technical_contact": "str",
 }
 _REPO_TYPES = {
-    "mirror_path": "str", "password_file": "str", "encryption_key_id": "str",
-    "split": "bool", "split_threshold": "int", "split_shares": "int",
-    "sources": "strlist",
+    "mirror_path": "str", "password_file": "str", "split": "bool",
+    "split_threshold": "int", "split_shares": "int", "sources": "strlist",
 }
 _COLLECTION_TYPES = {
     "location": "str", "media_type": "str", "media_types": "strlist",
@@ -405,7 +427,6 @@ def load_config(config_path: Path) -> LCSASConfig:  # noqa: C901
     Example TOML structure::
 
         [paths]
-        mirror_base = "/mnt/mirror"
         staging = "/mnt/staging"
         catalog = "/srv/lcsas/catalog.db"
 
@@ -508,6 +529,8 @@ def load_config(config_path: Path) -> LCSASConfig:  # noqa: C901
 
     repos: dict[str, RepositoryConfig] = {}
     for repo_name, repo_cfg in raw.get("repos", {}).items():
+        if not repo_name.strip():  # #1221: no command could name it
+            raise ValueError(f'[repos."{repo_name}"] has no name')
         # Named errors, not a bare KeyError from repo_cfg["mirror_path"]
         # ("Unexpected error: 'mirror_path'", #515).  _load_config_opt
         # turns the ValueError into an actionable ConfigError.
@@ -523,7 +546,6 @@ def load_config(config_path: Path) -> LCSASConfig:  # noqa: C901
             name=repo_name,
             mirror_path=resolve(repo_cfg["mirror_path"]),
             password_file=resolve(pw_file) if pw_file else None,
-            encryption_key_id=repo_cfg.get("encryption_key_id", ""),
             key_split=None if repo_split is None else bool(repo_split),
             key_threshold=repo_cfg.get("split_threshold"),
             key_shares=repo_cfg.get("split_shares"),
@@ -552,7 +574,7 @@ def load_config(config_path: Path) -> LCSASConfig:  # noqa: C901
     # Survivability fields
     survive = raw.get("survivability", {})
 
-    if "mirror_base" not in paths:
+    if "mirror_base" not in paths and not repos:
         _logger.warning(
             "Config: 'paths.mirror_base' not set in '%s'; "
             "defaulting to /mnt/mirror — set this explicitly to avoid surprises.",
@@ -594,9 +616,6 @@ def load_config(config_path: Path) -> LCSASConfig:  # noqa: C901
         key_threshold=defaults.get("split_threshold", 2),
         key_shares=defaults.get("split_shares", 5),
         key_split=bool(defaults.get("split", False)),
-        allow_unverified_repo_format=bool(
-            defaults.get("allow_unverified_repo_format", False)
-        ),
         fill_last_volume=bool(defaults.get("fill_last_volume", True)),
         repositories=repos,
         collections=collections,
@@ -630,6 +649,9 @@ def _load_collections(
     collections: dict[str, CollectionConfig] = {}
     for name, cfg in raw.items():
         where = f"[collections.{name}]"
+        if not name.strip():  # #1221: no command could name it
+            errors.append(f'[collections."{name}"] has no name')
+            continue
         location = cfg.get("location", "")
         if not location:
             errors.append(f"{where} has no location (required)")
@@ -776,14 +798,21 @@ def no_collection_warning(name: str) -> str:
     )
 
 
+def allow_unverified_formats(config: LCSASConfig, allow: bool) -> LCSASConfig:
+    """*config* for one run of ``stage`` or ``consolidate`` (#1302):
+    *allow* is its ``--allow-unverified-repo-format``."""
+    return (replace(config, allow_unverified_repo_format=True) if allow
+            else config)
+
+
 def collection_password_errors(
     config: LCSASConfig, names: list[str] | None = None,
 ) -> list[str]:
     """Collection repositories without a readable password file (#701).
 
     A burn proves each repository restorable with its password file
-    (FMT-03), so a collection repository needs one unless
-    ``allow_unverified_repo_format`` is set.  A file that does not exist
+    (FMT-03), so a collection repository needs one unless ``stage`` was
+    given ``--allow-unverified-repo-format``.  A file that does not exist
     is already reported by validate_config.  *names* limits the check to
     those collections.
     """
@@ -948,8 +977,11 @@ def validate_config(config: LCSASConfig) -> list[str]:
     """
     errors: list[str] = []
 
-    # mirror_base_path
-    if not config.mirror_base_path.exists():
+    # mirror_base_path: only without [repos.*] tables (#1222); each
+    # table's own mirror_path is checked below.
+    if config.repositories:
+        pass
+    elif not config.mirror_base_path.exists():
         errors.append(
             f"[paths] mirror_base does not exist: {config.mirror_base_path}"
         )
@@ -986,13 +1018,6 @@ def validate_config(config: LCSASConfig) -> list[str]:
     elif not _is_writable(db_parent):
         errors.append(
             f"[paths] catalog: its folder is not writable: {db_parent}"
-        )
-
-    # ecc_redundancy_pct
-    if not 0 <= config.default_ecc_redundancy_pct <= 100:
-        errors.append(
-            f"default_ecc_redundancy_pct out of range (0-100): "
-            f"{config.default_ecc_redundancy_pct}"
         )
 
     # metadata_reserve_bytes (must be non-negative; zero is allowed but risky)
@@ -1102,47 +1127,30 @@ def validate_config(config: LCSASConfig) -> list[str]:
 
     # Check for critical path overlaps that could cause data loss during cleanup.
     # The staging area must not hold, or sit inside, a repository mirror:
-    # cleaning the staging area would destroy it.  #645: a staging area
-    # inside mirror_base is fine when it overlaps no repository's
-    # mirror_path (<base>/<repo> + <base>/staging keeps staging on the
-    # mirrors' filesystem, so packs are hardlinked, not copied).  With no
-    # repositories configured, mirror_base itself is the fallback mirror
+    # cleaning the staging area would destroy it.  #645: <base>/<repo> +
+    # <base>/staging is fine (it keeps staging on the mirrors' filesystem,
+    # so packs are hardlinked, not copied).  With no repositories
+    # configured, mirror_base itself is the fallback mirror
     # (BurnOrchestrator._get_mirror_paths), so it is checked as one.
-    def _overlap(a: Path, b: Path) -> str | None:
-        if a == b:
-            return "identical"
-        if a in b.parents or b in a.parents:
-            return "overlap"
-        return None
-
+    mirrors = ({f"[repos.{name}] mirror_path": repo.mirror_path
+                for name, repo in config.repositories.items()}
+               or {"[paths] mirror_base": config.mirror_base_path})
     try:
         staging_real = config.staging_path.resolve()
-        mirror_real = config.mirror_base_path.resolve()
-        if staging_real == mirror_real:
-            errors.append(
-                f"staging_path and mirror_base_path cannot be identical: {staging_real}"
-            )
-        elif staging_real in mirror_real.parents or (
-            mirror_real in staging_real.parents and not config.repositories
-        ):
-            errors.append(
-                f"staging_path and mirror_base_path cannot overlap: "
-                f"{staging_real} vs {mirror_real} "
-                f"(cleaning the staging area would affect mirrors)"
-            )
-        for name, repo in config.repositories.items():
-            repo_real = repo.mirror_path.resolve()
-            kind = _overlap(staging_real, repo_real)
-            if kind == "identical":
+        for key, path in mirrors.items():
+            mirror_real = path.resolve()
+            if staging_real == mirror_real:
                 errors.append(
-                    f"staging_path and repository '{name}' mirror_path cannot be "
-                    f"identical: {staging_real}"
+                    f"[paths] staging and {key} are the same folder: "
+                    f"{staging_real} (cleaning the staging area would affect "
+                    f"the mirror)"
                 )
-            elif kind == "overlap":
+            elif (staging_real in mirror_real.parents
+                    or mirror_real in staging_real.parents):
                 errors.append(
-                    f"staging_path and repository '{name}' mirror_path cannot "
-                    f"overlap: {staging_real} vs {repo_real} "
-                    f"(cleaning the staging area would affect the mirror)"
+                    f"[paths] staging and {key} overlap: {staging_real} vs "
+                    f"{mirror_real} (cleaning the staging area would affect "
+                    f"the mirror)"
                 )
     except (OSError, RuntimeError):
         # Path resolution failed (e.g., due to symlink issues)

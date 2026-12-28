@@ -175,8 +175,7 @@ lcsas --config lcsas.toml config check
 Besides the usual checks ([init-and-config.md](init-and-config.md)), for
 every collection it checks that:
 
-- each repository has a readable `password_file` (not needed when
-  `allow_unverified_repo_format = true`);
+- each repository has a readable `password_file`;
 - the location is registered in the catalog;
 - each repository is registered in the catalog and active (not retired).
 

@@ -14,7 +14,9 @@ the old "the table can keep its name" advice led to).
 from __future__ import annotations
 
 import logging
+import sqlite3
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -27,11 +29,15 @@ from tests.unit.password_state_archive import (
     KEY_NEW,
     KEY_NOW,
     KEY_OLD,
+    NOT_SPLIT,
+    PHOTOS,
+    SPLIT_2_OF_3,
     Archive,
     Repo,
     archive,
     stdout_of,
 )
+from tests.unit.unverified_stage import with_password_files
 
 
 def _config(tmp_path: Path, **tables: str) -> LCSASConfig:
@@ -120,6 +126,137 @@ def test_discs_and_the_card_list_only_the_joined_active_sets(
     assert "    photos: retired.  None of its backups is on a disc.\n" in card
 
 
+def test_a_table_named_by_the_catalog_id_is_shown_by_the_catalog_name(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    """#1217: the config join advises naming a table by the catalog ID.
+    Discs and cards then named the backup set by that UUID, which no heir
+    can tell from another.  They name it by its catalog name, and its
+    split, read by the table name, is still found."""
+    a = archive(tmp_path, [
+        Repo("photos", key=PHOTOS, record=(2, 3, 7),
+             table=SPLIT_2_OF_3),
+        Repo("documents", table=NOT_SPLIT)])
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        a.run("config", "check")
+    assert "rename it back" not in caplog.text
+    assert a.stage() == 0
+    disc = a.disc()
+    start, info, summary = (
+        (disc / page).read_text(encoding="utf-8") for page in (
+            "START_HERE.txt", "PASSWORD_INFO.txt", "CONFIG_SUMMARY.txt"))
+    rc, card = stdout_of(a, "estate", "card")
+    assert rc == 0
+    for page in (start, info, summary, card):
+        assert PHOTOS not in page
+    assert "  Backup sets on these discs: documents, photos\n" in start
+    assert "  Backup sets : documents, photos\n" in card
+    at = info.splitlines().index("Backup set: photos")
+    assert info.splitlines()[at + 1] == (
+        "  Password: SPLIT into 3 share cards (any 2 rebuild it)")
+    at = summary.splitlines().index("BACKUP SETS")
+    assert summary.splitlines()[at + 2:at + 5] == [
+        "  documents", "  photos", ""]
+    marker = disc / "metadata" / PHOTOS / "LCSAS_BACKUP_SET.txt"
+    assert "\nname=photos\n" in marker.read_text(encoding="utf-8")
+
+    # The restore asks for the set by that name, so its cards have it too.
+    with_password_files(a.cfg, tmp_path)
+    rc, card = stdout_of(a, "password", "card", "--repo", PHOTOS,
+                         "--no-verify-repo")
+    assert rc == 0
+    assert "Backup set    : photos\n" in card and PHOTOS not in card
+    out = tmp_path / "shares"
+    assert a.run("password", "split", "--repo", PHOTOS, "--no-verify-repo",
+                 "--yes", "--output", str(out)) == 0
+    share = (out / f"{PHOTOS}-share-1-card.txt").read_text(encoding="utf-8")
+    assert "Backup set : photos\n" in share and PHOTOS not in share
+
+
+def test_a_card_of_a_table_named_by_the_catalog_id_is_recorded(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    """#1217: a split the catalog could not record is recorded from one of
+    its cards with the --repo word LCSAS prints, the table name.  The card
+    has the catalog name, and was refused as another backup set's; a card
+    from before that change has the catalog ID, and is still taken."""
+    pw = tmp_path / "pw"
+    pw.write_text("a long enough password for the test\n")
+    a = archive(tmp_path, [
+        Repo("photos", key=PHOTOS,
+             table=f'password_file = "{pw}"\n{SPLIT_2_OF_3}'),
+        Repo("documents", table=NOT_SPLIT)])
+    out = tmp_path / "shares"
+    card = out / f"{PHOTOS}-share-1-card.txt"
+    with patch("lcsas.cli.commands.key._record_split_by_name",
+               side_effect=sqlite3.OperationalError("database is locked")):
+        assert a.run("password", "split", "--repo", PHOTOS,
+                     "--no-verify-repo", "--output", str(out)) == 1
+    assert (f"password split --repo {PHOTOS} --record-existing "
+            f"--share-file {card}") in caplog.text
+    text = card.read_text(encoding="utf-8")
+    assert "Backup set : photos\n" in text
+    older = tmp_path / "older-card.txt"
+    older.write_text(text.replace("Backup set : photos\n",
+                                  f"Backup set : {PHOTOS}\n"),
+                     encoding="utf-8")
+    other = tmp_path / "other-card.txt"
+    other.write_text(text.replace("Backup set : photos\n",
+                                  "Backup set : documents\n"),
+                     encoding="utf-8")
+
+    def record(path: Path) -> int:
+        return a.run("password", "split", "--repo", PHOTOS,
+                     "--record-existing", "--share-file", str(path))
+
+    rows = "SELECT repo_id, threshold, shares FROM key_escrow"
+    assert record(other) == 1
+    assert "is a card of backup set 'documents'" in caplog.text
+    assert a.sql(rows) == []
+    assert record(card) == 0
+    assert a.sql(rows) == [(PHOTOS, 2, 3)]
+    a.sql("DELETE FROM key_escrow")
+    assert record(older) == 0
+    assert a.sql(rows) == [(PHOTOS, 2, 3)]
+
+
+def test_a_table_named_by_the_catalog_id_keeps_it_when_the_name_is_taken(
+    tmp_path: Path,
+) -> None:
+    """#1217: another set is shown as 'photos' (its table has that name,
+    or it is retired under it), so the first keeps its ID: two sets
+    never share one name."""
+    from lcsas.db.password_state import password_states
+    from lcsas.staging.metadata import _page_sets, backup_set_names
+    from lcsas.staging.repo_marker import repo_markers
+
+    def shown(other: str, table: str | None, *, retired: bool) -> list[str]:
+        conn = get_memory_connection()
+        create_all(conn)
+        register_repo(conn, "id-1", "photos", "/m/1")
+        register_repo(conn, "id-2", other, "/m/2")
+        if retired:
+            set_repo_status(conn, "id-2", "retired")
+        config = _config(tmp_path, **{
+            "id-1": "/m/1", **({table: "/m/2"} if table else {})})
+        join = TableJoin.of(conn, config, reads=Reads.NONE)
+        states = password_states(conn, config, join)
+        heir = join.heir_config(config)
+        names = backup_set_names(heir, states)
+        # Each name still finds its own table (its password file).
+        assert config.repositories["id-1"] in _page_sets(heir, states).values()
+        marker = repo_markers(conn, ["id-1"], config=config,
+                              config_names=join.config_names())["id-1"]
+        assert marker.name in names
+        return names
+
+    assert shown("docs", "docs", retired=False) == ["docs", "photos"]
+    assert shown("docs", "photos", retired=False) == ["id-1", "photos"]
+    assert shown("Photos", "Photos", retired=False) == ["Photos", "id-1"]
+    assert shown("photos", None, retired=True) == ["id-1"]
+
+
 def test_config_check_names_a_table_never_registered(
     tmp_path: Path, caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -143,6 +280,7 @@ def test_config_check_names_a_table_never_registered(
 
     # Registered as it says: valid.
     assert a.run("repo", "add", "newset", str(mirror)) == 0
+    with_password_files(a.cfg, tmp_path)
     caplog.clear()
     with caplog.at_level(logging.INFO):
         assert a.run("config", "check") == 0
@@ -208,12 +346,12 @@ def test_a_retired_name_gets_no_scan_when_every_keyed_row_has_a_table(
     join = TableJoin.of(conn, config, reads=Reads.PATHS)
     assert join.config_names() == {"id-d": "docs"}
     assert not join.named_scan("photos")
-    assert "run it first" not in join.refused["photos"]
+    assert "lcsas scan" not in join.refused["photos"]
     # Once docs has no table, the scan may join [repos.photos] to it.
     join = TableJoin.of(conn, _config(tmp_path, photos="/m/p"),
                         reads=Reads.PATHS)
     assert join.named_scan("photos")
-    assert "'lcsas scan' joins the table to it by them; run it first." in (
+    assert "run 'lcsas scan', which joins the table to it by them" in (
         join.refused["photos"])
 
 
@@ -259,6 +397,67 @@ def test_the_card_lists_a_table_at_a_symlink_of_the_mirror(
         assert "estate card" not in caplog.text
 
 
+def test_a_symlinked_table_is_found_before_the_first_scan(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    """#1217: [repos.pics] reaches the mirror 'repo add photos' registers
+    through a symlink.  'repo add' records the table's own path, so 'repo
+    retire pics', which compares paths as text only, finds it with no
+    scan; with no such table the resolved path is recorded.  A second
+    'repo add' of the mirror, by either path, is refused."""
+    from lcsas.db.repos import list_repos
+
+    a = archive(tmp_path, [])
+    real = tmp_path / "real"
+    real.mkdir()
+    (real / "config").write_text("x")
+    link = tmp_path / "link"
+    link.symlink_to(real, target_is_directory=True)
+
+    def recorded() -> dict[str, str]:
+        conn = get_connection(a.db)
+        try:
+            return {r.name: r.mirror_path for r in list_repos(conn)}
+        finally:
+            conn.close()
+
+    assert a.run("repo", "add", "photos", str(link)) == 0
+    assert recorded() == {"photos": str(real.resolve())}
+    a.sql("DELETE FROM repositories")
+
+    a.cfg.write_text(a.cfg.read_text()
+                     + f'[repos.pics]\nmirror_path = "{link}"\n')
+    assert a.run("repo", "add", "photos", str(real)) == 0
+    assert recorded() == {"photos": str(link)}
+    for path in (real, link):
+        assert a.run("repo", "add", "again", str(path)) == 1
+    caplog.clear()
+    assert a.run("repo", "retire", "pics") == 0
+    assert "Repository 'photos'" in caplog.text
+    # Retired, with no key file to tell it by: still not added again.
+    for path in (real, link):
+        assert a.run("repo", "add", "again", str(path)) == 1
+    assert list(recorded()) == ["photos"]
+
+
+def test_config_check_warns_of_a_renamed_table_at_a_symlink(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    """#1217: the rename warning compared paths as text, while the rest of
+    'config check' resolved them, so it was silent for a symlink."""
+    a = archive(tmp_path, [Repo("photos", table=None, packs=0)])
+    link = tmp_path / "link-to-photos"
+    link.symlink_to(a.mirror("photos"), target_is_directory=True)
+    a.cfg.write_text(a.cfg.read_text()
+                     + f'[repos.pics]\nmirror_path = "{link}"\n')
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        a.run("config", "check")
+    assert (f"[repos.pics]: its mirror {link} is registered in the catalog "
+            "as 'photos'.") in caplog.text
+    assert "rename it back to [repos.photos]" in caplog.text
+
+
 def test_config_check_refuses_two_backup_sets_of_one_name(
     tmp_path: Path, caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -287,6 +486,7 @@ def test_config_check_refuses_two_backup_sets_of_one_name(
     # retired repository now says): one backup set per name.
     a.cfg.write_text(a.cfg.read_text().replace("[repos.photos]",
                                                "[repos.photos2]"))
+    with_password_files(a.cfg, tmp_path)
     caplog.clear()
     with caplog.at_level(logging.INFO):
         assert a.run("config", "check") == 0

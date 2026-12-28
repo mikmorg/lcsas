@@ -48,12 +48,15 @@ key ID from the mirror's `keys/` directory.
    mirror path is the same): the error names that repository and offers
    `lcsas repo activate <name>`, because its packs are on discs under its
    catalog ID and a new ID would burn every pack again (#962). Then refuse
-   a name or mirror path another repository already has (the error names
-   that repository; the schema has no UNIQUE index, so the command checks,
-   #685), generate the UUID, INSERT into `repositories`.
+   a name or mirror path another repository already has, a name that
+   differs only by case included (the error names that repository; the
+   schema has no UNIQUE index, so the command checks, #685, #1217),
+   generate the UUID, INSERT into `repositories`.
    (`cmd_repo_add` in `src/lcsas/cli/commands/repo.py`)
-2. `register_repo()` writes `repo_id`, `name`, absolute `mirror_path`,
-   and `encryption_key_id`. (`register_repo` in `src/lcsas/db/repos.py`)
+2. `register_repo()` writes `repo_id`, `name`, the absolute `mirror_path`
+   (as the `[repos.<name>]` table with this mirror writes it, symlinks
+   kept, when there is one; else resolved, #1217), and
+   `encryption_key_id`. (`register_repo` in `src/lcsas/db/repos.py`)
 3. The key ID is auto-detected from `mirror_path/keys/`.
    The password file is supplied via TOML config.
    (`read_repo_key_ids` in `src/lcsas/utils/fs.py`)
@@ -246,8 +249,10 @@ to start it from, and `repo retire` prints the same sentence:
     LCSAS_BD25_2026_0010.  To restore it, use that disc as the "newest
     data disc".
 
-The disc is the highest-numbered burned volume holding a pack of the set
-(`retired_backup_sets` in `src/lcsas/db/repos.py`); the catalog records
+The disc is the highest-numbered volume in service holding a pack of the
+set (`retired_backup_sets` in `src/lcsas/db/repos.py`); a lost or
+deprecated volume is never named, and when no other holds a pack the
+sentence is "None of its discs is in service." (#1217). The catalog records
 no retirement date, so the date is that disc's and the sentence says
 "after". Reprint the estate card after retiring a set.
 

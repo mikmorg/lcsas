@@ -1309,7 +1309,7 @@ REBUILDS: dict[str, Rebuilt] = {
     # catalog name, in name order.
     "no table": Rebuilt(
         [Repo("photos", None), Repo("documents", None)],
-        "allow_unverified_repo_format = true\n",
+        'label_prefix = "T"\n',
         [REBUILT_NO_RECORD.format(name="documents", k=3, n=5),
          REBUILT_NO_RECORD.format(name="photos", k=3, n=5)]),
     # A table named unlike the catalog name is joined by its mirror path,

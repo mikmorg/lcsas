@@ -215,12 +215,13 @@ class RetiredSet:
     def __init__(self, name: str, last_label: str | None,
                  last_date: str | None, repo_id: str = "",
                  starts: Sequence[tuple[str, Sequence[str]]] = (),
-                 absent: Sequence[str] = ()) -> None:
+                 absent: Sequence[str] = (),
+                 out_of_service: bool = False) -> None:
         self.name = name
         #: Its id: the folder name of its metadata on its discs (#992).
         self.repo_id = repo_id
-        #: The highest-numbered burned volume holding a pack of the set
-        #: (None: none of its packs was ever burned).
+        #: The highest-numbered volume in service holding a pack of the
+        #: set (None: none does).
         self.last_label = last_label
         #: The date (YYYY-MM-DD) that volume was prepared.
         self.last_date = last_date
@@ -233,6 +234,9 @@ class RetiredSet:
         #: (empty when *starts* is).  A stage never burns a retired set
         #: again, so a location added after the retirement has none.
         self.absent: tuple[str, ...] = tuple(absent)
+        #: #1217: *last_label* is None although packs of it were burned:
+        #: every volume that holds one is lost, deprecated or destroyed.
+        self.out_of_service = out_of_service
 
     def where(self) -> str:
         """Where its discs are, for owner messages (#1020): "up to X at A
@@ -264,6 +268,9 @@ class RetiredSet:
         and it may be read at that location (a disc staged for it), so
         there it does not presume the reader holds a disc of the set:
         "get that disc and use it", not "use that disc"."""
+        if self.last_label is None and self.out_of_service:
+            return (f"{self.name}: retired.  None of its discs is in "
+                    "service.")
         if self.last_label is None:
             return (f"{self.name}: retired.  None of its backups is on a "
                     "disc.")
@@ -367,11 +374,13 @@ def locations_keeping_discs(conn: sqlite3.Connection) -> tuple[str, ...]:
 def retired_backup_sets(
     conn: sqlite3.Connection, also_locations: Sequence[str] = (),
 ) -> list[RetiredSet]:
-    """Each retired repository, by name, with its last burned disc (#959).
+    """Each retired repository, by name, with its last disc in service
+    (#959).
 
-    "Burned" is a volume that has left STAGING/BURNING and was not
-    DESTROYED; the last one is the highest label number (the number at
-    the end of the label, as the heir ranks discs).  #1018: when the
+    "In service" is a durable volume that is not lost (#1217: a lost or
+    superseded volume was named when no location held a disc of the
+    set); the last one is the highest label number (the number at the end
+    of the label, as the heir ranks discs).  #1018: when the
     catalog records where each disc of it is, the last one is the
     highest-numbered disc still kept at a location, and when the
     locations hold different newest discs of it, each location's too.
@@ -381,24 +390,32 @@ def retired_backup_sets(
     location of a volume being staged) but none of the set.
     """
     from lcsas.db.label_mark import label_seq
+    from lcsas.db.queries import DURABLE_VOLUME_STATUSES, get_lost_volume_ids
 
+    try:
+        lost = get_lost_volume_ids(conn)
+    except sqlite3.Error:  # a catalog with no disc records
+        lost = frozenset()
     keeping = sorted(set(locations_keeping_discs(conn)) | set(also_locations))
     out: list[RetiredSet] = []
     for repo in sorted(list_repos(conn), key=lambda r: r.name):
         if repo.status != REPO_STATUS_RETIRED:
             continue
         rows = conn.execute(
-            """SELECT DISTINCT v.label, v.created_at FROM volumes v
+            """SELECT DISTINCT v.label, v.created_at, v.volume_id, v.status
+               FROM volumes v
                JOIN volume_packs vp ON vp.volume_id = v.volume_id
                JOIN packs p ON p.pack_id = vp.pack_id
                WHERE p.repo_id = ?
-                 AND v.status NOT IN ('STAGING', 'BURNING', 'DESTROYED')""",
+                 AND v.status NOT IN ('STAGING', 'BURNING')""",
             (repo.repo_id,),
         ).fetchall()
-        if not rows:
-            out.append(RetiredSet(repo.name, None, None, repo.repo_id))
+        dates = {str(r[0]): str(r[1] or "") for r in rows
+                 if r[3] in DURABLE_VOLUME_STATUSES and r[2] not in lost}
+        if not dates:
+            out.append(RetiredSet(repo.name, None, None, repo.repo_id,
+                                  out_of_service=bool(rows)))
             continue
-        dates = {str(r[0]): str(r[1] or "") for r in rows}
         label = max(dates, key=lambda lab: (label_seq(lab) or 0, lab))
         starts = _start_discs(conn, repo.repo_id)
         if starts and starts[0][0] in dates:

@@ -337,7 +337,9 @@ def repo_markers(
     sqlite cannot read is read as empty (``tolerate_damage``): no names,
     or no record (``split=none`` while ``key_escrow`` is there).
     *config_names* maps
-    repo_id to table name (the config join's ``config_names()``).
+    repo_id to table name (the config join's ``config_names()``); a table
+    named by its own repo_id gives the set its catalog name
+    (:meth:`~lcsas.db.password_state.PasswordStates.shown_names`).
 
     Split: a catalog that can record splits (it has ``key_escrow``,
     schema v9+) decides alone.  A record gives ``K-of-N`` and the split
@@ -362,6 +364,9 @@ def repo_markers(
         state = states.get(repo_id)
         catalog_name = state.catalog_name if state is not None else None
         key = names.get(repo_id)
+        # #1217: a table named by the catalog ID is shown by the catalog
+        # name, as the pages show it.
+        shown = states.shown_names().get(repo_id) if key == repo_id else key
         record = states.record_for(repo_id)
         config_split = (
             config.repo_split(key) if key is not None
@@ -370,7 +375,7 @@ def repo_markers(
         try:
             out[repo_id] = make_repo_marker(
                 repo_id,
-                config_name=key,
+                config_name=shown,
                 catalog_name=catalog_name,
                 record=record,
                 config_split=config_split,

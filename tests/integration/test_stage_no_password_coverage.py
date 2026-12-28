@@ -11,8 +11,9 @@ disc, and the #946 refusal could not fire.
 The format check (FMT-03) already refused such a repository when it had
 packs to stage; one with nothing new to stage (``stage --repo`` another
 one) went through.  Now the stage stops before anything is created and
-names the missing password file, unless ``allow_unverified_repo_format``
-is set, which keeps the old behaviour (every snapshot copied, a warning).
+names the missing password file, unless the run is given
+``--allow-unverified-repo-format`` (#1302), which keeps the old
+behaviour (every snapshot copied, a warning).
 
 Real rustic, real xorriso, every owner command through ``main()``.
 """
@@ -66,7 +67,7 @@ def test_stage_refuses_a_repository_with_no_password_file(
     assert "Repository 'beta' has no password_file in [repos.beta]" in caplog.text
     assert "cannot check which of its snapshots" in caplog.text
     assert "Set password_file in [repos.beta]" in caplog.text
-    assert "allow_unverified_repo_format = true" in caplog.text
+    assert "add --allow-unverified-repo-format" in caplog.text
     assert "Unexpected error" not in caplog.text
     assert inst.snapshot() == before, "a refused stage changed something"
 
@@ -103,12 +104,10 @@ def test_allow_unverified_repo_format_copies_every_snapshot(
 ) -> None:
     """The owner's opt-out keeps the old behaviour, and says so."""
     inst = _beta_has_no_password(tmp_path)
-    text = inst.config.read_text()
-    inst.config.write_text(text.replace(
-        "[defaults]\n", "[defaults]\nallow_unverified_repo_format = true\n", 1))
     caplog.clear()
     with caplog.at_level(logging.INFO):
-        assert inst.lcsas("stage", "--repo", "alpha") == 0
+        assert inst.lcsas("stage", "--repo", "alpha",
+                          "--allow-unverified-repo-format") == 0
     assert ("Repository 'beta': could not check which snapshots are fully "
             "on discs (no password_file configured)") in caplog.text
     new = inst.labels()[-1]

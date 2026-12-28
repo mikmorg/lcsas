@@ -35,6 +35,7 @@ from tests.unit.tiny_media import (
     tiny_fill_size,
     tiny_pack_space,
 )
+from tests.unit.unverified_stage import STAGE, with_password_files
 
 
 def _min_fill_space() -> int:
@@ -102,7 +103,6 @@ def _setup(
         media_type = "CD700"
         metadata_reserve_mb = 0.5
         label_prefix = "T"
-        allow_unverified_repo_format = true
         fill_last_volume = false
 
         [repos.fam]
@@ -149,7 +149,7 @@ def _fake_create_iso(self, source_dir, output_iso, volume_label, **_kw):
 def _stage(cfg: Path, *argv: str) -> int:
     with patch("lcsas.iso.xorriso.SubprocessXorrisoRunner.create_iso",
                _fake_create_iso):
-        return main(["--config", str(cfg), "stage", *argv])
+        return main(["--config", str(cfg), *STAGE, *argv])
 
 
 def _volumes(db: Path) -> list[tuple[str, str, str, set[str]]]:
@@ -265,6 +265,7 @@ class TestConfig:
 class TestConfigCheckCatalog:
     def test_valid_collection_passes(self, tmp_path, capsys):
         cfg, _db = _setup(tmp_path, _BANK)
+        with_password_files(cfg, tmp_path)
         rc = main(["--config", str(cfg), "config", "check"])
         assert rc == 0, capsys.readouterr().out
 
@@ -297,8 +298,6 @@ class TestConfigCheckCatalog:
 
     def test_missing_password_file_setting_fails(self, tmp_path, capsys):
         cfg, _db = _setup(tmp_path, _BANK)
-        cfg.write_text(cfg.read_text().replace(
-            "allow_unverified_repo_format = true", ""))
         rc = main(["--config", str(cfg), "config", "check"])
         out = capsys.readouterr().out
         assert rc == 1
@@ -307,6 +306,7 @@ class TestConfigCheckCatalog:
     def test_no_catalog_is_a_note_not_an_error(self, tmp_path, capsys):
         cfg, db = _setup(tmp_path, _BANK.replace("Bank_Box", "Nowhere"))
         db.unlink()
+        with_password_files(cfg, tmp_path)
         rc = main(["--config", str(cfg), "config", "check"])
         out = capsys.readouterr().out
         assert rc == 0, out

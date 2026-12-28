@@ -387,6 +387,10 @@ machines, or when staging in advance for an unattended burn.
    redundancy would be below 5 %, or its content exceeds the medium's
    usable bytes (#674). The percentage is recorded as a `NOTE` event on
    the volume. Not recommended.
+   `--allow-unverified-repo-format` — stage although a repository cannot
+   be checked: it has no `password_file`, or its snapshots cannot be read
+   (#994, #1082). It holds for this one run; there is no config key for it
+   (#1302). `lcsas consolidate --execute` takes it too. Not recommended.
 8. `--clean --session <id|latest>` — clean up a staged session rather than
    staging anything new (see "Cleaning a session" below).
 9. Internally: `orch.stage(...)` → `_gather_packs_for_staging` →
@@ -589,9 +593,10 @@ The next step of both refusals is `lcsas scan` (it records the packs the
 prune deleted, which `stage` would otherwise refuse as lost), then
 `lcsas stage`. Schedule prunes so that they never run during a stage.
 
-A repository with no `password_file` cannot be checked: every snapshot
-file the mirror held when the stage began is copied, and `lcsas stage`
-says so.  The check is fast
+A repository with no `password_file` cannot be checked, so the stage is
+refused. With `--allow-unverified-repo-format` every snapshot file the
+mirror held when the stage began is copied, and `lcsas stage` says so.
+The check is fast
 when the Python `zstandard` module is installed (the
 `docker/Dockerfile.host-a` image has it); without it LCSAS uses its own
 slower decoder.
