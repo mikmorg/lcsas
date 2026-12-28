@@ -1393,7 +1393,7 @@ def cmd_key_split(args: argparse.Namespace) -> int:
     # #1032 Q7: the estate card shows how each set's password is kept.
     # Last, so it is the last line on a terminal too.
     print(estate_card_reminder(
-        args, f"so it shows set {args.repo}'s share cards"))
+        args, f"so it shows the share cards of repository {args.repo}"))
     if not_recorded is not None:
         # #1087: last, after NEXT STEP, so it is what the owner reads.
         logger.error("%s", _split_not_recorded_message(

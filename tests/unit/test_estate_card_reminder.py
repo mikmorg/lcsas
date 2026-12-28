@@ -32,7 +32,8 @@ def test_repo_add_reminds_last_on_stdout(tmp_path: Path, capsys) -> None:
     out, err = capsys.readouterr()
     assert _last_line(out) == (
         f"Next: print the estate card again (lcsas --catalog {db} estate "
-        "card --output estate-card.txt) so it names set photos."
+        "card --output <your cards folder>/estate-card.txt) so it names "
+        "repository photos."
     )
     assert LEAD not in err
 
@@ -57,7 +58,8 @@ def test_password_split_reminds_last_on_stdout(tmp_path: Path, capsys) -> None:
     assert "the split was NOT recorded" in lines[-1]
     assert lines[-2] == (
         "Next: print the estate card again (lcsas estate card --output "
-        "estate-card.txt) so it shows set photos's share cards."
+        "<your cards folder>/estate-card.txt) so it shows the share cards "
+        "of repository photos."
     )
     # After the config step it depends on.
     assert lines[-3].startswith("NEXT STEP: set split = true")
@@ -78,7 +80,8 @@ def test_repo_retire_reminds_once(tmp_path: Path, capsys) -> None:
     out, err = capsys.readouterr()
     assert _last_line(out) == (
         f"Next: print the estate card again (lcsas --catalog {db} estate "
-        "card --output estate-card.txt) so it says set photos is retired."
+        "card --output <your cards folder>/estate-card.txt) so it says "
+        "repository photos is retired."
     )
     assert out.count(LEAD) == 1
     assert LEAD not in err
