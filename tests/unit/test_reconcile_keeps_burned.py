@@ -27,6 +27,7 @@ from lcsas.db.sessions import add_session_volume, create_session
 from lcsas.db.volume_events import add_event
 from lcsas.db.volume_packs import bulk_link_packs
 from lcsas.db.volumes import create_volume, get_volume_by_label
+from tests.unit.older_catalog import as_older
 from tests.unit.test_abort_keeps_burned_volumes import _KEPT, _old_history
 from tests.unit.volume_status import force_status
 
@@ -139,6 +140,7 @@ def test_fix_keeps_volume_an_older_lcsas_moved_from_burned_to_burning(
     db = _catalog(tmp_path, None, isos=include_waiting)
     conn = get_connection(db)
     try:
+        as_older(conn, 12)
         vid = get_volume_by_label(conn, "BURNED_NO_DISC").volume_id
         force_status(conn, vid, "BURNING")
         for detail in ("Status changed: STAGING → BURNING",

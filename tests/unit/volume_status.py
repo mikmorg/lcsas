@@ -44,7 +44,8 @@ def update_status(
     stamp = {"verified_at": utc_now()} if status == "VERIFIED" else {}
     force_status(conn, volume_id, status, **stamp)
     add_event(conn, volume_id, "NOTE",
-              detail=f"Status changed: {current} → {status}", commit=False)
+              detail=f"Status changed: {current} → {status}",
+              status_change=(current, status), commit=False)
     if commit:
         conn.commit()
 
@@ -54,7 +55,11 @@ def force_status(
 ) -> None:
     """Write *status*, and any other ``volumes`` *columns* given, straight
     into the volume's row: no graph, no note, no commit.  For a state no
-    event leaves, or the history of an older LCSAS."""
+    event leaves, or the history of an older LCSAS.  A cause of an earlier
+    DEPRECATED goes with that status, unless one is given."""
+    if any(r[1] == "deprecated_cause"
+           for r in conn.execute("PRAGMA table_info(volumes)")):
+        columns = {"deprecated_cause": None, **columns}
     names = ["status", *columns]
     conn.execute(
         f"UPDATE volumes SET {', '.join(f'{n} = ?' for n in names)} "

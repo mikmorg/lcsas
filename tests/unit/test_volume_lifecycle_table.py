@@ -359,9 +359,8 @@ def build_templates(base: Path) -> Templates:
         "WHERE volume_id = ?", (manifest.volume_id,))
     env.conn.commit()
     sha, size, uuid_ = env.conn.execute(
-        "SELECT sv.iso_sha256, sv.iso_size_bytes, v.uuid "
-        "FROM session_volumes sv JOIN volumes v USING (volume_id) "
-        "WHERE v.volume_id = ?", (manifest.volume_id,)).fetchone()
+        "SELECT iso_sha256, iso_size_bytes, uuid FROM volumes "
+        "WHERE volume_id = ?", (manifest.volume_id,)).fetchone()
     env.close()
     shutil.copytree(live, base / "staged")
     return Templates(base, config, manifest.volume_label, uuid_,
@@ -374,10 +373,12 @@ def seed(env: Env, start: Start) -> None:
     The one place this file forces a volume's status (through the test
     helper ``force_status``, #892); :func:`seed_replica` and
     :func:`seed_consolidation_tie` add the other rows a few events need.
-    Every NOTE is the text production writes for that history, so the
-    rules that read NOTEs (in ``db/lifecycle.py``: the status before a
-    burn, burn evidence, the #758 rebuild flag; ``deprecated_by_loss``)
-    see what they would.  Seeded history is
+    Every NOTE is the text production writes for that history, and the
+    columns production writes with it (schema v13: the two statuses of a
+    change, why the volume is DEPRECATED, "burn state unknown") are set
+    too, so the rules that read them (in ``db/lifecycle.py``: the status
+    before a burn, burn evidence, the #758 rebuild flag;
+    ``deprecated_by_loss``) see what they would.  Seeded history is
     dated an hour ago, so what an event writes is always newer (the #666
     guard compares a receipt's burn date with when its disc was recorded
     lost).
@@ -387,17 +388,21 @@ def seed(env: Env, start: Start) -> None:
     conn, vid = env.conn, env.volume_id
     durable = start.status not in ("STAGING", "BURNING")
     verified = start.status not in ("STAGING", "BURNING", "BURNED")
+    cause = None
+    if start.status == "DEPRECATED":
+        cause = "last-disc-lost" if start.notes == _LOST_NOTES \
+            else "consolidated"
     force_status(conn, vid, start.status,
                  closed_at=_ts(_DAY_AGO) if durable else None,
-                 verified_at=_ts(_DAY_AGO) if verified else None)
+                 verified_at=_ts(_DAY_AGO) if verified else None,
+                 deprecated_cause=cause,
+                 burn_unknown=int(_REBUILD_NOTE in start.notes))
     if start.disc is not None:
         conn.execute(
             "INSERT INTO volume_copies (volume_id, location, status, "
-            "burn_date, iso_sha256, iso_size_bytes, last_verified_at) "
-            "VALUES (?, 'Home', ?, ?, ?, ?, ?)",
+            "burn_date, last_verified_at) VALUES (?, 'Home', ?, ?, ?)",
             (vid, "ACTIVE" if start.disc == "ACTIVE" else "DESTROYED",
-             _ts(_DAY_AGO), env.iso_sha256, env.iso_size,
-             _ts(_DAY_AGO) if verified else None))
+             _ts(_DAY_AGO), _ts(_DAY_AGO) if verified else None))
     for detail in start.notes:
         _add_event(env, "NOTE", None, detail.format(label=env.label))
     for event_type, location, detail in start.events:
@@ -407,10 +412,10 @@ def seed(env: Env, start: Start) -> None:
 
 def _add_event(env: Env, event_type: str, location: str | None,
                detail: str) -> None:
-    env.conn.execute(
-        "INSERT INTO volume_events (volume_id, event_type, event_date, "
-        "location, detail) VALUES (?, ?, ?, ?, ?)",
-        (env.volume_id, event_type, _ts(_HOUR_AGO), location, detail))
+    from tests.unit.older_catalog import add_history
+
+    add_history(env.conn, env.volume_id, event_type, location, detail,
+                event_date=_ts(_HOUR_AGO))
 
 
 def seed_replica(env: Env) -> None:
@@ -435,11 +440,11 @@ def seed_replica(env: Env) -> None:
 
 
 def seed_consolidation_tie(env: Env, session_id: str) -> None:
-    """The NOTE ``consolidate --execute`` writes on each source, tying it
-    to the burn session its packs were staged into (#677)."""
-    from lcsas.consolidate.merger import consolidation_note
-
-    _add_event(env, "NOTE", None, consolidation_note(session_id))
+    """What ``consolidate --execute`` writes on each source, tying it to
+    the burn session its packs were staged into (#677)."""
+    env.conn.execute(
+        "UPDATE volumes SET consolidation_session = ? WHERE volume_id = ?",
+        (session_id, env.volume_id))
     env.conn.commit()
 
 
@@ -2518,8 +2523,8 @@ def _pairs() -> list[tuple[str, str]]:
 
 @dataclass(frozen=True)
 class Site:
-    kind: str  # "lifecycle event", "_update_status", "_delete_volume",
-    #            "status write"
+    kind: str  # "lifecycle event", "_update_status", "_write_status",
+    #            "_delete_volume", "status write"
     path: str  # relative to src/lcsas
     line: int  # the line the call starts on
     text: str
@@ -2551,7 +2556,8 @@ def lifecycle_events() -> frozenset[str]:
 def status_write_sites() -> list[Site]:
     """Every place that changes or deletes a volume's status: calls of the
     ``VolumeLifecycle`` event methods outside ``db/lifecycle.py``; inside
-    it, every call of the status graph's writer ``_update_status`` and of
+    it, every call of the status graph's writer ``_update_status``, of
+    ``_write_status`` (every status UPDATE, schema v13) and of
     ``_delete_volume`` (the decision points the #891 ``update_status`` and
     ``delete_volume`` calls were), and every ``execute`` whose SQL writes
     ``volumes.status`` or deletes a volume.  Nothing else writes them
@@ -2571,7 +2577,8 @@ def status_write_sites() -> list[Site]:
             if rel != _LIFECYCLE:
                 if isinstance(func, ast.Attribute) and name in lifecycle_events():
                     kind = "lifecycle event"
-            elif name in ("_update_status", "_delete_volume"):
+            elif name in ("_update_status", "_write_status",
+                          "_delete_volume"):
                 kind = name
             elif name == "execute" and any(
                 isinstance(a, ast.Constant) and isinstance(a.value, str)
@@ -2726,10 +2733,14 @@ def test_status_write_sites_are_the_ones_the_table_was_written_for():
     with no volumes, so no later source can take a status over.
     #1216 added the import of a passed yearly check (2 calls), #1215 the
     clean-up of a consolidation's stage that stopped (1 call).
+    #1334 made ``_write_status`` the one status UPDATE (its calls are the
+    old status writes) and the rebuild's "burn state unknown" an event
+    (1 call).
     A new one needs rows that reach it."""
     counts = Counter(site.kind for site in status_write_sites())
-    assert counts == {"lifecycle event": 29, "_update_status": 17,
-                      "_delete_volume": 2, "status write": 8}
+    assert counts == {"lifecycle event": 30, "_update_status": 17,
+                      "_write_status": 5, "_delete_volume": 2,
+                      "status write": 2}
 
 
 def test_every_status_write_is_reached_by_a_row(table):
