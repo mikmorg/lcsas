@@ -20,6 +20,7 @@ doc/workflow parity hardening tests in this directory.
 from __future__ import annotations
 
 import re
+import subprocess
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -92,17 +93,29 @@ def test_trace_run_does_not_swallow_failures() -> None:
     )
 
 
+def _traced_files() -> set[str]:
+    """The test files make really hands to the trace run."""
+    out = subprocess.run(["make", "-n", "shell-coverage"], cwd=REPO_ROOT,
+                         capture_output=True, text=True, check=True).stdout
+    return set(re.findall(r"tests/recovery_hardening/(\S+\.py)", out))
+
+
 def test_long_untraced_tests_stay_out_of_the_trace_run() -> None:
     """The suite has already run these; a second run adds no restore.sh line."""
-    body = "\n".join(
-        ln for ln in _shell_coverage_recipe() if not ln.lstrip().startswith("#"))
-    patterns = re.findall(r"tests/\S+\.py", body)
-    traced = {p for pat in patterns for p in REPO_ROOT.glob(pat)}
-    assert traced, f"the trace run names no test file: {patterns}"
+    traced = _traced_files()
     here = REPO_ROOT / "tests" / "recovery_hardening"
-    for name in ("test_journeys.py", "test_many_discs_restore_bat_wine.py"):
+    bat = {p.name for p in here.glob("test_restore_bat_*.py")}
+    assert bat, "no test_restore_bat_*.py any more: update this test"
+    for name in {"test_journeys.py", "test_many_discs_restore_bat_wine.py"} | bat:
         assert (here / name).is_file(), f"{name} is gone: update this list"
-        assert here / name not in traced, (
+        assert name not in traced, (
             f"make shell-coverage runs {name} again, which takes minutes and "
             f"traces nothing of restore.sh"
         )
+
+
+def test_every_other_restore_test_is_traced() -> None:
+    here = REPO_ROOT / "tests" / "recovery_hardening"
+    wanted = {p.name for p in here.glob("test_restore_*.py")
+              if not p.name.startswith("test_restore_bat_")}
+    assert _traced_files() == wanted | {"test_tier_fallback.py"}

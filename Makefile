@@ -97,6 +97,13 @@ coverage-floor:
 	python3 -m coverage report --include='*/lcsas/restore/*' \
 	    --fail-under=$(PY_COV_RESTORE_FLOOR)
 
+# The files `make shell-coverage` traces.  The restore.bat files run no
+# line of restore.sh, and the suite has already run them (#1228).
+SHELL_COVERAGE_TESTS = $(sort \
+    $(filter-out tests/recovery_hardening/test_restore_bat_%, \
+        $(wildcard tests/recovery_hardening/test_restore_*.py)) \
+    tests/recovery_hardening/test_tier_fallback.py)
+
 # Shell-level coverage of recovery/scripts/restore.sh (issue #213).
 # Runs the existing test_restore_* hardening suite with the
 # LCSAS_SHELL_TRACE hook enabled (restore.sh's preamble redirects
@@ -122,9 +129,7 @@ shell-coverage:
 	@rm -f /tmp/lcsas-restore-shell.trace
 	@LCSAS_SHELL_TRACE=/tmp/lcsas-restore-shell.trace \
 	 LCSAS_TRACE_VIA_BASH=1 \
-	    pytest tests/recovery_hardening/test_restore_*.py \
-	          tests/recovery_hardening/test_tier_fallback.py \
-	          tests/recovery_hardening/test_restore_platform_detect.py -q
+	    pytest $(SHELL_COVERAGE_TESTS) -q
 	@python3 tools/cov_shell.py \
 	    --threshold 89 \
 	    /tmp/lcsas-restore-shell.trace \
