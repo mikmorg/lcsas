@@ -668,7 +668,7 @@ that the gap was accepted — years later an heir can tell an accepted gap
 from a defect, long after the build log is gone.
 
 **Note:** `lcsas repo remove` is *not* a remedy. It refuses, even with
-`--force`, a repository with packs on burned discs (#962): deleting their
+`--with-packs`, a repository with packs on burned discs (#962): deleting their
 record would make the catalog forget packs that are on discs, and a
 repository added again gets a new catalog ID. That is why retirement exists.
 

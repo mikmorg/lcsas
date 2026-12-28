@@ -15,7 +15,7 @@ class TestCmdStatus:
         """Status with repos shows counts."""
         db = tmp_path / "test.db"
         main(["init", "--catalog", str(db)])
-        main(["--catalog", str(db), "repo", "add", "--force", "fam", "/mnt/fam"])
+        main(["--catalog", str(db), "repo", "add", "--allow-no-repository", "fam", "/mnt/fam"])
         capsys.readouterr()
 
         result = main(["--catalog", str(db), "status"])

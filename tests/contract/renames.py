@@ -8,8 +8,8 @@ One exception: LCSAS_KEYSHARE_PASSPHRASE, whose new name is not read
 either (#967), fails with exit 2 and a line saying the cards have no
 passphrase and to unset it (#1079).
 
-This table is the contract for the #934 work (and the #1009 renames
-that followed it) and the source of the
+This table is the contract for the #934 work (and the #1009 and
+#1222 renames that followed it) and the source of the
 retired-name check of #933: a retired name must not appear in
 heir-facing text except where a "renamed" message names it.
 
@@ -123,6 +123,16 @@ RENAMES: tuple[Rename, ...] = (
            "lcsas password split/combine/card, lcsas estate card",
            "--output and -o for every lcsas output; the lcsas-ecc tool "
            "keeps its own --out"),
+    # ── Owner: #1222, a flag says what it does ───────────────────────
+    Rename("lcsas repo add --force", "--allow-no-repository", "flag",
+           "lcsas repo add"),
+    Rename("lcsas repo remove --force", "--with-packs", "flag",
+           "lcsas repo remove", "it still asks; --yes answers"),
+    Rename("lcsas staging clean --force", "--yes", "flag", "lcsas staging clean"),
+    Rename("lcsas catalog backup --force", "--overwrite", "flag",
+           "lcsas catalog backup"),
+    Rename("--no-verify-repo", "--allow-unchecked-password", "flag",
+           "lcsas password split, lcsas password card"),
 )
 
 

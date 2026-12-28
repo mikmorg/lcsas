@@ -112,7 +112,7 @@ def test_a_wedged_catalog_is_not_a_missing_one(
     monkeypatch.setattr("lcsas.cli.commands.key._open_catalog", _wedged)
     capsys.readouterr()
     assert main(["--config", str(cfg), "password", "split", "--repo", "a",
-                 "--no-verify-repo", "-k", "2", "-n", "3",
+                 "--allow-unchecked-password", "-k", "2", "-n", "3",
                  "--output", str(tmp_path / "cards")]) == 1
     out = _out(capsys)
     assert "leftover table(s): volumes_old" in out

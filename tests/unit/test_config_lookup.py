@@ -46,7 +46,7 @@ _COMMANDS: dict[str, list[str]] = {
     "burn": ["burn", "--session", "S1", "--no-prompt"],
     "stage": ["stage", "--dry-run"],
     "burn-iso": ["burn-iso", "missing.iso"],
-    "staging clean": ["staging", "clean", "--force"],
+    "staging clean": ["staging", "clean", "--yes"],
     "location list": ["location", "list"],
     "location add": ["location", "add", "Shelf"],
     "location status": ["location", "status", "Shelf"],

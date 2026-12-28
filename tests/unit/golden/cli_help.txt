@@ -97,37 +97,39 @@ positional arguments:
 options:
   -h, --help            show this help message and exit
 ===== lcsas repo add --help =====
-usage: lcsas repo add [-h] [--force] name mirror_path
+usage: lcsas repo add [-h] [--allow-no-repository] name mirror_path
 
 positional arguments:
-  name         Repository name (e.g., 'family').
-  mirror_path  Path to the local mirror.
+  name                  Repository name (e.g., 'family').
+  mirror_path           Path to the local mirror.
 
 options:
-  -h, --help   show this help message and exit
-  --force      Register mirror_path even though it holds no rustic repository
-               (no 'config' file) yet, e.g. a mirror that is not mounted now.
+  -h, --help            show this help message and exit
+  --allow-no-repository
+                        Register mirror_path even though it holds no rustic
+                        repository (no 'config' file) yet, e.g. a mirror that
+                        is not mounted now.
 ===== lcsas repo list --help =====
 usage: lcsas repo list [-h]
 
 options:
   -h, --help  show this help message and exit
 ===== lcsas repo remove --help =====
-usage: lcsas repo remove [-h] [--force] [--yes] REPO
+usage: lcsas repo remove [-h] [--with-packs] [--yes] REPO
 
-Delete a repository from the catalog. Refused, even with --force, when any of
-its packs is on a burned volume: its catalog ID is on those discs. Use `lcsas
-repo retire` for a repository whose mirror is gone for good.
+Delete a repository from the catalog. Refused, even with --with-packs, when
+any of its packs is on a burned volume: its catalog ID is on those discs. Use
+`lcsas repo retire` for a repository whose mirror is gone for good.
 
 positional arguments:
-  REPO        Repository name (or its catalog ID) to delete.
+  REPO          Repository name (or its catalog ID) to delete.
 
 options:
-  -h, --help  show this help message and exit
-  --force     Also delete its packs and snapshots from the catalog when none
-              is on a burned volume. Asks you to type 'yes' first.
-  --yes       With --force: delete without asking (for scripts). Without a
-              terminal, --force needs --yes.
+  -h, --help    show this help message and exit
+  --with-packs  Also delete its packs and snapshots from the catalog when none
+                is on a burned volume. Asks you to type 'yes' first.
+  --yes         With --with-packs: delete without asking (for scripts).
+                Without a terminal, --with-packs needs --yes.
 ===== lcsas repo retire --help =====
 usage: lcsas repo retire [-h] REPO
 
@@ -384,11 +386,11 @@ positional arguments:
 options:
   -h, --help  show this help message and exit
 ===== lcsas staging clean --help =====
-usage: lcsas staging clean [-h] [--force]
+usage: lcsas staging clean [-h] [--yes]
 
 options:
   -h, --help  show this help message and exit
-  --force     Skip confirmation prompt.
+  --yes       Delete without asking (for scripts).
 ===== lcsas location --help =====
 usage: lcsas location [-h]
                       {list,add,status,discs,copies,rename,remove,move,merge}
@@ -693,14 +695,14 @@ options:
                         Path for the rebuilt master catalog: a new file, or
                         one that holds no catalog records.
 ===== lcsas catalog backup --help =====
-usage: lcsas catalog backup [-h] [--force] dest
+usage: lcsas catalog backup [-h] [--overwrite] dest
 
 positional arguments:
-  dest        The backup file to write (e.g. /media/usb/catalog-backup.db).
+  dest         The backup file to write (e.g. /media/usb/catalog-backup.db).
 
 options:
-  -h, --help  show this help message and exit
-  --force     Replace the backup file if it exists.
+  -h, --help   show this help message and exit
+  --overwrite  Replace the backup file if it exists.
 ===== lcsas restore --help =====
 usage: lcsas restore [-h] {plan,exec,from-disc} ...
 
@@ -1134,7 +1136,7 @@ options:
 ===== lcsas password split --help =====
 usage: lcsas password split [-h] --repo REPO [--threshold THRESHOLD]
                             [--shares SHARES] [--password-file PASSWORD_FILE]
-                            [--output DIR] [--no-verify-repo]
+                            [--output DIR] [--allow-unchecked-password]
                             [--record-existing] [--share-file SHARE_FILES]
                             [--yes]
 
@@ -1152,7 +1154,8 @@ options:
                         repository's configured password_file.
   --output DIR, -o DIR  Output directory for share files (default:
                         ./shares-<repository>/).
-  --no-verify-repo      Skip checking that the password actually unlocks the
+  --allow-unchecked-password
+                        Skip checking that the password actually unlocks the
                         repository's key files. Splitting an unchecked
                         password is dangerous; use only when the mirror's
                         keys/ is unavailable at split time.
@@ -1206,7 +1209,7 @@ options:
   --yes        Do not ask for confirmation.
 ===== lcsas password card --help =====
 usage: lcsas password card [-h] [--repo REPO] [--output FILE]
-                           [--no-check-code] [--no-verify-repo]
+                           [--no-check-code] [--allow-unchecked-password]
                            [--check PASSWORD_FILE] [--code CODE]
 
 options:
@@ -1222,7 +1225,8 @@ options:
                         ~16 bits of an oracle (negligible against a high-
                         entropy password) and lets an heir confirm they typed
                         the password correctly.
-  --no-verify-repo      Do not check that the password in password_file opens
+  --allow-unchecked-password
+                        Do not check that the password in password_file opens
                         the repository's key files: the card is then made even
                         when it does not.
   --check PASSWORD_FILE

@@ -11,8 +11,10 @@ every parser (ADR 0005: a name has no alias).
 --force`` aborted a session without the question ``session abort``
 asks (#1096).  Those flags are gone: each fails with exit 2 (usage) and
 one line saying what to do instead, scoped to its command, since
-``--media``, ``--repo``, ``--force`` and ``--skip-verify`` are real
-flags elsewhere.
+``--repo`` and ``--skip-verify`` are real flags elsewhere.
+
+#1222: ``--force`` meant five things and said none of them.  It has a
+name for each now (tests/unit/test_renamed_names.py has the refusals).
 """
 
 from __future__ import annotations
@@ -128,9 +130,10 @@ def test_a_removed_flag_exits_2_saying_what_to_do(
     [
         # The same flag names, on the commands that have them.
         ["stage", "--media", "BD25", "--repo", "family"],
-        ["staging", "clean", "--force"],
-        ["catalog", "backup", "out.db", "--force"],
-        ["repo", "remove", "family", "--force"],
+        ["staging", "clean", "--yes"],
+        ["catalog", "backup", "out.db", "--overwrite"],
+        ["repo", "add", "family", "/m", "--allow-no-repository"],
+        ["repo", "remove", "family", "--with-packs", "--yes"],
         ["restore", "exec", "snap", "/out", "--repo", "r",
          "--password-file", "p", "--skip-verify"],
         ["burn-iso", "x.iso", "--location", "Home"],

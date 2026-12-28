@@ -425,7 +425,7 @@ class TestWeakPasswordWarning:
         with caplog.at_level(logging.WARNING, logger="lcsas.cli.main"):
             rc = main([
                 "password", "split", "--repo", "alpha",
-                "--no-verify-repo",
+                "--allow-unchecked-password",
                 "--password-file", str(pw_file), "--output", str(out),
             ])
         assert rc == 1  # warning, not a block; 1: no config, not recorded (#1087)
@@ -447,7 +447,7 @@ class TestWeakPasswordWarning:
         with caplog.at_level(logging.WARNING, logger="lcsas.cli.main"):
             rc = main([
                 "password", "split", "--repo", "alpha",
-                "--no-verify-repo",
+                "--allow-unchecked-password",
                 "--password-file", str(pw_file), "--output", str(out),
             ])
         assert rc == 1  # #1087: no config, so not recorded
@@ -701,7 +701,7 @@ class TestSplitRecordedUnderRepoId:
         assert main(["--config", str(cfg), "init"]) == 0
         assert main([
             "--config", str(cfg),
-            "repo", "add", "--force", "alpha", str(tmp_path / "mirror"),
+            "repo", "add", "--allow-no-repository", "alpha", str(tmp_path / "mirror"),
         ]) == 0
         assert main([
             "--config", str(cfg),
@@ -1346,7 +1346,7 @@ class TestSplitVerifiesAtWrite:
         monkeypatch.setattr(cli, "_write_private_file", corrupting_write)
         out = tmp_path / "shares"
         rc = main([
-            "password", "split", "--repo", "alpha", "--no-verify-repo",
+            "password", "split", "--repo", "alpha", "--allow-unchecked-password",
             "--threshold", "2", "--shares", "5",
             "--password-file", str(_write_pw_file(tmp_path / "pw")),
             "--output", str(out),
@@ -1371,7 +1371,7 @@ class TestSplitVerifiesAtWrite:
         err = capsys.readouterr().out
         assert "does NOT unlock repository 'alpha'" in err
         assert "keys" in err
-        assert "--no-verify-repo" in err
+        assert "--allow-unchecked-password" in err
         assert not out.exists() or not list(out.glob("*"))
 
     def test_split_no_verify_repo_skips_unlock(
@@ -1382,7 +1382,7 @@ class TestSplitVerifiesAtWrite:
         rc = main([
             "--config", str(cfg),
             "password", "split", "--repo", "alpha",
-            "--no-verify-repo", "--output", str(out),
+            "--allow-unchecked-password", "--output", str(out),
         ])
         assert rc == 0
         assert "Wrote" in capsys.readouterr().out
@@ -1424,7 +1424,7 @@ class TestSplitVerifiesAtWrite:
         err = capsys.readouterr().out
         assert "unreadable or corrupt" in err
         assert "does NOT unlock" not in err
-        assert "--no-verify-repo" in err
+        assert "--allow-unchecked-password" in err
         assert not out.exists() or not list(out.glob("*"))
 
     def test_split_skips_a_corrupt_key_ahead_of_the_good_one(
@@ -1580,7 +1580,7 @@ class TestCardStamps:
 
         def split_into(out: Path) -> list[Path]:
             main([
-                "password", "split", "--repo", "alpha", "--no-verify-repo",
+                "password", "split", "--repo", "alpha", "--allow-unchecked-password",
                 "--threshold", "2", "--shares", "5",
                 "--password-file", str(_write_pw_file(tmp_path / "pw",
                                                       trailing_nl=False)),
@@ -1610,7 +1610,7 @@ class TestCardStamps:
     def test_stamped_cards_still_combine(self, tmp_path: Path, capsys) -> None:
         out = tmp_path / "shares"
         main([
-            "password", "split", "--repo", "alpha", "--no-verify-repo",
+            "password", "split", "--repo", "alpha", "--allow-unchecked-password",
             "--password-file", str(_write_pw_file(tmp_path / "pw")),
             "--output", str(out),
         ])

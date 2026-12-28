@@ -8,7 +8,7 @@
     opens it) before any share is made.
 26. ``password verify`` on a wrong password printed the split command's
     text ("You were about to split a wrong password ... pass
-    --no-verify-repo"); verify has no such flag.
+    --allow-unchecked-password"); verify has no such flag.
 27. ``config check`` warned for a multi-line password file only.  A BOM,
     a space at either end, a tab or a letter outside ASCII is part of the
     password to rustic, and the heir types it from a card: each is now
@@ -113,7 +113,7 @@ def test_verify_of_a_wrong_password_says_so_in_verify_words(
     said = capsys.readouterr().out
     assert "the password in this file does NOT unlock repository 'alpha'" in said
     assert "You were about to split" not in said
-    assert "--no-verify-repo" not in said
+    assert "--allow-unchecked-password" not in said
 
 
 def test_verify_of_wrong_shares_names_the_shares(
@@ -124,7 +124,7 @@ def test_verify_of_wrong_shares_names_the_shares(
     other.write_text("another password altogether\n")
     out = inst.root / "other-shares"
     assert _split(inst, out, "--password-file", str(other),
-                  "--no-verify-repo") == 0
+                  "--allow-unchecked-password") == 0
     capsys.readouterr()
     cards = sorted(out.glob("alpha-share-*-card.txt"))[:2]
     argv = ["--config", str(inst.config), "password", "verify",
@@ -134,7 +134,7 @@ def test_verify_of_wrong_shares_names_the_shares(
     assert main(argv) == 1
     said = capsys.readouterr().out
     assert "the password these 2 share(s) rebuild does NOT unlock" in said
-    assert "--no-verify-repo" not in said
+    assert "--allow-unchecked-password" not in said
 
 
 def test_verify_with_no_keys_folder_does_not_offer_a_split_flag(
@@ -147,7 +147,7 @@ def test_verify_with_no_keys_folder_does_not_offer_a_split_flag(
                  str(inst.key("alpha"))]) == 1
     said = capsys.readouterr().out
     assert "keys directory not found" in said
-    assert "--no-verify-repo" not in said
+    assert "--allow-unchecked-password" not in said
 
 
 # -- 27 ---------------------------------------------------------------------

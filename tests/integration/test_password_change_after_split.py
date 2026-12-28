@@ -223,7 +223,7 @@ def test_verify_says_the_password_does_not_open_the_repository(
                           "--password-file", str(wrong)) == 1
     assert "does NOT unlock repository 'alpha'" in caplog.text
     assert "about to split" not in caplog.text
-    assert "--no-verify-repo" not in caplog.text
+    assert "--allow-unchecked-password" not in caplog.text
 
 
 def test_record_existing_clears_a_refusal_from_an_older_record(

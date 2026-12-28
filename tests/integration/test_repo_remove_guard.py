@@ -2,11 +2,11 @@
 
 A repository's id is minted by ``lcsas repo add`` and burned onto every
 disc (``metadata/<repo_id>/``, ``packs.repo_id`` in the disc catalog).
-``repo remove --force`` deleted the rows of a repository whose packs were
+``repo remove --with-packs`` deleted the rows of a repository whose packs were
 on burned volumes; ``repo add`` of the same mirror then minted a new id,
 and ``stage`` queued every pack to burn again under a second identity.
 
-Now ``repo remove`` (with or without ``--force``) refuses a repository with
+Now ``repo remove`` (with or without ``--with-packs``) refuses a repository with
 a pack on a burned volume and points at ``repo retire``; ``repo add`` of a
 retired repository's mirror says so and offers ``repo activate``; and a
 permitted remove recomputes ``volumes.used_bytes`` and leaves no orphan row.
@@ -73,7 +73,7 @@ def test_remove_of_a_repository_with_burned_packs_is_refused(
     before = _catalog(inst)
     assert any(r for r in before["packs"])
 
-    for argv in (("repo", "remove", "bravo", "--force"),
+    for argv in (("repo", "remove", "bravo", "--with-packs"),
                  ("repo", "remove", "bravo")):
         caplog.clear()
         with caplog.at_level(logging.INFO):
@@ -135,7 +135,7 @@ def test_remove_of_a_never_burned_repository_leaves_no_orphans(
     _confirm_yes(monkeypatch)
 
     with caplog.at_level(logging.INFO):
-        assert inst.lcsas("repo", "remove", "bravo", "--force") == 0
+        assert inst.lcsas("repo", "remove", "bravo", "--with-packs") == 0
     assert "pruned" not in caplog.text, caplog.text
     # The staged ISO image still holds bravo's packs: the owner is told.
     (label,) = inst.labels()

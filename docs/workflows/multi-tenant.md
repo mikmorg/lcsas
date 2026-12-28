@@ -42,7 +42,7 @@ key ID from the mirror's `keys/` directory.
 
 1. `lcsas repo add <name> <mirror_path>` — refuse a path with no rustic
    repository (no `config` file: a typo, or a mirror not mounted), before
-   the catalog is opened, unless `--force` (#968); scan `keys/` for the first
+   the catalog is opened, unless `--allow-no-repository` (#968); scan `keys/` for the first
    key filename; refuse a mirror that is a **retired** repository (its
    recorded key is in the mirror's `keys/`, or, when either side has no key, its
    mirror path is the same): the error names that repository and offers
@@ -85,7 +85,7 @@ mirror registered as a second repository is not supported: a pack ID is
 unique across the catalog, so the second registration finds every pack
 already owned by the first and gets none. `repo add` refuses a mirror
 whose `keys/` holds the key file the catalog records for a repository,
-even with `--force`, and names that repository. For an active
+even with `--allow-no-repository`, and names that repository. For an active
 repository, `lcsas scan` (or a `[repos.<name>]` table named after it)
 joins a table with that mirror to it. For a retired one, `lcsas repo
 activate <catalog ID>` brings it back; a table named after a retired
@@ -121,7 +121,7 @@ the repository), activate it, then run `lcsas scan` (#958).
   - `tests/unit/test_repo_resolution_and_key_records.py::test_repo_add_refuses_a_copy_of_an_active_repository`
     and `tests/unit/test_config_join_unplaced_active.py::test_repo_add_of_the_new_sets_mirror_is_refused`
     — a mirror holding an active repository's recorded key file is
-    refused, with `--force` too, naming that repository (#1166).
+    refused, with `--allow-no-repository` too, naming that repository (#1166).
 - Gaps:
   - No CLI-level test asserts `encryption_key_id` is populated from a
     real `keys/` layout.
@@ -345,20 +345,20 @@ subcommand exists for repositories; the DEPRECATED state lives on
 
 - A registered repository (its name, or the UUID from `lcsas repo list`).
 - None of its packs, pruned or not, on a burned volume.
-- For `--force`: interactive TTY (`yes` confirmation read from stdin).
+- For `--with-packs`: interactive TTY (`yes` confirmation read from stdin).
 
 **Steps:**
 
-1. `lcsas repo remove <repo> [--force]` — look up on the config join, as
+1. `lcsas repo remove <repo> [--with-packs]` — look up on the config join, as
    `repo retire` does (`TableJoin.find`); exit 1 with `not found` if missing. (`cmd_repo_remove` in `src/lcsas/cli/commands/repo.py`)
-2. Refuse, with or without `--force`, when any of its packs (pruned
+2. Refuse, with or without `--with-packs`, when any of its packs (pruned
    included: a pruned pack is still on its discs) is on a burned volume:
    one that has left STAGING, or that has a disc recorded. The error
    counts and names those volumes, says nothing was deleted, and points
    at `lcsas repo retire <repo>`. (`_burned_volume_labels` in
    `src/lcsas/cli/commands/repo.py`)
-3. Without `--force`, refuse when it has any pack in the catalog.
-4. With `--force`, prompt `This deletes from the catalog: repository …,
+3. Without `--with-packs`, refuse when it has any pack in the catalog.
+4. With `--with-packs`, prompt `This deletes from the catalog: repository …,
    N pack(s) and M snapshot(s)`, then `Type 'yes' to confirm`; EOF on
    stdin returns exit 1.
 5. Delete its `volume_packs` links and packs, recompute `used_bytes` of
@@ -372,8 +372,8 @@ subcommand exists for repositories; the DEPRECATED state lives on
 
 - A repository with packs on a burned volume: exit 1, catalog unchanged,
   whatever the flags.
-- Without `--force` on a repository with packs: exit 1.
-- With `--force` after confirmation: row and every row for its `repo_id`
+- Without `--with-packs` on a repository with packs: exit 1.
+- With `--with-packs` after confirmation: row and every row for its `repo_id`
   gone; staged volumes' `used_bytes` count only the packs they still hold.
 - Mirror's key file is **not** touched. An ISO image already staged with
   its packs is not touched either: the command warns, naming the staged
@@ -399,7 +399,7 @@ subcommand exists for repositories; the DEPRECATED state lives on
   - `tests/unit/test_cli_repo.py::TestCmdRepoRemove::test_repo_remove_refuses_pruned_packs_on_a_burned_volume`
   - `tests/unit/test_cli_repo.py::TestCmdRepoRemove::test_repo_remove_with_force_purges_packs`
   - `tests/integration/test_repo_remove_guard.py` — real rustic and
-    xorriso: a burned repository is refused with and without `--force`;
+    xorriso: a burned repository is refused with and without `--with-packs`;
     a staged one is deleted with no orphan row and correct `used_bytes`.
   - `tests/unit/test_multi_tenant.py::test_deleting_repo_does_not_affect_others`
 - Gaps:
@@ -521,7 +521,7 @@ separate archives.
   repository B's packs or read its snapshots even on a shared disc. Rustic
   is the sole mechanism; LCSAS adds no additional layer.
 - **Catalog isolation:** every pack-level query carries `repo_id`;
-  `repo remove --force` does not perturb others
+  `repo remove --with-packs` does not perturb others
   (`test_deleting_repo_does_not_affect_others`).
 - **Restore isolation:** `RestorePlanner` scopes pick lists by snapshot,
   which is scoped by `repo_id`.

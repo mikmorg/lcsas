@@ -738,7 +738,7 @@ def cmd_catalog_backup(args: argparse.Namespace) -> int:
     _open_existing_catalog(db_path).close()
     try:
         made = backup_catalog(
-            db_path, args.dest, force=args.force,
+            db_path, args.dest, force=args.overwrite,
             timeout=_resolve_lock_timeout(args),
         )
     except CatalogBackupError as exc:

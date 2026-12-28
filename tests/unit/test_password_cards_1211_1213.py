@@ -10,7 +10,7 @@
   password card for a set whose split is recorded says so.
 - #1213: ``password card`` checks the password against the repository
   and prints the can-it-be-typed warnings (#968) first.
-- The PR #1244 review: a split after a ``--no-verify-repo`` split asks;
+- The PR #1244 review: a split after a ``--allow-unchecked-password`` split asks;
   the estate card's drift warning prints commands that run as printed;
   a card refused by a key file names the key files that could not be
   read (#481).
@@ -201,14 +201,14 @@ def test_after_a_password_change_the_new_split_still_asks(
 
 
 def test_a_split_after_an_unchecked_split_asks(tmp_path: Path, capsys) -> None:
-    """The review's s1.py: a ``--no-verify-repo`` split after a password
+    """The review's s1.py: a ``--allow-unchecked-password`` split after a password
     change leaves the old key file recorded.  The next split must not
     take that for a password change and replace the cards just handed
     out without a word (#1211)."""
     cfg = _config(tmp_path)
     assert _split(cfg, tmp_path / "s1") == 0
     _change_password(tmp_path, b"new password long enough 12345")
-    assert _split(cfg, tmp_path / "s2", "--no-verify-repo", "--yes") == 0
+    assert _split(cfg, tmp_path / "s2", "--allow-unchecked-password", "--yes") == 0
     handed_out = _split_id(_share_card_files(tmp_path / "s2")[0])
     capsys.readouterr()
 
@@ -410,7 +410,7 @@ def test_a_card_whose_password_does_not_open_the_repository_is_refused(
     assert "could not be read" not in out
     assert (f"lcsas --config {cfg} password verify --repo alpha "
             "--password-file <file>.") in out
-    assert ("To make the card without this check, add --no-verify-repo. No "
+    assert ("To make the card without this check, add --allow-unchecked-password. No "
             "card was printed.") in out
     assert "Unexpected error" not in out
     assert not out_file.exists()
@@ -419,10 +419,10 @@ def test_a_card_whose_password_does_not_open_the_repository_is_refused(
     assert "LCSAS PASSWORD CARD" not in capsys.readouterr().out
 
     # The waiver: the card, and a warning on stderr.
-    assert _card(cfg, "--no-verify-repo") == 0
+    assert _card(cfg, "--allow-unchecked-password") == 0
     captured = capsys.readouterr()
     assert "LCSAS PASSWORD CARD" in captured.out
-    assert "(--no-verify-repo)" in captured.err
+    assert "(--allow-unchecked-password)" in captured.err
 
 
 def test_a_card_with_no_key_files_to_check_against_is_made_with_a_warning(

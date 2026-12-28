@@ -470,6 +470,17 @@ In `lcsas.toml`:
   You may delete the line.
 - A `[repos.""]` or `[collections.""]` table, with no name, is refused.
 
+In scripts and cron jobs, these flags have a new name. The old one fails with
+exit code 2 and names the new one:
+
+| Command | Old flag | New flag |
+|---|---|---|
+| `lcsas catalog backup` | `--force` | `--overwrite` |
+| `lcsas staging clean` | `--force` | `--yes` |
+| `lcsas repo add` | `--force` | `--allow-no-repository` |
+| `lcsas repo remove` | `--force` | `--with-packs` (it still asks; `--yes` answers) |
+| `lcsas password split`, `card` | `--no-verify-repo` | `--allow-unchecked-password` |
+
 Exit codes, for scripts and cron jobs (`lcsas --help` ends with the list):
 
 - `lcsas stage` with nothing new (`No packs need staging.`) exits 0 where it

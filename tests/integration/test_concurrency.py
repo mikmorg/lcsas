@@ -133,7 +133,7 @@ def test_staging_clean_does_not_delete_in_flight_session(tmp_path):
     is committed during the confirm prompt.
 
     A barrier process commits a burn_sessions row for one flagged dir while
-    `staging clean` (without --force) blocks on stdin; the re-check under the
+    `staging clean` (without --yes) blocks on stdin; the re-check under the
     held lock must remove only the still-orphaned dir.
     """
     cfg, db = _write_config(tmp_path)

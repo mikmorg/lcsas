@@ -177,7 +177,7 @@ official test vectors (`vectors.json`); the LCSAS source repository keeps a copy
   against the repository's real `keys/` files (pure-Python scrypt + Poly1305)
   and round-trips the freshly written cards *before* declaring success, so it
   never splits a password that does not unlock the repository or writes a card
-  that does not reconstruct. Pass `--no-verify-repo` only when the mirror's
+  that does not reconstruct. Pass `--allow-unchecked-password` only when the mirror's
   `keys/` is unreachable at split time. Re-check the split any time with
   `lcsas --config ... password verify --repo R --share-file CARD …` (or
   `--password-file FILE`); exit code is the contract.

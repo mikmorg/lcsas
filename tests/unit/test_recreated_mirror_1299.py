@@ -293,7 +293,7 @@ def test_password_split_refuses_a_mirror_made_again(
     capsys.readouterr()
     assert archive.run("password", "split", "--repo", "photos", "--output",
                        str(cards),
-                       *(["--no-verify-repo"] if no_check else [])) == 1
+                       *(["--allow-unchecked-password"] if no_check else [])) == 1
     out = " ".join(capsys.readouterr().out.split())
     assert "is not repository 'photos' any more" in out
     assert out.endswith("No shares were written.")
@@ -308,7 +308,7 @@ def test_record_existing_refuses_a_mirror_made_again(
     _split_config(archive)
     cards = archive.root / "cards"
     assert archive.run("password", "split", "--repo", "photos", "--output",
-                       str(cards), "--no-verify-repo") == 0
+                       str(cards), "--allow-unchecked-password") == 0
     assert archive.run("password", "unsplit", "--repo", "photos",
                        "--yes") == 0
     _repository(archive.mirror, KEY_NEW, SNAP_NEW, b"three" * 9)

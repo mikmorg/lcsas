@@ -111,9 +111,19 @@ _RENAMED_FLAGS = {
     "--catalog-path": "--catalog",
     "--stale-copies": "--stale-discs",
     "--out": "--output",
+    # #1222: a check is skipped with --allow-..., as everywhere else.
+    "--no-verify-repo": "--allow-unchecked-password",
+}
+# Flags renamed on one command only (#1222): command -> {old: new}.
+# --force said nothing of what it forced, and meant five things.
+_RENAMED_COMMAND_FLAGS: dict[tuple[str, ...], dict[str, str]] = {
+    ("repo", "add"): {"--force": "--allow-no-repository"},
+    ("repo", "remove"): {"--force": "--with-packs"},
+    ("staging", "clean"): {"--force": "--yes"},
+    ("catalog", "backup"): {"--force": "--overwrite"},
 }
 # Flags removed before v1.0.0, per command: command -> {flag: line}.
-# Scoped, unlike _RENAMED_FLAGS: --media, --repo and --force are real
+# Scoped, unlike _RENAMED_FLAGS: --repo and --skip-verify are real
 # flags of other commands.  Each fails with exit 2 and its line, never
 # runs (ADR 0005).
 _REMOVED_FLAGS: dict[tuple[str, ...], dict[str, str]] = {
@@ -156,8 +166,13 @@ _REMOVED_FLAGS: dict[tuple[str, ...], dict[str, str]] = {
 _VALUE_OPTIONS = ("--config", "--catalog", "--lock-timeout")
 
 
-def _removed_flag(command: list[str], flag: str) -> str | None:
-    """The "was removed" line for *flag* given to *command*, else None."""
+def _retired_flag(command: list[str], flag: str) -> str | None:
+    """The "was renamed" or "was removed" line for *flag* given to
+    *command*, else None."""
+    for cmd, renames in _RENAMED_COMMAND_FLAGS.items():
+        if tuple(command[:len(cmd)]) == cmd and flag in renames:
+            return (f"lcsas: lcsas {' '.join(cmd)} {flag} was renamed: "
+                    f"use {renames[flag]}")
     for cmd, flags in _REMOVED_FLAGS.items():
         if tuple(command[:len(cmd)]) == cmd and flag in flags:
             return (f"lcsas: lcsas {' '.join(cmd)} {flag} was removed: "
@@ -171,9 +186,10 @@ def renamed_message(argv: list[str]) -> str | None:
     The old commands ``lcsas key`` and ``lcsas copy``, the old
     subcommand ``lcsas restore standalone`` and the old flags fail with
     exit 2 and this message, never run (#934, #1009).  Checked before
-    argparse so no alias exists.  A flag removed from one command
-    (:data:`_REMOVED_FLAGS`, #1208, #1210) fails the same way, with a
-    "was removed" line that says what to do instead.
+    argparse so no alias exists.  A flag renamed on one command
+    (:data:`_RENAMED_COMMAND_FLAGS`, #1222) or removed from it
+    (:data:`_REMOVED_FLAGS`, #1208, #1210) fails the same way; the
+    "was removed" line says what to do instead.
     """
     command: list[str] = []
     skip = False
@@ -186,9 +202,9 @@ def renamed_message(argv: list[str]) -> str | None:
         flag = tok.split("=", 1)[0]
         if flag in _RENAMED_FLAGS:
             return f"lcsas: {flag} was renamed: use {_RENAMED_FLAGS[flag]}"
-        removed = _removed_flag(command, flag) if flag.startswith("--") else None
-        if removed is not None:
-            return removed
+        retired = _retired_flag(command, flag) if flag.startswith("--") else None
+        if retired is not None:
+            return retired
         if tok in _VALUE_OPTIONS:
             skip = True
         elif not tok.startswith("-") and len(command) < 2:
@@ -311,7 +327,7 @@ def build_parser() -> argparse.ArgumentParser:
     repo_add.set_defaults(func=cmd_repo_add)
     repo_add.add_argument("name", help="Repository name (e.g., 'family').")
     repo_add.add_argument("mirror_path", type=Path, help="Path to the local mirror.")
-    repo_add.add_argument("--force", action="store_true",
+    repo_add.add_argument("--allow-no-repository", action="store_true",
                           help="Register mirror_path even though it holds no "
                                "rustic repository (no 'config' file) yet, "
                                "e.g. a mirror that is not mounted now.")
@@ -324,22 +340,22 @@ def build_parser() -> argparse.ArgumentParser:
         help="Delete a repository from the catalog (never one with packs "
              "on a burned volume).",
         description="Delete a repository from the catalog. Refused, even "
-                    "with --force, when any of its packs is on a burned "
-                    "volume: its catalog ID is on those discs. Use "
+                    "with --with-packs, when any of its packs is on a "
+                    "burned volume: its catalog ID is on those discs. Use "
                     "`lcsas repo retire` for a repository whose mirror is "
                     "gone for good.",
     )
     repo_rm.set_defaults(func=cmd_repo_remove)
     repo_rm.add_argument("repo_id", metavar="REPO",
                          help="Repository name (or its catalog ID) to delete.")
-    repo_rm.add_argument("--force", action="store_true",
+    repo_rm.add_argument("--with-packs", action="store_true",
                          help="Also delete its packs and snapshots from the "
                               "catalog when none is on a burned volume. "
                               "Asks you to type 'yes' first.")
     repo_rm.add_argument("--yes", action="store_true",
-                         help="With --force: delete without asking (for "
-                              "scripts). Without a terminal, --force needs "
-                              "--yes.")
+                         help="With --with-packs: delete without asking (for "
+                              "scripts). Without a terminal, --with-packs "
+                              "needs --yes.")
 
     repo_retire = repo_sub.add_parser(
         "retire",
@@ -676,8 +692,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     staging_clean_p.set_defaults(func=cmd_staging_clean)
     staging_clean_p.add_argument(
-        "--force", action="store_true", default=False,
-        help="Skip confirmation prompt.",
+        "--yes", action="store_true", default=False,
+        help="Delete without asking (for scripts).",
     )
 
     # --- location ---
@@ -977,7 +993,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="The backup file to write (e.g. /media/usb/catalog-backup.db).",
     )
     cat_backup_p.add_argument(
-        "--force", action="store_true", default=False,
+        "--overwrite", action="store_true", default=False,
         help="Replace the backup file if it exists.",
     )
 
@@ -1511,7 +1527,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Output directory for share files (default: ./shares-<repository>/).",
     )
     key_split.add_argument(
-        "--no-verify-repo", action="store_true",
+        "--allow-unchecked-password", action="store_true",
         help="Skip checking that the password actually unlocks the repository's "
              "key files. Splitting an unchecked password is dangerous; use "
              "only when the mirror's keys/ is unavailable at split time.",
@@ -1622,7 +1638,7 @@ def build_parser() -> argparse.ArgumentParser:
              "an heir confirm they typed the password correctly.",
     )
     key_card.add_argument(
-        "--no-verify-repo", action="store_true",
+        "--allow-unchecked-password", action="store_true",
         help="Do not check that the password in password_file opens the "
              "repository's key files: the card is then made even when it "
              "does not.",

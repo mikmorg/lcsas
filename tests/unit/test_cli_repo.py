@@ -13,7 +13,7 @@ class TestCmdRepoAdd:
         # First init
         assert main(["init", "--catalog", str(db)]) == 0
 
-        result = main(["--catalog", str(db), "repo", "add", "--force", "family",
+        result = main(["--catalog", str(db), "repo", "add", "--allow-no-repository", "family",
                        str(tmp_path / "mirror")])
         assert result == 0
         out = capsys.readouterr().out
@@ -42,8 +42,8 @@ class TestCmdRepoAddEdges:
         would make every later ``--repo dup`` ambiguous."""
         db = tmp_path / "test.db"
         main(["init", "--catalog", str(db)])
-        r1 = main(["--catalog", str(db), "repo", "add", "--force", "dup", "/p1"])
-        r2 = main(["--catalog", str(db), "repo", "add", "--force", "dup", "/p2"])
+        r1 = main(["--catalog", str(db), "repo", "add", "--allow-no-repository", "dup", "/p1"])
+        r2 = main(["--catalog", str(db), "repo", "add", "--allow-no-repository", "dup", "/p2"])
         assert r1 == 0
         assert r2 == 1
 
@@ -62,8 +62,10 @@ class TestCmdRepoList:
         """Lists registered repos with IDs."""
         db = tmp_path / "test.db"
         main(["init", "--catalog", str(db)])
-        main(["--catalog", str(db), "repo", "add", "--force", "family", "/mnt/mirror/family"])
-        main(["--catalog", str(db), "repo", "add", "--force", "work", "/mnt/mirror/work"])
+        main(["--catalog", str(db), "repo", "add", "--allow-no-repository",
+              "family", "/mnt/mirror/family"])
+        main(["--catalog", str(db), "repo", "add", "--allow-no-repository",
+              "work", "/mnt/mirror/work"])
         capsys.readouterr()  # clear
 
         result = main(["--catalog", str(db), "repo", "list"])
@@ -78,7 +80,8 @@ class TestCmdRepoListEdges:
         db = tmp_path / "test.db"
         main(["init", "--catalog", str(db)])
         for i in range(10):
-            main(["--catalog", str(db), "repo", "add", "--force", f"repo{i}", f"/mnt/{i}"])
+            main(["--catalog", str(db), "repo", "add", "--allow-no-repository",
+                  f"repo{i}", f"/mnt/{i}"])
         capsys.readouterr()
 
         result = main(["--catalog", str(db), "repo", "list"])
@@ -108,7 +111,8 @@ class TestCmdRepoRemove:
         """repo remove deletes the row and logs a success message."""
         db = tmp_path / "test.db"
         main(["init", "--catalog", str(db)])
-        main(["--catalog", str(db), "repo", "add", "--force", "family", str(tmp_path / "mirror")])
+        main(["--catalog", str(db), "repo", "add", "--allow-no-repository",
+              "family", str(tmp_path / "mirror")])
         repo_id = _get_repo_id_by_name(str(db), "family")
         capsys.readouterr()  # clear
 
@@ -143,7 +147,7 @@ class TestCmdRepoRemove:
         self, tmp_path, capsys
     ):
         """repo remove refuses while a pack sits on a burned volume (#962),
-        and points at `repo retire` rather than --force."""
+        and points at `repo retire` rather than --with-packs."""
         from lcsas.db.connection import get_connection
         from lcsas.db.packs import register_pack
         from lcsas.db.volume_packs import bulk_link_packs
@@ -152,7 +156,8 @@ class TestCmdRepoRemove:
 
         db = tmp_path / "test.db"
         main(["init", "--catalog", str(db)])
-        main(["--catalog", str(db), "repo", "add", "--force", "family", str(tmp_path / "mirror")])
+        main(["--catalog", str(db), "repo", "add", "--allow-no-repository",
+              "family", str(tmp_path / "mirror")])
         repo_id = _get_repo_id_by_name(str(db), "family")
 
         # Add an active pack on a non-deprecated volume.
@@ -195,7 +200,7 @@ class TestCmdRepoRemove:
     def test_repo_remove_with_force_purges_packs(
         self, tmp_path, capsys, monkeypatch
     ):
-        """repo remove --force deletes a never-burned repository's packs,
+        """repo remove --with-packs deletes a never-burned repository's packs,
         their links to a staged volume, and the repo (#962)."""
         from lcsas.db.connection import get_connection
         from lcsas.db.packs import list_packs, register_pack
@@ -206,7 +211,8 @@ class TestCmdRepoRemove:
 
         db = tmp_path / "test.db"
         main(["init", "--catalog", str(db)])
-        main(["--catalog", str(db), "repo", "add", "--force", "family", str(tmp_path / "mirror")])
+        main(["--catalog", str(db), "repo", "add", "--allow-no-repository",
+              "family", str(tmp_path / "mirror")])
         repo_id = _get_repo_id_by_name(str(db), "family")
 
         conn = get_connection(str(db))
@@ -226,11 +232,11 @@ class TestCmdRepoRemove:
         finally:
             conn.close()
 
-        # --force prompts via input(); auto-confirm.
+        # --with-packs prompts via input(); auto-confirm.
         monkeypatch.setattr("builtins.input", lambda _prompt="": "yes")
         capsys.readouterr()  # clear
 
-        result = main(["--catalog", str(db), "repo", "remove", repo_id, "--force"])
+        result = main(["--catalog", str(db), "repo", "remove", repo_id, "--with-packs"])
         assert result == 0
         out = capsys.readouterr().out
         assert "Deleted repository 'family'" in out
@@ -262,7 +268,7 @@ class TestCmdRepoRemove:
         """#962: a pruned pack on a burned volume is still on that disc.
 
         Only non-pruned packs were checked, so a repository whose burned
-        packs had all been pruned was deleted without --force.
+        packs had all been pruned was deleted without --with-packs.
         """
         from lcsas.db.packs import bulk_mark_pruned, register_pack
         from lcsas.db.repos import list_repos
@@ -272,7 +278,8 @@ class TestCmdRepoRemove:
 
         db = tmp_path / "test.db"
         main(["init", "--catalog", str(db)])
-        main(["--catalog", str(db), "repo", "add", "--force", "family", str(tmp_path / "m")])
+        main(["--catalog", str(db), "repo", "add", "--allow-no-repository",
+              "family", str(tmp_path / "m")])
         repo_id = _get_repo_id_by_name(str(db), "family")
         conn = get_connection(str(db))
         try:
@@ -290,7 +297,7 @@ class TestCmdRepoRemove:
         monkeypatch.setattr("builtins.input", lambda _prompt="": "yes")
         capsys.readouterr()
 
-        for argv in ([], ["--force"]):
+        for argv in ([], ["--with-packs"]):
             rc = main(["--catalog", str(db), "repo", "remove", "family", *argv])
             assert rc == 1, argv
             out = capsys.readouterr().out
@@ -314,10 +321,11 @@ class TestCmdRepoRemoveEdges:
         assert "not found" in out.lower()
 
     def test_remove_with_packs_needs_force(self, tmp_path, capsys):
-        """Removing repo with active packs without --force fails."""
+        """Removing repo with active packs without --with-packs fails."""
         db = tmp_path / "test.db"
         main(["init", "--catalog", str(db)])
-        main(["--catalog", str(db), "repo", "add", "--force", "packed", "/mnt/packed"])
+        main(["--catalog", str(db), "repo", "add", "--allow-no-repository",
+              "packed", "/mnt/packed"])
 
         conn = get_connection(db)
         from lcsas.db.repos import list_repos

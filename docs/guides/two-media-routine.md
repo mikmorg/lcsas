@@ -298,7 +298,7 @@ Delete the ISO images in `~/burn`: the yearly read
 ### 8. Keep a copy off the server
 
 ```bash
-lcsas catalog backup /srv/lcsas/backup/catalog-backup.db --force
+lcsas catalog backup /srv/lcsas/backup/catalog-backup.db --overwrite
 ```
 
 Copy that file, `lcsas.toml` and the receipts to a stick or to the writer

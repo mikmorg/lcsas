@@ -4,7 +4,8 @@
 21. ``pack unprune`` accepted a pack that is not in the mirror, with no
     word; the next scan marked it pruned again.
 22. ``repo add x /nonexistent`` registered it.  A path with no rustic
-    repository (no ``config`` file) is refused unless ``--force``.
+    repository (no ``config`` file) is refused unless
+    ``--allow-no-repository``.
 23. Renaming a ``[repos.X]`` table in the config only: new discs named
     the set by the new name while the catalog and the old discs kept the
     old one, and ``config check`` said nothing.  It now warns.
@@ -120,7 +121,7 @@ def test_repo_add_refuses_a_path_with_no_repository(
     with caplog.at_level(logging.INFO):
         assert inst.lcsas("repo", "add", "other", str(path)) == 1
     assert f"{path} holds no rustic repository (no 'config' file)" in caplog.text
-    assert "--force" in caplog.text
+    assert "--allow-no-repository" in caplog.text
     assert not inst.query("SELECT 1 FROM repositories WHERE name = 'other'")
 
 
@@ -129,7 +130,8 @@ def test_repo_add_force_registers_a_mirror_not_there_yet(
 ) -> None:
     inst = _install(tmp_path / "x")
     path = tmp_path / "not-mounted-yet"
-    assert inst.lcsas("repo", "add", "other", str(path), "--force") == 0
+    assert inst.lcsas("repo", "add", "other", str(path),
+                      "--allow-no-repository") == 0
     assert inst.query("SELECT 1 FROM repositories WHERE name = 'other'")
 
 

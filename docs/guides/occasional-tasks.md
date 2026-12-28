@@ -737,7 +737,7 @@ lcsas catalog backup /media/$USER/USBSTICK/catalog-backup.db
 
 It is safe while cron runs `lcsas scan` or `lcsas stage`: it waits for a
 command that is writing the catalog, and copies it whole. It does not
-replace a file that is already there; add `--force` to replace an older
+replace a file that is already there; add `--overwrite` to replace an older
 backup. Do not copy `catalog.db` by hand while a command runs: the copy can
 miss the latest changes, which are kept in a second file beside it.
 

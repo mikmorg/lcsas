@@ -61,7 +61,7 @@ def newer_delete_mode_master(tmp_path: Path) -> Path:
     ["repo", "list"],
     ["volume", "impact", "X"],
     ["pack", "unprune", "ab"],
-    ["repo", "add", "--force", "x", "/nowhere/x"],
+    ["repo", "add", "--allow-no-repository", "x", "/nowhere/x"],
 ])
 def test_a_newer_master_keeps_its_journal_mode(
     newer_delete_mode_master: Path, argv: list[str],

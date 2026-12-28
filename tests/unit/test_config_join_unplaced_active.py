@@ -222,7 +222,7 @@ def test_password_split_is_refused_and_writes_nothing(
     db, cfg = _cli_state(tmp_path)
     out = tmp_path / "shares"
     assert main(["--config", str(cfg), "password", "split", "--repo",
-                 "photos", "--no-verify-repo", "--threshold", "2",
+                 "photos", "--allow-unchecked-password", "--threshold", "2",
                  "--shares", "3", "--output", str(out)]) == 1
     mirror = tmp_path / "photos-new"
     assert f"{_refused(mirror)} No shares were written." in caplog.text
