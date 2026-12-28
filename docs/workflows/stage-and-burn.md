@@ -1075,7 +1075,8 @@ on-disc RS03 layout. No `-n` is passed (BURN-07): RS03
 augmented images cannot take a redundancy setting — dvdisaster pads the
 image to the smallest medium (CD → DVD → DVD9 → BD25 → BD50 →
 BDXL100) that leaves it at least 8 parity roots, and the padding *is*
-the effective redundancy (logged per volume after augmentation).
+the error correction (its share of the size of the data is logged per
+volume after augmentation).
 dvdisaster 0.79.10 does take `--debug -n <sectors>` to force a medium
 size, but `lcsas-ecc augment` has no such option, and dvdisaster warns
 that a forced size can make a damaged image harder to recover; so
