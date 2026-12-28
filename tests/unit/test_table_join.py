@@ -466,16 +466,31 @@ def test_two_tables_on_one_path_are_both_refused(tmp_path: Path) -> None:
 
 
 def test_a_clash_that_differs_only_by_case(tmp_path: Path) -> None:
-    """[repos.photos] places by name; [repos.Photos] reaches the same row
-    by name ignoring case, in the same step: both are refused."""
+    """#1217: [repos.photos] is 'photos' by its exact name; only
+    [repos.Photos], which reaches the same row by name ignoring case, a
+    later step, is refused."""
     conn = catalog(("id-p", "photos", "", ""))
     join = TableJoin.of(conn, config(tmp_path, photos="/m/a", Photos="/m/b"),
                         reads=Reads.NONE)
-    assert placed(join) == {}
-    assert set(join.refused) == {"photos", "Photos"}
+    assert placed(join) == {"photos": "id-p"}
+    assert set(join.refused) == {"Photos"}
     assert join.refused["Photos"].startswith(
         "[repos.Photos]: its name, ignoring case, is the name of catalog "
         "repository 'photos' (id-p), which [repos.photos] also joins.")
+
+
+def test_a_catalog_id_goes_before_a_name_in_another_case(
+    tmp_path: Path,
+) -> None:
+    """#1217: [repos.id-p] is the row by its catalog ID, a step before
+    [repos.PHOTOS] by its name ignoring case."""
+    conn = catalog(("id-p", "photos", "", ""))
+    join = TableJoin.of(conn, config(
+        tmp_path, PHOTOS="/m/a", **{"id-p": "/m/b"}), reads=Reads.NONE)
+    assert placed(join) == {"id-p": "id-p"}
+    assert join.evidence("id-p") == "catalog ID"
+    assert set(join.refused) == {"PHOTOS"}
+    assert "which [repos.id-p] also joins" in join.refused["PHOTOS"]
 
 
 # ---------------------------------------------------------------------------

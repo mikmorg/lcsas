@@ -162,7 +162,8 @@ catalog ID is the one name that never collides.
 Which catalog repository each repository table is. One ordered rule decides
 it: the mirror path first; then the catalog name of an active repository,
 then the catalog ID, then the catalog name of an active repository ignoring
-case; then, for `scan`, the key files in the mirror. A table the join cannot
+case; then, for `scan`, the key files in the mirror. Each step looks only at
+the tables the steps before it left open. A table the join cannot
 place without guessing is refused, naming every candidate, and `stage` and
 `meta build` then refuse to run. One repository has at most one table.
 _Avoid_: resolve, match (for this decision)

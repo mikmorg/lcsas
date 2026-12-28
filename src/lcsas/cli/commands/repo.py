@@ -99,6 +99,11 @@ def cmd_repo_add(args: argparse.Namespace) -> int:
         for existing in existing_repos:
             if existing.name == args.name:
                 clash = f"name '{args.name}'"
+            elif existing.name.lower() == args.name.lower():
+                # #1217: a table or a --repo word is also found ignoring
+                # case, so the two would be mistaken for each other.
+                clash = (f"name '{existing.name}', which differs from "
+                         f"'{args.name}' only by case,")
             elif same_mirror_path(existing.mirror_path, mirror):
                 clash = f"mirror path {mirror}"
             else:

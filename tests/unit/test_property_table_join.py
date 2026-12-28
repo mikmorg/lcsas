@@ -9,6 +9,9 @@ often.  Every archive must keep the join's invariants:
   ``repository``, and a refused table is on neither side;
 - I4: a retired repository is placed only by its mirror path or its
   catalog ID (no key files here: reads stop at PATHS);
+- #1217: a table whose exact name is one active row's, and which no
+  mirror path placed, is that row, unless a mirror path gave the row
+  another table: no name in another case and no catalog ID takes it;
 - I7: the order of the tables and of the rows changes nothing;
 - I8: ``find(t)`` is ``repository(t)`` for a table name, and
   ``find(ref(r))`` is ``r`` for every row whose catalog ID is not
@@ -99,6 +102,23 @@ def test_the_join_is_one_to_one_and_its_own_inverse(
         assert names[repo.repo_id] == table
         if repo.status == "retired":  # I4
             assert join.evidence(table) in ("mirror path", "catalog ID")
+
+
+@examples(100)
+@given(_rows, _tables)
+def test_an_exact_name_is_never_refused_for_a_later_step(
+    rows: list[tuple[str, str, bool]], tables: dict[str, str],
+) -> None:
+    join = _join(rows, tables)
+    by_path = {join.repository(t) for t in join.config_names().values()
+               if join.evidence(t) == "mirror path"}
+    paths = {r.mirror_path for r in join.repositories}
+    for table, mirror in tables.items():
+        named = [r for r in join.repositories
+                 if r.name == table and r.status == "active"]
+        if mirror in paths or len(named) != 1 or named[0] in by_path:
+            continue
+        assert join.repository(table) == named[0]
 
 
 @examples(100)

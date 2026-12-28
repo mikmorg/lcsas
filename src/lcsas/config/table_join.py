@@ -12,8 +12,10 @@ rule, and answers every question about it from that one decision:
 
 1. **mirror path**, compared lexically; then (reads ``PATHS`` and up)
    resolved.  Rows of any status.
-2. **name**: the catalog name of an *active* row, then a catalog ID of
-   any status, then the catalog name of an active row ignoring case.
+2. **name**, three steps: the catalog name of an *active* row; then a
+   catalog ID of any status; then the catalog name of an active row
+   ignoring case.  So ``[repos.photos]`` is 'photos', and only a
+   ``[repos.Photos]`` beside it is refused (#1217).
 3. **key file** (reads ``KEY_FILES``): the catalog's recorded key id
    among the file names in the mirror's ``keys/`` (#982).  Before it, a
    table placed by its name is refused when its mirror holds the key
@@ -805,7 +807,9 @@ class _Placement:
         self._round(self._lexical_path)
         if self.reads >= Reads.PATHS:
             self._round(self._resolved_path)
-        self._round(self._name)
+        self._round(self._exact_name)
+        self._round(self._catalog_id)
+        self._round(self._folded_name)
         if self.reads >= Reads.KEY_FILES:
             self._names_against_key_files()
             self._round(self._key_file)
@@ -993,17 +997,24 @@ class _Placement:
             return None, _SILENT
         return (_resolved(path) if found else None), _ANSWERED
 
-    def _name(self, table: str) -> _Candidate | None:
-        active = [r for r in self.rows if r.status != REPO_STATUS_RETIRED]
-        named = [r for r in active if r.name == table]
+    def _active(self) -> list[Repository]:
+        return [r for r in self.rows if r.status != REPO_STATUS_RETIRED]
+
+    def _exact_name(self, table: str) -> _Candidate | None:
+        named = [r for r in self._active() if r.name == table]
         if len(named) > 1:
             raise TableRefusedError(_named(named, table))
-        if named:
-            return _Candidate(named[0], "name")
+        return _Candidate(named[0], "name") if named else None
+
+    def _catalog_id(self, table: str) -> _Candidate | None:
         by_id = [r for r in self.rows if r.repo_id == table]
-        if by_id:
-            return _Candidate(by_id[0], "catalog ID")
-        folded = [r for r in active if r.name.lower() == table.lower()]
+        return _Candidate(by_id[0], "catalog ID") if by_id else None
+
+    def _folded_name(self, table: str) -> _Candidate | None:
+        """The last name step; a table it leaves open whose name is a
+        retired row's is noted (:attr:`retired_by_name`)."""
+        folded = [r for r in self._active()
+                  if r.name.lower() == table.lower()]
         if len(folded) > 1:
             raise TableRefusedError(
                 f"'{table}' matches {len(folded)} repositories; use its "

@@ -48,9 +48,9 @@ key ID from the mirror's `keys/` directory.
    mirror path is the same): the error names that repository and offers
    `lcsas repo activate <name>`, because its packs are on discs under its
    catalog ID and a new ID would burn every pack again (#962). Then refuse
-   a name or mirror path another repository already has (the error names
-   that repository; the schema has no UNIQUE index, so the command checks,
-   #685), generate the UUID, INSERT into `repositories`.
+   a name or mirror path another repository already has, a name that
+   differs only by case included (the error names that repository; the
+   schema has no UNIQUE index, so the command checks, #685, #1217), generate the UUID, INSERT into `repositories`.
    (`cmd_repo_add` in `src/lcsas/cli/commands/repo.py`)
 2. `register_repo()` writes `repo_id`, `name`, absolute `mirror_path`,
    and `encryption_key_id`. (`register_repo` in `src/lcsas/db/repos.py`)
