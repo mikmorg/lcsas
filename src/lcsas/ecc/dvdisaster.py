@@ -671,7 +671,11 @@ class LcsasEccRunner(SubprocessRunnerBase):
 
         Only exit 2 blames the image.  Exit 3 is also out of memory or an
         I/O error, and a killed process ends up here too (#1221 review)."""
-        stderr = (result.stderr or "").strip()
+        # Without its progress lines ("lcsas-ecc: checking: 12 %", #1219).
+        stderr = "\n".join(
+            line for line in (result.stderr or "").splitlines()
+            if not line.endswith(" %")
+        ).strip()
         error: type[ToolError] = ToolError
         if result.returncode == 2:
             error = EccImageError

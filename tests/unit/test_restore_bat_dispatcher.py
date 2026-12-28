@@ -411,6 +411,30 @@ def test_restore_bat_stop_banner_prints_the_folder_verbatim():
     assert body[kept + 1] == "echo    !TARGET!", body[kept:kept + 2]
 
 
+def test_restore_bat_disk_full_names_the_pack_cache():
+    """#1219: exit 74 named only the restore folder, not the other thing
+    that fills the drive.  Only when there is a pack cache."""
+    code = _code(RESTORE_BAT.read_text())
+    body = code[code.index(":tier1_stopped"):]
+    at = body.index('if "%RC%"=="74" if defined CACHE_OK (')
+    assert body[at + 1:at + 6] == [
+        "echo  The pack cache, the copies of the discs read so far, is in",
+        "echo    !LCSAS_PACK_CACHE_DIR!",
+        "echo  What is in it can be deleted to make room; the restore then",
+        "echo  asks for those discs again.",
+        ")"]
+
+
+def test_restore_bat_check_disc_says_a_repair_takes_hours():
+    """#1219: said before the repair starts, with what a stopped one
+    leaves."""
+    code = "\n".join(_code(RESTORE_BAT.read_text()))
+    said = code.index("For a full disc this can take hours.")
+    assert (code.index("[check-disc] repairing in place") < said
+            < code.index("!CHECK_IMG!.part can be deleted.")
+            < code.index('"!ECC_BIN!" fix "!CHECK_IMG!"'))
+
+
 # ---------------------------------------------------------------------
 # rc6 PR B2 (drill #476): the Windows journey from a disc.
 # ---------------------------------------------------------------------

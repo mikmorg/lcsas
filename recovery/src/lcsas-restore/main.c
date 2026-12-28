@@ -604,16 +604,18 @@ main(int argc, char **argv)
 
     /* T1C-01: optional ceiling on adaptive JSON token-buffer memory.
      * Defaults to 2 GiB, 256 MiB with 32-bit addresses (see
-     * lcsas_json_max_tok_bytes); LCSAS_MAX_JSON_MIB overrides it.  This is both a test seam (clamp it tiny to force the
-     * "too large for tier-1" path) and an escape hatch on memory-starved
-     * 32-bit hosts. */
+     * lcsas_json_max_tok_bytes); LCSAS_MAX_JSON_MIB overrides it, up to
+     * what a size_t holds (4096 is more, with 32 bits).  This is both a
+     * test seam (clamp it tiny to force the "too large for tier-1" path)
+     * and the way to restore a very big folder. */
     {
         const char *env = getenv("LCSAS_MAX_JSON_MIB");
         if (env && *env) {
             char *endp = NULL;
             unsigned long mib = strtoul(env, &endp, 10);
             if (endp && *endp == '\0' && mib > 0) {
-                lcsas_json_max_tok_bytes = (size_t)mib * 1024UL * 1024UL;
+                lcsas_json_max_tok_bytes = mib > ((size_t)-1 >> 20)
+                    ? (size_t)-1 : (size_t)mib << 20;
                 if (verbose) {
                     fprintf(stderr,
                             "[lcsas-restore] JSON token-buffer ceiling: "

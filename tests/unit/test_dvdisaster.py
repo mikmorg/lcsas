@@ -834,3 +834,17 @@ class TestSelectEccRunner:
         )
         runner = select_ecc_runner(require_augment=True)
         assert isinstance(runner, SubprocessDVDisasterRunner)
+
+
+def test_lcsas_ecc_failure_leaves_out_the_progress_lines(tmp_path) -> None:
+    """#1219: lcsas-ecc says how far it is on stderr; the error an owner
+    reads holds only what went wrong."""
+    iso = tmp_path / "d.iso"
+    iso.write_bytes(b"x")
+    done = MagicMock(
+        returncode=3,
+        stderr="lcsas-ecc: checking: 12 %\nlcsas-ecc: out of memory\n")
+    with patch("subprocess.run", return_value=done), \
+            pytest.raises(RuntimeError) as exc:
+        LcsasEccRunner().verify_iso(iso)
+    assert str(exc.value).endswith("(exit 3): lcsas-ecc: out of memory")

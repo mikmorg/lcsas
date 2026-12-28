@@ -6495,7 +6495,8 @@ tier_ended() {
                 write_session_log "$1" disk-full
                 printf '[tier %s] the disk is full.  Free some space (or restore to a\n' "$1" >&2
                 printf '         bigger disk), then carry on as below.\n' >&2
-                if [ -d "${LCSAS_PACK_CACHE_DIR:-}/data" ]; then
+                if [ -n "${LCSAS_PACK_CACHE_DIR:-}" ] \
+                        && [ -d "$LCSAS_PACK_CACHE_DIR/data" ]; then
                     # #1219: often the biggest thing on that disk.
                     printf '         The pack cache, the copies of the discs read so far, is in\n' >&2
                     printf '           %s\n' "$LCSAS_PACK_CACHE_DIR" >&2
