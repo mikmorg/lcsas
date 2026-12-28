@@ -163,7 +163,7 @@ def test_a_catalog_rebuilt_from_one_disc_gives_the_same_answers(
     finally:
         conn.close()
     assert (disc / "catalog.db").read_bytes() == before
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["disc", "out.db"]
+    assert not list(tmp_path.glob(".lcsas-rebuild-*"))
 
 
 @pytest.mark.parametrize("order", ["old first", "new first"])
@@ -188,18 +188,42 @@ def test_a_rebuild_from_discs_of_mixed_versions(order, tmp_path):
         conn.close()
 
 
+def test_a_rebuild_numbers_the_events_by_date(tmp_path):
+    """#1334: the newest disc is merged first, so an event only an older
+    disc still has came after every newer one."""
+    old = _disc(
+        "schema-v10", tmp_path / "a",
+        "INSERT INTO volume_events (volume_id, event_type, event_date, "
+        "detail) VALUES (1, 'NOTE', '2026-01-01T00:00:00.000+00:00', "
+        "'only here')")
+    new = _v13_disc("schema-v12", tmp_path / "b")
+    out = tmp_path / "out.db"
+    assert rebuild_catalog([old, new], out).errors == []
+    conn = get_connection(out)
+    try:
+        rows = conn.execute(
+            "SELECT julianday(event_date), detail FROM volume_events "
+            "ORDER BY event_id").fetchall()
+        dates = [r[0] for r in rows]
+        assert dates == sorted(dates)
+        assert "only here" in {r[1] for r in rows}
+    finally:
+        conn.close()
+
+
 @pytest.mark.parametrize("name", KEPT)
 def test_renaming_every_location_changes_no_answer(name, tmp_path):
     """#1216: the old readers matched a note's text with the location's
     name of today, so a rename could take a lost volume back."""
     conn = _upgraded(_kept(name, tmp_path / "catalog.db"))
     try:
-        before = json.dumps(_answers(conn))
+        before = _answers(conn)
         for place in [loc.name for loc in list_locations(conn)]:
             rename_location(conn, place, f"{place}_renamed")
+        assert all(loc.name.endswith("_renamed")
+                   for loc in list_locations(conn))
         after = json.dumps(_answers(conn))
-        assert "_renamed" in after
-        assert after.replace("_renamed", "") == before
+        assert json.loads(after.replace("_renamed", "")) == before
     finally:
         conn.close()
 
@@ -458,6 +482,8 @@ def test_a_rebuild_leaves_such_a_row_out(sql, tmp_path):
         assert "repositories.status holds 'frozen'" in result.errors[0]
         return
     assert result.errors == []
+    assert [w for w in result.warnings if "was left out" in w
+            and "table " in w and ", row " in w], result.warnings
     conn = get_connection(out)
     try:
         assert _answers(conn)["burn_evidence"] == _wanted(

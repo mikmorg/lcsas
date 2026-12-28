@@ -108,11 +108,12 @@ Which version added what is in the comments of `src/lcsas/db/schema.py`;
 the parts a restore reads, which never change, are in
 [`recovery/docs/FORMAT.txt`](../recovery/docs/FORMAT.txt) ("LCSAS CATALOG").
 
-> What a status means is stored, never read from the text of an event
-> (schema v13, #1334, [ADR 0003](adr/0003-lost-volumes-are-not-a-schema-state.md)).
+> What a status means (why a volume is deprecated, whether its burn is
+> unknown, its consolidation, when a disc was retired or put back) is stored
+> in columns, not read from the text of an event (schema v13, #1334, [ADR 0003](adr/0003-lost-volumes-are-not-a-schema-state.md)).
 > The catalog of a disc burned before is never changed, so
-> `src/lcsas/db/old_catalogs.py` reads those texts for it, and for the
-> upgrade. No other module does.
+> `src/lcsas/db/old_catalogs.py` reads those facts from the texts for
+> it, and for the upgrade.
 
 > The `key_escrow` table records *that* a repository's password was split into
 > a K-of-N SLIP-0039 set (and when) — it never stores the shares or the

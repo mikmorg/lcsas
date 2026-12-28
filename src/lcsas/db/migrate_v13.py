@@ -305,22 +305,24 @@ def _build_again(conn: sqlite3.Connection, table: str, text: str) -> None:
     new = f"{table}_v13"
     made = text.replace(f"{table} (", f"{new} (", 1)
     old = columns(conn, table)
-    conn.execute(made)
+    # One cursor, as the older steps use: a test watches it (#822).
+    cur = conn.cursor()
+    cur.execute(made)
     shared = ", ".join(
-        str(r[1]) for r in conn.execute(f"PRAGMA table_info({new})").fetchall()
+        str(r[1]) for r in cur.execute(f"PRAGMA table_info({new})").fetchall()
         if str(r[1]) in old)
     counter = None
     if "AUTOINCREMENT" in text:
-        counter = conn.execute(
+        counter = cur.execute(
             "SELECT seq FROM sqlite_sequence WHERE name = ?", (table,)
         ).fetchone()
-    conn.execute(f"INSERT INTO {new} ({shared}) SELECT {shared} "
-                 f"FROM {table} ORDER BY rowid")
-    conn.execute(f"DROP TABLE {table}")
-    conn.execute(f"ALTER TABLE {new} RENAME TO {table}")
+    cur.execute(f"INSERT INTO {new} ({shared}) SELECT {shared} "
+                f"FROM {table} ORDER BY rowid")
+    cur.execute(f"DROP TABLE {table}")
+    cur.execute(f"ALTER TABLE {new} RENAME TO {table}")
     if counter is not None:
-        highest = max(int(counter[0]), int(conn.execute(
+        highest = max(int(counter[0]), int(cur.execute(
             f"SELECT COALESCE(MAX(rowid), 0) FROM {table}").fetchone()[0]))
-        conn.execute("DELETE FROM sqlite_sequence WHERE name = ?", (table,))
-        conn.execute("INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)",
-                     (table, highest))
+        cur.execute("DELETE FROM sqlite_sequence WHERE name = ?", (table,))
+        cur.execute("INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)",
+                    (table, highest))

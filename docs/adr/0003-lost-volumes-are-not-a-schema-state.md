@@ -190,8 +190,11 @@ of a note's words could change what a volume is.
    6 says the newest deprecating note decides, the cause does: it is cleared
    when the volume comes back, and written again when it is deprecated again.
 3. The notes are still written, in the same words. They are the history a
-   person reads. No code may take a fact from them
-   (`tests/unit/test_volume_status_writers.py`).
+   person reads. No code takes one of the facts above from their text, but
+   for item 4 (`tests/unit/test_volume_status_writers.py`). Other parts of
+   an event's detail are still read, and this ADR does not change that: the
+   JSON of an imported burn receipt, the date of the check in a receipt's
+   failure, and the words that marked an ISO image check before schema v12.
 4. The catalog of a disc burned before v13 has only the notes, and is never
    changed. One module, `src/lcsas/db/old_catalogs.py`, reads them there, by
    the rules of decision 2. The upgrade fills the columns with the same
