@@ -115,16 +115,20 @@ def _owner_line(label: str, text: str) -> list[str]:
 
     One line, cut to the card width, never wrapped: the share combiners
     read a run of lines that are nearly all share words as a share, and
-    the owner's text may be such words.  *label* ends in a colon, which is
-    no share word, and what fits beside it is less than a share.  Keep two
+    the owner's text may be such words.  A line they would read as a share
+    by itself is cut further, to fewer words than a share has.  Keep two
     such lines apart on a share card: together they could be one.
     """
+    from lcsas.keyshare import is_share_line
+
     text = " ".join(text.split())
     if not text:
         return []
     room = _CARD_WIDTH - len(label) - 1
     if len(text) > room:
         text = text[:room - 3].rstrip() + "..."
+    while is_share_line(f"{label} {text}") or len(text) > room:
+        text = text.removesuffix("...").rsplit(" ", 1)[0] + "..."
     return [f"{label} {text}"]
 
 

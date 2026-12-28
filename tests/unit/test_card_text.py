@@ -397,6 +397,9 @@ OWNERS = [
     (_words_of_four(40), _words_of_four(50, skip=40)),
     (_words_of_four(9), _words_of_four(9, skip=9)),
     ("owner", "academic acid"),
+    # 14 tokens with the label, few of them no share words: fits the width,
+    # and read alone it is a share with bad words.
+    (_words_of_four(10) + " a b", _words_of_four(10, skip=10) + " a b"),
     ("Jane\nSmith", "Family photographs and home videos from 1998 on,\n"
                     "scanned letters and papers"),
 ]
