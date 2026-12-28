@@ -127,12 +127,12 @@ kits.
   every step. They were rewritten for #1223 and have not been run against a
   real writer yet: note where the file and the screen disagree.
   - It takes you from making the disc as an owner does
-    (`build_kit.py --real-media --media <type>`, `lcsas burn`, two more copies
+    (`build_kit.py --real-media --media <type> --fill 92`, `lcsas burn`, two more copies
     to damage, the META disc), through the heir's restore from the real drive
     and the disc swap without ENTER (#455), to damage below and above the ECC
     threshold and the repair with the META disc's own tools.
-  - Its discs are to be filled past 90% (owner, 2026-12-21, on #1303). If the
-    kit in the rc has no option for that yet, ask the lab before you burn.
+  - Its discs are filled past 90% (owner, 2026-12-21, on #1303): that is what
+    `--fill 92` does.
   - Steps 3 and 4 pass only when `verify_restore.py` exits 0. Step 5
     passes when neither `--check-disc` nor the restore exits 0 and
     `verify_restore.py` shows no DIFFERS line.

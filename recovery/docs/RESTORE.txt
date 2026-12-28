@@ -592,7 +592,11 @@ file RESTORE_FAILURES.txt in the folder you restored into: one line
 per item, with the path and the reason.  At the end the restore says
 how many there were.  Each restore writes the file anew: one that an
 earlier restore left in the folder is removed when the next one
-starts.
+starts.  A file of your own with that name, at the top of the restore
+folder, is replaced by the list.  It is still on the discs: a restore
+with nothing to list brings it back, and rustic and restic write no
+such list (RESTORE_STANDARD_TOOLS.txt).  An old list that was backed
+up with your files is deleted at the end of the restore.
 
 Not a problem (the restore still counts as complete, exit code 0):
 
@@ -936,10 +940,11 @@ includes it.  The discs' packs of other backup sets are copied too, but
 only while the disk keeps room for twice the set you restore: the
 other half is for the restored files.
 
-The folder is removed when a restore succeeds and you answer N to
-"Restore another backup set?": restore.sh removes what it put there,
-and the folder itself if nothing else is in it.  After any other exit
-(a wrong password, q at a disc prompt, Ctrl-C) it stays, so you can
+The folder is removed when a restore has finished (exit code 0 or 4)
+and you answer N to "Restore another backup set?": restore.sh removes
+what it put there, and the folder itself if nothing else is in it.
+After exit 4 it stays only when a data disc was not there ("pack not
+found" in RESTORE_FAILURES.txt).  After any other exit (a wrong password, q at a disc prompt, Ctrl-C) it stays, so you can
 carry on; delete it yourself when you no longer need it:
 
     rm -rf ~/lcsas-tools
@@ -1356,10 +1361,13 @@ EXIT CODES
           LATER")
   Any other code is the one the tier that ran stopped with (its 2,
   a usage error, is reported as 1).
-  On every exit but 0 and 4 the tools folder stays (see "THE TOOLS
-  FOLDER"), except Ctrl-C at "Restore another backup set?" or the
-  folder question after it: that set is restored, nothing is left to
-  carry on, and the folder goes.
+  The tools folder (see "THE TOOLS FOLDER") goes after a restore that
+  ends with exit 0; --list-snapshots keeps it.
+  After exit 4 it stays only when a data disc was not there ("pack
+  not found" in RESTORE_FAILURES.txt).  After any other exit it
+  stays, except Ctrl-C at "Restore another backup set?" or the folder
+  question after it: that set is restored, nothing is left to carry
+  on, and the folder goes.
 Exit 64 means every tier (1, 2, 2b, AND 3) was missing or unrunnable on
 the current META disc, before any password was prompted.  Since rc16
 (#1231) rustic (tier 2) and restic (tier 2b) count only when they can
@@ -1371,9 +1379,9 @@ make tier 3 work here.  When rustic or restic could read the set but
 tiers 2 and 2b are skipped once the run is under way (a disc not in a
 drive with no one to put it in, s at the disc prompt, too little free
 space) and no tier 3 runs, restore.sh exits 1, not 64.
-This is most likely on a corrupted META disc (all binaries lost to
-bit-rot) or a wrong-arch host (e.g. an aarch64 META disc used on
-an x86_64 machine when LCSAS_PLATFORM was not overridden).
+This is most likely a damaged META disc, a computer of a kind the disc
+has no programs for (recovery/bin/ has a folder for each kind it
+serves), or a wrong LCSAS_PLATFORM.
 The diagnostic that precedes the exit names each missing tier with
 its expected path; cross-reference those paths against the META
 disc contents to confirm which is the case.

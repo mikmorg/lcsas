@@ -2466,6 +2466,8 @@ to restore the files on the LCSAS archive discs.
   >>> Linux <<<
        Open a terminal, then run:
            sh /media/$USER/{label}/restore.sh
+       (On some computers the disc is in /run/media/$USER/
+       instead.)
        If the disc does not open by itself, type
            sudo mount /dev/sr0 /mnt
        and then use /mnt in place of /media/$USER/{label}

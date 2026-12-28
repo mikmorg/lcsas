@@ -170,7 +170,7 @@ large_dir_node, setuid_modes) the test:
    symlink targets, same presence
 
 The `small_file` profile runs in the default integration suite as a
-smoke test.  The remaining 7 profiles are opt-in:
+smoke test.  The remaining 8 profiles are opt-in:
 
 ```bash
 LCSAS_DIFF=1 pytest tests/recovery_hardening/test_tier1_vs_tier2_differential.py -v
@@ -195,27 +195,14 @@ Phase 14 surfaced two real bugs on first run:
 Both were silent permission-downgrades on restore.  See PR thread
 for details.
 
-### Phase 14.1 — setuid/setgid/sticky parity (issue #195 → #201)
+### Setuid, setgid and sticky bits
 
-The `setuid_modes` profile (issue #195) backs up files with mode
-`0o4755` (setuid), `0o2755` (setgid), and a directory with `0o1777`
-(sticky) and asserts tier-1 ↔ tier-2 parity on bits beyond
-`0o0777`.  Result: **divergence** — tier-1 strips all three bits
-silently, tier-2 (rustic) preserves them.
+The `setuid_modes` profile backs up a setuid file, a setgid file and a
+sticky directory.  rustic stores a mode as Go's `os.FileMode` bit-field;
+tier 1 translates it (`mode_from_go_filemode` in `tree.c`), so the restored
+modes match and the profile passes.
 
-Root cause: rustic stores `mode` in tree-node JSON as Go's
-`os.FileMode` bit-field, **not** the POSIX 12-bit mode word.
-Setuid lives at Go bit 23, setgid at bit 22, sticky at bit 20.
-Tier-1's `& 07777` mask in `lcsas_create_file` (`lcsas_io.c:104`)
-and `lcsas_tree_restore`'s dir `chmod` (`tree.c:350`) extract only
-the POSIX-aligned bits, silently dropping the Go-encoded ones.
-
-The `setuid_modes` profile is marked `xfail(strict=True)` against
-issue #201.  When tier-1 learns the Go encoding the test becomes
-XPASS-strict and forces the xfail marker to be removed alongside
-the fix.
-
-### Phase 14.2 — filename normalization parity (issue #195)
+### Filename normalization
 
 Tier-1's `lcsas_name_refusal` (`path.c`) refuses a decoded name that is
 empty, `.` or `..`, or that holds a `/` or a NUL byte, so a name is
@@ -232,7 +219,7 @@ malicious tree cannot be created via the documented interface
 without synthesising a tree blob directly.  Operator-visible
 behaviour on a hostile snapshot therefore differs only in the
 delivery channel (tier-1 logs `NOT RESTORED: <path> (<reason>)` to
-stderr, continues, and exits 1 at the end (#781); rustic does not get the chance to fail on a name
+stderr, continues, and exits 4 at the end (#781); rustic does not get the chance to fail on a name
 its own backup pipeline never produced).  This is parity in
 practice: both tiers refuse to materialise a `..`-escape or
 absolute path under the restore target.
@@ -280,11 +267,9 @@ authoritative tracker); the uncovered remainder is mapped to specific
 intractable categories (EINTR retry, malloc fault injection against
 gcov-instrumented code, defensive 4 KiB+ path overflow checks, etc.).
 
-Every uncov line has either:
-- a TRACTABLE entry in `EXEMPTIONS.md` slated for a future PR, or
-- an INTRACTABLE entry with rationale, or
-- a DEFENSIVE entry for safe-guard code that is provably unreachable
-  given upstream invariants but kept for readability.
+Every uncovered line has an entry in `EXEMPTIONS.md` with a rationale
+and one of its four categories: INTRACTABLE, DEFENSIVE, DEFERRED or
+VOLATILE.
 
 ## Parser bounds audit (2026-10-20, #487)
 
@@ -400,8 +385,8 @@ descriptively), fix the bug, and re-run `fuzz-smoke`.
 See `.github/workflows/audit-gate.yml` (issue #163; required-check
 shape per #412/#414).  `push` triggers on paths matching
 `recovery/src/**`, `recovery/tests/**`, `recovery/fuzz/**`,
-`recovery/vendored/**`, `recovery/scripts/**`, `recovery/Makefile`,
-and `recovery/MANIFEST.sha256`; `pull_request` is deliberately
+`recovery/vendored/**`, `recovery/scripts/**` and `recovery/Makefile`;
+`pull_request` is deliberately
 UNFILTERED (path relevance moves into the workflow's `changes` job so
 `audit-gate-required` can be a required status check).
 

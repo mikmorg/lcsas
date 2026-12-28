@@ -33,10 +33,11 @@ def test_tiers_txt_documents_tolerant_tier3() -> None:
         "TIERS.txt does not mention RESTORE_FAILURES.txt — the tier-3 "
         "tolerant-restore behaviour is undocumented."
     )
-    # The remedy note: old data discs ship the old script; re-run tier 3
-    # from a newer meta disc against them.
-    # (#1029 item 3: the page says "META disc".)
-    assert "newer meta disc" in text.lower() or "newer meta-disc" in text.lower(), (
+    # The remedy: an old data disc carries an old reader, so a restore
+    # starts from the newest META disc.
+    flat = " ".join(text.split())
+    assert "The Python reader on a data disc is as old as that disc." in flat
+    assert "always starts from the newest META disc" in flat, (
         "TIERS.txt does not document the remedy for already-burned data "
-        "discs (re-run tier 3 from a newer meta disc)."
+        "discs (run tier 3 from the newest META disc)."
     )

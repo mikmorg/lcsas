@@ -398,11 +398,14 @@ def _standard_tools_discs(tmp_path: Path) -> tuple[ScratchInstall, Path,
 
 def _run_standard_tools(inst: ScratchInstall, work: Path,
                         listed: list[Path], newest: Path,
+                        program: str = "restic",
                         ) -> tuple[subprocess.CompletedProcess[str], str, Path]:
     """Steps 2 and 4 of the META disc's RESTORE_STANDARD_TOOLS.txt (zero
     LCSAS code) as written, with stock restic: step 2a's loop over
-    *listed*, in that order, and step 2b from *newest*.  Returns the
-    run, the script and the folder the page's /tmp/ stands for."""
+    *listed*, in that order, and step 2b from *newest*.  With *program*
+    "rustic", step 4's rustic lines instead, with the installed rustic
+    standing in for the disc's rustic-static.  Returns the run, the script and
+    the folder the page's /tmp/ stands for."""
     runbook = (Path(__file__).resolve().parents[2] / "recovery" / "docs"
                / "RESTORE_STANDARD_TOOLS.txt").read_text()
 
@@ -416,7 +419,13 @@ def _run_standard_tools(inst: ScratchInstall, work: Path,
     tmp.mkdir()
     step2 = block("reassemble one restic repository from the discs",
                   "You now have")
-    step4 = block("restore with stock restic", "Your files are now")
+    if program == "rustic":
+        step4 = block("OR WITH RUSTIC", "If restic or rustic reported")
+        assert any("rustic-static" in ln for ln in step4), step4
+        # "first put the password in the file /tmp/repo.pw"
+        (tmp / "repo.pw").write_bytes(inst.key("alpha").read_bytes())
+    else:
+        step4 = block("restore with stock restic", "Your files are now")
     script = []
     for line in step2 + step4:
         line = line.split("  #", 1)[0].rstrip()
@@ -427,10 +436,12 @@ def _run_standard_tools(inst: ScratchInstall, work: Path,
                 .replace("for d in /mnt/disc1 /mnt/disc2 /mnt/disc3",
                          "for d in " + " ".join(map(str, listed)))
                 .replace("/mnt/disc1", str(newest))
+                .replace("recovery/bin/<your-machine>/rustic-static", "rustic")
                 .replace("<repository-id>", inst.repo_id("alpha")))
         script.append(line)
     env = {"PATH": os.environ["PATH"], "HOME": str(work),
-           "TMPDIR": str(tmp), "RESTIC_CACHE_DIR": str(work / "cache")}
+           "TMPDIR": str(tmp), "RESTIC_CACHE_DIR": str(work / "cache"),
+           "RUSTIC_CACHE_DIR": str(work / "cache")}
     try:
         run = _run_sh("\n".join(script), env)
     finally:
@@ -459,6 +470,20 @@ def test_standard_tools_runbook_restores_a_two_disc_set(tmp_path: Path) -> None:
     assert {p.name for p in (data / shared).iterdir()} == on_discs
     assert len(on_discs) >= 2
     assert all(os.access(p, os.W_OK) for p in (data, *data.rglob("*")))
+
+
+def test_standard_tools_runbook_restores_with_rustic(tmp_path: Path) -> None:
+    """#1224 (meta-heir-docs-8): the page's own rustic lines restore the
+    set.  It said that rustic takes restic's commands; rustic refuses
+    --target and --no-lock."""
+    inst, work, discs, _shared = _standard_tools_discs(tmp_path)
+    run, script, tmp = _run_standard_tools(inst, work, discs, discs[0],
+                                           program="rustic")
+    assert "--password-file" in script and "restic -r" not in script
+    assert run.returncode == 0, (script, run.stderr[-3000:])
+    restored = tree_digest(tmp / "restored")
+    got = {k.rsplit("/", 1)[-1]: v for k, v in restored.items()}
+    assert got == tree_digest(inst.data("alpha")), sorted(restored)
 
 
 def test_standard_tools_runbook_a_disc_that_cuts_a_pack_short_goes_first(

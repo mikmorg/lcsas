@@ -32,11 +32,11 @@ RESOLVED BY: UX-01 / INFRA-01 landed the full native path —
         Residual: no Authenticode signature yet (the unsigned-binary
         concern below), and a bare no-OS machine still rides the
         live-USB route (the optical-drive-rarity concern below).
-IMPACT: HIGH.  Windows is ~70% of the laptop market.  An heir with
-        only a Windows laptop cannot run any of the prebuilt
-        binaries; they would need to install WSL2,
-        install a Linux distro, mount the disc inside WSL, and run
-        the shell driver -- a multi-hour learning curve.
+IMPACT: HIGH, before the fix.  Windows is ~70% of the laptop market.
+        An heir with only a Windows laptop could not run any of the
+        prebuilt binaries; they had to install WSL2, install a Linux
+        distro, mount the disc inside WSL, and run the shell driver
+        -- a multi-hour learning curve.
 
 MITIGATION (DONE -- UX-01 / INFRA-01):
   * Cross-build lcsas-restore.exe for x86_64-windows via zig cc.
@@ -61,35 +61,24 @@ STATUS: CLOSED (#491)
 RESOLVED BY: #491 -- restore-auto.sh and restore_legacy.sh moved off
              the disc root, under recovery/scripts/.  #689 retired
              both, and restore_c89.sh: restore.sh is the one driver.
-IMPACT: MEDIUM.  Heir opens disc in file explorer, sees
-        15-20 files (README, README_RESTORE, restore.sh,
-        restore-auto.sh, restore_legacy.sh, restore_c89.sh,
-        python_reader.py, tools/, lcsas/, ...).  Picking
-        the right one is non-obvious.
-
-MITIGATION:
-  * Place a single START_HERE.txt at the disc root with a 1-page
-    walkthrough (already partially exists -- needs improvement).
-  * Rename restore.sh to restore.command on Mac-friendly discs
-    (the .command extension makes Finder treat it as runnable).
-  * Reduce the number of *.sh files at disc root.  Move legacy/
-    auto/c89 variants under scripts/.
+IMPACT: MEDIUM, before the fix.  The heir opened the disc in the file
+        explorer and saw four scripts among 15-20 files.  Picking the
+        right one was not obvious.  Now START_HERE.txt at the disc
+        root names the one script for each system.
 
 ────────────────────────────────────────────────────────────────────
 ID 003 -- No GUI launcher
 ────────────────────────────────────────────────────────────────────
-STATUS: DEFERRED  (also a NON-GOAL in WINDOWS_RECOVERY_PLAN.txt: the
-        .bat console UX is the common-case answer on Windows)
-IMPACT: MEDIUM.  Average heir in 2040 may have never used a
-        terminal.  A double-clickable launcher (.app on macOS,
-        .exe with prompt on Windows) lowers the barrier.
+STATUS: WONTFIX (also a NON-GOAL in history/WINDOWS_RECOVERY_PLAN.txt)
+IMPACT: MEDIUM.  An average heir may never have used a terminal.
 
-MITIGATION (proposed, deferred):
-  * Phase 5: a thin GUI launcher that wraps the binary.  Constraint:
-    must not add a heavy GUI framework dependency (no Qt/Tk/Electron).
-    Likely path: a 200-LOC C app using native APIs (Win32, Cocoa
-    NSAlert, GTK only if X11 is acceptable for Linux).
-  * Until then: rely on terminal walkthrough in START_HERE.txt.
+REASON:
+  * On Windows, restore.bat is started with a double-click and asks one
+    question at a time.
+  * A launcher for each system would be more programs that must be
+    built, signed and still run decades later.  A window toolkit
+    changes faster than a console does.
+  * On macOS and Linux, START_HERE.txt gives the one command to type.
 
 ────────────────────────────────────────────────────────────────────
 ID 004 -- macOS Gatekeeper / Linux execstack refuses unsigned binary
@@ -121,7 +110,7 @@ MITIGATION:
   * Long term: codesign the macOS binary with an Apple Developer ID;
     sign the Windows .exe with Authenticode.  Both certificates
     expire on 1-3 year cycles, so this is current-decade only
-    (Authenticode is a NON-GOAL in WINDOWS_RECOVERY_PLAN.txt).
+    (Authenticode is a NON-GOAL in history/WINDOWS_RECOVERY_PLAN.txt).
 
 ────────────────────────────────────────────────────────────────────
 ID 005 -- Multi-disc swap prompts are unclear
@@ -132,21 +121,11 @@ RESOLVED BY: RESTORE.txt "MULTI-DISC RESTORE" section documents the
              knob (LCSAS_PACK_CACHE_DIR) that reduces swap frequency.
              Static regression test added in
              tests/recovery_hardening/test_disc_swap_docs.py.
-IMPACT: HIGH.  When lcsas-restore needs a pack on a different
-        volume, it currently prints "pack not found: <sha>" and
-        exits non-zero.  The heir has no idea which physical disc
-        to insert next.
-
-MITIGATION:
-  * Implement: when a pack is missing on the mounted disc,
-    consult the disc catalog (or a new plain-text disc_index.txt
-    we should write at burn time) and print:
-        ==> Please insert disc:  vol-042  "Family Photos 2027 (3/8)"
-        ==> Catalog says it contains pack: aa11b2c3...
-        ==> Press ENTER when ready (q to abort).
-  * Wait for ENTER, re-scan the data/ directory, continue.
-  * Add a test that simulates a missing pack and checks the
-    prompt + retry loop.
+IMPACT: HIGH, before the fix.  When lcsas-restore needed a pack on a
+        different disc, it printed "pack not found: <sha>" and exited
+        non-zero.  The heir had no idea which disc to insert next.
+        Now it names the disc from the disc catalog, waits, and looks
+        again (recovery/docs/MULTI_DISC_DESIGN.txt).
 
 ────────────────────────────────────────────────────────────────────
 ID 006 -- Password loss = no restore possible
@@ -177,8 +156,6 @@ MITIGATION (organizational, not technical):
     per-repository `password card` (which records one password); the estate
     card is the heir's entry point and is stored WITH the discs (no
     secret on it).
-  * Optionally: support a secondary password, held by someone
-    trusted, at archive creation time.  Phase 5+.
   * No technical mitigation possible from the heir's side.
 
 ────────────────────────────────────────────────────────────────────
@@ -223,24 +200,16 @@ RESOLVED BY: START_HERE.txt (rendered by src/lcsas/meta/builder.py
              labelled LCSAS_META" prompts in restore.sh (QUICK START)
              and restore.bat (no-backup-set-found message), and the RESTORE.txt
              MULTI-DISC RESTORE section (see ID 011).
-IMPACT: MEDIUM.  In a 50-disc archive, only the meta disc contains
-        the toolchain (if there are several, use the newest).  The
-        others are data-only.  Picking the wrong one wastes time.
-
-MITIGATION:
-  * Print clear "META" vs "DATA" labels on each disc (already done
-    on disc labels; needs to be also on the disc's filesystem
-    label so it shows up in the file explorer).
-  * Have START_HERE.txt unambiguously say "look for the disc labelled
-    LCSAS_META first".
+IMPACT: MEDIUM, before the fix.  In a 50-disc archive, only the META
+        disc contains the restore programs (if there are several, use
+        the newest).  Picking the wrong one wasted time.
 
 ────────────────────────────────────────────────────────────────────
 ID 009 -- No confirmation step before destructive write
 ────────────────────────────────────────────────────────────────────
 STATUS: RESOLVED (non-empty-target guard) [UX-07]
-IMPACT: LOW.  lcsas-restore writes restored files directly into
-        --restore-folder.  If --restore-folder already has data, files are
-        overwritten without prompt.
+IMPACT: LOW, before the fix.  A restore into a folder that already had
+        files in it overwrote them without a question.
 
 MITIGATION:
   * DONE [UX-07]: restore.sh and restore.bat now WARN before the
@@ -250,16 +219,12 @@ MITIGATION:
     targets, so the supported idempotent-resume re-run (RESTORE.txt
     RETRY SAFETY) stays SILENT.  Override with
     LCSAS_FORCE_NONEMPTY_RESTORE_FOLDER=1 for non-interactive use.  Empty
-    targets proceed silently.  Drivers: restore.sh (~line 979),
-    restore.bat (target block); tests:
+    targets proceed silently.  Tests:
     tests/recovery_hardening/test_nonempty_target_guard.py and
     tests/unit/test_restore_bat_dispatcher.py.
-  * DEFERRED to a tier-1 C follow-up (T1C): --verify-only flag --
-    decrypt + hash-check every blob but never write to disk, print a
-    summary.  A read-only dry run is a binary feature, out of scope
-    for the driver-level guard above.
-    Decided against (#491): restore already authenticates every
-    blob, and `lcsas verify` reads a disc back.
+  * Decided against (#491): a --verify-only flag that decrypts and
+    checks every blob and writes nothing.  A restore already checks
+    every blob, and `lcsas verify` reads a disc back.
 
 ────────────────────────────────────────────────────────────────────
 ID 010 -- Disc-creation date and original-archive context are opaque
@@ -270,20 +235,8 @@ RESOLVED BY: #491 -- every data disc and the meta disc carry a
              label, the date the volume was prepared (not burned), the
              LCSAS version and the repositories; START_HERE.txt points
              to it.
-IMPACT: LOW.  The heir sees a pile of discs and cannot tell
-        when they were burned, by whom, with what software version,
-        or for what purpose ("photos? business records? both?").
-
-MITIGATION:
-  * volume_info.json is already written by meta/builder.py but is
-    JSON.  Also write a plain-text /VOLUME_INFO.txt with:
-        Burned:    2027-04-15
-        By:        Alice Example <alice@example.com>
-        Software:  LCSAS 1.0.0-mvp1
-        Contains:  /home/alice  (snapshots 2027-04-15 onward)
-        Of:        47 discs in this archive
-        Total:     ~3.1 TiB original data
-  * Make this file the first thing referenced from START_HERE.txt.
+IMPACT: LOW, before the fix.  The heir saw a pile of discs and could
+        not tell when they were made, by whom, or what for.
 
 ────────────────────────────────────────────────────────────────────
 ID 011 -- disc-loader is test-only — no disc-swap guide for heirs existed
@@ -340,8 +293,9 @@ MITIGATION:
 PRIORITISATION
 
   P1 (next):           none
-  P3 (long-term):      003
-  WONTFIX:             006 (cryptographic)
+  P3 (long-term):      none
+  WONTFIX:             003 (no GUI launcher),
+                       006 (cryptographic)
   MITIGATED:           001 (native Windows path shipped, UX-01),
                        004 (workaround documented, #490; code-side
                             noexec detection is #496),

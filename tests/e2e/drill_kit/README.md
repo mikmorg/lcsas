@@ -99,6 +99,12 @@ that one backup. `recovery/docs/PHYSICAL_DISC_VALIDATION.txt` has the steps
 after it. Not yet run against a real writer: unvalidated until the next
 physical drill.
 
+`--fill 92` (with `--real-media` only) adds test files until the backup takes
+92% of the room for packs on one disc of `--media`, so the drill burns, reads
+and damages a full disc. Without it the image fills only a small part of a
+BD25. The workdir then needs room for about four times the disc's size, and the
+kit takes much longer to build.
+
 `--workdir` must be an empty directory **outside the checkout**: it holds
 the passwords, the share cards and the catalog, and the repo is public
 (HANDOFF rule 1). Nothing it writes is ever committed. It needs `rustic`,

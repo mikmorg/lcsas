@@ -106,8 +106,9 @@ recovery/
 ```
 
 The owner's other recovery records (`READINESS_CHECKLIST.txt`,
-`UX_CONCERNS.txt`, `WINDOWS_RECOVERY_PLAN.txt`) live in
-`docs/development/recovery/`, which the META disc does not carry either.
+`UX_CONCERNS.txt`, and in `history/` the early designs, kept as written)
+live in `docs/development/recovery/`, which the META disc does not carry
+either.
 
 The Python orchestrator lives at `src/lcsas/recovery/build.py`
 (`RecoveryBuilder`); its CLI surface is the `recovery` subparser in

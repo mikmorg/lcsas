@@ -19,9 +19,12 @@ These static assertions catch:
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
+
+from lcsas.restore.standalone_builder import build_standalone
 
 pytestmark = pytest.mark.integration
 
@@ -111,3 +114,26 @@ def test_env_vars_txt_lists_each_variable_once() -> None:
     dup_rows = sorted({r for r in rows if rows.count(r) > 1})
     assert not dup_entries, f"ENV_VARS.txt has two entries for {dup_entries}"
     assert not dup_rows, f"ENV_VARS.txt has two quick-reference rows for {dup_rows}"
+
+
+def _read_by(text: str, name: str) -> str:
+    """The "Read by:" paragraph of *name*'s entry, on one line."""
+    entry = re.search(rf"^{name}\n((?:  .*\n|\n)+)", text, re.MULTILINE)
+    assert entry, f"no entry for {name}"
+    para = re.search(r"^  Read by: *(.*\n(?: {12}.*\n)*)", entry.group(1),
+                     re.MULTILINE)
+    assert para, f"{name}: no Read by line"
+    return " ".join(para.group(1).split())
+
+
+def test_what_tier_3_reads_says_so() -> None:
+    """#1226: every variable the Python reader takes from the environment
+    names tier 3 in its "Read by" line.  LCSAS_META_DISC's did not.  The
+    text searched is the reader as it is written to a disc."""
+    names = set(re.findall(
+        r"""environ(?:\.get\(|\[)\s*["'](LCSAS_\w+)["']""", build_standalone()))
+    assert {"LCSAS_META_DISC", "LCSAS_PACK_CACHE_DIR"} <= names, names
+    text = ENV_VARS_TXT.read_text(encoding="utf-8")
+    for name in sorted(names):
+        assert re.search(r"\btiers? (?:1 and )?3\b", _read_by(text, name)), (
+            name, _read_by(text, name))
