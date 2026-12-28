@@ -878,9 +878,67 @@ def test_password_asked_again_until_it_is_right(fresh: _Wine, tmp_path: Path) ->
     assert "[tier 1] running" not in wrong, "the restore ran on a wrong password"
     assert out.count("[tier 1] running") == 1, out
     assert out.count("is shown on the screen") == 1, out
+    # #1226: the window is cleared once, after the right password, and
+    # what is restored is said again.
+    cleared = out.index("The window was cleared, so that what you typed")
+    assert out.rindex("Password: ") < cleared < out.index("[tier 1] running"), out
+    assert out.count("The window was cleared") == 1, out
+    # No warning that does not hold in this run.
+    for never in ("staying on disc", "no pack cache folder", "will not name the discs"):
+        assert never not in out, out
     _assert_restored(wine.drive_c / "docs", docs, out)
     assert not list(wine.temp.glob("lcsas-pw-*")), "password file left"
     assert (tools / ".done").is_file()
+
+
+def test_the_cleared_window_says_again_that_the_disc_must_stay_in(
+    fresh: _Wine, tmp_path: Path,
+) -> None:
+    """#1226 (restore-bat-11): the copy to the tools folder fails, so the
+    script stays on the META disc and says not to eject it; there is no
+    pack cache folder either.  The clear after the typed password wiped
+    both warnings just before the first disc was asked for.  Files where
+    the script wants folders make both fail."""
+    wine = fresh
+    docs = _docs()
+    _build_set(tmp_path, docs)
+    meta = tmp_path / "meta"
+    _write_meta(meta, [docs])
+    disc_b = tmp_path / "disc_b"
+    _write_disc(disc_b, LABEL_B, [docs], [docs],
+                _catalog(tmp_path / "cat.db", [docs], None))
+    tools = wine.drive_c / "lcsas-stuck"
+    (tools / "in-place").mkdir(parents=True)
+    (tools / ".lcsas-tools").write_text("made by the test\r\n")
+    (tools / "recovery").write_text("a file, not a folder\n")
+    (tools / "in-place" / "pack-cache").write_text("a file, not a folder\n")
+    _make_read_only(meta)
+    try:
+        _map_drive(wine.prefix, "d", meta)
+        _map_drive(wine.prefix, "e", disc_b)
+        run = _Run(wine, "D:\\restore.bat",
+                   {"LCSAS_TOOLS_DIR": "C:\\lcsas-stuck",
+                    "LCSAS_NEWEST_DISC_PROMPT": "0"})
+        try:
+            run.answer("Restore to which folder?", "C:\\docs-stuck")
+            before = run.answer("Password: ", docs.password)
+            run.expect("The window was cleared")
+            after = run.expect("[tier 1] running")
+            run.expect("Restore complete")
+        finally:
+            rc = run.finish()
+        out = run.text
+        _assert_clean(out)
+        assert rc == 0, f"rc={rc}\n{out}"
+        assert "cannot create the pack cache folder" in before, out
+        assert "C:\\lcsas-stuck -- staying on disc." in after, out
+        assert "Do not eject the META disc until the restore has finished." in after, out
+        assert "press Ctrl-C now" in after, out
+        assert "there is no pack cache folder" in after, out
+        assert "will not name the discs" not in after, "the catalog was copied"
+        _assert_restored(wine.drive_c / "docs-stuck", docs, out)
+    finally:
+        _make_writable(meta)
 
 
 def test_split_password_from_two_of_three_cards(fresh: _Wine, tmp_path: Path) -> None:
@@ -1640,11 +1698,55 @@ def test_password_file_with_the_right_password_restores_and_is_kept(
     assert "using the password in the file LCSAS_PASSWORD_FILE names" in out, out
     assert "Password: " not in out, "asked for the password LCSAS_PASSWORD_FILE gave"
     assert "That password is wrong" not in out, out
+    assert "The window was cleared" not in out, "nothing was typed (#1226)"
     assert out.count("[tier 1] running") == 1, out
     _assert_restored(wine.drive_c / f"docs-{where}", docs, out)
     assert pw_file.read_bytes() == content, "the reader's password file changed or went"
     assert not list(wine.temp.glob("lcsas-pw-*")), "restore.bat's copy of the password left"
     assert (tools / ".done").is_file()
+
+
+def test_the_copy_takes_the_password_file_the_command_line_named(
+    fresh: _Wine, tmp_path: Path,
+) -> None:
+    """#1219 (restore-bat-5): "--password-file pw.txt" typed in the folder
+    of pw.txt.  The disc's copy checks it and hands its full path over in
+    LCSAS_PASSWORD_FILE_ARG; the copy in the tools folder gets the same
+    words but runs from another folder, with the LCSAS_PASSWORD_FILE the
+    reader had set (here one with a wrong password).  It used that one,
+    or looked for pw.txt in C:\\ and stopped.  wine runs no relaunch
+    line, so the test hands the path over as that line does; windows-e2e's
+    hand-over leg runs the line itself."""
+    wine = fresh
+    docs = _docs()
+    _build_set(tmp_path, docs)
+    meta = tmp_path / "meta"
+    _write_meta(meta, [docs])
+    disc_b = tmp_path / "disc_b"
+    _write_disc(disc_b, LABEL_B, [docs], [docs],
+                _catalog(tmp_path / "cat.db", [docs], None))
+    _tools_folder(wine, _Archive(meta, {LABEL_B: disc_b}, [docs]), "lcsas-handed")
+    _map_drive(wine.prefix, "d", disc_b)
+    mine = wine.drive_c / "my files"
+    mine.mkdir()
+    (mine / "pw.txt").write_bytes(docs.password.encode())
+    (wine.drive_c / "other-pw.txt").write_bytes(b"not the password")
+    run = _Run(wine, ["C:\\lcsas-handed\\recovery\\scripts\\restore.bat",
+                      "--password-file", "pw.txt"],
+               {"LCSAS_RELOCATED": "D:\\",
+                "LCSAS_PASSWORD_FILE_ARG": "C:\\my files\\pw.txt",
+                "LCSAS_PASSWORD_FILE": "C:\\other-pw.txt"})
+    try:
+        run.answer("Newest data disc: ", "")
+        run.answer("Restore to which folder?", "C:\\docs-handed")
+        run.expect("Restore complete")
+    finally:
+        rc = run.finish()
+    out = run.text
+    _assert_clean(out)
+    assert rc == 0, f"rc={rc}\n{out}"
+    assert "That password is wrong" not in out, out
+    _assert_restored(wine.drive_c / "docs-handed", docs, out)
 
 
 def test_q_at_a_disc_prompt_stops_a_set_with_its_own_data(
@@ -1964,6 +2066,54 @@ def test_shares_dir_leaves_out_a_bad_card_and_falls_back_to_the_keyboard(
     assert "did not rebuild" in asked, asked
     assert not list(wine.temp.glob("lcsas-shares-*")), "card copies left"
     assert not list(wine.temp.glob("lcsas-pw-*")), "password file left"
+
+
+@pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0,
+                    reason="root reads a file with no read permission")
+def test_shares_dir_names_a_card_file_it_cannot_read(
+    fresh: _Wine, tmp_path: Path,
+) -> None:
+    """#1062 (shares-dir-names): a card file whose name holds letters the
+    window's code page lacks comes out of `dir` under another name, so it
+    is not copied.  That was never said, the combiner then looked for a
+    file that was not there, and the whole folder was refused.  Now the
+    file is named and left out, and the other two of the three cards
+    rebuild the password.  wine has no such code page: here the file
+    cannot be read, which fails the same copy."""
+    wine = fresh
+    photos = _photos(split=(2, 3))
+    _build_set(tmp_path, photos)
+    meta = tmp_path / "meta"
+    _write_meta(meta, [photos])
+    disc_b = tmp_path / "disc_b"
+    _write_disc(disc_b, LABEL_B, [photos], [photos],
+                _catalog(tmp_path / "cat.db", [photos], None))
+    _tools_folder(wine, _Archive(meta, {LABEL_B: disc_b}, [photos]), "lcsas-unread")
+    cards = wine.drive_c / "cards unread"
+    cards.mkdir()
+    for n, share in enumerate(photos.shares[:3], 1):
+        (cards / f"card {n}.txt").write_text(f"{share}\r\n")
+    _map_drive(wine.prefix, "d", disc_b)
+    (cards / "card 1.txt").chmod(0)
+    try:
+        run = _Run(wine, "C:\\lcsas-unread\\recovery\\scripts\\restore.bat",
+                   {"LCSAS_RELOCATED": "D:\\", "LCSAS_SHARES_DIR": "C:\\cards unread"})
+        try:
+            run.answer("Newest data disc: ", "")
+            run.answer("Restore to which folder?", "C:\\photos-unread")
+            run.expect("Restore complete")
+        finally:
+            rc = run.finish()
+    finally:
+        (cards / "card 1.txt").chmod(0o644)
+    out = run.text
+    _assert_clean(out)
+    assert rc == 0, f"rc={rc}\n{out}"
+    said = out.index("cannot read this card file in LCSAS_SHARES_DIR; it is left out:")
+    assert "card 1.txt" in out[said:said + 200], out
+    assert "card 2.txt" not in out and "card 3.txt" not in out, out
+    assert "rebuilt the password from the share cards in LCSAS_SHARES_DIR" in out, out
+    _assert_restored(wine.drive_c / "photos-unread", photos, out)
 
 
 def test_lcsas_repo_naming_two_sets_is_refused(fresh: _Wine, tmp_path: Path) -> None:

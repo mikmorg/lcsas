@@ -291,4 +291,5 @@ def test_recovery_docs_save_the_password_as_password_txt() -> None:
            for ln in p.read_text(encoding="utf-8").splitlines() if "repo.key" in ln]
     assert not bad, "\n".join(bad)
     win = (docs / "RESTORE_WINDOWS.txt").read_text(encoding="utf-8")
-    assert '" > C:\\Users\\me\\password.txt"' in win
+    # Since #1062 in the command itself, not as words to add to it.
+    assert '\n                   > C:\\Users\\me\\password.txt\n' in win

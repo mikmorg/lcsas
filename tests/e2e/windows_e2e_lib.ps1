@@ -390,6 +390,13 @@ function Get-TempNames {
 # -PasswordFile (#967): the fixture file whose password is typed (default
 # repo.pw); repo-typed.pw holds the set's second password, with ! % ^.
 # -EnvPassword gives it in LCSAS_PASSWORD instead (#1062: repo-env.pw).
+#
+# -HandOver (#1219, #1226): run from a folder of the reader's own, not the
+# disc, with --password-file and a file named without its folder, while
+# LCSAS_PASSWORD_FILE names a file with a wrong password.  The copy in the
+# tools folder runs from C:\, so only the relaunch line can hand it the
+# right file, and only real cmd runs that line.  That folder also holds
+# findstr.bat, attrib.bat and others: restore.bat must run none of them.
 # ---------------------------------------------------------------------
 function Invoke-RelocationLeg {
     param(
@@ -404,7 +411,8 @@ function Invoke-RelocationLeg {
         [string]$PickBy = 'id',
         [string]$PasswordFile = 'repo.pw',
         # Give the password in LCSAS_PASSWORD, not as an answer (#1062).
-        [switch]$EnvPassword
+        [switch]$EnvPassword,
+        [switch]$HandOver
     )
     $ErrorActionPreference = 'Stop'
     $PSNativeCommandUseErrorActionPreference = $false
@@ -443,7 +451,7 @@ function Invoke-RelocationLeg {
     # answer is ENTER at "The disc in the drive is ...", keeping it.
     $lines = @('', $target)
     if ($WrongFirst) { $lines += 'definitely-the-wrong-password' }
-    if (-not $EnvPassword) { $lines += $pw }
+    if (-not $EnvPassword -and -not $HandOver) { $lines += $pw }
     $lines += @('', '', '', '', '', '')
     $lines | Set-Content -Path $answers -Encoding ascii
     $outFile = Join-Path $env:RUNNER_TEMP "out-$TargetName.txt"
@@ -455,16 +463,33 @@ function Invoke-RelocationLeg {
     }
 
     $pwBefore  = Get-TempNames 'lcsas-pw-*'
+    $workDir = "${meta}:\"
+    $batArgs = ''
+    if ($HandOver) {
+        $workDir = Join-Path $env:RUNNER_TEMP "my files $TargetName"
+        if (Test-Path -LiteralPath $workDir) { Remove-Item -Recurse -Force -LiteralPath $workDir }
+        New-Item -ItemType Directory -Force -Path $workDir | Out-Null
+        [IO.File]::WriteAllText((Join-Path $workDir 'my pw.txt'), $pw)
+        foreach ($n in 'findstr', 'attrib', 'xcopy', 'fc', 'reg', 'chcp', 'doskey') {
+            Set-Content -LiteralPath (Join-Path $workDir "$n.bat") -Encoding ascii `
+                -Value "@echo $n>>`"%~dp0DECOY_RAN.txt`"& exit /b 1"
+        }
+        $batArgs = ' --password-file "my pw.txt"'
+    }
 
-    Write-Host "Running (no LCSAS_NO_RELOCATE, cwd ${meta}:\): $bat"
-    Push-Location -LiteralPath "${meta}:\"
+    Write-Host "Running (no LCSAS_NO_RELOCATE, cwd $workDir): $bat$batArgs"
+    Push-Location -LiteralPath $workDir
     try {
         if ($EnvPassword) { $env:LCSAS_PASSWORD = $pw }
-        cmd /c "`"$bat`" < `"$answers`" > `"$outFile`" 2>&1"
+        if ($HandOver) {
+            $env:LCSAS_PASSWORD_FILE = Join-Path $env:RUNNER_TEMP "other-pw-$TargetName.txt"
+            [IO.File]::WriteAllText($env:LCSAS_PASSWORD_FILE, 'definitely-the-wrong-password')
+        }
+        cmd /c "`"$bat`"$batArgs < `"$answers`" > `"$outFile`" 2>&1"
         $rc = $LASTEXITCODE
     } finally {
         Pop-Location
-        Remove-Item Env:LCSAS_PASSWORD -ErrorAction SilentlyContinue
+        Remove-Item Env:LCSAS_PASSWORD, Env:LCSAS_PASSWORD_FILE -ErrorAction SilentlyContinue
     }
     $out = Get-Content $outFile -Raw
     Write-Host '----- restore.bat output -----'
@@ -504,6 +529,15 @@ function Invoke-RelocationLeg {
     }
     if ($EnvPassword -and $out -notmatch 'using the password in LCSAS_PASSWORD') {
         $problems.Add('restore.bat did not take the password from LCSAS_PASSWORD (#1062)')
+    }
+    if ($HandOver) {
+        if ($out -match 'That password is wrong') {
+            $problems.Add('the copy did not read the file --password-file named (#1219)')
+        }
+        $decoys = Join-Path $workDir 'DECOY_RAN.txt'
+        if (Test-Path -LiteralPath $decoys) {
+            $problems.Add("programs in the current folder ran (#1226): $((Get-Content -LiteralPath $decoys) -join ', ')")
+        }
     }
     Assert-OnlyThisPlatform -Out $out -Problems $problems
     Assert-NoAccessDenied -Out $out -Problems $problems
@@ -917,17 +951,27 @@ function Get-PackMap {
 
 # Start $Bat in cmd.exe with stdin held open and stdout+stderr in
 # $OutFile; LCSAS_INTERACTIVE=on makes tier 1 ask at the disc box
-# although its stdin is a pipe.
+# although its stdin is a pipe.  -CodePage: the window has that code page
+# (set by a cmd that then starts another for $Bat, as a cmd that is
+# running keeps the page it had).  -BatArgs: words after $Bat.
 function Start-RestoreProcess {
     param(
         [string]$Bat,
         [string]$OutFile,
         [string]$WorkDir,
-        [hashtable]$Env = @{}
+        [hashtable]$Env = @{},
+        [int]$CodePage = 0,
+        [string]$BatArgs = ''
     )
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = 'cmd.exe'
     $psi.Arguments = "/c `"`"$Bat`" > `"$OutFile`" 2>&1`""
+    if ($CodePage) {
+        # Through a variable, so that the outer cmd sees only the pairs of
+        # quotes and still takes the ">"; /s takes off the outer pair.
+        $psi.EnvironmentVariables['E2E_BAT'] = "`"$Bat`" $BatArgs"
+        $psi.Arguments = "/c `"chcp $CodePage >nul & cmd /d /s /c `"%E2E_BAT%`" > `"$OutFile`" 2>&1`""
+    }
     $psi.UseShellExecute = $false
     $psi.RedirectStandardInput = $true
     $psi.StandardInputEncoding = [System.Text.UTF8Encoding]::new($false)
@@ -1485,9 +1529,14 @@ function Invoke-StopAndResumeLeg {
     $bat = "${letter}:\$BatRel"
     if (-not (Test-Path -LiteralPath $bat)) { throw "no $bat on the meta disc" }
 
-    $target = Join-Path $env:RUNNER_TEMP $TargetName
+    # #1062, #1226: a folder with an o with a stroke, byte 9B in code page
+    # 850 and another letter in 437.  The run stops in a window with 850
+    # and is carried on in one with 437.  Given as an argument: what is
+    # typed into a pipe goes through the code page as well.
+    $target = Join-Path $env:RUNNER_TEMP ($TargetName + '-' + [char]0xF8)
     if (Test-Path -LiteralPath $target) { Remove-Item -Recurse -Force -LiteralPath $target }
     New-Item -ItemType Directory -Force -Path $target | Out-Null
+    $foldersBefore = @(Get-ChildItem -LiteralPath $env:RUNNER_TEMP -Directory | ForEach-Object { $_.Name })
     $pw = (Get-Content (Join-Path $Fixture 'repo.pw') -Raw).Trim()
     $outStop = Join-Path $env:RUNNER_TEMP "out-$TargetName-stop.txt"
     $outResume = Join-Path $env:RUNNER_TEMP "out-$TargetName-resume.txt"
@@ -1509,11 +1558,9 @@ function Invoke-StopAndResumeLeg {
         # boxes from the META disc on, and Invoke-SingleDriveLeg runs it.
         Write-Host "Starting (one drive, q at the second box): $bat"
         $proc = Start-RestoreProcess -Bat $bat -OutFile $outStop -WorkDir "${letter}:\" `
-            -Env @{ LCSAS_NEWEST_DISC_PROMPT = '0'; LCSAS_BACKUP_SET = $sets.restore.id }
-        $text = Wait-ForOutput -Path $outStop -Pattern 'Restore to which folder\?' -Proc $proc -Seconds 300
-        if ($text -cnotmatch 'Restore to which folder\?') { throw "no folder prompt; output so far:`n$text" }
-        $proc.StandardInput.WriteLine($target)
-        $text = Wait-ForOutput -Path $outStop -Pattern 'Password: ' -Proc $proc -Seconds 120
+            -Env @{ LCSAS_NEWEST_DISC_PROMPT = '0'; LCSAS_BACKUP_SET = $sets.restore.id } `
+            -CodePage 850 -BatArgs "--restore-folder `"$target`""
+        $text = Wait-ForOutput -Path $outStop -Pattern 'Password: ' -Proc $proc -Seconds 300
         if ($text -cnotmatch 'Password: ') { throw "no password prompt; output so far:`n$text" }
         $proc.StandardInput.WriteLine($pw)
         $stop = Invoke-DiscBoxes -Proc $proc -OutFile $outStop -Letter $letter -Current $current `
@@ -1536,6 +1583,10 @@ function Invoke-StopAndResumeLeg {
         Assert-SetNamed -Out $out -Sets $sets -Problems $problems
         Assert-OnlyThisPlatform -Out $out -Problems $problems -CheckFolder
         Assert-ToolsDirKept -Problems $problems -Password $pw
+        $said = [System.IO.File]::ReadAllText($launcher)
+        foreach ($want in 'chcp.com 850 >nul', 'set "TOOLS=%LOCALAPPDATA%\lcsas-tools"') {
+            if (-not $said.Contains($want)) { $problems.Add("the launcher lacks '$want' (#1062)") }
+        }
         # D item 6 (C8): the pack cache the run carrying on will trust.
         # Checked now, while the tools folder is kept: a finished restore
         # removes the cache.  Every pack of the disc(s) read before the
@@ -1550,7 +1601,7 @@ function Invoke-StopAndResumeLeg {
         $desk = Get-DesktopLauncher
         if (-not (Test-Path -LiteralPath $desk)) { throw "no launcher on the Desktop: $desk" }
         Write-Host "Carrying on with $desk; ${letter}: holds $(Split-Path $current -Leaf), not the META disc"
-        $proc = Start-RestoreProcess -Bat $desk -OutFile $outResume -WorkDir $env:USERPROFILE
+        $proc = Start-RestoreProcess -Bat $desk -OutFile $outResume -WorkDir $env:USERPROFILE -CodePage 437
         $text = Wait-ForOutput -Path $outResume -Pattern 'Password: ' -Proc $proc -Seconds 120
         if ($text -cnotmatch 'Password: ') { throw "no password prompt on resume; output so far:`n$text" }
         $proc.StandardInput.WriteLine($pw)
@@ -1595,6 +1646,11 @@ function Invoke-StopAndResumeLeg {
         -What 'over the stop and the carrying on' -Problems $problems
     Assert-NoAccessDenied -Out $out -Problems $problems
     Test-TreeAgainstManifest -Fixture $Fixture -Target $target -Problems $problems
+    $strays = @(Get-ChildItem -LiteralPath $env:RUNNER_TEMP -Directory |
+                Where-Object { $_.Name.StartsWith($TargetName) -and $foldersBefore -notcontains $_.Name })
+    if ($strays.Count -gt 0) {
+        $problems.Add("carrying on restored into another folder: $(($strays | ForEach-Object { $_.Name }) -join ', ')")
+    }
     $pwLeft = @(Get-TempNames 'lcsas-pw-*' | Where-Object { $pwBefore -notcontains $_ })
     if ($pwLeft.Count -gt 0) { $problems.Add("password file(s) left in %TEMP%: $($pwLeft -join ', ')") }
     Assert-ToolsDirGone -Problems $problems
@@ -2432,4 +2488,89 @@ function Invoke-Tier2JunctionLeg {
         throw ("tier-2 junction leg failed:`n  - " + ($problems -join "`n  - "))
     }
     Write-Host "Tier-2 junction leg passed: rustic-static.exe restored the set from the pack cache through a junction; tree byte-exact; the old junction removed, not followed; the cache unchanged."
+}
+
+# ---------------------------------------------------------------------
+# Leg (doc-15): tier 2 with a wrong password.  Uses what the junction leg
+# just before it left in RUNNER_TEMP: the META disc's copy with no
+# lcsas-restore.exe, and the pack cache that holds the whole set.  Nothing
+# tries the password before rustic-static.exe then, which says a wrong one
+# in its own words and exits 1; restore.bat finds those words through a
+# pipe and must end with 77.  wine's cmd sends no stderr into that pipe,
+# so only this leg shows it (the wine_gap in tests/contract/
+# script_contract.py).
+# ---------------------------------------------------------------------
+function Invoke-Tier2WrongPasswordLeg {
+    param(
+        [string]$Fixture,
+        [string]$TargetName = 'restored-tier2-wrong-password'
+    )
+    $ErrorActionPreference = 'Stop'
+    $PSNativeCommandUseErrorActionPreference = $false
+    $sets = Get-FixtureSets -Fixture $Fixture
+    $id = $sets.restore.id
+    $metaCopy = Join-Path $env:RUNNER_TEMP 'tier2-meta'
+    $cache = Join-Path $env:RUNNER_TEMP 'tier2-pack-cache'
+    $bat = Join-Path $metaCopy 'restore.bat'
+    foreach ($p in @($bat, (Join-Path $cache 'data'),
+                     (Join-Path $metaCopy 'recovery\bin\x86_64-pc-windows-gnu\rustic-static.exe'))) {
+        if (-not (Test-Path -LiteralPath $p)) { throw "no ${p}: this leg runs right after Invoke-Tier2JunctionLeg" }
+    }
+    Clear-ToolsDir
+    $tools = Get-ToolsDir
+    $target = Join-Path $env:RUNNER_TEMP $TargetName
+    if (Test-Path -LiteralPath $target) { Remove-Item -Recurse -Force -LiteralPath $target }
+    New-Item -ItemType Directory -Force -Path $target | Out-Null
+    $answers = Join-Path $env:RUNNER_TEMP "answers-$TargetName.txt"
+    @($target, '', '', '', '', '', '') |
+        Set-Content -Path $answers -Encoding ascii
+    $outFile = Join-Path $env:RUNNER_TEMP "out-$TargetName.txt"
+    $pwBefore = Get-TempNames 'lcsas-pw-*'
+    $env:LCSAS_NO_RELOCATE = '1'
+    $env:LCSAS_BACKUP_SET = $id
+    $env:LCSAS_PACK_CACHE_DIR = $cache
+    # As in the contract case: the password from the environment, nobody
+    # there to ask again.
+    $env:LCSAS_PASSWORD = 'definitely-the-wrong-password'
+    $env:LCSAS_INTERACTIVE = 'off'
+    try {
+        cmd /c "`"$bat`" < `"$answers`" > `"$outFile`" 2>&1"
+        $rc = $LASTEXITCODE
+    } finally {
+        foreach ($v in @('LCSAS_NO_RELOCATE', 'LCSAS_BACKUP_SET', 'LCSAS_PACK_CACHE_DIR',
+                         'LCSAS_PASSWORD', 'LCSAS_INTERACTIVE')) {
+            Remove-Item "Env:$v" -ErrorAction SilentlyContinue
+        }
+    }
+    $out = Get-Content -LiteralPath $outFile -Raw
+    Write-Host '----- restore.bat output -----'
+    Write-Host $out
+    Write-Host '----- end output -----'
+    Write-Host "restore.bat exit code: $rc"
+
+    $problems = New-Object 'System.Collections.Generic.List[string]'
+    if ($rc -ne 77) { $problems.Add("exit code $rc (want 77: rustic-static.exe refused the password)") }
+    if ($out -notmatch '\[tier 2\] running') { $problems.Add('tier 2 did not run') }
+    if ($out -notmatch 'could not decrypt the backup set with that password') {
+        $problems.Add('restore.bat did not say that the password is wrong')
+    }
+    if ($out -cmatch 'Restore complete\.') { $problems.Add("'Restore complete.' after a wrong password") }
+    if (Test-Path -LiteralPath (Join-Path $target 'LCSAS_NOT_FINISHED.txt')) {
+        $problems.Add('LCSAS_NOT_FINISHED.txt left, though rustic-static.exe wrote nothing')
+    }
+    $pwLeft = @(Get-TempNames 'lcsas-pw-*' | Where-Object { $pwBefore -notcontains $_ })
+    if ($pwLeft.Count -gt 0) { $problems.Add("password file(s) left in %TEMP%: $($pwLeft -join ', ')") }
+    # A junction still there goes by itself first (rmdir, no /s): the
+    # delete of the tools folder must not go through it.
+    foreach ($l in @((Join-Path $tools "in-place\tier2-repo\$id\data"), (Join-Path $tools "tier2-repo\$id\data"))) {
+        if (Test-Path -LiteralPath $l) {
+            $problems.Add("the junction $l is still there")
+            cmd /c "rmdir `"$l`""
+        }
+    }
+    Clear-ToolsDir
+    if ($problems.Count -gt 0) {
+        throw ("tier-2 wrong-password leg failed:`n  - " + ($problems -join "`n  - "))
+    }
+    Write-Host 'Tier-2 wrong-password leg passed: rustic-static.exe refused the password; exit 77.'
 }

@@ -748,8 +748,9 @@ in the original design RFC (historical) [`docs/history/CROSS_PLATFORM_META_RFC.m
   restoring on 32-bit x86 in 2026+ is vanishingly small.
 - **FreeBSD / OpenBSD** — no upstream rustic.  The heir must install
   `rustic` from ports.
-- **Windows ARM64** — no upstream rustic.  The heir must install
-  `rustic` via winget or similar.
+- **Windows ARM64** — no binaries of its own.  `restore.bat` runs the
+  x86-64 programs there: Windows 11 on ARM runs them itself, Windows 10
+  on ARM does not.  Not tested on a real ARM computer.
 
 The restore driver (`recovery/scripts/restore.sh`) auto-detects the
 restoring host's `(uname -s, uname -m)` and selects the right

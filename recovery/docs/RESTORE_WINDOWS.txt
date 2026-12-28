@@ -4,7 +4,9 @@ LCSAS RESTORE ON WINDOWS -- STEP BY STEP
 WHO THIS IS FOR
 
 You are running Windows 10 (version 1709 / October 2017 or later)
-or Windows 11.  You have inherited a collection of LCSAS discs and
+or Windows 11, 64-bit.  (A Windows computer with an ARM processor
+needs Windows 11; the restore has not been tried on one.)  You have
+inherited a collection of LCSAS discs and
 you want to read the files on them.  You have the password for the
 archive, or enough of its share cards.
 
@@ -128,7 +130,11 @@ seconds to copy from a Blu-ray and up to about half a minute from a
 slow CD drive; see "TIER 2 ON WINDOWS" below), this guide, and the
 index of each backup set (the metadata folder).  If rustic-static.exe
 cannot be copied (antivirus may hold it), the script says so and
-goes on without it.  The script names each file as it copies it:
+goes on without it.  If one of the three restore programs cannot be
+copied, it says that it stays on the disc: the META disc must then
+stay in its drive, so with only one disc drive press Ctrl-C, free
+some space on drive C: or allow the program (or set LCSAS_TOOLS_DIR,
+below), and run restore.bat again.  The script names each file as it copies it:
 
      [lcsas-restore] copying the restore programs for this computer to
                      C:\Users\<you>\AppData\Local\lcsas-tools
@@ -490,10 +496,12 @@ SMART APP CONTROL (Windows 11)
 
 Windows 11 has a setting, Smart App Control, that blocks programs
 that are not signed and that Microsoft does not know.  The recovery
-programs (lcsas-restore.exe, lcsas-shares.exe, lcsas-ecc.exe) are not
-signed, so with it on Windows may block them and offer no way to run
-them anyway.  To see whether it is on: open Windows Security, then
-App and browser control, then the Smart App Control settings.
+programs (lcsas-restore.exe, lcsas-shares.exe, lcsas-ecc.exe and
+rustic-static.exe) are not signed, so with it on Windows may block
+them and offer no way to run them anyway.  restore.bat then says that
+the restore program "is there but does not start" (CASE E below).  To
+see whether it is on: open Windows Security, then App and browser
+control, then the Smart App Control settings.
 
 If it is on, any one of these works:
 
@@ -534,7 +542,9 @@ they write the password in UTF-8 too.
 
 THE PASSWORD IS VISIBLE WHILE YOU TYPE IT.  Plain CMD cannot hide
 it; the script says so before it asks.  Make sure nobody can see
-your screen.
+your screen.  Once the password (or the share cards) is typed right,
+the script clears the window and its list of typed lines, so nothing
+of it stays there while the restore runs.
 
 To type it hidden, use Windows PowerShell (it comes with Windows 10
 and 11).  Open PowerShell and run these lines.  They ask for the
@@ -559,8 +569,11 @@ PowerShell 7.
 
 The script reads the password from the file LCSAS_PASSWORD_FILE names, byte
 for byte, and does not ask for it.  A password with an accented
-letter must be saved in UTF-8 there (Notepad's "UTF-8", the
-default on Windows 10 and 11).  Any file that holds only the
+letter, or any other letter outside A to Z, must be saved in UTF-8
+there: in Notepad, choose File, Save As, and at Encoding pick UTF-8.
+Notepad on Windows 10 before version 1903 has only a UTF-8 that puts a
+mark before the password, which makes it wrong: use the PowerShell
+lines above there.  Any file that holds only the
 password will do, for example one on a USB stick:
 
     set LCSAS_PASSWORD_FILE=E:\password.txt
@@ -630,15 +643,17 @@ one folder (a retyped card, or the card file as it was printed: its
 other lines may stay in the file), and set LCSAS_SHARES_DIR to that
 folder before you start.  More than K cards is fine.  A file with a
 wrong word in it is named and left out, and the other files are
-used.  If they cannot rebuild the password, the script says so and
-asks for the cards on the keyboard instead.
+used.  So is a file the script cannot read: give the files names in
+plain letters and digits, such as card1.txt.  If the cards cannot
+rebuild the password, the script says so and asks for them on the
+keyboard instead.
 
     set LCSAS_SHARES_DIR=C:\Users\me\cards
     D:\restore.bat
 
 IF THE MENU DOES NOT SAY THE PASSWORD IS SPLIT, but PASSWORD_INFO.txt
 does (an older disc, for one), use LCSAS_SHARES_DIR as above, or
-rebuild the password yourself and type it at the "Password:" prompt:
+rebuild the password into a file and give restore.bat that file:
 
   STEP 1.  Gather any K share cards of that backup set (printed
            pages headed "LCSAS KEY SHARE" or "SHARE CARD"; each card
@@ -646,26 +661,49 @@ rebuild the password yourself and type it at the "Password:" prompt:
            into its own text file, e.g. C:\Users\me\card1.txt and
            C:\Users\me\card2.txt.
 
-  STEP 2.  Open a Command Prompt at the META disc root (e.g. D:)
+  STEP 2.  Open a Command Prompt (not PowerShell, which would save
+           the file in another form) at the META disc root (e.g. D:)
            and run the bundled combiner:
 
                recovery\bin\x86_64-pc-windows-gnu\lcsas-shares.exe ^
-                   C:\Users\me\card1.txt C:\Users\me\card2.txt
+                   C:\Users\me\card1.txt C:\Users\me\card2.txt ^
+                   > C:\Users\me\password.txt
 
-           It prints the password and nothing else.  Append
-           " > C:\Users\me\password.txt" to the command to save it to
-           a file instead, and use that file as LCSAS_PASSWORD_FILE (see
-           "THE PASSWORD" above).
+           It writes the password to that file and prints nothing.
+           Without the last line it shows the password instead, but a
+           letter outside A to Z may show as another one, and typed
+           as shown it is wrong.
 
-  STEP 3.  Run restore.bat as normal and type the rebuilt password
-           at its "Password:" prompt.
+  STEP 3.  If restore.bat is still waiting at "Password:", type Q and
+           press ENTER there first.  Then run it with that file:
+
+               D:\restore.bat --password-file C:\Users\me\password.txt
+
+  STEP 4.  Keep the file until restore.bat has said "Restore
+           complete".  Then delete it:
+
+               del C:\Users\me\password.txt
+
+           If the restore stops before that, do not double-click
+           "Resume LCSAS restore.bat": it would ask you to type the
+           password.  Carry on from a Command Prompt, which gives it
+           the file:
+
+               set LCSAS_PASSWORD_FILE=C:\Users\me\password.txt
+               "C:\Users\me\AppData\Local\lcsas-tools\Resume LCSAS restore.bat"
+
+           (The last line is the command the script showed when it
+           stopped.)
 
 If lcsas-shares.exe will not run on your host, install Python 3
 (see "MANUAL PYTHON RESTORE" below for the python.org steps) and
 use the pure-Python fallback at the META disc root:
 
                python D:\combine_shares.py ^
-                   C:\Users\me\card1.txt C:\Users\me\card2.txt
+                   C:\Users\me\card1.txt C:\Users\me\card2.txt ^
+                   > C:\Users\me\password.txt
+
+then STEP 3 and STEP 4 above.
 
 Format + re-implementation details: source/docs/SHARE_FORMAT.md on
 the META disc.
@@ -979,6 +1017,56 @@ RESTORE FOLDER NOTES
     release restored writes those files once more.
 
 ────────────────────────────────────────────────────────────────────
+ITEMS NOT RESTORED
+────────────────────────────────────────────────────────────────────
+
+A restore can finish with some items not restored: "The restore
+finished, but some entries could not be restored." (exit code 4).
+Everything else is restored.  Open RESTORE_FAILURES.txt in the folder
+you restored into: it has one line per item, with its path and the
+reason.  A line can be a whole folder.  Most reasons do not call for a
+new restore of everything:
+
+  * "pack not found": a data disc was not in a drive.  Run the same
+    restore again, into the same folder, with "Resume LCSAS
+    restore.bat" on your Desktop, and put the disc in when the script
+    asks for it.  The files already restored are skipped.
+  * "pack damaged" or "pack unreadable": a disc could not be read
+    correctly.  Clean it, or find another disc with the same label,
+    then run restore.bat again from the META disc into the same
+    folder.
+  * "the file could not be written" or "the folder could not be made":
+    Windows did not let the restore write the item, often because of an
+    antivirus program.  Run restore.bat again from the META disc into
+    the same folder.  If the same items fail again, restore into a
+    folder on another drive.
+  * "the file is too big for the target file system", "the name is too
+    long for the target file system" or "the target file system cannot
+    hold this name": the drive is FAT32 or exFAT, as USB sticks often
+    are.  Restore into a folder on an NTFS drive (your C: drive is
+    one).
+  * "a folder with this name is already there": the folder holds an
+    earlier restore.  Restore into a new, empty folder.  When the
+    reason ends in a name that starts with .lcsas-, delete that
+    leftover instead and restore into the same folder again.
+  * "name refused", "link refused", or two names in one folder that
+    Windows takes for one: Windows cannot hold the item.  Restore the
+    backup set on Linux.
+  * "link not created" and "special file": not an error.  Windows does
+    not get these, and they hold no data of their own.
+
+RESTORE.txt, in the same folder as this guide on the META disc, has a
+section with the same name and every reason.
+
+A finished restore deletes its copies of the data discs, so another
+run reads the discs again, each one that it needs.  To keep the copies
+for one more run, name a folder for them before you start (it can grow
+to the size of the discs; delete it yourself afterwards):
+
+    set LCSAS_PACK_CACHE_DIR=E:\lcsas-packs
+    D:\restore.bat
+
+────────────────────────────────────────────────────────────────────
 WHAT IF restore.bat DOES NOT RUN?
 ────────────────────────────────────────────────────────────────────
 
@@ -1043,20 +1131,27 @@ CASE D.  The restore seems stuck: nothing new appears in the window
          data disc into the pack cache, can each take minutes with
          only a line at the start and one at the end.
 
-CASE E.  "ERROR: the restore program is missing" (exit code 64).
-         lcsas-restore.exe is not in recovery\bin\x86_64-pc-windows-gnu\
-         (or in the copy in the tools folder).  Antivirus software
-         may have removed it: restore it from the antivirus
-         program's quarantine list, or allow it (see "SMARTSCREEN
-         WARNING" above), then run restore.bat again from the META
-         disc.  Only that program can ask for the data discs one by
+CASE E.  "ERROR: the restore program is missing" or "ERROR: the
+         restore program is there but does not start" (exit code 64).
+         Missing: lcsas-restore.exe is not in
+         recovery\bin\x86_64-pc-windows-gnu\ (or in the copy in the
+         tools folder).  Antivirus software may have removed it:
+         restore it from the antivirus program's quarantine list, or
+         allow it (see "SMARTSCREEN WARNING" above), then run
+         restore.bat again from the META disc.
+         Does not start: antivirus software or Smart App Control may
+         be blocking it (see "SMART APP CONTROL" above), or this
+         Windows cannot run it: it needs a 64-bit Windows.  Use
+         another Windows computer then, or the Python reader.
+         Only that program can ask for the data discs one by
          one.  rustic-static.exe (tier 2) can restore a backup set
          read from the discs only when the pack cache, or one data
          disc in a drive, already holds every pack of the set (since
          rc16; see "TIER 2 ON WINDOWS" below): restore.bat then says
          "lcsas-restore.exe is missing, so rustic-static.exe restores
-         this backup set" and goes on.  Otherwise it stops before it
-         asks for the folder and the password, and the line
+         this backup set" (or "does not start, so") and goes on.
+         Otherwise it stops before it asks for the folder and the
+         password, and the line
          "rustic-static.exe cannot restore this backup set either"
          says why.  When rustic-static.exe ran and did not restore
          the set, or could not be run for it, the same message says
@@ -1072,7 +1167,8 @@ CASE F.  The restore completes but some files appear truncated.
          certainly means a bug in the tool.
 
 TIER 2 ON WINDOWS (rustic-static.exe, since rc16)
-         When lcsas-restore.exe fails (or is missing), restore.bat
+         When lcsas-restore.exe fails (or is missing, or does not
+         start), restore.bat
          tries rustic-static.exe, a second program that reads the
          same backup, but only when ONE place already holds every
          pack the backup set needs: the pack cache in the tools
@@ -1161,8 +1257,10 @@ TROUBLESHOOTING -- error messages
 "lcsas-shares.exe does not work on this computer"
    -> The program that rebuilds the password from the cards gave an
       answer it never gives for a card, so the cards are not to
-      blame.  Rebuild the password another way (see "SHARE CARDS
-      (SPLIT PASSWORDS)") and type it at the password question.
+      blame.  Type Q then ENTER at the password question, rebuild
+      the password into a file with combine_shares.py, and run
+      restore.bat again with that file: see STEP 1 to STEP 4 under
+      "SHARE CARDS (SPLIT PASSWORDS)".
 
 "leaving out <file>: it has a mistake"
    -> A file in the LCSAS_SHARES_DIR folder holds a card with a word
@@ -1301,7 +1399,7 @@ same as for restore.sh; see RESTORE.txt):
     4   the restore finished, but some items could not be restored:
         the message names the file RESTORE_FAILURES.txt in the folder
         you restored into, which lists them and why (see "ITEMS NOT
-        RESTORED" in RESTORE.txt).  Nothing is left to carry on,
+        RESTORED" above).  Nothing is left to carry on,
         unless a disc was not there ("pack not found"): then insert
         it and carry on as the message says
     5   --check-disc only: no ECC data that lcsas-ecc can use: the
@@ -1311,7 +1409,8 @@ same as for restore.sh; see RESTORE.txt):
         from this disc anyway: what cannot be read is listed in
         RESTORE_FAILURES.txt
     64  lcsas-restore.exe is missing (antivirus may have removed
-        it), so the backup set cannot be read from the discs; see
+        it) or does not start, so the backup set cannot be read from
+        the discs; see
         "WHAT IF restore.bat DOES NOT RUN?", CASE E
     65  you typed Q at a question restore.bat asked (the newest data
         disc, the backup set, another data disc for one that lists no
@@ -1408,7 +1507,10 @@ STEP 2.  Open a Command Prompt at the META disc root.  For example,
 STEP 3.  Put the password in a file.  The script reads the password
          from a file (--password-file); it never asks for it
          interactively.  Open Notepad, type the password and nothing
-         else, and save it as e.g. C:\Users\me\pw.txt.  The password
+         else, and save it as e.g. C:\Users\me\pw.txt.  With a letter
+         outside A to Z in it, pick UTF-8 at Encoding in Notepad's
+         Save As box (see "THE PASSWORD" above for Windows 10 before
+         version 1903).  The password
          is readable on screen and on disk while the file exists --
          on a shared machine, save it to removable media instead and
          delete it as soon as the restore finishes.

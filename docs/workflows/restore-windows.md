@@ -80,6 +80,14 @@ as C5 ("never run tier 2 against a metadata-only set") wants (#631; up
 to rc9 the check sat inside the tier-1 step and the script went to tier
 2). A set with its own `data\` still goes to tier 2.
 
+A `lcsas-restore.exe` that is there but does not start counts as missing
+(#1219): `:t1_check` runs it with `--help` before the newest-disc
+question, under the banner, and once more after the password (`T1_HERE`;
+`T1_BAD` when it is there and does not start), twice with two seconds
+between when the first try fails. `:tier1_missing` then says "is there
+but does not start" and names antivirus, Smart App Control and a Windows
+that cannot run it.
+
 Since rc16 (#1231, the owner's "small junction version") both stops
 give way to tier 2 when ONE place already holds every pack of the set's
 pack list (`metadata\<id>\LCSAS_PACKS.txt`, first line exactly
@@ -135,9 +143,10 @@ by hand; the .bat prints that hint at the password prompt. See
 [`docs/guides/recovery-runbook.md`](../guides/recovery-runbook.md).
 
 Architecture detection (section "Detect target (arch + OS)") maps
-`PROCESSOR_ARCHITECTURE` (`AMD64`/`x86`) and `PROCESSOR_ARCHITEW6432` to
-the `x86_64-pc-windows-gnu` target triple; ARM64 is rejected with a
-winget/rustic workaround message, and `LCSAS_PLATFORM` overrides the
+`PROCESSOR_ARCHITECTURE` (`AMD64`/`x86`/`ARM64`) and
+`PROCESSOR_ARCHITEW6432` to the `x86_64-pc-windows-gnu` target triple
+(Windows 11 on ARM runs x86-64 programs itself, #1219; where they do not
+start, `:t1_check` says so), and `LCSAS_PLATFORM` overrides the
 choice. The triple is known before the relocation, which copies only
 that triple's programs. The binary itself is the C codebase with the
 Win32/POSIX shim `recovery/src/lcsas-restore/posix_compat.h` papering
@@ -159,8 +168,9 @@ layout) or several.
 
 **Prerequisites:**
 
-- Windows 10 build 1709 or later, or Windows 11 (any build). ARM64
-  Windows is rejected (no aarch64 Windows binary ships).
+- Windows 10 build 1709 or later, or Windows 11 (any build), 64-bit.
+  On an ARM computer Windows 11 (untested; no aarch64 Windows binary
+  ships).
 - A USB optical drive (or built-in) that reads the disc format the
   archive was burned to.
 - The META disc plus the data discs.
@@ -266,7 +276,13 @@ layout) or several.
      writes `.done` after a restore that finished), and hands back the
      copy's exit code with `cmd /c exit` (#532, #545). The relocated
      copy takes `LCSAS_RELOCATED` into its own `setlocal` scope and out
-     of the caller's environment.
+     of the caller's environment. The full path of the file given with
+     `--password-file` goes over the same way, in
+     `LCSAS_PASSWORD_FILE_ARG` (#1219): the copy runs from
+     `%SystemDrive%\`, where a name without its folder is another file.
+     The script also sets `NoDefaultCurrentDirectoryInExePath` in its own
+     scope, so `cmd` never runs a `findstr.bat` or the like from the
+     folder it was started in (#1226).
 6. **The newest data disc** (section "The newest data disc", #605; C2).
    The META disc's copy of each backup set is as old as the META disc,
    and with one drive no data disc is in at the start. So, run from a
@@ -449,7 +465,13 @@ layout) or several.
     id, the target folder, the META letter and the drive letters;
     never the password), reads it back, and writes `TOOLS\Resume LCSAS
     restore.bat`, with a copy on the Desktop (the folder Explorer has
-    in HKCU `Shell Folders`, else `%USERPROFILE%\Desktop`).
+    in HKCU `Shell Folders`, else, or when that folder is not there,
+    `%USERPROFILE%\Desktop`). `cmd` writes and reads both files in the
+    active code page, so the launcher's first command sets the page they
+    were written in (`CP_NOW`), and the usual tools folder is written as
+    `%LOCALAPPDATA%\lcsas-tools`; another tools folder is read back
+    too, and no launcher is offered when it does not come back the same
+    (#1062, #1226).
 13. **The password** (section "The password", #607, #608). It reaches
     the programs in a file in `%TEMP%` (`lcsas-pw-*.txt`), deleted on
     every way out; the first pass also deletes any `lcsas-pw-*.txt` and
@@ -457,7 +479,11 @@ layout) or several.
     `LCSAS_PASSWORD_FILE` (copied byte for byte with `copy /b`),
     `LCSAS_PASSWORD`, `LCSAS_SHARES_DIR`, the share cards
     (when the marker says the set is split), and the keyboard. The
-    script says once that a typed password is visible. Before tier 1
+    script says once that a typed password is visible; once a typed one
+    (or typed share cards) is accepted, `:clear_typed` runs `cls` and
+    `doskey /reinstall` and says again what is restored, and each warning
+    that still holds: the META disc must stay in, no pack cache, disc
+    prompts without labels, a crash at the password check (#1226). Before tier 1
     starts, `lcsas-restore.exe --list-snapshots` tries it
     (`:pw_check`): exit 77 means a key rejected it, and the script says
     `That password is wrong: it does not open the backup set <name>.`
@@ -474,15 +500,18 @@ layout) or several.
       `%TEMP%\lcsas-shares-*` folder and is checked alone with
       `lcsas-shares.exe <file>`: exit 3 names the mistyped word and
       asks for that card again; any code but 0, 1 and 3 means the
-      combiner does not work here (`:keyshare_broken`), and the rebuilt
-      password is asked for instead. Then the K cards are combined;
-      cards that do not fit together are asked for again. `P` types
+      combiner does not work here (`:keyshare_broken`): the script asks
+      for the password, and says to quit, rebuild it into a file and
+      start again with `--password-file` (`:say_rebuild`). Then the K
+      cards are combined; cards that do not fit together are asked for again. `P` types
       the rebuilt password instead.
     - **`LCSAS_SHARES_DIR`**: every file in the folder is a card (more
       than K is fine). A file with a mistake (exit 3) is named and left
       out, and the others are combined (`:shares_dir_one`, #627); when
       they do not rebuild the password the script falls back to the
-      keyboard.
+      keyboard. A file that does not copy (its name has letters the
+      window's code page lacks) is named and left out too
+      (`:shares_dir_unread`, #1062).
 14. **Tier 1** (section "Tier 1: prebuilt lcsas-restore.exe"). It runs
     `lcsas-restore.exe --repo ... --password-file ... --restore-folder ...
     --snapshot latest` with the arguments of steps 10-11. Its disc box
@@ -512,6 +541,8 @@ layout) or several.
     - 4 (finished, some items not restored): `:restore_partial`, then
       the questions of a finished set and exit 4; with a "pack not
       found" row, `:restore_discs_missing`, and the tools folder stays.
+      Both ends point to "ITEMS NOT RESTORED" in `RESTORE_WINDOWS.txt` and
+      say where that guide is (#1219).
     - 77 (wrong password): the "could not decrypt the backup set" box,
       then exit 77 from top level (`:wrong_password`; an `exit /b`
       inside a bracketed block does not reach `cmd /c`, #384).
@@ -556,9 +587,9 @@ disc and the whole copy again.
 1. Double-click `Resume LCSAS restore.bat` on the Desktop (or in the
    tools folder). It exists once the folder question (step 8) was
    answered on a relocated run.
-2. The launcher ends its own batch with `(goto)`, `cd`s to
-   `%SystemDrive%\` and runs `TOOLS\recovery\scripts\restore.bat
-   --resume`.
+2. The launcher sets the code page of the stopped run, ends its own
+   batch with `(goto)`, `cd`s to `%SystemDrive%\` and runs
+   `TOOLS\recovery\scripts\restore.bat --resume`.
 3. `--resume` reads `resume.cfg` (`:read_resume`): the set, the target
    folder, the META letter (as `LCSAS_RELOCATED`) and the saved drive
    letters, which are searched even when empty now. It skips the
@@ -603,7 +634,7 @@ passed too, and searched once the META disc is out.
 | 3  | `--check-disc` only: no image, no `lcsas-ecc.exe`, or a read error. |
 | 4  | The restore finished, but some items could not be restored: they are listed in `RESTORE_FAILURES.txt` in the restore folder. |
 | 5  | `--check-disc` only: no ECC data `lcsas-ecc` can use (no RS03 layer, or one too damaged to trust); the image is unchanged. |
-| 64 | `lcsas-restore.exe` is missing, so a set with no `data\` cannot be read from the discs. |
+| 64 | `lcsas-restore.exe` is missing, or does not start, so a set with no `data\` cannot be read from the discs. |
 | 65 | The reader typed Q at a question `restore.bat` asked (the newest data disc, the backup set, another data disc for one that lists no backup of the set, the folder), or did not type YES at the non-empty-folder warning. |
 | 74 | The disk is full. Free some space, then carry on with the launcher. |
 | 75 | The reader typed q at tier 1's disc box. Carry on with the launcher. |
@@ -783,7 +814,13 @@ Windows workflow inherits. Source refs in parentheses.
   they are (`recovery/docs/FORMAT.txt`). `docs/development/recovery/WINDOWS_RECOVERY_PLAN.txt` in the source repository describes
   the manifest as a plan only. The menu shows only a set's `name_cmd`
   (plain letters), because cmd reads marker files in the console's code
-  page.
+  page. The password file tier 1 reads must be UTF-8: `:write_pw` writes
+  it from a `cmd` started after `chcp 65001` (#1062), and a file of the
+  reader's own is copied byte for byte, so the guide says to save it as
+  UTF-8, and to send the output of `lcsas-shares.exe` to a file rather
+  than retype it from the screen. windows-e2e's env-password leg proves
+  the write with a password outside ASCII given in `LCSAS_PASSWORD`; one
+  typed on a real keyboard is left to the manual drill.
 - **`O_BINARY`:** open flags include `O_BINARY` on Windows (to suppress
   CRLF translation); on POSIX the shim defines `O_BINARY` to `0` so
   call sites use the same constants.
@@ -846,6 +883,11 @@ owner's #627 decisions):
     password — exit 77 survives the cleanup*: exit 77, no tier-2
     fall-through, the "That password is wrong" line and the stop's
     "none of its files were restored this time" (#1029), no partial tree.
+  - *Hand-over leg — --password-file from another folder, decoy
+    programs beside it* (#1219, #1226): run from a folder of the
+    reader's own with `--password-file "my pw.txt"` and an
+    `LCSAS_PASSWORD_FILE` that is wrong; exit 0, and none of the
+    `findstr.bat`, `attrib.bat` and the like in that folder ran.
   - *Eject leg — relocated restore survives a meta-disc eject*: the
     meta ISO is dismounted once the relocated copy is up; exit 0, no
     "The system cannot find the path specified." (#532).
@@ -859,9 +901,16 @@ owner's #627 decisions):
     "Access is denied.".
   - *Stop-and-resume leg — q at a disc box, then the Desktop launcher*
     (#609, #615): `q` at the second box exits 75 and keeps the tools
-    folder, `resume.cfg` (no password) and the Desktop launcher; the
+    folder, `resume.cfg` (no password) and the Desktop launcher (run
+    with code page 850, carried on with 437, into a folder with a letter
+    outside ASCII, #1062); the
     launcher then finishes the restore with no META disc, exit 0, and
     the tools folder and launcher are gone.
+  - *Tier-2 junction leg — rustic-static.exe reads the pack cache through
+    a junction* (#1231) and *Tier-2 wrong-password leg —
+    rustic-static.exe refuses the password, exit 77*: a copy of the META
+    disc with no `lcsas-restore.exe`; the restore, then the same run with
+    a wrong password.
 - The wine suites run the real `restore.bat` through wine's `cmd`. They
   are local pre-filters, not gates: wine's `cmd` is an approximation of
   Windows', and it does not end a batch at `(goto) 2>nul`, so it cannot
@@ -889,8 +938,8 @@ owner's #627 decisions):
     `LCSAS_MOUNT_DIRS`) and `test_keyshare_windows_wine.py`.
 - Static checks: `tests/recovery_hardening/test_restore_bat_password_lifetime.py`
   (the `%TEMP%` password file is deleted on every terminal path) and
-  `tests/unit/test_restore_bat_dispatcher.py` (target naming, the ARM64
-  rejection message, `LCSAS_PLATFORM`, the non-empty-target warning).
+  `tests/unit/test_restore_bat_dispatcher.py` (target naming, the triple
+  on ARM64, `LCSAS_PLATFORM`, the non-empty-target warning).
 - `recovery/tests/test_e2e_windows.sh` runs
   `bin/x86_64-windows/lcsas-restore.exe` under wine against a synthetic
   v2 (zstd) repository (tier 1 only).
@@ -923,9 +972,10 @@ owner's #627 decisions):
   drill is a release gate in #476.
 - **UAC (intentional: manual gate #476).** The restore path is designed
   to need no elevation; no test runs `restore.bat` from an elevated CMD.
-- **ARM64 Windows (intentional: not shipped).** The rejection text is
-  pinned by
-  `tests/unit/test_restore_bat_dispatcher.py::test_restore_bat_rejects_windows_arm64_with_explanation`.
+- **ARM64 Windows (gap: never run).** The x86-64 programs are used there
+  (#1219), pinned by
+  `tests/unit/test_restore_bat_dispatcher.py::test_restore_bat_runs_the_x86_64_programs_on_windows_arm64`;
+  no test runs on an ARM computer, and no ARM binary ships.
 
 ## Consolidated source refs
 

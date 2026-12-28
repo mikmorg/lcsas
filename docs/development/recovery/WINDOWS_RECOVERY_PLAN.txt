@@ -20,11 +20,15 @@ TARGET PLATFORMS (in priority order)
        Most patched 7/8 machines have it; unpatched ones won't.
        BEST-EFFORT: not actively tested in CI.
 
+  3. Windows 11 on ARM64, with the x86_64 programs
+       Windows 11 runs x86_64 programs on ARM itself, so restore.bat
+       uses them there (#1219).  UNTESTED on a real ARM computer.
+       Windows 10 on ARM runs only 32-bit programs: restore.bat says
+       that lcsas-restore.exe does not start.  No aarch64-windows
+       binary ships: it is not one of the six approved targets, and
+       upstream rustic ships no aarch64-pc-windows-msvc build.
+
   REJECTED platforms:
-    Windows on ARM64 -- not one of the six approved targets, and
-    upstream rustic ships no aarch64-pc-windows-msvc build.  No
-    aarch64-windows binary ships; restore.bat stops on ARM64 with
-    a message.
 
     Windows XP / Vista / unpatched 7  -- UCRT is not available.
     A separate msvcrt-linked binary for these was decided against
@@ -199,8 +203,8 @@ The .bat must replicate the cascade (tiers 1, 2, 3-skip, 4-skip,
 
 NOTE (post-Phase 21.1): the sketch below is the ORIGINAL design.
 The shipped restore.bat names binary directories by rust target
-triple (bin\x86_64-pc-windows-gnu\), rejects ARM64 with a winget
-workaround, and no longer chains the Python tier.  The shipped
+triple (bin\x86_64-pc-windows-gnu\), runs those programs on ARM64
+too, and no longer chains the Python tier.  The shipped
 script is authoritative; this sketch is kept for design history.
 
     @echo off
@@ -208,7 +212,7 @@ script is authoritative; this sketch is kept for design history.
 
     REM Detect arch (PROCESSOR_ARCHITECTURE).
     if /i "%PROCESSOR_ARCHITECTURE%"=="AMD64" set ARCH=x86_64-windows
-    REM ARM64: rejected (no aarch64-windows binary ships).
+    REM ARM64: no aarch64-windows binary ships.
 
     REM Discover RECOVERY root.
     set SCRIPT_DIR=%~dp0
@@ -387,6 +391,13 @@ NON-GOALS
   * Codesigning the .exe.  Authenticode certificates expire every
     1-3 years and cost money; long-term archival is incompatible
     with cert-rotation.  SmartScreen will show a warning; documented.
+    The cost: Windows 11's Smart App Control, where it is on, blocks
+    unsigned programs that Microsoft does not know, with no way to run
+    them anyway.  Every .exe on the META disc is then blocked,
+    rustic-static.exe too, and the heir needs another computer, to
+    turn it off, or the Python reader (RESTORE_WINDOWS.txt, "SMART APP
+    CONTROL").  restore.bat says so when lcsas-restore.exe does not
+    start (#1219).
   * Anti-virus whitelisting.  Same reasoning.
   * A legacy msvcrt .exe for Windows XP / Vista / unpatched 7.
     Decided against in #491; see Phase W5 below.
