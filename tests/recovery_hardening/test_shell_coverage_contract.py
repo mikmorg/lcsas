@@ -11,6 +11,8 @@ silent defangings are what GATE-09 fixed and these tests freeze shut:
      trace run (collection error, exit-5 "no tests collected") is exactly
      the state the gate exists to catch, so it must fail loud.
 
+It also keeps the long tests that trace nothing out of the trace run.
+
 Stdlib-only, text-level Makefile parsing — same pattern as the other
 doc/workflow parity hardening tests in this directory.
 """
@@ -88,3 +90,19 @@ def test_trace_run_does_not_swallow_failures() -> None:
         "collected') has to fail the gate, because a broken trace run is "
         "exactly the state shell-coverage exists to catch."
     )
+
+
+def test_long_untraced_tests_stay_out_of_the_trace_run() -> None:
+    """The suite has already run these; a second run adds no restore.sh line."""
+    body = "\n".join(
+        ln for ln in _shell_coverage_recipe() if not ln.lstrip().startswith("#"))
+    patterns = re.findall(r"tests/\S+\.py", body)
+    traced = {p for pat in patterns for p in REPO_ROOT.glob(pat)}
+    assert traced, f"the trace run names no test file: {patterns}"
+    here = REPO_ROOT / "tests" / "recovery_hardening"
+    for name in ("test_journeys.py", "test_many_discs_restore_bat_wine.py"):
+        assert (here / name).is_file(), f"{name} is gone: update this list"
+        assert here / name not in traced, (
+            f"make shell-coverage runs {name} again, which takes minutes and "
+            f"traces nothing of restore.sh"
+        )

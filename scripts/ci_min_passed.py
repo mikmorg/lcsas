@@ -29,7 +29,11 @@ grew from ~550 to 1666 hardening tests under a floor of 540, so about
                   skips, so this one does not drift: a test turning into a
                   skip fails here however large the suite has become.  A PR
                   that adds an opt-in test raises it, on purpose, in the
-                  same diff.  An xfail is not a skip here: junit files it
+                  same diff.  A ceiling more than SKIP_SLACK (2) above
+                  the skips fails too (#1223: the unit ceiling stayed 10
+                  over 3 skips, so seven tests could have turned into
+                  skips unseen): "ceiling stale: set --max-skipped M".
+                  An xfail is not a skip here: junit files it
                   as one (``<skipped type="pytest.xfail">``), but it ran
                   and failed as expected, and a strict one fails the job
                   (XPASS) the day its bug is fixed.  Xfails are counted
@@ -38,8 +42,11 @@ grew from ~550 to 1666 hardening tests under a floor of 540, so about
                   skip count, so nothing else bounded them: a PR could
                   xfail dozens of tests with only the floor noticing.
                   Like a new skip, a new xfail raises it in the same
-                  diff.  pyproject sets xfail_strict, so each one also
-                  fails the job (XPASS) the day it starts passing.
+                  diff, and a fixed one lowers it: a ceiling above the
+                  xfails is stale and fails (an xfail is strict, so its
+                  count does not vary from run to run).  pyproject sets
+                  xfail_strict, so each one also fails the job (XPASS)
+                  the day it starts passing.
 --require ID      the test with pytest node id ID (path::[Class::]name)
                   must be in the file and must have passed.  For the
                   few tests a job exists to run.
@@ -157,6 +164,11 @@ def floor_is_stale(passed: int, floor: int) -> bool:
             and rebaseline_floor(passed) > floor)
 
 
+#: How far a skip ceiling may stand above the skips of a run.  A few
+#: skips depend on the runner's image, so the count can move by one or two.
+SKIP_SLACK = 2
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("junit", type=Path, help="path to a pytest junit XML file")
@@ -170,13 +182,14 @@ def main(argv: list[str] | None = None) -> int:
         "--max-skipped",
         type=int,
         default=None,
-        help="fail if more than this many tests skipped (xfails not counted)",
+        help="fail if more than this many tests skipped (xfails not counted), "
+             f"or if this is more than {SKIP_SLACK} above the skips",
     )
     parser.add_argument(
         "--max-xfailed",
         type=int,
         default=None,
-        help="fail if more than this many tests xfailed",
+        help="fail if more, or fewer, than this many tests xfailed",
     )
     parser.add_argument(
         "--require",
@@ -224,6 +237,15 @@ def main(argv: list[str] | None = None) -> int:
             f"the same PR and say where it runs.",
             file=sys.stderr,
         )
+    if args.max_skipped is not None and args.max_skipped > skipped + SKIP_SLACK:
+        failed = True
+        print(
+            f"ci_min_passed: FAIL — ceiling stale: set --max-skipped {skipped} "
+            f"(ceiling={args.max_skipped} is more than {SKIP_SLACK} above "
+            f"skipped={skipped}, so that many tests could turn into skips "
+            f"with this job green).  Re-baseline in this PR.",
+            file=sys.stderr,
+        )
     if args.max_xfailed is not None and xfailed > args.max_xfailed:
         failed = True
         print(
@@ -231,6 +253,14 @@ def main(argv: list[str] | None = None) -> int:
             f"{args.max_xfailed}.  A test here is newly marked xfail: if "
             f"that is deliberate (a known bug, its issue named), raise the "
             f"ceiling in the same PR.",
+            file=sys.stderr,
+        )
+    if args.max_xfailed is not None and args.max_xfailed > xfailed:
+        failed = True
+        print(
+            f"ci_min_passed: FAIL — ceiling stale: set --max-xfailed {xfailed} "
+            f"(ceiling={args.max_xfailed}, xfailed={xfailed}).  A known bug "
+            f"was fixed or its test is gone: lower the ceiling in this PR.",
             file=sys.stderr,
         )
     if args.require:

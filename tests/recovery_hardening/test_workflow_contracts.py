@@ -25,6 +25,9 @@
    that builds tier 1 from source starts on a change to that source, and
    the heir-journey workflows start on a change to any lcsas package
    tests/e2e/fixture_lib.py builds their discs with.
+6. The RS03 proof's path filter (#1228).  ecc-repair.yml takes about 80
+   minutes, so its lcsas paths are the modules its tests import: all of
+   them, and no other package.
 
 Text-level, YAML-free parsing on purpose (pattern of
 test_ci_gate_inventory.py): the suite is stdlib-only.
@@ -65,6 +68,7 @@ TIER3_PR_WORKFLOWS = {
     "windows-e2e.yml",     # ditto
     "opt-in-gates.yml",    # tier3-qemu: the tier-3 zstd decoder on aarch64
     "format-canary.yml",   # latest rustic vs the tier-3 PurePythonRestorer
+    "old-release.yml",     # HEAD's tiers 1 and 3 on each old release's discs
 }
 TIER3_GLOB = "src/lcsas/restore/**"
 
@@ -575,6 +579,46 @@ def test_e2e_journeys_start_on_the_code_that_writes_their_discs() -> None:
         "tests/e2e/fixture_lib.py builds the journey discs with these, but a "
         f"change to them does not start the journey: {missing}.  Add "
         "`src/lcsas/<pkg>/**` to the pull_request paths."
+    )
+
+
+def _lcsas_module_files(source: Path) -> set[str]:
+    """The src/lcsas files of the lcsas modules *source* imports."""
+    found: set[str] = set()
+    for node in ast.walk(ast.parse(source.read_text(encoding="utf-8"))):
+        names: list[str] = []
+        if isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+            names = [node.module]
+        elif isinstance(node, ast.Import):
+            names = [a.name for a in node.names]
+        for name in names:
+            if name.split(".")[0] != "lcsas":
+                continue
+            rel = "src/" + name.replace(".", "/")
+            found.add(f"{rel}/__init__.py" if (REPO_ROOT / rel).is_dir()
+                      else f"{rel}.py")
+    return found
+
+
+def test_the_rs03_proof_starts_on_what_it_imports_and_no_more() -> None:
+    """#1228 (tests-ci-7): ecc-repair.yml listed src/lcsas/burn/**, which
+    its tests never import, so each owner-side PR ran ~80 minutes of RS03
+    for nothing; config/media.py, which they do import, was missing."""
+    wf = WORKFLOWS_DIR / "ecc-repair.yml"
+    paths = _pr_paths(wf)
+    assert paths is not None, "ecc-repair.yml: no pull_request paths filter"
+    code = "\n".join(_code_lines(wf.read_text(encoding="utf-8")))
+    tests = sorted(set(re.findall(r"pytest (tests/\S+\.py)", code)))
+    assert len(tests) >= 3, f"tests ecc-repair.yml runs: {tests}"
+    imported = set().union(*(_lcsas_module_files(REPO_ROOT / t) for t in tests))
+    assert "src/lcsas/ecc/dvdisaster.py" in imported, imported
+    missing = sorted(f for f in [*imported, *tests] if not _covered(paths, f))
+    assert not missing, f"ecc-repair.yml does not start on a change to {missing}"
+    idle = sorted(p for p in paths if p.startswith("src/lcsas/")
+                  and not any(fnmatch.fnmatch(f, p) for f in imported))
+    assert not idle, (
+        f"ecc-repair.yml starts on {idle}, which its tests do not import: "
+        "about 80 minutes a PR for nothing.  weekly.yml covers drift."
     )
 
 

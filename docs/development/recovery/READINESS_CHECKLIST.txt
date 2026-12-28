@@ -198,7 +198,7 @@ ONGOING MAINTENANCE  (monthly, or after each burn session)
     against the real dvdisaster binary by
     tests/integration/test_ecc_repair.py.  That proof runs in CI
     (every Monday from the one scheduled workflow, weekly.yml, and
-    ecc-repair.yml on any PR touching the ECC wrapper) and is also
+    ecc-repair.yml on any PR touching the ECC code) and is also
     available locally via the opt-in LCSAS_ECC_REPAIR=1 invocation.
     Recording matters: the verify history travels in the disc
     catalog of every later disc, so an heir can ask "when was each
