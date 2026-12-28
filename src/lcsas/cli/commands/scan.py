@@ -377,6 +377,8 @@ def cmd_scan(args: argparse.Namespace) -> int:
             if total_snaps:
                 logger.info(f"  Snapshots persisted: {total_snaps}")
 
+        from lcsas.db.connection import refresh_statistics
+        refresh_statistics(conn)
         summary = get_archive_status_summary(conn)
         from lcsas.burn.next_step import stageable_pack_count
         to_stage = stageable_pack_count(conn)

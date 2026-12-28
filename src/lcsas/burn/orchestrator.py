@@ -2392,6 +2392,8 @@ class BurnOrchestrator:
 
         # Write session manifest JSON
         self._write_session_manifest(session_id, session_dir, manifests)
+        from lcsas.db.connection import refresh_statistics
+        refresh_statistics(self._conn)
 
         return StageResult(
             session_id=session_id,

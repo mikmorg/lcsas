@@ -193,7 +193,11 @@ catalogued yet?" command.
 3. Persist snapshots: `rustic snapshots --json` per repository, then
    `bulk_upsert_snapshots` (snapshot block of `cmd_scan`;
    `SubprocessRusticRunner.snapshots` in `src/lcsas/rustic/wrapper.py`).
-4. Print archive summary via `get_archive_status_summary`
+4. Refresh SQLite's planner statistics (`refresh_statistics`,
+   `src/lcsas/db/connection.py`), as `stage` and `catalog rebuild` do at
+   their end (#1225). They only make queries faster, and no disc catalog
+   carries them.
+5. Print archive summary via `get_archive_status_summary`
    (`src/lcsas/db/queries.py`).
 
 **Expected outcome:**

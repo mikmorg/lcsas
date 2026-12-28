@@ -11,6 +11,12 @@ _logger = logging.getLogger(__name__)
 
 CURRENT_SCHEMA_VERSION = 12
 
+#: The tables ``ANALYZE`` writes
+#: (:func:`~lcsas.db.connection.refresh_statistics`).  They hold no record of the archive: a
+#: disc catalog is written without them, and a catalog that holds nothing
+#: else is empty.
+STATISTICS_TABLES = ("sqlite_stat1", "sqlite_stat4")
+
 # The oldest catalog schema this build migrates (#822).  The steps from
 # v2-v4 were removed: the v4->v5 step renamed ``volumes`` to
 # ``volumes_old``, which made SQLite point the foreign keys of every other

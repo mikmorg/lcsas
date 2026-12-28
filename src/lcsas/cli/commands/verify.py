@@ -934,8 +934,8 @@ def _verify_all_disc(
     Iterates ACTIVE discs of BURNED/VERIFIED volumes (optionally
     filtered to --location), prompting the owner to insert each
     disc.  A PASS stamps ``last_verified_at`` on the disc's row (committed
-    atomically with its VERIFY_PASS event and the volume's new status); a FAIL records VERIFY_FAIL
-    and leaves the stamp untouched; a wrong disc in the drive records
+    atomically with its VERIFY_PASS event and the volume's new status);
+    a FAIL records VERIFY_FAIL and leaves the stamp untouched; a wrong disc in the drive records
     nothing (FMA-03: owner error is not evidence).
     """
     from lcsas.db.lifecycle import VolumeLifecycle

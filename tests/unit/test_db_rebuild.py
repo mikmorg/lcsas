@@ -68,13 +68,15 @@ def _build_disc(
 def _dump_catalog(db_path: Path) -> dict[str, object]:
     """Every row of every table a rebuild writes, sorted, plus the label
     mark (``user_version``).  ``schema_version`` is left out: its
-    ``applied_at`` is the time the output was created."""
+    ``applied_at`` is the time the output was created.  So are SQLite's
+    planner statistics (#1225): they say nothing of the archive."""
     conn = get_connection(db_path)
     try:
         tables = [
             str(r[0]) for r in conn.execute(
                 "SELECT name FROM sqlite_master WHERE type = 'table' "
-                "AND name NOT IN ('schema_version', 'sqlite_sequence') "
+                "AND name NOT IN ('schema_version', 'sqlite_sequence', "
+                "'sqlite_stat1', 'sqlite_stat4') "
                 "ORDER BY name"
             )
         ]
