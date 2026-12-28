@@ -735,7 +735,7 @@ fallback at the META disc root, with the Python on that disc:
                    > C:\Users\me\password.txt
 
 then STEP 3 and STEP 4 above.  If that Python does not start, install
-one from python.org ("MANUAL PYTHON RESTORE" below, STEP 1) and type
+one from python.org ("MANUAL PYTHON RESTORE" below, STEP 2) and type
 python for its path.
 
 Format + re-implementation details: source/docs/SHARE_FORMAT.md on

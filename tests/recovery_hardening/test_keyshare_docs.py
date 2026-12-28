@@ -21,6 +21,7 @@ Tests are intentionally static (Path.read_text assertions only) — they add
 zero runtime cost and survive in environments with no optical hardware.
 """
 
+import re
 from pathlib import Path
 
 import pytest
@@ -142,6 +143,11 @@ def test_recover_windows_uses_the_python_on_the_meta_disc():
         section = part(start, end)
         assert disc_python in section and "python.org" in section, start
     manual = part("\nMANUAL PYTHON RESTORE (", "\nPHYSICAL DISC PROBLEMS\n")
+    # The share-card text sends the reader to the step with python.org.
+    step = re.search(r'"MANUAL PYTHON RESTORE" below, (STEP \d)\)', cards)
+    assert step, cards
+    there = manual[manual.index(f"\n{step[1]}."):]
+    assert "https://www.python.org" in there[:there.index("\nSTEP ", 1)], step[1]
     copied = manual.index("D:\\recovery\\bin\\x86_64-pc-windows-gnu\\python ^\n")
     assert copied < manual.index("https://www.python.org") < manual.index("STEP 3.")
     assert "copy D:\\python_reader.py C:\\lcsas-python\n" in manual
