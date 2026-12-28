@@ -227,7 +227,9 @@ LCSAS_META.iso
 ├── metadata/<id>/           Every backup set's metadata, as of this disc
 ├── recovery/bin/<triple>/   Per-platform recovery binaries
 ├── recovery/docs/           On-disc reference (RESTORE.txt, TIERS.txt, …)
-├── tools/                   Portable Linux x86_64 tools (rustic, Python 3)
+├── combine_shares.py        Rebuilds a split password from share cards
+├── keyshare/                The Python code combine_shares.py uses
+├── tools/src/               dvdisaster's source code, for a programmer
 ├── source/                  The developer files (README.md, pyproject.toml, docs/)
 └── lcsas/                   Full LCSAS source code
 ```

@@ -251,7 +251,7 @@ lcsas meta verify /media/$USER/LCSAS_META
 ```
 
 It reads every file in the disc's two lists of hashes, the `restore.sh`
-and `restore.bat` an heir starts with, `tools/` and `metadata/` included,
+and `restore.bat` an heir starts with, `keyshare/` and `metadata/` included,
 and ends with `Meta disc verify PASSED` when every file matches. Any other
 ending means the disc is damaged or incomplete: burn a new META disc. A
 META disc built by LCSAS v1.0.0-rc11 to rc13 has no list of hashes at its
@@ -1305,15 +1305,16 @@ to do first, as `lcsas status` does for those volumes:
 Then build, check and make the ISO image, as in step 12 of the
 getting-started page. `make fetch-recovery` downloads the pinned tools
 that go on the disc the first time (about 600 MB) and only checks them
-after that. `meta verify --strict` must end with a line that says
-`Meta disc verify PASSED`.
+after that. The `rm` line deletes the image of the last META disc, if you
+kept it: `meta build` does not write over it, and it must not be burned as
+the new one. `meta build --iso` must say `Meta disc verify PASSED` and end
+with the image's SHA-256.
 
 ```bash
 cd ~/lcsas-src
 make fetch-recovery
-lcsas meta build --output ~/lcsas/meta
-lcsas meta verify --strict ~/lcsas/meta
-xorriso -as mkisofs -r -J -joliet-long -iso-level 3 -V LCSAS_META -o ~/lcsas/meta.iso ~/lcsas/meta
+rm -f ~/lcsas/meta.iso
+lcsas meta build --output ~/lcsas/meta --iso ~/lcsas/meta.iso
 ```
 
 Put in a blank disc and burn it, once for each location (three times

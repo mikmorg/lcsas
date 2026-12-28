@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import shlex
 import stat
 import time
 from collections.abc import Callable
@@ -827,8 +828,26 @@ def cmd_burn_iso(args: argparse.Namespace) -> int:
     # an heir finds the newest disc by what is written on it.
     from lcsas.burn.orchestrator import write_on_disc_text
 
-    if label != META_LABEL:
-        logger.info(write_on_disc_text(label, location))
+    logger.info(write_on_disc_text(label, location))
+    if label == META_LABEL:
+        # #1223: burn-iso never opens a catalog (it often runs on another
+        # computer), so it says how to record the disc.
+        where = shlex.quote(location) if location else "<where it is kept>"
+        if verify_only:
+            # 'meta record' adds a disc each time, so a disc that was only
+            # read again must not be recorded again.
+            logger.info(
+                "If this disc is already in the catalog, there is nothing "
+                "to record: 'lcsas location discs LOCATION' lists the discs "
+                "at a location. If it is not, record it on the computer "
+                "that has the catalog, with the date it was burned:\n"
+                "    lcsas meta record --location %s "
+                "--burn-date <YYYY-MM-DD>", where)
+        else:
+            logger.info(
+                "Write today's date below it. Then record the disc, on the "
+                "computer that has the catalog:\n"
+                "    lcsas meta record --location %s", where)
     return 0
 
 

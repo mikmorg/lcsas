@@ -37,27 +37,31 @@ reads the data without LCSAS (`recovery/docs/RESTORE_STANDARD_TOOLS.txt`).
 
 ## Releasing v1.0.x
 
-Every release goes through the same steps, whatever it changes:
+Every release goes through the same steps, whatever it changes. Steps 2, 3,
+5, 6 and 7 are `scripts/release_gate.sh STEP COMMIT OUTPUT-FOLDER`, in the
+source repository. Each works on a clean checkout of the commit, which it makes
+in the output folder, and stops at the first thing that fails. The top of the
+script says what each one needs.
 
 1. CI green on master's merge commit, and one dispatch of the weekly workflow
    (`.github/workflows/weekly.yml`) green on the same commit. After 60 quiet
    days GitHub turns scheduled workflows off: turn it on again with
    `gh workflow enable weekly.yml`.
-2. The full blind sweep, on haiku: every variant that can run, split-key-docs
-   twice. It costs about USD 2 (`LCSAS_BLIND_ACK_COST=1`). A red run blocks the
-   tag until it is explained and a new run is green. Log the results in
+2. `sweep`: the full blind sweep, on haiku: every variant that can run,
+   split-key-docs twice. It costs about USD 2 (`LCSAS_BLIND_ACK_COST=1`). A red
+   run blocks the tag until it is explained and a new run is green. Log the results in
    `docs/development/recovery/READINESS_CHECKLIST.txt` (in the source
    repository, not on this disc).
-3. `make verify-burn-e2e` and the single-drive smoke test, on the lab machine
-   (they need CDEmu).
+3. `cdemu`: the tests of `make verify-burn-e2e` and the single-drive smoke
+   test, on the lab machine (they need CDEmu).
 4. The version change, then the tag, both on the owner's word.
-5. The generic META disc, from a clean worktree of the tag
+5. `meta`: the generic META disc and its ISO image, from the tag
    ([The owner's META disc](../workflows/meta-disc.md#the-owners-meta-disc)):
    `meta verify --strict` passes.
-6. The kit check: build the drill kit from the tag (`tests/e2e/drill_kit/`),
-   restore both backup sets with `restore.sh`, and check them with
-   `verify_restore.py`.
-7. The Docker image from the tag: `docker/smoke-test` passes. Keep its
+6. `kit`, then `kitcheck`: build the drill kits from the tag
+   (`tests/e2e/drill_kit/`), restore both backup sets with `restore.sh`, and
+   check them with `verify_restore.py`.
+7. `image`: the Docker image from the tag; `docker/smoke-test` passes. Keep its
    `docker save` file with the META ISO image, both with their hashes, in a
    place that is backed up.
 8. The release notes: what changed, what the owner does, whether the catalog

@@ -34,6 +34,7 @@ from lcsas.db.connection import get_connection
 from lcsas.db.repos import register_repo
 from lcsas.db.schema import create_all
 from lcsas.meta.builder import MetaVolumeBuilder
+from lcsas.meta.required_contents import APPROVED_TARGETS, tier1_binary_paths
 from lcsas.packs.delta import DeltaAnalyzer
 from lcsas.packs.scanner import scan_mirror_packs
 
@@ -250,10 +251,13 @@ class TestMetaVolumeRestore:
         assert entries <= allowed, f"Unexpected: {entries - allowed}"
 
     def test_meta_volume_has_all_tools(self):
-        """Meta-volume contains all required tools."""
-        assert (self.meta_dir / "tools" / "bin" / "rustic").is_file()
-        assert (self.meta_dir / "tools" / "bin" / "xorriso").is_file()
-        assert (self.meta_dir / "tools" / "bin" / "python3").is_file()
+        """The disc has the restore programs of every platform, and no
+        copy of the building computer's own tools (#1224)."""
+        for target in APPROVED_TARGETS:
+            for rel in tier1_binary_paths(target):
+                assert (self.meta_dir / rel).is_file(), rel
+        assert not (self.meta_dir / "tools" / "bin").exists()
+        assert (self.meta_dir / "keyshare" / "wordlist.txt").is_file()
         assert (self.meta_dir / "restore.sh").is_file()
 
     def test_meta_volume_has_source(self):

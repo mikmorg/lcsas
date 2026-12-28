@@ -41,7 +41,7 @@ def _find_bin() -> Path:
         if p.is_file() and os.access(p, os.X_OK):
             return p
     pytest.skip(
-        "no lcsas-restore binary; run `lcsas recovery build --arch host`"
+        "no lcsas-restore binary; run `lcsas recovery build`"
     )
 
 

@@ -20,8 +20,7 @@ deliberately want to ship a partial meta disc can list missing arches
 in `OPTIONAL_TARGETS` below to silence the gate.
 
 What it catches:
-  - Forgetting to run `lcsas recovery build --arch <X>` before
-    `lcsas meta build`.
+  - A committed binary missing from `recovery/bin/<short>/`.
   - A future Phase that adds a new approved target without building
     its binary in CI.
   - Accidental deletion / rename of `recovery/bin/<short>/lcsas-restore`.
@@ -118,17 +117,14 @@ def test_tier1_source_binary_present(
     if rust_triple in OPTIONAL_TARGETS:
         pytest.skip(
             f"{rust_triple} is OPTIONAL on this host; build with "
-            f"`lcsas recovery build --arch {short_arch}` to enable."
+            f"`make -C recovery tier1-bins ONLY={short_arch}` to enable."
         )
     src_bin = RECOVERY_BIN / short_arch / exe
     assert src_bin.is_file(), (
         f"approved tier-1 target {rust_triple} has no pre-built "
         f"binary at {src_bin}.  `lcsas meta build` will silently "
         f"omit it from the meta disc.  Build it with:\n\n"
-        f"    lcsas recovery build --arch {short_arch}\n\n"
-        f"(or, for cross-targets without a host toolchain:\n"
-        f"    lcsas recovery build --arch {short_arch} "
-        f"--cc 'zig cc -target {rust_triple}'  )."
+        f"    make -C recovery tier1-bins ONLY={short_arch}\n"
     )
 
 
@@ -241,7 +237,7 @@ def test_lcsas_ecc_source_binary_present(
         f"approved target {rust_triple} has no pre-built lcsas-ecc at "
         f"{src_bin}; the meta disc would lack the in-house RS03 repair "
         f"tool for this arch.  Build it with `make -C recovery "
-        f"ecc-arches`."
+        f"tier1-bins ONLY={short_arch}`."
     )
 
 
@@ -405,8 +401,8 @@ def test_completeness_gate_fails_when_lcsas_ecc_missing(
 # fully-provisioned host with the upstream cache fetched + all six
 # binaries built) to assert the BUILT output — not just the source tree —
 # satisfies the required-contents contract.  Unset by default: most hosts
-# lack the ~600 MB upstream cache, so this is a release-prep / meta-gate
-# check rather than an every-commit one.
+# lack the ~600 MB upstream cache, so this is a release check
+# (`scripts/release_gate.sh meta`) rather than an every-commit one.
 _BUILT_DIR_ENV = os.environ.get("LCSAS_META_BUILT_DIR", "").strip()
 
 
@@ -424,19 +420,15 @@ def test_built_meta_volume_satisfies_required_contents() -> None:
 
     absent: list[str] = []
     for rel in required_meta_paths():
-        path = built / rel
-        if rel == "tools":
-            if not path.is_dir():
-                absent.append(rel)
-        elif not path.is_file():
+        if not (built / rel).is_file():
             absent.append(rel)
 
     assert not absent, (
         "BUILT meta-volume at "
         f"{built} is missing required-contents artifacts:\n"
         + "\n".join(f"  ABSENT {p}" for p in absent)
-        + "\n\nRun `make fetch-recovery build-recovery` and rebuild, or "
-        "see `make meta-gate`."
+        + "\n\nRun `make fetch-recovery` and rebuild, or "
+        "see `scripts/release_gate.sh meta`."
     )
 
     # #1008: the top level is the owner's listing, plus what a config
@@ -446,12 +438,14 @@ def test_built_meta_volume_satisfies_required_contents() -> None:
         CATALOG_TOP_LEVEL,
         CONFIG_TOP_LEVEL,
         META_TOP_LEVEL,
+        SOURCE_TOP_LEVEL,
         top_level,
     )
 
     have = top_level(built)
-    assert have >= META_TOP_LEVEL, sorted(META_TOP_LEVEL - have)
-    extra = have - META_TOP_LEVEL - CONFIG_TOP_LEVEL - CATALOG_TOP_LEVEL
+    want = META_TOP_LEVEL | SOURCE_TOP_LEVEL
+    assert have >= want, sorted(want - have)
+    extra = have - want - CONFIG_TOP_LEVEL - CATALOG_TOP_LEVEL
     assert not extra, f"unexpected entries at the META disc's top: {sorted(extra)}"
 
 
@@ -462,8 +456,9 @@ def test_built_meta_volume_satisfies_required_contents() -> None:
 # no gnu build).  The per-target staging loop iterates rust triples keyed
 # to rustic, so without PYTHON_TRIPLE_OVERRIDE the Windows python is never
 # found on a freshly-fetched cache and a complete meta build fails loud
-# (RST-05).  These are the fixture-only guards so `make meta-gate` (which
-# needs the ~600 MB cache) isn't the only thing exercising the remap.
+# (RST-05).  These are the fixture-only guards so
+# `scripts/release_gate.sh meta` (which needs the ~600 MB cache)
+# isn't the only thing exercising the remap.
 
 
 def _make_builder(tmp_path: Path) -> MetaVolumeBuilder:

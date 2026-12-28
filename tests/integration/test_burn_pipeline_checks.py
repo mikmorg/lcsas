@@ -12,12 +12,14 @@ through ``BurnOrchestrator.stage`` as ``lcsas stage`` runs it:
   the RS03 check passes on it, and fails on the same image with its ECC
   header zeroed or cut short;
 - ``burn_iso`` streams real xorriso's output while it burns (to a
-  ``stdio:`` file target: no drive needed).
+  ``stdio:`` file target: no drive needed);
+- ``meta build --iso``'s image has its label and RS03 data (#1223).
 """
 from __future__ import annotations
 
 import hashlib
 import logging
+import platform
 from pathlib import Path
 
 import pytest
@@ -29,7 +31,14 @@ from lcsas.burn.iso_checks import (
 )
 from lcsas.burn.orchestrator import BurnOrchestrator
 from lcsas.config.media import MediaType
-from lcsas.ecc.dvdisaster import smallest_fitting_medium_bytes
+from lcsas.ecc.dvdisaster import (
+    LcsasEccRunner,
+    SubprocessDVDisasterRunner,
+    smallest_fitting_medium_bytes,
+)
+from lcsas.iso.xorriso import SubprocessXorrisoRunner
+from lcsas.meta.image import write_meta_image
+from lcsas.utils.hashing import sha256_file
 from tests.integration.scratch_install import ScratchInstall
 
 pytestmark = [
@@ -164,3 +173,35 @@ def test_burn_iso_streams_real_xorriso_output(
     with open(disc, "rb") as f:
         burned = f.read(len(data))
     assert hashlib.sha256(burned).digest() == hashlib.sha256(data).digest()
+
+
+@pytest.mark.requires_dvdisaster
+def test_the_meta_image_has_its_label_and_can_be_repaired(
+    tmp_path: Path,
+) -> None:
+    """#1223: ``meta build --iso`` with the real tools: the label an heir
+    looks for, RS03 error correction, and the disc's own ``lcsas-ecc``
+    repairs a damaged image from it."""
+    ecc_bin = (Path(__file__).resolve().parents[2]
+               / "recovery" / "bin" / "x86_64" / "lcsas-ecc")
+    if platform.machine() != "x86_64" or not ecc_bin.is_file():
+        pytest.skip("the committed x86_64 lcsas-ecc does not run here")
+    tree = tmp_path / "meta"
+    tree.mkdir()
+    (tree / "restore.sh").write_text("#!/bin/sh\n")
+    (tree / "blob.bin").write_bytes(bytes(range(256)) * 4096)
+    iso = tmp_path / "meta.iso"
+    write_meta_image(tree, iso, SubprocessXorrisoRunner(),
+                     SubprocessDVDisasterRunner())
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["meta", "meta.iso"]
+    with open(iso, "rb") as f:
+        f.seek(16 * 2048 + 40)
+        assert f.read(32).decode("ascii").strip() == "LCSAS_META"
+
+    good = sha256_file(iso)
+    with open(iso, "r+b") as f:  # eight sectors lost
+        f.seek(100 * 2048)
+        f.write(b"\xff" * (8 * 2048))
+    assert sha256_file(iso) != good
+    assert LcsasEccRunner(str(ecc_bin)).repair_iso(iso) is True
+    assert sha256_file(iso) == good

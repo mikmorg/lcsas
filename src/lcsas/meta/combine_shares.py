@@ -83,26 +83,14 @@ if tuple(sys.version_info[:2]) < (3, 10):  # noqa: UP036 - runs on old Pythons
 from pathlib import Path  # noqa: E402
 
 # ── Make the bundled keyshare package importable ─────────────────────
-# On the meta disc the ``keyshare`` package is bundled by the builder's
-# ``bundle_python_package("lcsas.keyshare")`` under
-# ``tools/lib/pythonX.Y/keyshare`` (it lands top-level, not as
-# ``lcsas.keyshare``).  This script itself sits at the meta disc's root.
-# Add both the script's own directory AND any bundled-stdlib dir(s) to
-# sys.path so a bare ``python3 combine_shares.py`` resolves the package
-# without PYTHONPATH or ambient setup.  In a dev/source tree the glob is
-# empty and the import succeeds via the installed ``lcsas.keyshare``.
-# #1130: a bundled-stdlib dir goes LAST.  It is the META builder's whole
-# standard library, and a Python of another minor version that found it
-# before its own loaded that version's modules (``re`` stops with "SRE
-# module mismatch").  Last, it still gives ``keyshare``, which no
-# standard library has.
+# On every disc the ``keyshare`` package sits beside this script (#1001,
+# #1224), as the top-level ``keyshare``, not ``lcsas.keyshare``.  Put the
+# script's own folder on sys.path, so ``python3 combine_shares.py`` finds
+# it however it is started.  In a source checkout the import succeeds as
+# ``lcsas.keyshare``.
 _HERE = Path(__file__).resolve().parent
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
-for _cand in sorted(_HERE.glob("tools/lib/python*")):
-    _path = str(_cand)
-    if _cand.is_dir() and _path not in sys.path:
-        sys.path.append(_path)
 
 try:  # source checkout / dev: lcsas.keyshare
     from lcsas.keyshare import (

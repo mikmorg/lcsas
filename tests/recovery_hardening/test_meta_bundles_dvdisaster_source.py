@@ -20,6 +20,7 @@ This test is always-on (static + build-tree, like
 
 from __future__ import annotations
 
+import hashlib
 import re
 from pathlib import Path
 
@@ -107,17 +108,44 @@ def test_built_meta_tree_carries_source(
     assert name is not None
 
     cache_root = tmp_path / "cache"
-    _seed_cache(cache_root, name)
+    tarball = _seed_cache(cache_root, name)
     monkeypatch.setenv("LCSAS_RECOVERY_CACHE", str(cache_root))
+    # The stand-in's own pin: only the pinned bytes are bundled (#1223).
+    pins = tmp_path / "pins"
+    pins.mkdir()
+    (pins / "UPSTREAM.sha256").write_text(
+        f"{hashlib.sha256(tarball.read_bytes()).hexdigest()}  "
+        f"dvdisaster/src/{name}\n"
+    )
 
     output = tmp_path / "meta"
     output.mkdir()
-    builder = MetaVolumeBuilder(output, project_root=REPO_ROOT)
+    builder = MetaVolumeBuilder(output, project_root=REPO_ROOT,
+                                recovery_dir=pins)
     builder._bundle_dvdisaster_source()
 
     landed = output / "tools" / "src" / name
     assert landed.is_file(), f"dvdisaster source not bundled at {landed}"
     assert landed.read_bytes() == b"stand-in dvdisaster source tarball"
+
+
+def test_an_altered_source_in_the_cache_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#1223: the builder copied whatever file had the right name.  With
+    the real pin, a stand-in tarball stops the build."""
+    name = pinned_dvdisaster_source_name(REPO_ROOT / "recovery")
+    assert name is not None
+    _seed_cache(tmp_path / "cache", name)
+    monkeypatch.setenv("LCSAS_RECOVERY_CACHE", str(tmp_path / "cache"))
+    output = tmp_path / "meta"
+    output.mkdir()
+    # The flag allows a missing archive, not an altered one.
+    builder = MetaVolumeBuilder(output, project_root=REPO_ROOT,
+                                allow_no_dvdisaster_source=True)
+    with pytest.raises(MetaBuildError, match="is not the one"):
+        builder._bundle_dvdisaster_source()
+    assert not (output / "tools" / "src" / name).exists()
 
 
 def test_missing_source_fails_loud(

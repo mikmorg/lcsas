@@ -12,10 +12,11 @@ Contents of a meta disc:
     VOLUME_INFO.txt     What this disc is, in plain text
     volume_info.json    Self-describing disc metadata
     combine_shares.py   The share-card combiner (Python)
+    keyshare/           The Python package it imports
     python_reader.py    The tier-3 Python reader
     lcsas/          LCSAS source code
     recovery/       Recovery tools: tier-1 binaries, restore_auto.sh
                     (automation), docs (RESTORE.txt, RESTORE_WINDOWS.txt)
-    tools/          Portable binaries (rustic, xorriso, python3) + shared libs
+    tools/src/      The pinned dvdisaster source
     source/         The developer files: README.md, pyproject.toml, docs/
 """

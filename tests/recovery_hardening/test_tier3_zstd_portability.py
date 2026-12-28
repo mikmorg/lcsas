@@ -2,7 +2,7 @@
 
 rustic v2 repos are zstd-compressed by default.  Before RST-04 the only
 zstd path on tier 3 was the BUILD HOST's native ``zstandard`` C extension
-(bundled into ``tools/lib/pythonX.Y/zstandard``), which is arch- and
+(then bundled on the META disc; #1224 took it off), which is arch- and
 CPython-minor-specific — so a meta disc burned on x86_64/CPython-3.12
 could not decompress on the other five approved targets (macOS arm/Intel,
 Windows, aarch64/armv7 Linux) or after the build host moved to 3.13+.

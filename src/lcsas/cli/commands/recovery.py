@@ -27,10 +27,7 @@ def cmd_recovery(args: argparse.Namespace) -> int:
     if sub == "build":
         verbose = bool(getattr(args, "verbose", False))
         try:
-            if args.arch == "host":
-                a = rb.build_host(verbose=verbose)
-            else:
-                a = rb.cross_build(args.arch, cc=args.cc, verbose=verbose)
+            a = rb.build_host(verbose=verbose)
         except (FileNotFoundError, RuntimeError) as exc:
             logger.error("recovery build failed: %s", exc)
             return 1

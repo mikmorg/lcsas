@@ -98,6 +98,13 @@ def test_the_build_sha_comes_from_the_project_root(tmp_path: Path) -> None:
     builder._write_restore_script()
     assert f"echo {sha}\n" in (out / "restore.sh").read_text()
 
+    # #1223: a file that does not go on the disc changes nothing; an
+    # edited one that does is said.
+    (other / "scratch.txt").write_text("x")
+    assert builder._build_sha() == sha
+    (other / "src" / "lcsas" / "__init__.py").write_text("x = 1\n")
+    assert builder._build_sha() == f"{sha}-dirty"
+
 
 def test_a_project_root_inside_another_checkout_has_no_sha(
     tmp_path: Path,

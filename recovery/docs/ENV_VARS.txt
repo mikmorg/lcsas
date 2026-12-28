@@ -806,12 +806,14 @@ LCSAS_BLIND_ACK_COST
   Default:  unset → OFF  (opt-in / default OFF)
   Since:    Phase 22
   Only for: developers.  No restore program reads it.
-  Read by:  the Makefile (not a restore program)
-  What:     Gate for `make blind-restore` and `make blind-restore-x5`.
-            These targets spawn a real Claude sub-agent against a live
+  Read by:  the Makefile and scripts/release_gate.sh in the source
+            repository (not a restore program)
+  What:     Gate for the `make blind-restore*` targets and for
+            `scripts/release_gate.sh sweep`.
+            They spawn a real Claude sub-agent against a live
             cdemu disc array, which costs API credits on every run.
             Set LCSAS_BLIND_ACK_COST=1 to confirm that
-            you accept the cost before the Makefile proceeds.
+            you accept the cost before they proceed.
   Why:      Opt-IN.  Purely a cost-acknowledgement guard.  No restore
             behavior is affected.
 

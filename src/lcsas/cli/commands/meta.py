@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import shlex
 from pathlib import Path
 
 from lcsas.cli.common import _load_config_opt, _resolve_db_path
@@ -34,6 +35,23 @@ def cmd_meta_build(args: argparse.Namespace) -> int:
         refuse_password_files_in_mirrors(config, "meta build")
 
     output = args.output.resolve()
+    # #1223: refuse what would stop the image before the build starts.
+    iso: Path | None = getattr(args, "iso", None)
+    if iso is not None:
+        from lcsas.burn import tool_versions
+        from lcsas.ecc.dvdisaster import SubprocessDVDisasterRunner
+        from lcsas.iso.xorriso import SubprocessXorrisoRunner
+        from lcsas.meta.image import image_path_problem
+
+        iso = iso.resolve()
+        problem = image_path_problem(iso, output)
+        if problem is not None:
+            logger.error("%s. Nothing was built.", problem)
+            return 1
+        tool_versions.check_tool_versions(
+            SubprocessXorrisoRunner(), SubprocessDVDisasterRunner(),
+            apply_ecc=True)
+
     db_path: Path | None = None
     try:
         db_path = _resolve_db_path(args, config)
@@ -47,7 +65,6 @@ def cmd_meta_build(args: argparse.Namespace) -> int:
         project_root=args.project_root,
         config=config,
         catalog_db_path=db_path,
-        allow_no_zstd=getattr(args, "allow_no_zstd", False),
         allow_no_dvdisaster_source=getattr(
             args, "allow_no_dvdisaster_source", False
         ),
@@ -56,12 +73,34 @@ def cmd_meta_build(args: argparse.Namespace) -> int:
         ),
     )
 
+    # #1223: the committed tier-1 programs are the ones bin-parity rebuilt
+    # and compared.  Refuse a changed one before anything is written.
+    changed = builder.changed_tier1_binaries()
+    if changed:
+        names = ", ".join(changed)
+        if getattr(args, "allow_incomplete", False):
+            logger.warning(
+                "%d file(s) in recovery/bin/ differ from the last commit "
+                "and go on this meta disc, because --allow-incomplete was "
+                "given: %s", len(changed), names,
+            )
+        else:
+            logger.error(
+                "%d file(s) in recovery/bin/ differ from the last commit: "
+                "%s. A meta disc carries the committed programs, which a "
+                "gate rebuilds and compares. Put them back with 'git "
+                "checkout HEAD -- recovery/bin', or commit the new ones "
+                "from the bin-parity artifact. --allow-incomplete builds a "
+                "disc for development with them. Nothing was written.",
+                len(changed), names,
+            )
+            return 1
+
     logger.info(f"Building meta disc in {output} ...")
     try:
         builder.build()
     except FileNotFoundError as e:
         logger.error(f"{e}")
-        logger.error("Ensure rustic, xorriso, and python3 are installed.")
         return 1
     except MetaBuildError as e:
         logger.error(f"{e}")
@@ -140,9 +179,11 @@ def cmd_meta_build(args: argparse.Namespace) -> int:
                 if root_missing:
                     logger.error("  [root] %s", ", ".join(root_missing))
                 logger.error(
-                    "Build the binaries (make build-recovery / "
-                    "make keyshare-arches, sh recovery/scripts/fetch_upstream.sh) "
-                    "or pass --allow-incomplete for a dev build."
+                    "Fetch the upstream programs (sh recovery/scripts/"
+                    "fetch_upstream.sh); the lcsas-* programs are committed "
+                    "in recovery/bin/, so one that is missing means an "
+                    "incomplete checkout. Or pass --allow-incomplete for a "
+                    "dev build."
                 )
                 gate_failed = True
                 refused.append(
@@ -311,12 +352,35 @@ def cmd_meta_build(args: argparse.Namespace) -> int:
 
     logger.info(f"Meta disc built successfully at {output}")
     logger.info("Contents:")
-    logger.info("  tools/          Portable rustic, xorriso, python3 + libraries")
+    logger.info("  recovery/       Recovery programs for every computer, and the manuals")
     logger.info("  lcsas/          LCSAS source code")
     logger.info("  restore.sh      Bootstrap restore script")
     logger.info("  MANIFEST.sha256 SHA-256 of every file outside recovery/")
     logger.info("  source/         README.md, pyproject.toml, docs/")
     logger.info("  START_HERE.txt  Plain-language guide for heirs")
+    return 0 if iso is None else _write_image(output, iso)
+
+
+def _write_image(tree: Path, iso: Path) -> int:
+    """``meta build --iso``: check the finished *tree* and make the ISO
+    image to burn from it."""
+    from lcsas.ecc.dvdisaster import SubprocessDVDisasterRunner
+    from lcsas.iso.xorriso import SubprocessXorrisoRunner
+    from lcsas.meta.image import write_meta_image
+    from lcsas.utils.hashing import sha256_file
+
+    if cmd_meta_verify(argparse.Namespace(output=tree, strict=True)) != 0:
+        logger.error("No ISO image was made: the META disc in %s did not "
+                     "pass its check.", tree)
+        return 1
+    logger.info("Making the ISO image %s ...", iso)
+    write_meta_image(tree, iso, SubprocessXorrisoRunner(),
+                     SubprocessDVDisasterRunner())
+    logger.info("ISO image: %s (%s bytes, with RS03 error correction)",
+                iso, f"{iso.stat().st_size:,}")
+    logger.info("SHA-256:   %s", sha256_file(iso))
+    logger.info("Burn it once for each location: lcsas burn-iso %s",
+                shlex.quote(str(iso)))
     return 0
 
 
@@ -376,8 +440,11 @@ def cmd_meta_verify(args: argparse.Namespace) -> int:
 
     ``--strict`` also reports a file on either side that its manifest
     does not list; checks that each per-target tier-1 binary is built for
-    its target (ELF/PE/Mach-O header, #1074); and compares the bundled
-    upstream files with their pinned archives (#832).
+    its target (ELF/PE/Mach-O header, #1074); compares the bundled
+    upstream files with their pinned archives (#832); and compares the
+    dvdisaster source archive with its pin (#1223).  When the recovery
+    cache lacks an archive, the PASSED line says how many were not
+    compared.
     """
     out = args.output.resolve()
     if not out.is_dir():
@@ -418,6 +485,7 @@ def cmd_meta_verify(args: argparse.Namespace) -> int:
     upstream_problems: list[str] = []
     absent: list[str] = []
     wrong_arch: list[str] = []
+    not_compared = 0
     root_checked = 0
     # #1074: the files outside recovery/ (the root restore.sh the heir
     # runs, restore.bat, python_reader.py, tools/, metadata/ ...) are in
@@ -471,12 +539,24 @@ def cmd_meta_verify(args: argparse.Namespace) -> int:
         # recovery cache and compare.  A mounted disc carries no archives,
         # so where the cache lacks one, say so and go on.
         from lcsas.meta.required_contents import APPROVED_TARGETS
-        from lcsas.meta.upstream import check_bundled_upstream, default_cache_root
+        from lcsas.meta.upstream import (
+            check_bundled_upstream,
+            check_dvdisaster_source,
+            default_cache_root,
+        )
         cache_root = default_cache_root()
         upstream = check_bundled_upstream(
             recovery_root, cache_root, APPROVED_TARGETS,
         )
+        check_dvdisaster_source(out, upstream)
         upstream_problems = upstream.problems
+        not_compared = len(upstream.unchecked)
+        if upstream.not_on_disc:
+            logger.warning(
+                "Not on this disc, so not checked: %s (the source of the "
+                "disc repair format; a build may leave it out).",
+                ", ".join(upstream.not_on_disc),
+            )
         if upstream.unchecked:
             logger.warning(
                 "Not checked against their pinned archives, which are not "
@@ -496,13 +576,17 @@ def cmd_meta_verify(args: argparse.Namespace) -> int:
     # catch a *never-bundled* target — this contract check can.  Rooted
     # at the meta disc output dir (not recovery/), so it also covers the
     # root-level restore artifacts that live outside recovery/.
-    from lcsas.meta.required_contents import VINTAGE_NOTE, required_meta_paths
+    from lcsas.meta.required_contents import (
+        KEYSHARE_PATHS,
+        VINTAGE_NOTE,
+        has_older_keyshare,
+        required_meta_paths,
+    )
+    older_keyshare = has_older_keyshare(out)
     for rel in required_meta_paths():
-        path = out / rel
-        if rel == "tools":
-            if not path.is_dir():
-                absent.append(rel)
-        elif not path.is_file():
+        if older_keyshare and rel in KEYSHARE_PATHS:
+            continue  # a disc from before keyshare/ moved (#1224)
+        if not (out / rel).is_file():
             absent.append(rel)
 
     for rel in sorted(missing):
@@ -538,12 +622,25 @@ def cmd_meta_verify(args: argparse.Namespace) -> int:
             logger.error("Note: %s", VINTAGE_NOTE)
         return 1
 
+    if args.strict:
+        logger.info(
+            "Every file on the disc is in its manifest, and every "
+            "tier-1 binary is built for its target.",
+        )
+    # #1223: the last line must not read as if everything was compared
+    # when the recovery cache lacks pinned archives.
+    passed = "Meta disc verify PASSED"
+    if not_compared:
+        passed += (
+            f", but the files of {not_compared} pinned archive(s) were NOT "
+            "compared with them (not in the recovery cache)"
+        )
     if root_manifest.is_file():
         logger.info(
-            "Meta disc verify PASSED: %d files match recovery/MANIFEST.sha256 "
+            "%s: %d files match recovery/MANIFEST.sha256 "
             "and %d match MANIFEST.sha256 at the disc root; all "
             "required-contents artifacts present.",
-            checked, root_checked,
+            passed, checked, root_checked,
         )
     else:
         # A disc built before the root manifest: a plain verify passes it
@@ -555,14 +652,9 @@ def cmd_meta_verify(args: argparse.Namespace) -> int:
             "--strict fails such a disc.", ROOT_MANIFEST,
         )
         logger.info(
-            "Meta disc verify PASSED: %d files match recovery/MANIFEST.sha256; "
+            "%s: %d files match recovery/MANIFEST.sha256; "
             "all required-contents artifacts present.",
-            checked,
-        )
-    if args.strict:
-        logger.info(
-            "Every file on the disc is in its manifest, and every "
-            "tier-1 binary is built for its target.",
+            passed, checked,
         )
     return 0
 

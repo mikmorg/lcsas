@@ -3,7 +3,7 @@
 ``make -C recovery manifest`` runs this.  The manifests are not kept in
 git: ``lcsas meta build`` computes them from the files it bundles.  This
 copies recovery/ the way the builder does (git-tracked files, minus the
-developer records, plus ``bin/`` as it stands) into a temporary folder,
+developer files, and the committed tier-1 programs) into a temporary folder,
 computes both manifests there, and writes them to the output folder.
 
 Usage: ``python3 -m lcsas.meta.manifest_preview <output-dir> [<recovery-dir>]``
@@ -26,7 +26,9 @@ def preview_recovery_manifests(recovery: Path, out_dir: Path) -> list[Path]:
     """
     with tempfile.TemporaryDirectory(prefix="lcsas-manifest-") as tmp:
         staged = Path(tmp) / "recovery"
-        MetaVolumeBuilder(Path(tmp))._copy_recovery_tree(recovery, staged)
+        builder = MetaVolumeBuilder(Path(tmp), recovery_dir=recovery)
+        builder._copy_recovery_tree(recovery, staged)
+        builder._bundle_tier1_binaries(staged)
         manifests = recovery_manifests(staged)
     written: list[Path] = []
     for rel, text in manifests.items():

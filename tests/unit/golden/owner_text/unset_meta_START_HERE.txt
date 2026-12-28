@@ -84,6 +84,7 @@ IF THE COMPUTER REFUSES TO RUN IT
   macOS says "cannot be opened because the developer cannot
   be verified", or the restore stops with "Killed":
       cp -R /Volumes/LCSAS_META ~/lcsas-meta
+      chmod -R u+w ~/lcsas-meta
       xattr -dr com.apple.quarantine ~/lcsas-meta
       sh ~/lcsas-meta/restore.sh
 
@@ -93,6 +94,7 @@ IF THE COMPUTER REFUSES TO RUN IT
   when the files sit on a USB stick or another place that may
   not run programs:
       cp -R /media/$USER/LCSAS_META ~/lcsas-meta
+      chmod -R u+w ~/lcsas-meta
       chmod -R u+x ~/lcsas-meta/recovery/bin
       sh ~/lcsas-meta/restore.sh
 

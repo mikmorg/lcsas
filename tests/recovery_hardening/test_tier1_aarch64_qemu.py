@@ -50,7 +50,7 @@ pytestmark = pytest.mark.skipif(
         "aarch64 tier-1 coverage requires both "
         f"{RESTORE_BIN} (present={_BIN_OK}) and "
         f"qemu-aarch64-static (present={_QEMU_OK}); "
-        "build with `lcsas recovery build --arch aarch64` and "
+        "build with `make -C recovery tier1-bins ONLY=aarch64` and "
         "install `qemu-user-static` (or set LCSAS_RESTORE_BIN to "
         "an aarch64-ELF binary)"
     ),

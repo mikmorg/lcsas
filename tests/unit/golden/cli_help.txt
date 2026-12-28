@@ -970,25 +970,27 @@ positional arguments:
 options:
   -h, --help            show this help message and exit
 ===== lcsas meta build --help =====
-usage: lcsas meta build [-h] --output OUTPUT [--project-root PROJECT_ROOT]
-                        [--allow-no-zstd] [--allow-no-dvdisaster-source]
-                        [--allow-incomplete] [--allow-missing-metadata]
+usage: lcsas meta build [-h] --output OUTPUT [--iso FILE]
+                        [--project-root PROJECT_ROOT]
+                        [--allow-no-dvdisaster-source] [--allow-incomplete]
+                        [--allow-missing-metadata]
 
 options:
   -h, --help            show this help message and exit
   --output OUTPUT, -o OUTPUT
                         Output directory for the meta disc.
+  --iso FILE            Also make the ISO image to burn. Once the build is
+                        complete and has passed the checks of 'lcsas meta
+                        verify --strict', write it to FILE with the label
+                        LCSAS_META and with RS03 error correction, and print
+                        its SHA-256. Needs xorriso and dvdisaster, and about 5
+                        GB free beside FILE.
   --project-root PROJECT_ROOT
                         LCSAS source checkout to build from (default: the
                         checkout of the running LCSAS code). It must be that
                         checkout, or the disc would mix two source trees: run
                         PYTHONPATH=DIR/src python3 -m lcsas meta build
                         --project-root DIR.
-  --allow-no-zstd       Build even if the native 'zstandard' package is
-                        missing on this host. The bundled pure-Python zstd
-                        decoder still enables tier-3 restore of compressed
-                        repositories (slower); without this flag the build
-                        fails loud so the missing fast path is not a surprise.
   --allow-no-dvdisaster-source
                         Build even if the pinned dvdisaster RS03 source
                         tarball is absent from the recovery cache. Without
@@ -999,10 +1001,10 @@ options:
                         recovery/scripts/fetch_upstream.sh` to populate the
                         cache.
   --allow-incomplete    Permit a meta disc missing per-target binaries or root
-                        restore artifacts (single-arch developer builds). By
-                        default the build fails loud and lists every missing
-                        artifact so an incomplete meta disc never ships
-                        unnoticed.
+                        restore artifacts, or built from recovery/bin/
+                        programs that differ from the last commit (developer
+                        builds). By default the build stops and names every
+                        such file, so a disc like that never ships unnoticed.
   --allow-missing-metadata
                         Permit a meta disc that carries no Rustic keys for a
                         live repository whose packs are on discs. By default
@@ -1051,8 +1053,7 @@ usage: lcsas recovery [-h] {build,test,manifest,verify} ...
 
 positional arguments:
   {build,test,manifest,verify}
-    build               Build the recovery binaries for host or cross-target
-                        arch.
+    build               Build the recovery binaries for this computer.
     test                Run the recovery toolchain unit-test suite.
     manifest            Compute SHA-256 of every file in recovery/ ->
                         build/MANIFEST.sha256.
@@ -1062,18 +1063,15 @@ positional arguments:
 options:
   -h, --help            show this help message and exit
 ===== lcsas recovery build --help =====
-usage: lcsas recovery build [-h]
-                            [--arch {host,x86_64,aarch64,armv7,x86_64-windows,x86_64-macos,aarch64-macos}]
-                            [--cc CC] [--verbose]
+usage: lcsas recovery build [-h] [--verbose]
+
+Build the recovery binaries for this computer into recovery/build/. The
+binaries a META disc carries are the ones in recovery/bin/, which only
+recovery/scripts/bin_parity.py writes.
 
 options:
-  -h, --help            show this help message and exit
-  --arch {host,x86_64,aarch64,armv7,x86_64-windows,x86_64-macos,aarch64-macos}
-                        Target architecture (default: host). Must be one of
-                        `RecoveryBuilder.SUPPORTED_ARCHES`.
-  --cc CC               Override C compiler (default: cc for host,
-                        <arch>-linux-musl-gcc for cross).
-  --verbose, -v         Show full build output.
+  -h, --help     show this help message and exit
+  --verbose, -v  Show full build output.
 ===== lcsas recovery test --help =====
 usage: lcsas recovery test [-h] [--verbose]
 

@@ -215,16 +215,14 @@ metadata under `metadata/<repo_id>/` (holographic property).
 ### Meta disc — production output, unmodified
 
 ```
-lcsas meta build -o /mnt/lcsas-data/blind-test/meta_stage/
-xorriso -as mkisofs -V LCSAS_META \
-    -o /mnt/lcsas-data/blind-test/iso_out/LCSAS_META.iso \
-    /mnt/lcsas-data/blind-test/meta_stage/
+lcsas meta build -o /mnt/lcsas-data/blind-test/meta_stage/ \
+    --iso /mnt/lcsas-data/blind-test/iso_out/LCSAS_META.iso
 ```
 
 That is the entire step. The meta disc contains:
 
 - `restore.sh` (production) — the one restore driver (POSIX sh)
-- `tools/bin/{rustic,xorriso,python3}` — bundled binaries
+- `recovery/bin/<triple>/` — the restore programs
 - `recovery/docs/RESTORE.txt` — production docs (the heir walkthrough)
 - `START_HERE.txt` — production landing page
 - `lcsas/src/lcsas/` — full source
@@ -505,7 +503,7 @@ tests/e2e/cdemu_blind_restore/
 4. `lcsas init` + `lcsas repo add` (×2) + `lcsas scan` +
    `lcsas stage --media TEST_TINY --session blind-test` +
    `lcsas burn --session blind-test`.
-5. `lcsas meta build -o meta_stage/` then xorriso to `LCSAS_META.iso`.
+5. `lcsas meta build -o meta_stage/ --iso LCSAS_META.iso`.
    **No overlays.**
 6. Move all ISOs to `/var/lib/disc-vault/` (root:root 0700) and write
    `manifest.json`.
@@ -576,7 +574,8 @@ cost-gated). The variant set: `default`/`single-key`, `single-tenant`,
 (`make blind-restore-single-key`, `blind-restore-split-2of5`,
 `blind-restore-split-docs`, `blind-restore-mixed-split`,
 `blind-restore-split-alike`, `blind-restore-two-copies`,
-`blind-restore-windows`, `blind-restore-variants`). Expected scores and the XFAIL ledger are
+`blind-restore-windows`); `scripts/release_gate.sh sweep` runs every
+variant but `windows` before a release. Expected scores and the XFAIL ledger are
 tracked in `VARIANT_FLAKE_NOTES.md` + `XFAIL.list`.
 
 Expected runtime: ~5 min for setup (urandom + burn + ECC), 5–15 min for

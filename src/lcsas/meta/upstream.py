@@ -25,18 +25,23 @@ from __future__ import annotations
 
 import bz2
 import io
+import json
 import os
 import posixpath
+import re
 import tarfile
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
-from lcsas.utils.hashing import sha256_bytes
+from lcsas.utils.hashing import sha256_bytes, sha256_file
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Iterable, Iterator
+
+# Where the disc keeps the dvdisaster source archive (FMT-02).
+DVDISASTER_SOURCE_SUBDIR = "tools/src"
 
 # Categories whose archive is unpacked onto the disc.  (dvdisaster/src is
 # pinned too, but its archive itself is bundled, not unpacked.)
@@ -92,22 +97,31 @@ def default_cache_root() -> Path:
     return Path.home() / ".cache" / "lcsas" / "recovery-binaries"
 
 
+#: A row, as sha256sum writes it.  fetch_upstream.sh has the same rule.
+_PIN_ROW = re.compile(r"([0-9a-f]{64})  ([^/ ]+)/([^/ ]+)/([^/ ]+)")
+
+
 def read_upstream_pins(manifest: Path) -> list[UpstreamPin]:
-    """Parse UPSTREAM.sha256.  Empty when the file is absent."""
+    """Parse UPSTREAM.sha256.  Empty when the file is absent.
+
+    Raises UpstreamError on a line that is neither a pin, a comment nor
+    empty.  It used to be skipped, so a pin with a typing mistake was the
+    same as no pin (#1223).
+    """
     if not manifest.is_file():
         return []
     pins: list[UpstreamPin] = []
-    for line in manifest.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
+    text = manifest.read_text(encoding="utf-8", errors="replace")
+    for number, line in enumerate(text.splitlines(), start=1):
         if not line or line.startswith("#"):
             continue
-        parts = line.split()
-        if len(parts) < 2:
-            continue
-        rel = parts[-1].split("/")
-        if len(rel) != 3:
-            continue
-        pins.append(UpstreamPin(parts[0].lower(), rel[0], rel[1], rel[2]))
+        row = _PIN_ROW.fullmatch(line)
+        if row is None:
+            raise UpstreamError(
+                f"{manifest} line {number} is not a pin (<SHA-256>, two "
+                f"spaces, <category>/<target>/<file>): {line!r}"
+            )
+        pins.append(UpstreamPin(*row.groups()))
     return pins
 
 
@@ -142,6 +156,11 @@ def read_verified_archive(cache_root: Path, pin: UpstreamPin) -> bytes | None:
             f"{pin.relpath}: expected {pin.sha256}, got {got}"
         )
     return data
+
+
+def dvdisaster_source_pin(pins: list[UpstreamPin]) -> UpstreamPin | None:
+    """The pin of the dvdisaster source archive (FMT-02), if there is one."""
+    return pin_for(pins, "dvdisaster", "src")
 
 
 def _member_path(name: str) -> PurePosixPath:
@@ -447,6 +466,8 @@ class BundledCheck:
     problems: list[str] = field(default_factory=list)
     # Pinned archives a bundled file comes from, absent from the cache.
     unchecked: list[str] = field(default_factory=list)
+    # Pinned archives a disc carries whole, not on this one.
+    not_on_disc: list[str] = field(default_factory=list)
 
 
 def _owned(category: str, path: PurePosixPath, loader: str | None) -> bool:
@@ -460,6 +481,50 @@ def _owned(category: str, path: PurePosixPath, loader: str | None) -> bool:
         return loader is not None and name == f"python/lib/{loader}"
     # python: the whole python/ tree except the musl loader.
     return path.parts[:1] == ("python",) and not _owned("musl", path, loader)
+
+
+def check_dvdisaster_source(
+    disc_root: Path, result: BundledCheck
+) -> None:
+    """Compare the disc's dvdisaster source archive with its pin (#1223).
+
+    The archive is on the disc whole (``tools/src/``), so its pin in the
+    disc's own ``recovery/UPSTREAM.sha256`` is enough: this needs no
+    recovery cache.  An absent archive is a problem only when the disc
+    says it was built with it; a disc built with
+    ``--allow-no-dvdisaster-source``, or before discs said so, has it
+    listed in ``not_on_disc``.
+    """
+    try:
+        pin = dvdisaster_source_pin(
+            read_upstream_pins(disc_root / "recovery" / "UPSTREAM.sha256"))
+    except UpstreamError as exc:
+        if str(exc) not in result.problems:  # check_bundled_upstream's too
+            result.problems.append(str(exc))
+        return
+    if pin is None:
+        return
+    rel = f"{DVDISASTER_SOURCE_SUBDIR}/{pin.filename}"
+    archive = disc_root / rel
+    if archive.is_file():
+        got = sha256_file(archive)
+        if got == pin.sha256:
+            result.checked += 1
+        else:
+            result.problems.append(
+                f"{rel}: differs from {pin.relpath} (expected {pin.sha256}, "
+                f"got {got})")
+        return
+    try:
+        info = json.loads(
+            (disc_root / "volume_info.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        info = {}
+    if isinstance(info, dict) and info.get("dvdisaster_source"):
+        result.problems.append(f"{rel}: absent, but volume_info.json says "
+                               "the disc was built with it")
+    else:
+        result.not_on_disc.append(rel)
 
 
 def check_bundled_upstream(
@@ -485,7 +550,12 @@ def check_bundled_upstream(
         if any((recovery_root / "bin" / t).is_dir() for t in targets):
             result.unchecked.append("recovery/UPSTREAM.sha256 (absent)")
         return result
-    pins = read_upstream_pins(pin_file)
+    try:
+        pins = read_upstream_pins(pin_file)
+    except UpstreamError as exc:
+        # A damaged disc: one more problem, beside the manifest's.
+        result.problems.append(str(exc))
+        return result
     for target in targets:
         bin_dir = recovery_root / "bin" / target
         if not bin_dir.is_dir():

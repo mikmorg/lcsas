@@ -1,8 +1,8 @@
 """A META rebuild into an existing output folder keeps no stale file (#1113).
 
 Each build step writes its own files, and some skip what is already
-there: ``ToolBundler`` kept an old ``tools/lib/pythonX.Y`` and
-``keyshare``, and a build with no config kept the ``PASSWORD_INFO.txt``
+there: the tool bundler of the time kept an old ``tools/lib/pythonX.Y``
+and ``keyshare``, and a build with no config kept the ``PASSWORD_INFO.txt``
 and ``CONFIG_SUMMARY.txt`` of an earlier build that had one.  The root
 ``MANIFEST.sha256`` (#1074) then hashed those files, so they looked
 current.  ``build()`` now removes every name a META build writes at the
@@ -33,6 +33,7 @@ from tests.unit.test_meta_top_level import (
     CATALOG_TOP_LEVEL,
     CONFIG_TOP_LEVEL,
     META_TOP_LEVEL,
+    SOURCE_TOP_LEVEL,
 )
 
 #: The files whose bytes carry the build time (volume_info.json's
@@ -43,22 +44,13 @@ _TIMESTAMPED = frozenset({"volume_info.json", "VOLUME_INFO.txt", ROOT_MANIFEST})
 
 def _build(out: Path, cache: Path, monkeypatch: pytest.MonkeyPatch,
            config: LCSASConfig | None) -> Path:
-    """The real ``build()``, less the ~200 MB tool bundling: tools/ gets
-    a fixed stand-in standard library, as ToolBundler lays it out."""
+    """The real ``build()`` with an empty upstream-binary cache."""
     monkeypatch.setenv("LCSAS_RECOVERY_CACHE", str(cache))
     builder = MetaVolumeBuilder(out, config=config,
                                 allow_no_dvdisaster_source=True)
     if not (builder.project_root / "recovery" / "scripts" / "restore.sh").is_file():
         pytest.skip("no recovery/ tree in this checkout")
 
-    def _tools() -> None:
-        stdlib = out / "tools" / "lib" / "python3.12"
-        (stdlib / "keyshare").mkdir(parents=True, exist_ok=True)
-        (stdlib / "os.py").write_text("# stdlib\n")
-        (stdlib / "keyshare" / "__init__.py").write_text("# keyshare\n")
-        (out / "tools" / "bin").mkdir(parents=True, exist_ok=True)
-
-    monkeypatch.setattr(builder, "_bundle_tools", _tools)
     return builder.build()
 
 
@@ -102,12 +94,12 @@ def test_a_rebuild_matches_a_fresh_build_of_the_same_inputs(
     _build(out, cache, monkeypatch, config_a)
     assert (out / "PASSWORD_INFO.txt").is_file()
     assert "Alice Archivist" in (out / "CONFIG_SUMMARY.txt").read_text()
-    # What an older build's ToolBundler left and the new one would skip.
+    # What a build before #1224 left in tools/, and a stale keyshare file.
     stdlib = out / "tools" / "lib" / "python3.12"
+    (stdlib / "keyshare").mkdir(parents=True)
     (stdlib / "stale_module.py").write_text("# from the first build\n")
     (stdlib / "keyshare" / "stale_wordlist.txt").write_text("old\n")
-    (out / "tools" / "lib" / "python3.11").mkdir()
-    (out / "tools" / "lib" / "python3.11" / "os.py").write_text("old\n")
+    (out / "keyshare" / "stale.py").write_text("old\n")
 
     for n, config in enumerate((config_b, None), start=1):
         _build(out, cache, monkeypatch, config)
@@ -118,9 +110,8 @@ def test_a_rebuild_matches_a_fresh_build_of_the_same_inputs(
     # the root manifest vouches for neither.
     assert not (out / "PASSWORD_INFO.txt").exists()
     assert not (out / "CONFIG_SUMMARY.txt").exists()
-    assert not (out / "tools" / "lib" / "python3.11").exists()
-    assert not (stdlib / "stale_module.py").exists()
-    assert not (stdlib / "keyshare" / "stale_wordlist.txt").exists()
+    assert not (out / "tools").exists()
+    assert not (out / "keyshare" / "stale.py").exists()
     listed = _manifest_paths(out)
     assert "./PASSWORD_INFO.txt" not in listed
     assert "./CONFIG_SUMMARY.txt" not in listed
@@ -183,5 +174,6 @@ def test_every_name_a_build_writes_is_cleared() -> None:
     of those names must be one the builder removes before a rebuild, or
     a rebuild would refuse its own earlier output."""
     written = {n.rstrip("/") for n in
-               META_TOP_LEVEL | CONFIG_TOP_LEVEL | CATALOG_TOP_LEVEL}
+               META_TOP_LEVEL | SOURCE_TOP_LEVEL | CONFIG_TOP_LEVEL
+               | CATALOG_TOP_LEVEL}
     assert written <= GENERATED_TOP_LEVEL

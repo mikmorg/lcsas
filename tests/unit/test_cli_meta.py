@@ -50,12 +50,9 @@ class TestCmdMetaVerify:
         }
         for rel in required_meta_paths():
             path = out / rel
-            if rel == "tools":
-                path.mkdir(parents=True, exist_ok=True)
-            else:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                if not path.exists():
-                    path.write_bytes(headers.get(rel, b"contract-stub\n"))
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if not path.exists():
+                path.write_bytes(headers.get(rel, b"contract-stub\n"))
 
     def _make_meta(self, tmp_path, files: dict[str, bytes], *, complete=True):
         """Build a synthetic meta-volume tree with a matching MANIFEST.
@@ -181,7 +178,7 @@ class TestCmdMetaVerify:
         extra.  `make -C recovery manifest` excludes both manifests from
         MANIFEST.sha256 by rule (a manifest cannot list itself), so every
         real build ships docs/MANIFEST.sha256 unlisted; counting it made
-        `make meta-gate` fail on every build since #432."""
+        the release's strict check fail on every build since #432."""
         from lcsas.meta.required_contents import (
             APPROVED_TARGETS,
             required_meta_paths,
@@ -333,6 +330,25 @@ class TestCmdMetaVerify:
             assert "packs are on discs: family" in caplog.text
             assert "PASSED" not in caplog.text
 
+    def test_a_disc_from_before_keyshare_moved_passes(self, tmp_path, caplog):
+        """#1224: an older META disc has the share combiner's package
+        inside tools/lib/python3.X/, and its own combine_shares.py finds
+        it there.  Such a disc still passes; one with neither does not."""
+        from lcsas.meta.builder import ROOT_MANIFEST, root_manifest
+
+        out = self._make_meta(tmp_path, {"VERSION": b"21.8\n"})
+        old = out / "tools" / "lib" / "python3.12"
+        old.mkdir(parents=True)
+        (out / "keyshare").rename(old / "keyshare")
+        (out / ROOT_MANIFEST).write_text(root_manifest(out))
+        assert main(["meta", "verify", str(out)]) == 0, caplog.text
+
+        (old / "keyshare").rename(out / "elsewhere")
+        (out / ROOT_MANIFEST).write_text(root_manifest(out))
+        caplog.clear()
+        assert main(["meta", "verify", str(out)]) == 1
+        assert "ABSENT   keyshare/wordlist.txt" in caplog.text
+
     def test_reports_absent_root_artifact(self, tmp_path, caplog):
         """A missing root-level restore artifact (outside recovery/) is
         also caught — the contract check is rooted at the output dir."""
@@ -393,6 +409,31 @@ class TestCmdMetaBuildGate:
         assert result == 0
         assert "INCOMPLETE" in caplog.text
         assert "built successfully" in caplog.text
+
+    def test_a_changed_tier1_program_is_refused(
+        self, tmp_path, monkeypatch, caplog
+    ):
+        """#1223: a program in recovery/bin/ that is not the committed one
+        used to ship, and a strict verify passed it.  The build now stops
+        before it writes anything; --allow-incomplete warns."""
+        from lcsas.meta.builder import MetaVolumeBuilder
+
+        monkeypatch.setenv("LCSAS_RECOVERY_CACHE", str(tmp_path / "empty-cache"))
+        monkeypatch.setattr(
+            MetaVolumeBuilder, "changed_tier1_binaries",
+            lambda self: ["recovery/bin/x86_64/lcsas-restore"],
+        )
+        out = tmp_path / "meta"
+        args = ["meta", "build", "--output", str(out),
+                "--allow-no-dvdisaster-source"]
+        assert main(args) == 1
+        assert "recovery/bin/x86_64/lcsas-restore" in caplog.text
+        assert "Nothing was written" in caplog.text
+        assert not out.exists()
+
+        caplog.clear()
+        assert main([*args, "--allow-incomplete"]) == 0
+        assert "recovery/bin/x86_64/lcsas-restore" in caplog.text
 
     def test_reports_which_repos_got_their_keys(
         self, tmp_path, monkeypatch, caplog

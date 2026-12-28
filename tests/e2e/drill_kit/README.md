@@ -110,7 +110,7 @@ It drives the real CLI, in the order an owner would:
 2. `lcsas init`, `repo add`, `password split --repo photos`, `password card --repo documents`;
 3. `scan`, then `stage --media CD700` (the first session's data disc, with ECC),
    recorded as burned;
-4. `meta build` + `meta verify --strict`, and xorriso `-V LCSAS_META` for
+4. `meta build --iso` (which runs the strict `meta verify` first) for
    the meta disc ISO;
 5. the corpus changes; a second rustic `backup`, `scan` and `stage` (the
    second session's disc), recorded as burned;

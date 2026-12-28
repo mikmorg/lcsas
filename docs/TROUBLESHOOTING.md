@@ -84,7 +84,7 @@ commit `5b045bd` (falls back to `ZSTD_decompressBound`).
 with:
 
 ```sh
-lcsas recovery build --arch host
+lcsas recovery build
 ```
 
 or use a fresher META disc.  The fix has been in master since
@@ -235,8 +235,8 @@ to manually assemble a rustic-format repository by hand:
    copy of a pack is damaged, it reads the other disc's copy. (It does
    not ask for a disc whose copy failed again, so with one drive it
    cannot reach the second copy of the same label.)
-4. Run rustic-static from the META disc (`recovery/bin/<arch>/rustic-static`,
-   or `tools/bin/rustic-static`) directly against `$R`:
+4. Run rustic-static from the META disc (`recovery/bin/<arch>/rustic-static`)
+   directly against `$R`:
 
 ```sh
 /mnt/recovery/bin/<arch>/rustic-static -r /tmp/manual-repo \

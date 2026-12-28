@@ -546,29 +546,26 @@ pinned tools that go on the disc (about 600 MB, once):
 ```bash
 cd ~/lcsas-src
 make fetch-recovery
-lcsas meta build --output ~/lcsas/meta
-lcsas meta verify --strict ~/lcsas/meta
+lcsas meta build --output ~/lcsas/meta --iso ~/lcsas/meta.iso
 ```
 
 `meta build` stops and lists what is missing if the disc would be
-incomplete. `meta verify --strict` must end with a line that says
-`Meta disc verify PASSED`.
+incomplete. Then it checks the folder, which must say
+`Meta disc verify PASSED`, and makes the ISO image, with the label
+`LCSAS_META` that the cards and the discs tell an heir to look for, and
+with error correction like the data discs. It ends with the image's
+SHA-256.
 
-Make the ISO image. The label must be `LCSAS_META`: the cards and the discs
-tell an heir to look for that name.
-
-```bash
-xorriso -as mkisofs -r -J -joliet-long -iso-level 3 -V LCSAS_META -o ~/lcsas/meta.iso ~/lcsas/meta
-```
-
-Burn it, once for each location. The META disc holds a little under 1 GB,
-so use the same kind of blank disc as for the data. Put one in and run:
+Burn it, once for each location. The image is about 4.7 GB: the tools are a
+little under 1 GB, and the rest is error correction, which can repair the
+disc if it decays. Use the same kind of blank disc as for the data. Put one
+in and run:
 
 ```bash
 lcsas burn-iso ~/lcsas/meta.iso
 ```
 
-It burns the disc and reads it back. Write `LCSAS_META` and the date on
+It burns the disc and reads it back, and says what to do next. Write `LCSAS_META` and the date on
 each disc, and keep one with the discs at each location. Record each one
 in the catalog with the location it goes to, so `lcsas status` can tell
 you where your META discs are:

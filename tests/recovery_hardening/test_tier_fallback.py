@@ -374,54 +374,6 @@ def test_tier3_mount_dirs_appended_when_not_in_pack_search(tmp_path: Path) -> No
     )
 
 
-def test_tier3_pythonpath_set_from_bundled_zstandard(tmp_path: Path) -> None:
-    """When tools/lib/python3.X/zstandard/ exists under META_ROOT,
-    PYTHONPATH is exported so tier-3 can import zstandard: a folder holding
-    only the package (#1130)."""
-    recovery, pybin_dir = _make_tier3_fixture(tmp_path)
-    (pybin_dir / "python3").write_text(textwrap.dedent("""\
-        #!/bin/sh
-        # Print PYTHONPATH so the test can assert it's set.
-        echo "PYTHONPATH=${PYTHONPATH:-unset}"
-        echo "TIER3_PYTHON_RAN: $*"
-        exit 0
-    """))
-    (pybin_dir / "python3").chmod(0o755)
-
-    # Create the bundled zstandard layout: recovery/../tools/lib/python3.12/
-    meta_root = tmp_path  # META_ROOT = dirname(RECOVERY) = tmp_path
-    zstd_dir = meta_root / "tools" / "lib" / "python3.12" / "zstandard"
-    zstd_dir.mkdir(parents=True)
-
-    target = tmp_path / "restored"
-    env = {
-        **os.environ,
-        "LCSAS_MOUNT_DIRS": "",
-        "LCSAS_TIER_FALLBACK": "1",
-        "LCSAS_ALLOW_NO_PACK_SEARCH": "1",
-        "PATH": f"{pybin_dir}:{os.environ.get('PATH', '')}",
-    }
-    res = subprocess.run(
-        ["sh", str(RESTORE_SH), "--restore-folder", str(target), str(recovery)],
-        input="stub-password\n",
-        capture_output=True, text=True, env=env, timeout=15,
-    )
-    assert res.returncode == 0, f"rc={res.returncode}\nstderr:{res.stderr}"
-    zstd_libdir = str(meta_root / "tools" / "lib" / "python3.12")
-    assert "bundled zstandard" in res.stderr, (
-        "PYTHONPATH for zstandard not logged to stderr; "
-        f"stderr:\n{res.stderr}"
-    )
-    # #1130: a folder of the package alone, not the lib dir (a whole
-    # standard library on a real META disc).
-    assert "/tools/python-path" in res.stdout, (
-        f"zstandard folder not in PYTHONPATH; stdout:\n{res.stdout}"
-    )
-    assert zstd_libdir not in res.stdout, (
-        f"the lib dir itself is on PYTHONPATH; stdout:\n{res.stdout}"
-    )
-
-
 def test_tier3_failure_stderr_replayed(tmp_path: Path) -> None:
     """When tier-3 exits non-zero and wrote to stderr, restore.sh
     replays the captured stderr with a labelled separator (lines 1220-1223)."""

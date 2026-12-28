@@ -105,9 +105,7 @@ PROCEDURE
     repository, not on this disc).  It is made after the burn, so it
     holds this backup's snapshot:
 
-      lcsas --config <kit>/drill.toml meta build --project-root <checkout> --output <kit>/meta-tree
-      lcsas --config <kit>/drill.toml meta verify --strict <kit>/meta-tree
-      xorriso -as mkisofs -r -J -joliet-long -iso-level 3 -V LCSAS_META -o <kit>/LCSAS_META.iso <kit>/meta-tree
+      lcsas --config <kit>/drill.toml meta build --project-root <checkout> --output <kit>/meta-tree --iso <kit>/LCSAS_META.iso
       lcsas --config <kit>/drill.toml burn-iso <kit>/LCSAS_META.iso
 
   STEP 3 -- RESTORE FROM THE PHYSICAL DISC, AS AN HEIR

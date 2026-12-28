@@ -15,7 +15,6 @@
 # Treat vendored binary blobs as binary even if they look textual.
 vendored/**/*.c        text eol=lf
 vendored/**/*.h        text eol=lf
-vendored/**/SHA256.txt text eol=lf
 
 # Spec PDFs / TXTs are binary-preserved.
 specs/*.pdf  binary

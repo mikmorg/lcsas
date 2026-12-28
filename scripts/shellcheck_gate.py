@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""shellcheck ratchet for the POSIX recovery scripts (#484).
+"""shellcheck ratchet for the recovery scripts and the release gates (#484).
 
 ``recovery/scripts/restore.sh`` is the first thing an heir runs, and no
 gate linted it.  Its existing findings are recorded in

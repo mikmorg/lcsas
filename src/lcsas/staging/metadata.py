@@ -132,7 +132,7 @@ def mirror_metadata_problem(mirror: Path) -> str | None:
     return None
 
 
-def _keyshare_files() -> list[Path]:
+def keyshare_files() -> list[Path]:
     """The files of the ``keyshare`` package, without bytecode."""
     return sorted(
         p for p in _KEYSHARE_SOURCE.iterdir()
@@ -146,7 +146,7 @@ def share_combiner_iso_bytes() -> int:
         iso_file_bytes(_COMBINER_SOURCE.stat().st_size)
         + iso_file_bytes(_SHARE_FORMAT_SOURCE.stat().st_size)
         + ISO_DIR_BYTES  # keyshare/
-        + sum(iso_file_bytes(p.stat().st_size) for p in _keyshare_files())
+        + sum(iso_file_bytes(p.stat().st_size) for p in keyshare_files())
     )
 
 # --- Measuring the disc metadata before bin-packing (#811) -----------------
@@ -1887,7 +1887,7 @@ class HolographicInjector:
         copy_file(_COMBINER_SOURCE, self._root / "combine_shares.py")
         copy_file(_SHARE_FORMAT_SOURCE, self._root / "SHARE_FORMAT.md")
         ensure_dir(self._root / "keyshare")
-        for src in _keyshare_files():
+        for src in keyshare_files():
             copy_file(src, self._root / "keyshare" / src.name)
 
     def write_restore_instructions(self) -> None:

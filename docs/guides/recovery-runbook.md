@@ -432,7 +432,7 @@ ships fallback paths:
   failure only fails that set (#801).  The legacy Bash drivers
   (`restore_legacy.sh`, `restore-auto.sh`) were retired in #689.
 - **Direct invocation of the upstream rustic binary** at
-  `tools/bin/rustic-static`.  Requires you to manually assemble
+  `recovery/bin/<arch>/rustic-static`.  Requires you to manually assemble
   the pack tree (see [troubleshooting.md](../TROUBLESHOOTING.md#manual-pack-assembly-last-resort-tier-3-fallback)).
 - **Tier 3, the Python reader (`python_reader.py`)** (slowest:
   about 8 MB/s for photos and 1 MB/s for text with an OpenSSL on the

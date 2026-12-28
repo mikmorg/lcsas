@@ -10,8 +10,10 @@
 #
 # Strict C89 + standard POSIX flags.  Reproducible via SOURCE_DATE_EPOCH.
 #
-# Cross-compile by overriding CC, e.g.:
-#   make CC=aarch64-linux-musl-gcc bin/aarch64/lcsas-restore
+# Build for another machine by overriding CC and BUILD, e.g.:
+#   make CC=aarch64-linux-musl-gcc BUILD=build/aarch64 LDFLAGS=-static
+# The shipped binaries under bin/ come from scripts/bin_parity.py
+# (tier1-bins below), which has the table of targets and flags.
 #
 
 CC      = cc
@@ -126,8 +128,7 @@ $(BUILD)/keyshare_main.o: $(KEYSHARE_DIR)/main.c $(KEYSHARE_DIR)/slip39.h $(BUIL
 
 # ── lcsas-ecc (in-house RS03 verify/repair) ───────────────────────
 # Self-contained: GF(2^8) over 0x187 + RS03 layout/decode + CLI.  Links
-# ONLY its own three objects (no vendored sqlite/zstd, no shared crypto)
-# so it cross-builds on the proven zig-cc matrix exactly like keyshare.
+# ONLY its own three objects (no vendored sqlite/zstd, no shared crypto).
 # FMT-01.
 ECC_DIR = src/lcsas-ecc
 
@@ -339,56 +340,29 @@ test-bare-path: $(BUILD)/lcsas-restore
 	@echo "==> bare-path Python-free restore"
 	@sh tests/test_bare_path.sh
 
-test-windows: bin/x86_64-windows/lcsas-restore.exe
+# Runs the committed bin/x86_64-windows/lcsas-restore.exe.
+test-windows:
 	@echo "==> Windows binary e2e via wine"
 	@sh tests/test_e2e_windows.sh
 
-# ── Cross-compilation targets ─────────────────────────────────────
+# ── The shipped tier-1 binaries ───────────────────────────────────
 #
-# Override CC explicitly for clarity.  Each target builds host-arch's
-# OBJ files into a per-arch bin/<arch>/ tree.
-
-# Release cross-builds link with -Wl,--strip-debug (#408): unstripped output
-# embeds machine paths in DWARF (zig's bundled-musl sources at the ziglang
-# install path, the checkout dir, stale zig-cache comp dirs), which made the
-# committed bins irreproducible off the author's machine and bin-parity
-# permanently red on CI.  Link-time strip removes musl's DWARF too (compile
-# -g0 would not) and is proven byte-identical across checkout path, ziglang
-# install path, and cache state.  Full source travels on the meta disc, so
-# debuggability is preserved by rebuild-with-debug; shipped bins shrink ~80%.
-# Keep in sync with scripts/bin_parity.py + src/lcsas/recovery/build.py.
-bin/x86_64/lcsas-restore: ARCH=x86_64
-bin/aarch64/lcsas-restore: ARCH=aarch64
-
-bin/x86_64/lcsas-restore:
-	$(MAKE) clean
-	$(MAKE) BUILD=build/x86_64 CC=$${CC_X86_64:-cc}
-	mkdir -p bin/x86_64
-	cp build/x86_64/lcsas-restore bin/x86_64/
-
-bin/aarch64/lcsas-restore:
-	$(MAKE) clean
-	$(MAKE) BUILD=build/aarch64 \
-	        CC=$${CC_AARCH64:-aarch64-linux-musl-gcc} \
-	        LDFLAGS="-static -Wl,--strip-debug"
-	mkdir -p bin/aarch64
-	cp build/aarch64/lcsas-restore bin/aarch64/
-
-# Source deps so a tier-1 source edit forces a cross rebuild (see
-# ecc-arches).  The all-arches / windows / macos recipes build the reader
-# into each per-arch tree, so its sources (plus the vendored sqlite/zstd
-# it links) gate these bin targets.
-ARCH_SRCS := $(wildcard $(SRCDIR)/*.c $(SRCDIR)/*.h) \
-             $(wildcard $(VENDOR)/sqlite/*.c $(VENDOR)/sqlite/*.h) \
-             $(wildcard $(VENDOR)/zstd/*.c $(VENDOR)/zstd/*.h)
-bin/x86_64/lcsas-restore bin/aarch64/lcsas-restore bin/x86_64-windows/lcsas-restore.exe bin/x86_64-macos/lcsas-restore bin/aarch64-macos/lcsas-restore: $(ARCH_SRCS)
-
-all-arches: bin/x86_64/lcsas-restore bin/aarch64/lcsas-restore
-
-# Cross-compile for Windows via zig cc (ships its own MinGW headers).
-# Produces a PE32+ binary that runs on Windows 7+ without Visual C++
-# redistributables or admin privileges.
-ZIG_CC = python3 -m ziglang cc
+# bin/<arch>/ holds the programs the meta disc carries: lcsas-restore,
+# lcsas-shares and lcsas-ecc for the six approved targets.  The one table
+# of targets and flags is TARGETS in scripts/bin_parity.py (#1223).  CI
+# rebuilds each program from it and compares bytes (bin-parity below), so
+# no rule here builds a file under bin/ in another way.
+#
+# After a C change, take the rebuilt programs from the bin-parity run's
+# artifact, or rebuild them here and commit them:
+#   make -C recovery tier1-bins                 # all six targets
+#   make -C recovery tier1-bins ONLY=aarch64    # one of them
+# Needs python3 and the ziglang version recovery/TOOLCHAIN pins.
+ONLY =
+tier1-bins: check-toolchain
+	@set -- --write; \
+	 [ -z "$(ONLY)" ] || set -- "$$@" --only "$(ONLY)"; \
+	 python3 scripts/bin_parity.py "$$@"
 
 # Pinned cross-build toolchain.  bin-parity byte-compares committed artifacts
 # against clean rebuilds, so the zig version must match the one that produced
@@ -411,150 +385,6 @@ check-toolchain:
 	else \
 	    echo "[toolchain] ziglang $(ZIG_VERSION) matches recovery/TOOLCHAIN pin"; \
 	fi
-
-bin/x86_64-windows/lcsas-restore.exe:
-	rm -rf build/x86_64-windows
-	$(MAKE) BUILD=build/x86_64-windows \
-	        CC="$(ZIG_CC) -target x86_64-windows-gnu" \
-	        VENDOR_CFLAGS="-std=gnu99 -O2 -DNDEBUG -Wno-deprecated-declarations -Wno-unused-function" \
-	        LDFLAGS=-Wl,--strip-debug \
-	        BIN_EXT=.exe \
-	        build/x86_64-windows/lcsas-restore.exe
-	mkdir -p bin/x86_64-windows
-	cp build/x86_64-windows/lcsas-restore.exe bin/x86_64-windows/
-
-windows: bin/x86_64-windows/lcsas-restore.exe
-
-# Cross-compile for macOS via zig cc.  Zig bundles enough libSystem
-# headers + stubs to link Mach-O binaries for both Apple Silicon and
-# Intel Mac without the Apple SDK.  Output is a Mach-O executable
-# that runs on macOS 11+ (Big Sur).  Phase 21.12.
-#
-# Notes:
-#   * macOS does NOT support fully static binaries (no -static); the
-#     binary dynamically links against /usr/lib/libSystem.dylib which
-#     is guaranteed present on every Mac.
-#   * Notarization / codesigning is the owner's responsibility if
-#     they want Gatekeeper to bless the binary.  Unsigned binaries
-#     still run if the heir opens them once via Finder + "Open
-#     anyway" or unsets the quarantine attribute.
-
-bin/x86_64-macos/lcsas-restore:
-	rm -rf build/x86_64-macos
-	$(MAKE) BUILD=build/x86_64-macos \
-	        CC="$(ZIG_CC) -target x86_64-macos" \
-	        VENDOR_CFLAGS="-std=gnu99 -O2 -DNDEBUG -Wno-deprecated-declarations -Wno-unused-function" \
-	        LDFLAGS=-Wl,-S \
-	        build/x86_64-macos/lcsas-restore
-	mkdir -p bin/x86_64-macos
-	cp build/x86_64-macos/lcsas-restore bin/x86_64-macos/
-
-bin/aarch64-macos/lcsas-restore:
-	rm -rf build/aarch64-macos
-	$(MAKE) BUILD=build/aarch64-macos \
-	        CC="$(ZIG_CC) -target aarch64-macos" \
-	        VENDOR_CFLAGS="-std=gnu99 -O2 -DNDEBUG -Wno-deprecated-declarations -Wno-unused-function" \
-	        LDFLAGS=-Wl,-S \
-	        build/aarch64-macos/lcsas-restore
-	mkdir -p bin/aarch64-macos
-	cp build/aarch64-macos/lcsas-restore bin/aarch64-macos/
-
-macos: bin/x86_64-macos/lcsas-restore bin/aarch64-macos/lcsas-restore
-
-# ── lcsas-shares per-arch cross builds ──────────────────────────
-# The SLIP-0039 combiner, so rebuilding a split password is python-free on
-# every approved tier-1 target.  Built with zig cc; the combiner links
-# ONLY the C89 recovery crypto primitives (sha256/pbkdf2/hex) — no
-# vendored sqlite/zstd — so it needs neither VENDOR_CFLAGS nor an
-# explicit -static (zig+musl is static by default; macOS is Mach-O
-# dynamic; windows-gnu is PE).  Separate build/<arch>-ks dirs so these
-# never clobber the lcsas-restore cross-build trees.  `make keyshare-arches`
-# regenerates all six.
-bin/x86_64/lcsas-shares:
-	$(MAKE) BUILD=build/x86_64-ks CC="$(ZIG_CC) -target x86_64-linux-musl" build/x86_64-ks/lcsas-shares
-	mkdir -p bin/x86_64 && cp build/x86_64-ks/lcsas-shares bin/x86_64/
-
-bin/aarch64/lcsas-shares:
-	$(MAKE) BUILD=build/aarch64-ks CC="$(ZIG_CC) -target aarch64-linux-musl" build/aarch64-ks/lcsas-shares
-	mkdir -p bin/aarch64 && cp build/aarch64-ks/lcsas-shares bin/aarch64/
-
-bin/armv7/lcsas-shares:
-	$(MAKE) BUILD=build/armv7-ks CC="$(ZIG_CC) -target arm-linux-musleabihf" build/armv7-ks/lcsas-shares
-	mkdir -p bin/armv7 && cp build/armv7-ks/lcsas-shares bin/armv7/
-
-bin/x86_64-windows/lcsas-shares.exe:
-	$(MAKE) BUILD=build/x86_64-windows-ks CC="$(ZIG_CC) -target x86_64-windows-gnu" "LDFLAGS=-Wl,--strip-debug" BIN_EXT=.exe build/x86_64-windows-ks/lcsas-shares.exe
-	mkdir -p bin/x86_64-windows && cp build/x86_64-windows-ks/lcsas-shares.exe bin/x86_64-windows/
-
-bin/x86_64-macos/lcsas-shares:
-	$(MAKE) BUILD=build/x86_64-macos-ks CC="$(ZIG_CC) -target x86_64-macos" "LDFLAGS=-Wl,-S" build/x86_64-macos-ks/lcsas-shares
-	mkdir -p bin/x86_64-macos && cp build/x86_64-macos-ks/lcsas-shares bin/x86_64-macos/
-
-bin/aarch64-macos/lcsas-shares:
-	$(MAKE) BUILD=build/aarch64-macos-ks CC="$(ZIG_CC) -target aarch64-macos" "LDFLAGS=-Wl,-S" build/aarch64-macos-ks/lcsas-shares
-	mkdir -p bin/aarch64-macos && cp build/aarch64-macos-ks/lcsas-shares bin/aarch64-macos/
-
-# Source deps so a keyshare .c/.h edit forces a rebuild (see ecc-arches).
-KEYSHARE_SRCS := $(wildcard $(KEYSHARE_DIR)/*.c $(KEYSHARE_DIR)/*.h)
-bin/x86_64/lcsas-shares bin/aarch64/lcsas-shares bin/armv7/lcsas-shares bin/x86_64-windows/lcsas-shares.exe bin/x86_64-macos/lcsas-shares bin/aarch64-macos/lcsas-shares: $(KEYSHARE_SRCS)
-
-keyshare-arches: bin/x86_64/lcsas-shares bin/aarch64/lcsas-shares bin/armv7/lcsas-shares bin/x86_64-windows/lcsas-shares.exe bin/x86_64-macos/lcsas-shares bin/aarch64-macos/lcsas-shares
-	@echo "keyshare-arches: built lcsas-shares for all 6 approved tier-1 targets"
-
-# ── lcsas-ecc per-arch cross builds ───────────────────────────────
-# The in-house RS03 verify/repair tool, so the disc-integrity REPAIR
-# half ships python-free on every approved tier-1 target (FMT-01).
-# Built with zig cc; lcsas-ecc links ONLY its own three objects (no
-# vendored sqlite/zstd, no shared crypto) so it needs neither
-# VENDOR_CFLAGS nor an explicit -static (zig+musl is static by default;
-# macOS is Mach-O dynamic; windows-gnu is PE).  Separate build/<arch>-ecc
-# dirs so these never clobber the lcsas-restore/keyshare cross-build
-# trees.  `make ecc-arches` regenerates all six.
-bin/x86_64/lcsas-ecc:
-	$(MAKE) BUILD=build/x86_64-ecc CC="$(ZIG_CC) -target x86_64-linux-musl" build/x86_64-ecc/lcsas-ecc
-	mkdir -p bin/x86_64 && cp build/x86_64-ecc/lcsas-ecc bin/x86_64/
-
-bin/aarch64/lcsas-ecc:
-	$(MAKE) BUILD=build/aarch64-ecc CC="$(ZIG_CC) -target aarch64-linux-musl" build/aarch64-ecc/lcsas-ecc
-	mkdir -p bin/aarch64 && cp build/aarch64-ecc/lcsas-ecc bin/aarch64/
-
-bin/armv7/lcsas-ecc:
-	$(MAKE) BUILD=build/armv7-ecc CC="$(ZIG_CC) -target arm-linux-musleabihf" build/armv7-ecc/lcsas-ecc
-	mkdir -p bin/armv7 && cp build/armv7-ecc/lcsas-ecc bin/armv7/
-
-bin/x86_64-windows/lcsas-ecc.exe:
-	$(MAKE) BUILD=build/x86_64-windows-ecc CC="$(ZIG_CC) -target x86_64-windows-gnu" "LDFLAGS=-Wl,--strip-debug" BIN_EXT=.exe build/x86_64-windows-ecc/lcsas-ecc.exe
-	mkdir -p bin/x86_64-windows && cp build/x86_64-windows-ecc/lcsas-ecc.exe bin/x86_64-windows/
-
-bin/x86_64-macos/lcsas-ecc:
-	$(MAKE) BUILD=build/x86_64-macos-ecc CC="$(ZIG_CC) -target x86_64-macos" "LDFLAGS=-Wl,-S" build/x86_64-macos-ecc/lcsas-ecc
-	mkdir -p bin/x86_64-macos && cp build/x86_64-macos-ecc/lcsas-ecc bin/x86_64-macos/
-
-bin/aarch64-macos/lcsas-ecc:
-	$(MAKE) BUILD=build/aarch64-macos-ecc CC="$(ZIG_CC) -target aarch64-macos" "LDFLAGS=-Wl,-S" build/aarch64-macos-ecc/lcsas-ecc
-	mkdir -p bin/aarch64-macos && cp build/aarch64-macos-ecc/lcsas-ecc bin/aarch64-macos/
-
-# Source prerequisites for the cross bins.  Without these the bin/<arch>/
-# file targets have NO prerequisites, so Make treats an existing committed
-# binary as up-to-date and `ecc-arches` is a NO-OP once the bins exist --
-# silently shipping STALE binaries after a source change (hit 2026-06-15:
-# an `augment` change kept the old bins).  Declaring the deps makes a .c/.h
-# edit force a rebuild.
-ECC_SRCS := $(wildcard $(ECC_DIR)/*.c $(ECC_DIR)/*.h)
-bin/x86_64/lcsas-ecc bin/aarch64/lcsas-ecc bin/armv7/lcsas-ecc bin/x86_64-windows/lcsas-ecc.exe bin/x86_64-macos/lcsas-ecc bin/aarch64-macos/lcsas-ecc: $(ECC_SRCS)
-
-ecc-arches: bin/x86_64/lcsas-ecc bin/aarch64/lcsas-ecc bin/armv7/lcsas-ecc bin/x86_64-windows/lcsas-ecc.exe bin/x86_64-macos/lcsas-ecc bin/aarch64-macos/lcsas-ecc
-	@echo "ecc-arches: built lcsas-ecc for all 6 approved tier-1 targets"
-
-# Cross-compile with zig cc (single binary, deterministic).  Requires:
-#   apt-get install zig   OR   pip install ziglang
-zig-aarch64:
-	$(MAKE) clean
-	$(MAKE) CC="zig cc -target aarch64-linux-musl" \
-	        LDFLAGS="-static -Wl,--strip-debug" \
-	        BUILD=build/aarch64-zig
-	mkdir -p bin/aarch64
-	cp build/aarch64-zig/lcsas-restore bin/aarch64/
 
 # ── Reproducible-build verification ───────────────────────────────
 #
@@ -792,14 +622,16 @@ open('$(abspath $(BUILD))/coverage.txt', 'w').write(line + '\n')"
 # gitignored), and no `find` predicate can separate the two (#425).
 #
 # `make manifest` writes the manifests the disc would carry for this
-# checkout (bin/ as it stands) to build/manifest/, for review.
+# checkout (the committed tier-1 programs included) to build/manifest/, for review.
 # tests/recovery_hardening/test_manifest_freshness.py checks a built
 # tree: every file has a row, every row has a file, every hash matches.
 #
 # VENDORED.sha256 pins the third-party C source we compile into tier 1
 # (vendored/sqlite, vendored/zstd).  It IS committed: a change to a
 # vendored file must come with a change to the pin, which makes it
-# visible in review.  `make vendored-pin` rewrites it;
+# visible in review.  Each folder's README.txt names the release it comes
+# from, and scripts/check_vendored.sh compares the two (upstream-canary.yml).
+# `make vendored-pin` rewrites the pin;
 # tests/recovery_hardening/test_vendored_pin.py fails when they differ.
 manifest:
 	@cd .. && PYTHONPATH=src python3 -m lcsas.meta.manifest_preview \
@@ -1263,4 +1095,4 @@ fault-inject: $(BUILD)/malloc_inject.so
 	python3 scripts/run_fault_inject.py --max-sweep $(MAX_N)
 	@echo "[fault-inject] PASS: 0 crashes across all test binaries"
 
-.PHONY: all all-arches test test-e2e test-bare-path test-windows windows macos clean manifest vendored-pin repro-check check-toolchain bin-parity zig-aarch64 keyshare-arches ecc-arches coverage-c coverage-c-run decontaminate sanitize sanitize-run fuzz-json-smoke fuzz-json fuzz-b64-smoke fuzz-b64 fuzz-zstd-smoke fuzz-zstd fuzz-path-smoke fuzz-path fuzz-repo-smoke fuzz-repo fuzz-keyshare-smoke fuzz-keyshare fuzz-tree-smoke fuzz-tree fuzz-rs03-smoke fuzz-rs03 fuzz-rs03-32-smoke fuzz-smoke audit-gate fault-inject
+.PHONY: all test test-e2e test-bare-path test-windows tier1-bins clean manifest vendored-pin repro-check check-toolchain bin-parity coverage-c coverage-c-run decontaminate sanitize sanitize-run fuzz-json-smoke fuzz-json fuzz-b64-smoke fuzz-b64 fuzz-zstd-smoke fuzz-zstd fuzz-path-smoke fuzz-path fuzz-repo-smoke fuzz-repo fuzz-keyshare-smoke fuzz-keyshare fuzz-tree-smoke fuzz-tree fuzz-rs03-smoke fuzz-rs03 fuzz-rs03-32-smoke fuzz-smoke audit-gate fault-inject

@@ -743,25 +743,17 @@ TIER 3: ZSTD DECOMPRESSION (rustic v2 default)
 rustic v2 repositories are zstd-compressed by default, so tier 3 MUST
 be able to decompress zstd to be useful.  Two backends, fast-path first:
 
-  * Native ``zstandard`` C extension, when present.  ~100x faster, but
-    arch- and CPython-minor-specific: the meta builder bundles only the
-    BUILD HOST's copy (tools/lib/pythonX.Y/zstandard), so it helps only
-    a restore host that matches that arch + CPython minor.  restore.sh
-    puts that package alone on PYTHONPATH, and only when it loads; never
-    tools/lib/pythonX.Y itself, which is the build host's whole standard
-    library and stopped a Python of another minor version at its first
-    ``import re`` (#1130).
+  * The ``zstandard`` package, when it is installed for the python3 that
+    runs the reader.  ~100x faster.  No LCSAS disc carries it: a copy
+    works only with one kind of processor and one Python version.  (META
+    discs built before rc18 carried the building computer's copy, in
+    tools/lib/pythonX.Y/; #1224.)
   * Pure-Python decoder (lcsas.restore._zstd_pure), the fallback.  It is
     stdlib-only and ships in the LCSAS source on every META disc AND
     inlined into the per-disc python_reader.py, so it works under
     ANY of the bundled per-target CPython interpreters (all six approved
     targets) and on any future CPython -- slower, but always available.
     The reader prints one line when it uses the slow decoder.
-
-The build records native-zstd capability per META disc in
-volume_info.json ("zstd_support"); ``lcsas meta build`` fails loud if
-the build host has no native zstandard (pass --allow-no-zstd to accept
-the pure-Python-only fast-path gap).
 
 NOTE for ALREADY-BURNED META discs: a META disc burned before this
 change carries native-zstd-only tier-3 (host-arch only).  The remedy is

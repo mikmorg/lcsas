@@ -55,8 +55,11 @@ WHAT'S ON THE META DISC
                                     restore.sh uses it when it must.
   combine_shares.py                 Rebuilds a split password from its
                                     share cards.
-  tools/                            Programs copied from the computer
-                                    that made this disc.
+  keyshare/                         The part of the LCSAS source that
+                                    combine_shares.py uses.
+  tools/                            The source code of dvdisaster, for a
+                                    programmer; not needed for a
+                                    restore.
   lcsas/                            The LCSAS source code.
   source/                           The LCSAS source's project files and
                                     documentation (README.md,
@@ -152,6 +155,7 @@ snapshots.
   them from a disc image or another computer:
 
       cp -R /Volumes/<label> ~/lcsas-meta
+      chmod -R u+w ~/lcsas-meta
       xattr -dr com.apple.quarantine ~/lcsas-meta
       sh ~/lcsas-meta/restore.sh
 
@@ -163,6 +167,7 @@ snapshots.
   any mount with the "noexec" option:
 
       cp -R /media/$USER/<label> ~/lcsas-meta
+      chmod -R u+w ~/lcsas-meta
       chmod -R u+x ~/lcsas-meta/recovery/bin
       sh ~/lcsas-meta/restore.sh
 
@@ -1616,14 +1621,6 @@ PHYSICAL SWAP STEPS (single optical drive)
          check the disc label and try again)
      and keeps waiting; eject and retry with the correct disc.
   7. Repeat for each additional DATA disc as prompted.
-
-NOTE ON THE TEST RIG vs. A REAL RESTORE
-
-Automated tests use a setuid C wrapper called disc-loader to simulate
-disc swaps without human interaction.  In a real restore you must do
-the eject/insert step by hand.  A passing test therefore does NOT
-guarantee that the UX is smooth for a real heir — this section exists
-because the test rig hid the gap for some time.
 
 EXPECTED SWAP COUNT (FIRST-CONTACT COST)
 

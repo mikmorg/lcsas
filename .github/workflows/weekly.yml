@@ -211,7 +211,7 @@ jobs:
               upstream-canary)
                 title="upstream-canary: pinned upstream artifact failed cold-fetch verification"
                 detail=$(cat <<'EOF'
-          A cold fetch of the artifacts pinned in recovery/UPSTREAM.sha256 no longer hash-verifies from the source URL (retag, deletion, or silent content change upstream -- issue #372's supply-chain scenario), or the source is unreachable.  Until resolved, a disaster recovery that needs to re-fetch upstream tools may fail.
+          A cold fetch of the artifacts pinned in recovery/UPSTREAM.sha256, or of the sqlite and zstd releases that recovery/vendored/ comes from, no longer hash-verifies from the source URL (retag, deletion, or silent content change upstream -- issue #372's supply-chain scenario), or the source is unreachable.  Until resolved, a disaster recovery that needs to re-fetch upstream tools may fail.
           EOF
                 ) ;;
               windows-e2e)
