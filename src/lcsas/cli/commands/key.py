@@ -1117,8 +1117,9 @@ def _record_existing_split(args: argparse.Namespace) -> int:
     return 0
 
 
-#: The longest share the C combiner reads (MAX_LINE in
-#: recovery/src/lcsas-keyshare/main.c, less the end of the line).
+#: The longest share a card may have.  The C combiner reads one of up to
+#: 4095 characters (MAX_LINE in recovery/src/lcsas-keyshare/main.c, less
+#: the byte that ends it).
 _LONGEST_SHARE = 4094
 
 
