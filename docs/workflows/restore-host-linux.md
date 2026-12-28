@@ -216,8 +216,9 @@ assembling required packs into a local cache and running
    tempdir under `config.staging_path` registered with the
    `ShutdownManager` for clean exit
    (cache setup in `run_restore()`).
-7. `RestoreExecutor.prepare_cache()` seeds the cache with `index/`,
-   `snapshots/`, `keys/`, and `config` from the live mirror — the
+7. `RestoreExecutor.prepare_cache()` gives the cache the `index/`,
+   `snapshots/`, `keys/`, and `config` of the live mirror, on every run
+   (a kept `--cache-dir` keeps only its packs, #1226) — the
    repository metadata on the discs is *not* used here because the
    mirror is online
    ([`src/lcsas/restore/executor.py`](../../src/lcsas/restore/executor.py),
