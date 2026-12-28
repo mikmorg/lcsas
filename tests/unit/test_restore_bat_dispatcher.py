@@ -657,9 +657,8 @@ def test_restore_bat_resume_cfg_never_holds_the_password():
     assert keys == ["backup_set", "restore_folder", "meta", "letters", "snapshot",
                     "older"], cfg
     code = _code(content)
-    # #1062: the prompt runs in code page 65001 when one can be read.
     asks = [i for i, ln in enumerate(code) if 'set /p "PW_TYPED=Password: "' in ln]
-    assert len(asks) == 2, asks
+    assert len(asks) == 1, asks
     assert code.index("if defined LCSAS_RELOCATED call :save_resume") < min(asks)
 
 
@@ -788,9 +787,8 @@ def test_restore_bat_tries_the_password_before_tier1():
              if ln.startswith(head + '--restore-folder "%TARGET%" --snapshot %SNAP% ')]
     assert len(tier1) == 1, tier1
     assert code.index(check[0]) < tier1[0]
-    # #1062: two prompt lines (in code page 65001, or as is): both after.
     asks = [i for i, ln in enumerate(code) if 'set /p "PW_TYPED=Password: "' in ln]
-    assert len(asks) == 2 and code.index('set "PW_TYPED="') < min(asks), asks
+    assert len(asks) == 1 and code.index('set "PW_TYPED="') < min(asks), asks
     assert 'if /i "!PW_TYPED!"=="q" goto :pw_gave_up' in code
     start = code.index(":pw_gave_up")
     gave_up = code[start:code.index("goto :wrong_password", start) + 1]
