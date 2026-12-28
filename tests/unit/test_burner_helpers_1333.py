@@ -362,8 +362,8 @@ def test_a_forgotten_batch_name_swallows_no_receipt(
     assert pair.ran() == []
 
 
-def test_a_shortened_batch_option_swallows_no_receipt(pair: StandIn) -> None:
-    """LCSAS's parser also takes the start of an option's name."""
+def test_an_option_lcsas_refuses_leaves_the_receipts_waiting(pair: StandIn) -> None:
+    """lcsas-receipts passes it on; the import refuses it."""
     waiting = _two_receipts(pair.incoming)
     result = pair.run("lcsas-receipts", "--from", str(pair.incoming), "--media-b")
     assert result.returncode == 1
