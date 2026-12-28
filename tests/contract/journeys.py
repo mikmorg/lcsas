@@ -2320,6 +2320,8 @@ JOURNEYS: tuple[Journey, ...] = (
     ),
     # #952: a disc of another archive is refused: at the question, and
     # in a second drive; its set is never listed.
+    # The refusal also names the other cause: the META disc is the one
+    # of another archive (#1218).
     Journey(
         name="a disc of another archive put in at the question",
         archive="two sessions, another archive's disc",
@@ -2329,7 +2331,9 @@ JOURNEYS: tuple[Journey, ...] = (
                              "password"),
                       restored=DOC, tools_folder="removed",
                       says=(r"The disc labelled OTHER_\w+ belongs to a\s+different "
-                            r"LCSAS archive",)),
+                            r"LCSAS archive",
+                            r"Or this META disc was made for another archive: use "
+                            r"the META disc\s+that was kept with these discs\.")),
     ),
     Journey(
         name="a disc of another archive in reach",

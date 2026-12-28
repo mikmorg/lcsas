@@ -3481,6 +3481,8 @@ if defined RL_LABEL echo  The disc labelled !RL_LABEL! belongs to a
 if not defined RL_LABEL echo  The disc in drive %~d1 belongs to a
 echo  different LCSAS archive ^(it has none of this archive's backup
 echo  sets^).  Take it out and insert a disc of this archive.
+echo  Or this META disc was made for another archive: use the META disc
+echo  that was kept with these discs.
 goto :eof
 
 :catalog_drive

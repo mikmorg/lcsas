@@ -1226,7 +1226,9 @@ data disc in reach.  Three things can go wrong, and the script says so:
   * A disc of ANOTHER LCSAS archive (none of its backup sets is this
     archive's): it is refused, its backup sets are not listed and its
     catalog is not used.  Take it out and put in a disc of this
-    archive.  Discs of different archives (a real one, a drill) are
+    archive.  If every data disc you have is refused so, it is the
+    META disc that is another archive's: use the one that was kept
+    with these discs.  Discs of different archives (a real one, a drill) are
     told apart by their label's first word when the owner gave each
     archive its own label prefix.
     A disc whose backup sets were all retired later (the META disc's
@@ -1446,8 +1448,8 @@ WHICH DISC DO I START WITH?
 
 Run the tools from the META disc — the one labelled LCSAS_META.  It
 carries the recovery binaries (bin/<arch>/) and restore.sh.  It holds
-no catalog.  If you have more than one META disc, use the newest one.
-If it fails, try another.
+no catalog.  If you have more than one META disc, use the newest one
+that was kept with these data discs.  If it fails, try another.
 
 For the first DATA disc, insert a disc with the NEWEST label: the
 latest year in the label, then the highest number (for example,

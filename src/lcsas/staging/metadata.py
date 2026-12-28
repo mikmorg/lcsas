@@ -1971,9 +1971,9 @@ WHAT YOU NEED TO RESTORE
 HOW TO RESTORE (with the META disc)
 -----------------------------------
 
-If you have the LCSAS META disc (use the newest one if you have
-several), insert it and run the interactive restore script.  On
-Linux:
+If you have the LCSAS META disc (if you have several, use the newest
+one that was kept with these data discs), insert it and run the
+interactive restore script.  On Linux:
 
     sh /media/$USER/LCSAS_META/restore.sh
 
@@ -2251,7 +2251,8 @@ source/docs/RESTIC_FORMAT_SPEC.md on the LCSAS META disc.
             "  - Look for a disc labeled \"META\" — it contains the recovery",
             "    tools.  Put it in and open START_HERE.txt on it: that",
             "    page says what to run on your computer.  If you find",
-            "    more than one META disc, use the newest.",
+            "    more than one META disc, use the newest one that was",
+            "    kept with these data discs.",
             "",
             "  - If you cannot find the META disc, the file",
             "    RESTORE_INSTRUCTIONS.txt on this disc has step-by-step",

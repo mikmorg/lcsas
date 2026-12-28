@@ -219,7 +219,8 @@ def render_meta_volume_info_txt(built_at: datetime) -> str:
         f"  Built on:      {built}\n"
         f"  Made with:     LCSAS version {__version__}\n"
         "\n"
-        "If you have more than one META disc, use the newest.\n"
+        "If you have more than one META disc, use the newest one that was\n"
+        "kept with the data discs you have.\n"
         "\n"
         "To get your files back, read START_HERE.txt on this disc first.\n"
         "volume_info.json describes this disc for computer programs.\n"
@@ -2653,11 +2654,12 @@ INHERITED A WHOLE STACK OF DISCS?
 
   Look at the disc labels.  At least one of them will be
   labelled {label} (or similar): a META disc like this one.
-  Start with it.  If there are several, use the newest; if
-  that one fails, use the one burned closest in date to the
-  data discs.  The restore first asks for your newest data
-  disc: the latest year in its label, then the highest number
-  (the full label is printed on the disc).  It knows the
+  Start with it.  If there are several, use the newest one
+  that was kept with these data discs; if that one fails, use
+  the one burned closest in date to the data discs.  The
+  restore first asks for your newest data disc: the latest
+  year in its label, then the highest number (the full label
+  is printed on the disc).  It knows the
   newest backups, unless the discs kept at its location were
   behind when it was made: with discs from two locations,
   take the highest-numbered disc of each (see item 1 of WHAT

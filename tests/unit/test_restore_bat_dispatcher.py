@@ -1663,6 +1663,7 @@ def test_restore_bat_refuses_a_disc_of_another_archive_and_asks_about_an_older_o
     assert text.count('call :disc_foreign "%1:\\"') == 3
     assert 'call :say_foreign "!FOREIGN_ROOT!"' in code
     assert "different LCSAS archive ^(it has none of this archive's backup" in text
+    assert "echo  Or this META disc was made for another archive: use the META disc" in code
     # The older-disc question before the merge, and S keeps the copy.
     i = code.index(":merge_fresh")
     assert code[i + 1] == "call :older_check"

@@ -2222,6 +2222,8 @@ say_foreign() {
     printf 'The disc labelled %s belongs to a\n' "${_sf_lab:-(no label, at $1)}" >&2
     printf 'different LCSAS archive (it has none of this archive'"'"'s backup\n' >&2
     printf 'sets).  Take it out and insert a disc of this archive.\n' >&2
+    printf 'Or this META disc was made for another archive: use the META disc\n' >&2
+    printf 'that was kept with these discs.\n' >&2
 }
 
 # disc_copies: every folder under the mount directories (each one itself,

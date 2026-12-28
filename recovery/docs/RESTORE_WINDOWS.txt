@@ -40,8 +40,9 @@ QUICK START (90 SECONDS)
      a laptop into the wall, keep its lid open, and for the day set
      sleep when plugged in to Never (Settings, System, Power).
   2. Insert the META disc (labelled "LCSAS_META").  If you have
-     several, use the newest; if that fails, use the one burned
-     closest in date to your data discs.
+     several, use the newest one that was kept with these data
+     discs; if that fails, use the one burned closest in date to
+     your data discs.
   3. Open File Explorer.  The disc should appear under "This PC" as
      a drive (typically D:, E:, or F:).
   4. Open the disc.
@@ -889,7 +890,9 @@ not exist.  When the backups the disc lacks are only on another
 location's discs (its own location's discs are behind), the newer
 disc to put in is the highest-numbered disc kept at the other
 location.  A disc of ANOTHER LCSAS archive, none of whose backup
-sets is this archive's, is refused: its sets are not listed.  A disc
+sets is this archive's, is refused: its sets are not listed.  If every
+data disc you have is refused so, it is the META disc that is another
+archive's: use the one that was kept with these discs.  A disc
 whose sets were all retired (the META disc's
 metadata\RETIRED_SETS.txt names them) is this archive's: it is used,
 and the script says which disc each retired set is restored from.
