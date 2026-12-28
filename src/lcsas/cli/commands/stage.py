@@ -574,7 +574,8 @@ def _report_snapshot_coverage(result: Any) -> None:
     which none does (#1217).
     """
     left_out_at = getattr(result, "snapshots_left_out_at", {})
-    retired = getattr(result, "snapshots_left_out_retired", frozenset())
+    retired: frozenset[str] = getattr(
+        result, "snapshots_left_out_retired", frozenset())
     for repo_name, snaps in sorted(result.snapshots_left_out.items()):
         at = left_out_at.get(repo_name)
         if at is not None:
