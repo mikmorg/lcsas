@@ -20,6 +20,7 @@ name: weekly
 #   live-usb-smoke   live-usb-smoke.yml   live-USB Secure-Boot restore drill
 #                                         (BOOT-04)
 #   opt-in-gates     opt-in-gates.yml     the LCSAS_* opt-in hardening gates
+#                                         and the long property run (#1223)
 #                                         (#694)
 #   target-fs        target-fs.yml        both readers restore onto real
 #                                         FAT32 and exFAT targets (#1104)
@@ -235,7 +236,7 @@ jobs:
               opt-in-gates)
                 title="opt-in-gates: weekly LCSAS_* hardening gates went red"
                 detail=$(cat <<'EOF'
-          One of the opt-in recovery-hardening gates (malloc fault injection, tier-1 vs tier-2 differential, petabyte stress fixture, tier-3 zstd under aarch64 qemu) failed, or ran fewer tests than its floor.  The job name in the run says which.
+          One of the opt-in recovery-hardening gates (malloc fault injection, tier-1 vs tier-2 differential, petabyte stress fixture, tier-3 zstd under aarch64 qemu, the property tests with 2000 random examples) failed, or ran fewer tests than its floor.  The job name in the run says which.
           EOF
                 ) ;;
               target-fs)
