@@ -165,7 +165,6 @@ def test_a_burn_and_its_failed_reburn(one, monkeypatch):  # noqa: F811
 def test_the_status_changes_are_read_by_date_too(conn):
     """A rebuilt catalog holds the events of several discs, not in the
     order they happened."""
-    from lcsas.db.sessions import create_session
 
     vid = _volume(conn, status="BURNING")
     for old, when in (("BURNED", "2026-06-01T00:00:00+00:00"),
