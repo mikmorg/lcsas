@@ -215,8 +215,9 @@ def test_burn_records_the_discs_on_the_server(pair: StandIn) -> None:
     assert all("--verify-only" not in cmd for cmd in burns)
     (imported,) = [cmd for cmd in pair.ran() if cmd[0] == "catalog"]
     assert imported[:4] == ["catalog", "import-receipts", "--media-batch", "Lot 7"]
+    assert imported[4] == "--"
     names = {"A_0001_shelf.json", "A_0002_shelf.json"}
-    assert {Path(p).name for p in imported[4:]} == names
+    assert {Path(p).name for p in imported[5:]} == names
     # The receipts, and nothing else, went to the server; they stay here too.
     sent = {str(p.relative_to(pair.incoming)) for p in pair.incoming.rglob("*") if p.is_file()}
     assert sent == {f"imported/{n}" for n in names}
@@ -285,8 +286,110 @@ def test_nothing_is_burned_when_nobody_answers(pair: StandIn) -> None:
 
 def test_an_unknown_option_burns_nothing(pair: StandIn) -> None:
     assert pair.run("lcsas-burn", "--chekc", "A_0001").returncode == 2
+    assert pair.run("lcsas-burn", "A_0001", "--chekc").returncode == 2
+    assert pair.run("lcsas-burn", "--media-batch", "--check", "A_0001").returncode == 2
     assert pair.run("lcsas-fetch", "--all").returncode == 2
+    assert pair.run("lcsas-fetch", "all", "--dry-run").returncode == 2
+    assert pair.run("lcsas-fetch", "clean", "A_0001").returncode == 2
     assert pair.ran() == []
+
+
+@needs_rsync
+def test_a_label_typed_as_the_batch_name_burns_nothing(pair: StandIn) -> None:
+    pair.stage("S1", "A_0001")
+    pair.stage("S1", "A_0002")
+    assert pair.run("lcsas-fetch", "all").returncode == 0
+    result = pair.run("lcsas-burn", "--media-batch", "A_0001", typed="\n\n")
+    assert result.returncode == 2
+    assert "needs a NAME" in result.stderr
+    assert pair.ran() == []
+
+
+@needs_rsync
+def test_a_burned_label_is_copied_again_when_it_is_named(pair: StandIn) -> None:
+    """One more disc, after ``clean`` deleted the first copy."""
+    pair.stage("S1", "A_0001")
+    assert pair.run("lcsas-fetch", "all").returncode == 0
+    assert pair.run("lcsas-burn", typed="\n").returncode == 0
+    here = pair.run("lcsas-fetch", "A_0001")
+    assert here.returncode == 0 and "it is here already" in here.stdout
+    assert "1 ISO image(s) deleted" in pair.run("lcsas-fetch", "clean", typed="y\n").stdout
+
+    assert pair.run("lcsas-fetch", "all").returncode == 0
+    assert "S1/A_0001.iso" not in pair.here()
+    again = pair.run("lcsas-fetch", "A_0001")
+    assert again.returncode == 0, again.stderr
+    assert "already has a good disc" in again.stdout
+    assert {"S1/A_0001.iso", "S1/A_0001.iso.staged"} <= pair.here()
+    assert pair.run("lcsas-burn", "A_0001", typed="\n").returncode == 0
+    assert len([cmd for cmd in pair.ran() if cmd[0] == "burn-iso"]) == 2
+
+
+# --------------------------------------------------------------------- #
+# The options of the two commands that record receipts
+# --------------------------------------------------------------------- #
+
+
+def _two_receipts(folder: Path) -> set[Path]:
+    folder.mkdir(parents=True, exist_ok=True)
+    paths = {folder / "A_0001_shelf.json", folder / "A_0002_shelf.json"}
+    for path in paths:
+        path.write_text("{}")
+    return paths
+
+
+@pytest.mark.parametrize("options", [
+    ("--media-batch",), ("--media-batch", ""), ("--media-batch", "--allow-unhashed"),
+    ("stray",),
+])
+def test_a_forgotten_batch_name_swallows_no_receipt(
+    pair: StandIn, options: tuple[str, ...],
+) -> None:
+    """The first receipt was taken as the NAME, and filed as recorded."""
+    on_server = _two_receipts(pair.incoming)
+    result = pair.run("lcsas-receipts", "--from", str(pair.incoming), *options)
+    assert result.returncode == 2, result.stdout
+    assert all(p.is_file() for p in on_server)
+
+    for path in on_server:
+        path.unlink()
+    here = _two_receipts(pair.burn / "receipts")
+    result = pair.run("lcsas-send-receipts", *options)
+    assert result.returncode == 2, result.stdout
+    assert all(p.is_file() for p in here)
+    assert list(pair.incoming.iterdir()) == []
+    assert not (pair.base / "ssh.log").exists()
+    assert pair.ran() == []
+
+
+def test_a_shortened_batch_option_swallows_no_receipt(pair: StandIn) -> None:
+    """LCSAS's parser also takes the start of an option's name."""
+    waiting = _two_receipts(pair.incoming)
+    result = pair.run("lcsas-receipts", "--from", str(pair.incoming), "--media-b")
+    assert result.returncode == 1
+    assert all(p.is_file() for p in waiting)
+    assert pair.ran() == []
+
+
+@pytest.mark.parametrize("option", ["--from", "--media-bacth", "--help-me"])
+def test_send_receipts_refuses_an_unknown_option(pair: StandIn, option: str) -> None:
+    here = _two_receipts(pair.burn / "receipts")
+    result = pair.run("lcsas-send-receipts", option)
+    assert result.returncode == 2
+    assert f"unknown option '{option}'" in result.stderr
+    assert all(p.is_file() for p in here)
+    assert not (pair.base / "ssh.log").exists()
+
+
+@needs_rsync
+def test_an_allow_option_keeps_the_batch_name_of_the_burn(pair: StandIn) -> None:
+    _two_receipts(pair.burn / "receipts")
+    (pair.burn / "receipts" / "media-batch.txt").write_text("Lot 7\n")
+    result = pair.run("lcsas-send-receipts", "--allow-unhashed")
+    assert result.returncode == 0, result.stderr
+    (imported,) = pair.ran()
+    assert imported[2:6] == ["--allow-unhashed", "--media-batch", "Lot 7", "--"]
+    assert len(imported) == 8
 
 
 # --------------------------------------------------------------------- #

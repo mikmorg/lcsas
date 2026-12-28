@@ -1,16 +1,29 @@
 #!/usr/bin/env bash
-# lcsas-send-receipts [--media-batch NAME]
+# lcsas-send-receipts [--media-batch NAME] [--allow-...]
 #   Send the burn receipts to the server and have it record the discs.
 #   The receipts stay on this computer too, in receipts-kept: they record
 #   your discs if the server is lost.
 #   --media-batch NAME records the lot the blanks came from.
+#   An --allow-... option that the server names when it refuses a receipt goes
+#   on to the import there.
 #   lcsas-burn and lcsas-fetch run this themselves; run it by hand when they
 #   say that a receipt still waits.
 #   The settings are in ~/.config/lcsas-burner.conf (LCSAS_BURNER_CONF names
 #   another file).
 
 # shellcheck disable=SC1090,SC1091,SC2029,SC2154
-case "${1:-}" in -h|--help) sed -n '2,/^$/s/^# \{0,1\}//p' "$0"; exit 0 ;; esac
+batch=""
+options=()
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        -h|--help) sed -n '2,/^$/s/^# \{0,1\}//p' "$0"; exit 0 ;;
+        --media-batch)
+            case "${2:-}" in ""|-*) echo "lcsas-send-receipts: --media-batch needs a NAME" >&2; exit 2 ;; esac
+            batch=$2; shift 2 ;;
+        --allow-?*) options+=( "$1" ); shift ;;
+        *) echo "lcsas-send-receipts: unknown option '$1' (lcsas-send-receipts --help)" >&2; exit 2 ;;
+    esac
+done
 . "$(dirname "$(readlink -f "$0")")/lcsas-burner-lib.sh"
 shopt -s nullglob
 files=( "$BURN_DIR"/receipts/*.json )
@@ -23,10 +36,11 @@ no_server() {
          "the receipts are safe in $BURN_DIR/receipts. If your login key is on a card, unlock it; then run this again." >&2
     exit 1
 }
-if [ "$#" -eq 0 ] && [ -s "$batch_file" ]; then set -- --media-batch "$(cat "$batch_file")"; fi
+if [ -z "$batch" ] && [ -s "$batch_file" ]; then batch=$(cat "$batch_file"); fi
+[ -z "$batch" ] || options+=( --media-batch "$batch" )
 rsync -a -s -- "${files[@]}" "$SERVER:$SERVER_RECEIPTS/" || no_server
 args=""
-for a in "$@"; do args="$args $(printf '%q' "$a")"; done
+for a in "${options[@]}"; do args="$args $(printf '%q' "$a")"; done
 rc=0
 ssh "$SERVER" "$SERVER_IMPORT$args" </dev/null || rc=$?
 [ "$rc" -ne 255 ] || no_server      # ssh's own failure, not the import's

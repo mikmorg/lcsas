@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # lcsas-fetch            list the ISO images that wait on the server
 # lcsas-fetch all        copy every one that has no burned disc yet
-# lcsas-fetch LABEL...   copy these (a label as the list shows it)
+# lcsas-fetch LABEL...   copy these (a label as the list shows it), also when
+#                        a disc of it was burned: for one more disc
 # lcsas-fetch clean      delete the copies here whose disc is burned and recorded
 #
 # Receipts that were not sent yet are sent first.
@@ -12,8 +13,14 @@
 # shellcheck disable=SC1090,SC1091,SC2029
 case "${1:-}" in
     -h|--help) sed -n '2,/^$/s/^# \{0,1\}//p' "$0"; exit 0 ;;
-    -*) echo "lcsas-fetch: unknown option '$1' (lcsas-fetch --help)" >&2; exit 2 ;;
 esac
+for w in "$@"; do
+    case "$w" in -*) echo "lcsas-fetch: unknown option '$w' (lcsas-fetch --help)" >&2; exit 2 ;; esac
+done
+if [ "${1:-}" = clean ] && [ "$#" -gt 1 ]; then
+    echo "lcsas-fetch: clean takes no label: it asks about each ISO image" >&2
+    exit 2
+fi
 . "$(dirname "$(readlink -f "$0")")/lcsas-burner-lib.sh"
 
 send_waiting || echo "lcsas-fetch: going on; those receipts still wait here (lcsas-send-receipts)." >&2
@@ -50,18 +57,27 @@ more=0
 while IFS=$'\t' read -r rel bytes; do
     label=$(basename "$rel" .iso)
     here=$BURN_DIR/$rel
+    complete=0
+    if [ -f "$here" ] && [ "$(stat -c %s "$here")" = "$bytes" ] && [ -f "$here.staged" ]; then complete=1; fi
     if passed "$label"; then state="burned"
-    elif [ -f "$here" ] && [ "$(stat -c %s "$here")" = "$bytes" ] && [ -f "$here.staged" ]; then state="here, not burned"
+    elif [ "$complete" = 1 ]; then state="here, not burned"
     else state="on the server"; more=1
     fi
+    # A burned label is copied again only when it is named, not for "all".
     take=0
-    if [ "$state" = "on the server" ]; then
-        for w in "${want[@]}"; do
-            if [ "$w" = all ] || [ "$w" = "$label" ]; then take=1; fi
-        done
-    fi
+    named=0
+    for w in "${want[@]}"; do
+        if [ "$w" = "$label" ]; then named=1; take=1; fi
+        if [ "$w" = all ] && [ "$state" = "on the server" ]; then take=1; fi
+    done
+    [ "$complete" = 0 ] || take=0
     seen="$seen$label "
     printf '%-34s %10s  %s\n' "$label" "$(gb "$bytes")" "$state"
+    if [ "$named" = 1 ] && [ "$complete" = 1 ]; then
+        echo "  not copied: it is here already, $here"
+    elif [ "$named" = 1 ] && [ "$state" = burned ]; then
+        echo "  a receipt here says $label already has a good disc; copying it again, as you named it"
+    fi
     if [ "$take" = 1 ]; then
         have=0
         if [ -f "$here" ]; then have=$(stat -c %s "$here"); fi

@@ -23,20 +23,28 @@ esac
 waiting || rm -f -- "$batch_file"      # a name left by a run that burned nothing
 batch=""
 if [ "${1:-}" = --media-batch ]; then
-    [ -n "${2:-}" ] || { echo "lcsas-burn --media-batch needs a NAME" >&2; exit 2; }
+    case "${2:-}" in ""|-*) echo "lcsas-burn: --media-batch needs a NAME" >&2; exit 2 ;; esac
     batch=$2; shift 2
+    # The NAME forgotten before a LABEL: every disc would be burned, not that one.
+    while IFS= read -r iso; do
+        [ "$(basename "$iso" .iso)" != "$batch" ] || {
+            echo "lcsas-burn: --media-batch needs a NAME, and '$batch' is the label of an ISO image here" >&2; exit 2; }
+    done < <(local_isos)
 fi
+check=()
+if [ "${1:-}" = --check ]; then
+    check=( --verify-only ); shift
+    [ "$#" -eq 1 ] || { echo "lcsas-burn --check needs one LABEL" >&2; exit 2; }
+fi
+for w in "$@"; do
+    case "$w" in -*) echo "lcsas-burn: '$w' is not a label; options come first (lcsas-burn --help)" >&2; exit 2 ;; esac
+done
 # One send has one batch name.  So receipts that wait go first when this run
 # or they have one, or the name would go on the wrong discs.
 if waiting && { [ -n "$batch" ] || [ -s "$batch_file" ]; } && ! send_waiting; then
     echo "lcsas-burn: receipts of earlier discs must be sent first, so that each disc gets the right batch name." \
          "Nothing was burned. When the cause above is fixed, run this again." >&2
     exit 1
-fi
-check=()
-if [ "${1:-}" = --check ]; then
-    check=( --verify-only ); shift
-    [ "$#" -eq 1 ] || { echo "lcsas-burn --check needs one LABEL" >&2; exit 2; }
 fi
 want=( "$@" )
 done_n=0

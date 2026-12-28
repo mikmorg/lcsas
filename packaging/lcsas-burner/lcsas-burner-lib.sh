@@ -5,9 +5,11 @@ set -euo pipefail
 me=$(basename "$0")
 conf=${LCSAS_BURNER_CONF:-$HOME/.config/lcsas-burner.conf}
 if [ ! -f "$conf" ]; then
-    echo "$me: there is no settings file $conf." \
-         "Copy the example lcsas-burner.conf there and fill it in" \
-         "(the package has it in /usr/share/lcsas/examples)." >&2
+    {
+        echo "$me: there is no settings file $conf. Copy the example there and fill it in:"
+        echo "  mkdir -p '$(dirname "$conf")'"
+        echo "  cp /usr/share/lcsas/examples/lcsas-burner.conf '$conf'"
+    } >&2
     exit 2
 fi
 # shellcheck disable=SC1090
