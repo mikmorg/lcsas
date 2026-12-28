@@ -673,7 +673,7 @@ must still be readable.
   ([`src/lcsas/cli/parser.py`](../../src/lcsas/cli/parser.py)).
   Decided against (#491): the CLI deliberately takes no password from
   the environment (see
-  [README.md](../../README.md#how-lcsas-passes-passwords-to-rustic));
+  [occasional-tasks.md](../guides/occasional-tasks.md#how-lcsas-finds-the-config-and-the-passwords));
   `restore.sh` on the META disc is the one exception.
 - **No path-filter flag for partial restore.** Snapshot id and target
   are the only arguments forwarded to rustic

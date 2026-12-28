@@ -7,6 +7,7 @@ for the first time, follow [getting-started.md](getting-started.md) first.
 - [What state is my archive in?](#what-state-is-my-archive-in)
 - [The monthly and yearly checks](#the-monthly-and-yearly-checks)
 - [Run it from cron](#run-it-from-cron)
+- [Restore files or one folder](#restore-files-or-one-folder)
 - [Add a repository](#add-a-repository)
 - [Add a location](#add-a-location)
 - [A disc is damaged, destroyed or lost](#a-disc-is-damaged-destroyed-or-lost)
@@ -20,6 +21,7 @@ for the first time, follow [getting-started.md](getting-started.md) first.
 - [Re-burn the archive onto fresh discs](#re-burn-the-archive-onto-fresh-discs)
 - [Make a new META disc](#make-a-new-meta-disc)
 - [When a command stops](#when-a-command-stops)
+- [How LCSAS finds the config and the passwords](#how-lcsas-finds-the-config-and-the-passwords)
 
 ## How to read this page
 
@@ -65,6 +67,11 @@ lcsas burn --session latest --location Offsite_Safe
 lcsas stage --clean --session latest
 lcsas status
 ```
+
+Name every folder of a repository in one `rustic backup` command. An heir
+gets the newest backup by default, so with one command for each folder they
+would get only the last folder
+([why](../workflows/backup-and-scan.md#one-snapshot-per-backup)).
 
 `lcsas stage` says `No packs need staging.` when the backup added nothing
 new; then there is nothing to burn.
@@ -342,6 +349,41 @@ and a burn need someone who puts discs in.
 With the Docker image, [docker-install.md](docker-install.md) has the
 scripts for it.
 
+## Restore files or one folder
+
+While the mirror is good, no disc is needed: rustic restores from it. List
+the backups, then restore one folder of one of them, written
+`BACKUP:FOLDER`:
+
+```bash
+rustic snapshots --repo ~/lcsas/mirror/family --password-file ~/lcsas/passwords/family.txt
+rustic restore latest:$HOME/Documents ~/lcsas/restored --repo ~/lcsas/mirror/family --password-file ~/lcsas/passwords/family.txt
+```
+
+From the discs, with the catalog and the mirror's list of backups still
+there, first see which discs an older backup needs, by its ID from the list:
+
+```bash
+lcsas restore plan 1a2b3c4d --repo family
+lcsas restore exec 1a2b3c4d ~/lcsas/restored --repo family --cache-dir ~/lcsas/restore-cache
+```
+
+A disc of any location will do: the plan takes each volume from a disc that
+is in service, so once you record a damaged disc
+([below](#a-disc-is-damaged-destroyed-or-lost)) it names another one.
+
+`restore exec` restores the whole backup. If you want one folder of it in
+another place, take it from the cache that `--cache-dir` kept, then delete
+the cache:
+
+```bash
+rustic restore 1a2b3c4d:$HOME/Documents ~/lcsas/one-folder --repo ~/lcsas/restore-cache --password-file ~/lcsas/passwords/family.txt
+rm -rf ~/lcsas/restore-cache
+```
+
+When the mirror is lost too, see
+[The mirror of a repository is lost](#the-mirror-of-a-repository-is-lost).
+
 ## Add a repository
 
 A second repository has its own password, so someone can be given one
@@ -474,6 +516,12 @@ Print an estate card for the new location, and keep a META disc there:
 burn one more from the ISO image of your last META disc if you kept it, or
 make a new one ([below](#make-a-new-meta-disc)).
 
+When you carry a disc from one location to another, record it:
+
+```bash
+lcsas location move ARCHIVE_BD25_2026_0001 --from Home_Shelf --to Bank_Box
+```
+
 ## A disc is damaged, destroyed or lost
 
 First record what happened to the disc, with its label and the location it
@@ -533,7 +581,8 @@ locked key files.
 
 When the disc was the last one of its volume, `lcsas status` shows the
 volume as `LOST`. Any pack that no other volume holds is then burned again
-from the mirror by the next plain `lcsas stage`.
+from the mirror by the next plain `lcsas stage`. A pack that was also pruned
+from the mirror is gone; the command says so.
 
 **A stage never burns a [retired repository](#retire-a-repository)
 again.** If the damaged disc holds packs of a retired repository, the
@@ -963,9 +1012,6 @@ copy of the catalog as it was when that disc was made.
 
    `status` must list the volumes you hold. Compare `location list` with
    the discs that are really at each location before you burn anything.
-
-The README's section "The master catalog is lost" gives the same rebuild
-command in short.
 
 ### With no drive on the catalog computer
 
@@ -1533,3 +1579,28 @@ Then run `rustic check --read-data`, `lcsas scan` and `lcsas stage`.  To
 find such damage while discs and files can still repair it, read a part
 of the mirror each month, for example
 `rustic check --read-data-subset 1/12` in January, `2/12` in February.
+
+## How LCSAS finds the config and the passwords
+
+**The config.** `--config FILE` if you give it, before the command; else the
+file named by the environment variable `LCSAS_CONFIG`; else
+`~/.config/lcsas/lcsas.toml` (`$XDG_CONFIG_HOME/lcsas/lcsas.toml` when that
+variable is set).
+
+**The catalog.** `--catalog FILE`, else `catalog` in the `[paths]` table of the
+config. Only `lcsas init` makes a new catalog. Any other command says
+`No catalog at ...` when there is none; do not answer that with `lcsas init` on
+an archive that has discs, see
+[The master catalog is lost](#the-master-catalog-is-lost).
+
+**The passwords.** `password_file` in the `[repos.NAME]` table names the file
+that holds the repository's password on its first line. LCSAS gives that file's
+name to rustic, with `--password-file`. It takes no password on the command
+line, and reads none from `LCSAS_PASSWORD` or `RESTIC_PASSWORD`. (`restore.sh`
+on the META disc does read `LCSAS_PASSWORD`.) Password files are never copied
+to a disc, so the cards are the only other copy.
+
+**A test archive.** Give it another `label_prefix` than your real one. Two
+archives with the same prefix have discs whose labels look alike. The restore
+scripts refuse a data disc of another archive, but a person cannot tell them
+apart by the label.

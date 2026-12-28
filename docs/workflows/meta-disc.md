@@ -409,11 +409,36 @@ matrix and the explicit rejections, and
 [`docs/workflows/recovery-toolchain.md`](recovery-toolchain.md) for how the
 binaries are built.
 
-**The tier-1 binaries** are the committed files in `recovery/bin/<arch>/`:
-what `lcsas meta build` bundles. After a C change, take new ones from the
-bin-parity run's artifact or `make -C recovery tier1-bins` (see the
-recovery-toolchain doc), and commit them. See
+**The tier-1 binaries** (`lcsas-restore`, `lcsas-shares`, `lcsas-ecc`) are the
+committed files in `recovery/bin/<arch>/`: what `lcsas meta build` bundles.
+There is nothing to build first. CI rebuilds each from source with the pinned
+zig (`recovery/TOOLCHAIN`) and compares the bytes. After a C change, take new
+ones from the bin-parity run's artifact or `make -C recovery tier1-bins` (see
+the recovery-toolchain doc), and commit them. The macOS targets need no Apple
+SDK: zig brings enough of libSystem to link them. They are not signed or
+notarized, so macOS asks before it runs them (Finder, "Open anyway"). See
 [`../history/CROSS_PLATFORM_META_RFC.md`](../history/CROSS_PLATFORM_META_RFC.md) §6 Q6.
+
+**Tiers 2 and 3** are upstream's own files: rustic from its
+[releases](https://github.com/rustic-rs/rustic/releases), and a stripped
+CPython 3.12 from
+[python-build-standalone](https://github.com/astral-sh/python-build-standalone/releases).
+`make fetch-recovery` downloads them once (about 600 MB) into
+`~/.cache/lcsas/recovery-binaries/`, or `$LCSAS_RECOVERY_CACHE`.
+
+**Not bundled, and why:**
+
+- **RISC-V** — rustic ships no release file for it, and LCSAS does not
+  cross-compile rustic. Tier 1 is built for the six targets only.
+- **i686** (32-bit x86) — very few heirs will restore on such a computer.
+- **FreeBSD / OpenBSD** — rustic ships no release file; it comes from ports.
+- **Windows ARM64** — no binaries of its own. Windows 11 on ARM runs the
+  x86-64 programs itself; Windows 10 on ARM does not. Not tested on a real
+  ARM computer.
+
+On a computer with no bundled programs, a restore needs a rustic or restic
+installed there (tier 2b) or a Python 3.10+ (tier 3). The original design is in
+[`../history/CROSS_PLATFORM_META_RFC.md`](../history/CROSS_PLATFORM_META_RFC.md) §6 Q1.
 
 **Source refs:** `APPROVED_TARGETS` / `required_target_paths`
 (`src/lcsas/meta/required_contents.py`);

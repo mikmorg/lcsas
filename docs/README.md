@@ -117,5 +117,6 @@ heir on a machine with nothing else installed:
 
 ## Project root
 
-- [../README.md](../README.md) — developer intro and usage guide.
+- [../README.md](../README.md) — the front page: what LCSAS is, the meta disc,
+  development.
 - `CLAUDE.md` at the top of the source repository (not on this disc) — architecture map and contributor guidance.

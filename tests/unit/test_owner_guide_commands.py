@@ -291,3 +291,18 @@ def test_the_backup_steps_say_what_a_warn_line_means() -> None:
     for page in (ROUTINE_GUIDE, GUIDES / "getting-started.md"):
         flat = " ".join(page.read_text(encoding="utf-8").split())
         assert "`[WARN] ignoring error`" in flat, page.name
+
+
+def test_the_readme_sends_an_owner_to_the_guides() -> None:
+    """#1224 (owner-docs-3): the README held a second setup and burn guide,
+    which drifted from getting-started.md.  It names the guides, and keeps
+    the section the ``catalog rebuild`` message sends the reader to."""
+    usage = _section(GUIDES.parents[1] / "README.md", "## Usage Guide\n",
+                     "## Restoring After a Disaster (Meta Disc)\n")
+    assert _blocks(usage) == []
+    for page in ("getting-started", "docker-install", "debian-packages",
+                 "two-media-routine", "occasional-tasks"):
+        assert f"(docs/guides/{page}.md)" in usage, page
+    lost = usage[usage.index("### The master catalog is lost\n"):]
+    assert "Do **not** run `lcsas init`" in lost
+    assert "occasional-tasks.md#the-master-catalog-is-lost" in lost
