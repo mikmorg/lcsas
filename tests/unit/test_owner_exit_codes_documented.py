@@ -1,9 +1,10 @@
-"""#969: the owner CLI's exit codes are stated in one line of the docs.
+"""#969: the owner CLI's exit codes are stated in one table of the docs.
 
 ``docs/TROUBLESHOOTING.md`` ("The owner's `lcsas` exit codes") lists
 them.  Every literal code a handler in ``src/lcsas/cli/`` returns, and
-every ``EXIT_*`` constant there, must be in that line, so a new code
-cannot appear without it.
+every ``EXIT_*`` constant there, must have a row in that table, so a new
+code cannot appear without it.  ``lcsas --help`` ends with the same list
+(#1221).
 """
 
 from __future__ import annotations
@@ -38,8 +39,9 @@ def _documented() -> set[int]:
     text = DOC.read_text(encoding="utf-8")
     assert text.count(HEADING) == 1, f"{DOC.name} has no single [{HEADING}]"
     body = text.split(HEADING, 1)[1].split("\n---", 1)[0]
-    line = next(ln for ln in body.splitlines() if ln.startswith("`lcsas` exits"))
-    return {int(n) for n in re.findall(r"\b(\d+)\b", line)}
+    rows = re.findall(r"^\| (\d+) \| \S", body, re.MULTILINE)
+    assert rows, f"no table of exit codes under [{HEADING}]"
+    return {int(n) for n in rows}
 
 
 def test_every_cli_exit_code_is_documented() -> None:
@@ -47,5 +49,13 @@ def test_every_cli_exit_code_is_documented() -> None:
     assert {0, 1, 2, 75, 130, 141} <= found, f"the scan is broken: {found}"
     missing = sorted(found - _documented())
     assert not missing, (
-        f"src/lcsas/cli returns exit code(s) {missing} that the line under "
+        f"src/lcsas/cli returns exit code(s) {missing} that the table under "
         f"[{HEADING}] in docs/TROUBLESHOOTING.md does not name")
+
+
+def test_the_help_lists_the_same_codes() -> None:
+    from lcsas.cli.main import build_parser
+
+    text = build_parser().format_help().split("\nexit codes:\n", 1)[1]
+    listed = {int(n) for n in re.findall(r"^  (\d+) +\S", text, re.MULTILINE)}
+    assert listed == _documented()
