@@ -20,8 +20,10 @@ from lcsas.cli.main import main
 from lcsas.db.connection import get_connection
 from lcsas.db.locations import create_location
 from lcsas.db.packs import bulk_mark_pruned, list_packs
+from lcsas.db.password_state import Split, password_states
 from lcsas.db.repos import list_repos
 from lcsas.db.schema import create_all
+from tests.unit.test_cli_key import _make_key_file
 from tests.unit.unverified_stage import STAGE
 
 KEY_OLD, KEY_NEW = "a1" * 32, "b2" * 32
@@ -254,3 +256,85 @@ def test_a_first_scan_after_a_password_change_is_not_refused(
     _password_change(a)
     assert a.scan() == 0
     assert len(a.rows()[0]) == 2
+
+
+# -- password split (#1302) --------------------------------------------------
+
+PASSWORD = b"anvil copper dune ember fjord grape hazel"
+
+
+def _split_config(a: _Archive) -> None:
+    pw = a.root / "photos.pw"
+    pw.write_bytes(PASSWORD + b"\n")
+    a.cfg.write_text(a.cfg.read_text() + f'password_file = "{pw}"\n'
+                     "split = true\nsplit_threshold = 2\nsplit_shares = 3\n")
+
+
+def _split(a: _Archive) -> Split | None:
+    conn = get_connection(a.db)
+    try:
+        return password_states(conn).record_for(list_repos(conn)[0].repo_id)
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize("no_check", [True, False])
+def test_password_split_refuses_a_mirror_made_again(
+    archive: _Archive, capsys: pytest.CaptureFixture[str], no_check: bool,
+) -> None:
+    """The split recorded the new repository's key file, and scan and
+    stage then took it for the old set."""
+    _split_config(archive)
+    _repository(archive.mirror, KEY_NEW, SNAP_NEW, b"three" * 9)
+    (archive.mirror / "keys" / KEY_NEW).unlink()
+    _make_key_file(archive.mirror / "keys", PASSWORD, KEY_NEW)
+    before = archive.rows()
+    cards = archive.root / "cards"
+    capsys.readouterr()
+    assert archive.run("password", "split", "--repo", "photos", "--output",
+                       str(cards),
+                       *(["--no-verify-repo"] if no_check else [])) == 1
+    out = " ".join(capsys.readouterr().out.split())
+    assert "is not repository 'photos' any more" in out
+    assert out.endswith("No shares were written.")
+    assert not cards.exists()
+    assert (archive.rows(), _split(archive)) == (before, None)
+    assert archive.scan() == 1  # still refused
+
+
+def test_record_existing_refuses_a_mirror_made_again(
+    archive: _Archive, capsys: pytest.CaptureFixture[str],
+) -> None:
+    _split_config(archive)
+    cards = archive.root / "cards"
+    assert archive.run("password", "split", "--repo", "photos", "--output",
+                       str(cards), "--no-verify-repo") == 0
+    assert archive.run("password", "unsplit", "--repo", "photos",
+                       "--yes") == 0
+    _repository(archive.mirror, KEY_NEW, SNAP_NEW, b"three" * 9)
+    (archive.mirror / "keys" / KEY_NEW).unlink()
+    _make_key_file(archive.mirror / "keys", PASSWORD, KEY_NEW)
+    before = archive.rows()
+    assert _split(archive) is None
+    card = sorted(cards.glob("*-card.txt"))
+    for given in (card[:1], card[:2]):  # one card, and enough to check
+        capsys.readouterr()
+        assert archive.run(
+            "password", "split", "--record-existing", "--repo", "photos",
+            *(w for c in given for w in ("--share-file", str(c)))) == 1
+        out = " ".join(capsys.readouterr().out.split())
+        assert "is not repository 'photos' any more" in out
+        assert out.endswith("Nothing was recorded.")
+        assert (archive.rows(), _split(archive)) == (before, None)
+
+
+def test_a_password_change_can_still_be_split(archive: _Archive) -> None:
+    """A new key file and the same packs: the same repository."""
+    _split_config(archive)
+    _password_change(archive)
+    (archive.mirror / "keys" / KEY_NEW).unlink()
+    _make_key_file(archive.mirror / "keys", PASSWORD, KEY_NEW)
+    assert archive.run("password", "split", "--repo", "photos", "--output",
+                       str(archive.root / "cards")) == 0
+    assert _split(archive) is not None
+    assert archive.rows()[1] == KEY_NEW

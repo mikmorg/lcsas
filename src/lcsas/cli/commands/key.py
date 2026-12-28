@@ -466,6 +466,25 @@ def _say_weak_password(repo: str, password: bytes) -> None:
         logger.warning("Repository '%s': %s", repo, note)
 
 
+def _recreated_mirror(
+    conn: sqlite3.Connection, join: TableJoin, config: LCSASConfig,
+    repo: Repository,
+) -> str | None:
+    """Why the mirror of *repo* is another repository made at the same
+    path, or None (#1302).  Recording a split writes the key file the
+    password opens into the catalog, and ``scan`` and ``stage`` would
+    then take the new repository for this one."""
+    from lcsas.config.settings import collections_listing
+    from lcsas.packs.recreated_mirror import recreated_mirror_text
+
+    cfg = join.table(repo.repo_id)
+    if cfg is None:
+        return None
+    return recreated_mirror_text(
+        conn, repo, cfg.mirror_path, cfg.name, join.ref(repo.repo_id),
+        collections_listing(config, cfg.name))
+
+
 def _check_split_repo_registered(
     args: argparse.Namespace, config: LCSASConfig
 ) -> tuple[TableJoin, Repository, Split | None]:
@@ -476,8 +495,9 @@ def _check_split_repo_registered(
     it up by.  Raises ValueError (the message to print) when there is no
     catalog, when it cannot be opened the way the record step opens it
     (locked, its schema checked: a damaged file, a newer schema, #968), or
-    when the repository is not registered in it, so the caller can stop
-    before any share exists.  Returns the config join and the row, for
+    when the repository is not registered in it, or its mirror holds
+    another repository (#1302), so the caller can stop before any share
+    exists.  Returns the config join and the row, for
     the key-file check once the password is read
     (:func:`_split_key_doubt`), and the split the catalog already records
     for it, if any (#1211).
@@ -501,6 +521,8 @@ def _check_split_repo_registered(
             repo = join.find(name)
             recorded = (password_states(conn).record_for(repo.repo_id)
                         if repo is not None else None)
+            recreated = (_recreated_mirror(conn, join, config, repo)
+                         if repo is not None else None)
     except CatalogLockTimeout:
         raise  # main() names the holder; nothing was written
     except (CatalogUnreadableError, WedgedMigrationError) as e:
@@ -539,6 +561,8 @@ def _check_split_repo_registered(
             f"{db_path}. Register it first with 'lcsas --config ... repo add "
             f"{name} {mirror}', then split again. No shares were written."
         )
+    if recreated is not None:
+        raise InputError(f"{recreated} No shares were written.")
     return join, repo, recorded
 
 
@@ -995,8 +1019,9 @@ def _record_existing_split(args: argparse.Namespace) -> int:
                 "Nothing was recorded.", name, name,
             )
             return 1
-        doubt = _split_key_doubt(join, name, repo, key_file,
-                                 key_file is not None)
+        doubt = (_recreated_mirror(conn, join, config, repo)
+                 or _split_key_doubt(join, name, repo, key_file,
+                                     key_file is not None))
         if doubt is not None:
             logger.error("%s Nothing was recorded.", doubt)
             return 1
