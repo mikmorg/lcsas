@@ -764,7 +764,7 @@ run into a new file, rebuilds the master.
         volume the same; the merge used to keep one and drop the other
         without a word.
    3. Open (or create) `output_db` and run `ensure_schema` to install
-      the current (v12) schema; it is then reopened on a connection
+      the current (v13) schema; it is then reopened on a connection
       that reads URI file names, so sources attach read-only.
       The output holds no records (step 2), so every row comes from
       the discs (`src/lcsas/db/rebuild.py`).
@@ -781,8 +781,15 @@ run into a new file, rebuilds the master.
       1. Skip discs lacking `catalog.db` and discs refused in step 1;
          record the skip in `RebuildResult.errors` and bump
          `discs_skipped`.
-      2. Call `_merge_one_disc(...)` (`src/lcsas/db/rebuild.py`) on a
-         copy of the merge state, kept only if the disc commits.  This
+      2. Bring a catalog older than the current schema to it first, in a
+         private copy (a folder `.lcsas-rebuild-*` beside the output,
+         deleted at the end): what the upgrade reads from old notes is
+         then in the columns of every source alike (schema v13, #1334).
+         The disc is never changed.  A row that would stop the upgrade is
+         left out and said; a catalog older than schema v5 is refused for
+         that disc.  Then call `_merge_one_disc(...)`
+         (`src/lcsas/db/rebuild.py`) on a copy of the merge state, kept
+         only if the disc commits.  This
          ATTACHes the source catalog read-only and immutable and runs
          `INSERT … ON CONFLICT (natural key) DO NOTHING` passes over
          `repositories` (keyed on `repo_id`), `locations` (`name`),
@@ -1093,7 +1100,7 @@ disc of it exists, and `STAGING` would let `session abort` or `catalog
 reconcile --fix` delete it.  `burn --session` burns a `BURNED` volume
 without changing its status, then makes it `VERIFIED` when the new disc
 passes.  A failed verify returns a never-burned volume to `STAGING`
-(#483).)  The CHECK constraint in the schema (currently v12) enumerates
+(#483).)  The CHECK constraint in the schema enumerates
 the legal statuses (`src/lcsas/db/schema.py`).  The `CONSOLIDATING`
 status was added by the v4→v5 migration in the same module.  The
 volume-wide `DESTROYED` status left the graph (#907): no command wrote
@@ -1120,7 +1127,7 @@ each event does from every start state is pinned by
 | `passing_receipt_imported`    | `catalog import-receipts`, `verify_passed=true` (#669, #670) | first disc: `STAGING`/`BURNING`/`BURNED → VERIFIED`; disc recorded |
 | `unverified_receipt_imported` | `catalog import-receipts`, `verify_passed=null` (`burn-iso --no-verify`) | `STAGING`/`BURNING → BURNED`; disc recorded |
 | `failing_receipt_imported`    | `catalog import-receipts`, `verify_passed=false`   | first disc: `BURNING →` the status before its burn (#483, #810); no disc recorded |
-| `last_disc_lost`              | `lcsas disc deprecate`/`destroy [--lost]` of the last in-service disc | `→ DEPRECATED` plus an `auto-deprecated:` note, outside the graph (ADR 0003) |
+| `last_disc_lost`              | `lcsas disc deprecate`/`destroy [--lost]` of the last in-service disc | `→ DEPRECATED` with the cause `last-disc-lost` and an `auto-deprecated:` note, outside the graph (ADR 0003) |
 | `disc_back_in_service`        | a disc of a lost volume recorded or read again, or put back in service by `lcsas disc reinstate` (always `BURNED`: nothing read it, #1097) | `DEPRECATED → VERIFIED`/`BURNED`, outside the graph (#726, #752) |
 | `consolidation_started`       | `lcsas consolidate --execute`, just after staging succeeds | `VERIFIED → CONSOLIDATING`               |
 | `consolidation_finished`      | `lcsas consolidate --deprecate`                    | `VERIFIED`/`CONSOLIDATING → DEPRECATED`, and its discs in service deprecated (#1009); any other status, a pack relying on a disc that has not passed its check, or a location left without some of its packs (unless `--allow-fewer-locations`) is refused with a one-line reason, and no volume of the command changes (#905, #1178, #1179) |
@@ -1147,15 +1154,14 @@ volume-wide status above, each disc has its own status of
 (`src/lcsas/db/volume_copies.py`), surfaced by the CLI as
 `lcsas disc deprecate <volume_label> <location>` /
 `lcsas disc destroy [--lost] <volume_label> <location>`.  A lost disc is
-recorded `DESTROYED` like a destroyed one; only its `NOTE` event says
-"lost".  Recording a volume's last in-service disc gone makes it a lost
+recorded `DESTROYED` like a destroyed one, with `lost` 1.  Recording a volume's last in-service disc gone makes it a lost
 volume: the lifecycle event `last_disc_lost` writes `DEPRECATED` directly
-(outside the status graph) plus an `auto-deprecated:` `NOTE`, and owner
-displays show it as `LOST`
+(outside the status graph) with `deprecated_cause` `last-disc-lost`, and
+an `auto-deprecated:` `NOTE` for people to read, and owner displays show it as `LOST`
 ([ADR 0003](../adr/0003-lost-volumes-are-not-a-schema-state.md)).  The
 deprecation triggered by `consolidate --deprecate` cascades into
 `volume_copies` (#1009): `consolidation_finished` marks every `ACTIVE`
-disc of the volume `DEPRECATED`, without the `auto-deprecated:` note.
+disc of the volume `DEPRECATED`, and the volume's cause is `consolidated`.
 
 **Gaps for this section:**
 - There is no volume-wide destroy: the graph has no `DESTROYED`

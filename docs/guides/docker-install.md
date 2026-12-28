@@ -299,7 +299,7 @@ under an old name.
 **The catalog is upgraded by the first command that writes it**, when the
 release changes its format. That command says so, and first saves the
 catalog as it was beside it, for example
-`/srv/lcsas/catalog.db.v11-before-upgrade`. Keep that file.
+`/srv/lcsas/catalog.db.v12-before-upgrade`. Keep that file.
 
 ### After
 
@@ -344,7 +344,7 @@ OLD=/srv/lcsas/catalog.db
 mkdir /srv/lcsas/catalog-new-release
 mv /srv/lcsas/catalog.db /srv/lcsas/catalog-new-release/
 mv /srv/lcsas/catalog.db-wal /srv/lcsas/catalog.db-shm /srv/lcsas/catalog-new-release/
-cp /srv/lcsas/catalog.db.v11-before-upgrade "$OLD"
+cp /srv/lcsas/catalog.db.v12-before-upgrade "$OLD"
 ```
 
 **There is none.** The catalog stays as it is. Only when `grep` printed
@@ -387,8 +387,8 @@ open a newer one.
 | v1.0.0-rc15 (there was no rc14) | **v11** | Commands and flags, [below](#v100-rc15-commands-and-flags) |
 | v1.0.0-rc16 | **v12** | Flags and new refusals, [below](#v100-rc16-flags-and-refusals) |
 | v1.0.0-rc17 | v12 | No name and no format changes. A dvdisaster older than 0.79.6 is refused; the image has 0.79.10. An image built from an earlier release cannot stage 100 GB discs. New refusals and a changed copy command, [below](#v100-rc17-refusals-and-the-copy-to-the-writer-computer) |
-| v1.0.0-rc18 | v12 | Config keys, flags, exit codes and where messages go, [below](#v100-rc18-config-keys-flags-and-exit-codes): scripts and cron jobs may need a change. Copy `lcsas` and `lcsas-stage-all` too, and the new `lcsas-backup`. Run `lcsas config check` after the upgrade. |
-| v1.0.0 | v12 | The last release candidate with the version changed |
+| v1.0.0-rc18 | **v13** | Back up the catalog before the first command, [below](#v100-rc18-the-catalog). Config keys, flags, exit codes and where messages go, [below](#v100-rc18-config-keys-flags-and-exit-codes): scripts and cron jobs may need a change. Copy `lcsas` and `lcsas-stage-all` too, and the new `lcsas-backup`. Run `lcsas config check` after the upgrade. |
+| v1.0.0 | v13 | The last release candidate with the version changed |
 
 Every release: make a new META disc. No disc already burned has to be burned
 again: every release reads every older disc.
@@ -475,6 +475,37 @@ In scripts: `lcsas key` was renamed to `lcsas password`, `--db` to `--catalog`,
   instead of leaving that one out. Two `verify` modes at once, and
   `status --json` with a report flag, exit 2 where they exited 1.
 - New, optional: `media_types` in a collection.
+
+### v1.0.0-rc18: the catalog
+
+The catalog's format changes from v12 to v13. What you do:
+
+1. Back up the catalog with the old release, before any command of the new
+   one: `lcsas catalog backup`, as in [Before](#before), step 4.
+2. Run `lcsas scan`. The first command that writes the catalog upgrades it,
+   and first saves the old one beside it as `catalog.db.v12-before-upgrade`.
+   Read what it prints, and keep both copies.
+3. From then on every older LCSAS refuses this catalog, and the disc catalog
+   of every disc staged since. Install this release on the writer computer
+   too, and make its META disc.
+
+What the upgrade may say:
+
+- `Table ..., row ...: ...`: it corrected that row, or an old note and the
+  catalog disagreed. The line says what it kept and what to check. Nothing
+  else is needed.
+- `The catalog cannot be upgraded to schema v13: ...`: a row holds something
+  no LCSAS writes. Nothing was changed, no copy was made, and the old
+  release still works with the catalog. The message names the table and the
+  row, and how to look at it.
+
+Discs burned before need nothing: `lcsas catalog rebuild` and every restore
+read the catalog of each older release's discs.
+
+Then look at `lcsas status` once. A password changed **before** this upgrade
+has no date in the catalog, so `status` cannot say which location's discs
+still open only with the old one: keep the old password as
+[Change a password](occasional-tasks.md#change-a-password) says.
 
 ### v1.0.0-rc18: config keys, flags and exit codes
 

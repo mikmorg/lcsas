@@ -407,9 +407,9 @@ META disc's fate (`meta_discs`).
    `DEPRECATED` / `DESTROYED` and write one `NOTE` event for the disc:
    `disc at <location> recorded as deprecated (out of service)`,
    `... recorded as destroyed` or `... recorded as lost (whereabouts
-   unknown)`. The disc status stays `DESTROYED` for a lost disc (Q38);
-   since schema v11 the row's `lost` column says it too (the v10 → v11
-   migration sets it from that note). A `ValueError` (no matching
+   unknown)`. The disc status stays `DESTROYED` for a lost disc (Q38),
+   and the row's `lost` column tells it apart (schema v11; `retired_at`,
+   the date, since v13). The note is for people: no code reads it. A `ValueError` (no matching
    disc — no `ACTIVE` disc for `deprecate`, no disc row at all for
    `destroy`) is logged and returns 1.
 4. **Lost disc:** with `--lost`, `cmd_copy` warns that the disc may be in
@@ -419,8 +419,8 @@ META disc's fate (`meta_discs`).
    [`DISC_CONFIDENTIALITY.md`](../DISC_CONFIDENTIALITY.md)).
 5. **Lost volume:** if that was the volume's *last* in-service disc, the
    volume is now a lost volume. The catalog records it as `DEPRECATED`
-   plus a `NOTE` event starting `auto-deprecated:` (there is no `LOST`
-   status, see [ADR 0003](../adr/0003-lost-volumes-are-not-a-schema-state.md)),
+   with `deprecated_cause` `last-disc-lost`, and writes a `NOTE` event
+   that says so (there is no `LOST` status, see [ADR 0003](../adr/0003-lost-volumes-are-not-a-schema-state.md)),
    and every owner display shows it as `LOST`. `cmd_copy` warns and lists,
    by repository:
    - the packs that are now on no disc in service, only in the mirror

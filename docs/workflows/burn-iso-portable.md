@@ -611,14 +611,14 @@ the command exits non-zero (#669).
       its ISO burned on another computer reaches the catalog only here
       (`killed_stage_of`).
    6. Staged-ISO guard (#644): compare the receipt's `iso_sha256` and
-      `iso_size_bytes` with the values recorded in `session_volumes` when
-      the volume's ISO was mastered (its most recent burn session).  On a
+      `iso_size_bytes` with the values recorded on the volume
+      (`volumes`, schema v13) when its ISO was mastered.  On a
       difference, **reject** the receipt (both hashes named): the disc
       was burned from a copy of the ISO that is not the one staged, for
       example one damaged on its way to the burner.  `burn-iso`'s own
       verify cannot catch this, since it compares the disc with the file
       it was given (#664), not with the ISO that was staged
-      (`get_staged_iso` in `src/lcsas/db/sessions.py`).  The refusal
+      (`volume_iso` in `src/lcsas/db/volume_iso.py`).  The refusal
       ends "Copy the ISO again, check it with sha256sum, and re-burn.",
       unless `lcsas burn` would refuse that re-burn (the session was
       staged before a password split): then it ends with the split's
@@ -693,8 +693,9 @@ the command exits non-zero (#669).
       `lcsas status` sees the newest verify result of each disc.
    12. Unless the verify failed, or the receipt is a `verify_only` one of
       a disc in service there (#1216), add a `volume_copies` row for this
-      `(volume_id, location)` pair, stamping the burn date, `iso_sha256`,
-      and `iso_size_bytes` from the receipt.  For a receipt with
+      `(volume_id, location)` pair, stamping the burn date.  When the stage
+      recorded no ISO hash or size, the receipt's become the volume's;
+      they never replace a recorded one.  For a receipt with
       `verify_passed: true` it also sets `last_verified_at` to the
       receipt's `burn_date` (in UTC; the import time if it is missing,
       unreadable or in the future), since `burn-iso` read the disc back
@@ -872,7 +873,7 @@ behaviour.
 **Gaps in coverage:**
 
 - (Resolved) `iso_sha256` and `iso_size_bytes` are persisted onto the
-  `volume_copies` row, and `iso_sha256`, `session_id` and `device` are
+  volume when its stage recorded none, and `iso_sha256`, `session_id` and `device` are
   persisted as a `BURN_RECEIPT_IMPORTED` audit event
   (issue #18 — `ReceiptImport`), pinned by
   `TestCmdCatalogImport::test_import_persists_receipt_provenance` and
@@ -1069,8 +1070,8 @@ workflow (the three that could leave the catalog wrong were resolved in
 #514):
 
 - **(Resolved, issue #18) Receipt provenance is persisted on import.**
-  The importer passes `iso_sha256` (and `iso_size_bytes`) through to
-  `add_volume_copy` and emits a `BURN_RECEIPT_IMPORTED` `volume_events`
+  The importer records `iso_sha256` (and `iso_size_bytes`) on the volume
+  when its stage recorded none, and emits a `BURN_RECEIPT_IMPORTED` `volume_events`
   row whose `detail` JSON carries `iso_sha256`, `session_id` and
   `device`. A receipt whose `iso_sha256` differs from a prior
   `BURN_RECEIPT_IMPORTED` event for the same volume is **rejected** with
@@ -1085,7 +1086,7 @@ workflow (the three that could leave the catalog wrong were resolved in
   (`import-receipts` takes only `receipt_files`; no `--dry-run` flag.)
 - **(Resolved, #644, #669) Cross-check between the receipt's
   `iso_sha256` and the staging-side ISO hash.** The import compares the
-  receipt with `session_volumes.iso_sha256` and rejects a difference;
+  receipt with `volumes.iso_sha256` and rejects a difference;
   a passing receipt with no hash to compare is refused unless
   `--allow-unhashed`.
 - **(Resolved, #514) Failed and unverified receipts.** A receipt with

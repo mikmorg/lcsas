@@ -574,3 +574,55 @@ def test_the_copy_before_the_upgrade_opens_with_the_older_shape(tmp_path):
     assert list(saved.iterdump()) == list(was.iterdump())
     saved.close()
     was.close()
+
+
+# ---------------------------------------------------------------------
+# The pages that describe the catalog (#1224)
+# ---------------------------------------------------------------------
+
+DOCS = Path(__file__).resolve().parents[2]
+
+
+def _tables() -> dict[str, list[str]]:
+    conn = sqlite3.connect(":memory:")
+    create_all(conn)
+    try:
+        return {t: [r[1] for r in conn.execute(f"PRAGMA table_info({t})")]
+                for (t,) in conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table' "
+                    "AND name NOT LIKE 'sqlite_%'").fetchall()}
+    finally:
+        conn.close()
+
+
+def _format_txt() -> str:
+    text = (DOCS / "recovery" / "docs" / "FORMAT.txt").read_text()
+    start = text.index("\nLCSAS CATALOG\n")
+    return " ".join(text[start:text.index("\nVOLUME LAYOUT", start)].split())
+
+
+def test_format_txt_states_the_schema_version_and_every_table():
+    section = _format_txt()
+    assert f"It is {CURRENT_SCHEMA_VERSION} on discs from LCSAS 1.0" in section
+    missing = [t for t in _tables() if t not in section]
+    assert not missing, f"FORMAT.txt does not name {missing}"
+    added = [name for name, _text in (
+        *schema.V13_VOLUME_COLUMNS, *schema.V13_EVENT_COLUMNS)]
+    assert [c for c in added if c not in section] == []
+
+
+def test_architecture_md_states_the_schema_version_and_every_table():
+    text = (DOCS / "docs" / "architecture.md").read_text(encoding="utf-8")
+    assert f"**schema version {CURRENT_SCHEMA_VERSION}**" in text
+    tables = _tables()
+    assert f"defines **{len(tables)} tables**" in text
+    missing = [t for t in tables if f"\n| `{t}` | " not in text]
+    assert not missing, f"docs/architecture.md does not list {missing}"
+
+
+def test_the_upgrade_table_names_the_format_of_this_release():
+    text = (DOCS / "docs" / "guides" / "docker-install.md").read_text(
+        encoding="utf-8")
+    rows = [line.split("|")[2].strip(" *") for line in text.splitlines()
+            if line.startswith("| v1.0.0")]
+    assert rows[-1] == f"v{CURRENT_SCHEMA_VERSION}"

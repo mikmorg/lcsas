@@ -154,9 +154,9 @@ hash recorded at burn time; on macOS it is the only one:
 ```python
 from lcsas.restore.executor import verify_iso_sha256
 
-# Expected SHA-256 lives in session_volumes.iso_sha256 for discs
-# that came out of `lcsas burn`, or in a *.json burn receipt for discs
-# burned via `lcsas burn-iso --emit-receipt`.
+# The expected SHA-256 is volumes.iso_sha256 in the owner's catalog
+# (session_volumes.iso_sha256 in one from before schema v13), or in the
+# *.json burn receipt of a disc burned with `lcsas burn-iso`.
 ok = verify_iso_sha256(Path("/Volumes/LCSAS_BD25_2026_0001.iso"),
                        expected_sha256="abc123...")
 ```

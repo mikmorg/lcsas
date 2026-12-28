@@ -83,151 +83,49 @@ The on-disc restic/rustic pack format LCSAS reads and restores is specified in
 
 ### SQLite Catalog Schema
 
-The catalog is at **schema version 12** (`CURRENT_SCHEMA_VERSION` in
-`src/lcsas/db/schema.py`) and defines **13 tables**: `schema_version`,
-`volumes`, `repositories`, `packs`, `volume_packs`, `snapshots`,
-`locations`, `volume_copies`, `burn_sessions`, `session_volumes`,
-`volume_events`, `key_escrow` and `meta_discs`.
+The catalog is at **schema version 13** (`CURRENT_SCHEMA_VERSION` in
+`src/lcsas/db/schema.py`) and defines **13 tables**. The columns, with what
+each is for, are in the `SQL_CREATE_*` strings of that file, one for each
+table; every `catalog.db` holds them too (`sqlite3 catalog.db .schema`).
 
-```sql
--- Tracks schema migrations
-schema_version (version INTEGER)
+| Table | One row for each |
+|-------|------------------|
+| `schema_version` | version the catalog went through; the highest is its version |
+| `volumes` | volume: its label, status, media type, ISO hash and size, and why it was deprecated |
+| `repositories` | repository: its name, mirror path, key file and whether it is retired. Several share the same volumes |
+| `packs` | pack file: its SHA-256, size, repository and whether it was pruned from the mirror |
+| `volume_packs` | pack on a volume |
+| `snapshots` | snapshot of a repository |
+| `locations` | named place where discs are kept |
+| `volume_copies` | burned disc of a volume; its `id` is the disc number and is never given to another disc |
+| `meta_discs` | META disc recorded with `lcsas meta record`; a META disc is not a volume |
+| `burn_sessions` | burn session: `STAGED`, or `CLEANED` once its staging folder was removed. How far it is burned is worked out from the discs |
+| `session_volumes` | volume of a burn session, with the path of its ISO |
+| `volume_events` | thing that happened to a volume: a check, a move, a change of status |
+| `key_escrow` | repository whose password was split into cards |
 
--- Volumes (one per label; each burned onto zero or more discs)
-volumes (
-    volume_id    INTEGER PRIMARY KEY AUTOINCREMENT,
-    label        TEXT UNIQUE NOT NULL,
-    uuid         TEXT UNIQUE NOT NULL,
-    media_type   TEXT NOT NULL,      -- BD25, MDISC100, BDXL100, etc.
-    capacity_bytes INTEGER NOT NULL, -- Raw capacity in bytes
-    used_bytes   INTEGER DEFAULT 0,
-    location     TEXT DEFAULT 'Home_Shelf', -- staged for (#687), see below
-    status       TEXT,               -- STAGING → BURNING → BURNED → VERIFIED → DEPRECATED (DESTROYED: old catalogs only, #907)
-    created_at   DATETIME,
-    closed_at    DATETIME,
-    verified_at  DATETIME
-)
+Which version added what is in the comments of `src/lcsas/db/schema.py`;
+the parts a restore reads, which never change, are in
+[`recovery/docs/FORMAT.txt`](../recovery/docs/FORMAT.txt) ("LCSAS CATALOG").
 
--- Repositories (several share the same volumes)
-repositories (
-    repo_id          TEXT PRIMARY KEY,
-    name             TEXT NOT NULL,
-    mirror_path      TEXT NOT NULL,
-    encryption_key_id TEXT DEFAULT '',
-    created_at       DATETIME
-)
-
--- Individual pack files
-packs (
-    pack_id      INTEGER PRIMARY KEY AUTOINCREMENT,
-    sha256       TEXT UNIQUE NOT NULL,
-    size_bytes   INTEGER NOT NULL,
-    repo_id      TEXT REFERENCES repositories,
-    is_pruned    INTEGER DEFAULT 0,
-    created_at   DATETIME
-)
-
--- Many-to-many: which packs are on which volumes
-volume_packs (
-    volume_id    INTEGER REFERENCES volumes,
-    pack_id      INTEGER REFERENCES packs,
-    PRIMARY KEY (volume_id, pack_id)
-)
-
--- Snapshot records
-snapshots (
-    snapshot_id  TEXT PRIMARY KEY,
-    repo_id      TEXT REFERENCES repositories,
-    hostname     TEXT,
-    timestamp    DATETIME,
-    paths        TEXT,               -- JSON array
-    tags         TEXT,               -- JSON array
-    description  TEXT
-)
-
--- Locations (named places where discs are kept)
-locations (
-    name         TEXT PRIMARY KEY,
-    created_at   DATETIME,
-    description  TEXT
-)
-
--- Discs: each burned disc of a volume, one row per disc (v11; until
--- v10 at most one per volume and location)
-volume_copies (
-    id           INTEGER PRIMARY KEY AUTOINCREMENT,  -- the disc number
-    volume_id    INTEGER REFERENCES volumes,
-    location     TEXT REFERENCES locations,
-    status       TEXT,               -- ACTIVE | DEPRECATED | DESTROYED
-    burn_date    TEXT,
-    notes        TEXT,
-    iso_sha256   TEXT,
-    last_verified_at DATETIME,
-    media_serial TEXT,
-    uuid         TEXT UNIQUE,        -- the same disc in every catalog
-    lost         INTEGER             -- 1: DESTROYED, whereabouts unknown
-)
-
--- META discs (v11): recorded by `lcsas meta record`; not volumes
-meta_discs (
-    id           INTEGER PRIMARY KEY AUTOINCREMENT,
-    location     TEXT REFERENCES locations,
-    status       TEXT,               -- ACTIVE | DEPRECATED | DESTROYED
-    burn_date    TEXT,
-    lcsas_version TEXT,
-    notes        TEXT,
-    uuid         TEXT UNIQUE,
-    lost         INTEGER
-)
-
--- Burn sessions
-burn_sessions (
-    session_id   TEXT PRIMARY KEY,
-    created_at   DATETIME,
-    media_type   TEXT NOT NULL,
-    status       TEXT,               -- STAGED | CLEANED (what is shown is derived)
-    staging_dir  TEXT NOT NULL
-)
-
--- Volumes within a burn session
-session_volumes (
-    session_id   TEXT REFERENCES burn_sessions,
-    volume_id    INTEGER REFERENCES volumes,
-    iso_path     TEXT NOT NULL,
-    iso_sha256   TEXT,
-    PRIMARY KEY (session_id, volume_id)
-)
-
--- Lifecycle event audit trail
-volume_events (
-    event_id     INTEGER PRIMARY KEY AUTOINCREMENT,
-    volume_id    INTEGER REFERENCES volumes,
-    event_type   TEXT,               -- VERIFY_PASS, VERIFY_FAIL, CONDITION_CHECK, LOCATION_MOVE, etc.
-    event_date   DATETIME,
-    location     TEXT REFERENCES locations,
-    detail       TEXT,
-    disc_id      INTEGER             -- v12: the disc (volume_copies.id) it is about, when known
-)
-
--- Recorded Shamir/SLIP-0039 password split per repository (KEY-08)
-key_escrow (
-    repo_id      TEXT PRIMARY KEY, -- no foreign key: older builds keyed it by name
-    threshold    INTEGER NOT NULL, -- K in a K-of-N split
-    shares       INTEGER NOT NULL, -- N total shares issued
-    slip39_id    INTEGER NOT NULL, -- SLIP-0039 identifier
-    split_at     DATETIME NOT NULL
-)
-```
+> What a status means is stored, never read from the text of an event
+> (schema v13, #1334, [ADR 0003](adr/0003-lost-volumes-are-not-a-schema-state.md)).
+> The catalog of a disc burned before is never changed, so
+> `src/lcsas/db/old_catalogs.py` reads those texts for it, and for the
+> upgrade. No other module does.
 
 > The `key_escrow` table records *that* a repository's password was split into
 > a K-of-N SLIP-0039 set (and when) — it never stores the shares or the
-> password itself. Share words live only on the printed share cards. See the
+> password itself. A record belongs to a repository by its `repo_id`;
+> until v12 it could be kept under the repository's name (#1220). A record
+> the upgrade could put to no repository stays under the name, and nothing
+> uses it: that is why the column has no foreign key. Share words live only on the printed share cards. See the
 > share format spec ([docs/SHARE_FORMAT.md](SHARE_FORMAT.md))
 > and the `keyshare/` package. `lcsas password unsplit --repo R` removes the
 > record when a split is abandoned (#681).
 
 > Timestamps (#730): new rows are written in UTC ISO-8601 with an offset
-> (`2026-11-11T10:00:00.123456+00:00`), including the columns whose schema
+> (`2026-11-11T10:00:00.123+00:00`), including the columns whose schema
 > default is `CURRENT_TIMESTAMP`, and a receipt's burn date is stored
 > converted to UTC (the BURN_RECEIPT_IMPORTED detail keeps it as written).
 > Older catalogs and burned discs keep `CURRENT_TIMESTAMP` text
@@ -530,7 +428,8 @@ is in [docs/DISC_CONFIDENTIALITY.md](DISC_CONFIDENTIALITY.md).
 A volume can be burned onto several discs, each kept at a different
 location. The `locations` table names the places where discs are kept, and
 `volume_copies` tracks each disc with its own number, status,
-verification timestamp, and ISO image checksum. Since schema v11 (#969) a
+and verification timestamp (the ISO's hash and size are the volume's, since
+schema v13). Since schema v11 (#969) a
 volume may have several discs at one location, and a destroyed or lost
 disc keeps its row; `meta_discs` records the META discs the same way.
 
