@@ -139,8 +139,8 @@ mv ~/restored/var/lib/foo/* /var/lib/foo/
 
 ## Are the restored files right?
 
-The restore program checks all the data it reads from the discs, and names
-every file it could not restore.  To look for yourself, before you move
+The restore program checks the data it reads from the discs, and says so when
+something could not be restored.  To look for yourself, before you move
 anything, count the files and open a few that you know:
 
 ```sh
