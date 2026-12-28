@@ -19,7 +19,8 @@ rule, and answers every question about it from that one decision:
 3. **key file** (reads ``KEY_FILES``): the catalog's recorded key id
    among the file names in the mirror's ``keys/`` (#982).  Before it, a
    table placed by its name is refused when its mirror holds the key
-   file of exactly one other row: a name never outweighs the key files.
+   file of another row (or of several) and not its own row's: a name
+   never outweighs the key files.
 
 Each step looks only at the tables the steps before it left open.  A
 table that would be a guess is *refused*, with a sentence naming every
@@ -306,8 +307,8 @@ class TableJoin:
         placed by its name (a catalog name, exactly or ignoring case;
         never one placed by its catalog ID), all within this one time
         bound in seconds (with *probe_timeout*, within that one), and
-        refuse a table whose mirror holds the key file of exactly one
-        other row, with the sentence a join at ``Reads.KEY_FILES`` gives
+        refuse a table whose mirror holds the key file of another row and
+        not its own row's, with the sentence a join at ``Reads.KEY_FILES`` gives
         it.  Whether that sentence offers the other row's catalog ID as
         the table name is decided as that join would: when no placed
         table holds that row, the ``keys/`` of the tables left unplaced
@@ -777,9 +778,10 @@ class _Placement:
         self.retired_by_name: dict[str, tuple[Repository, ...]] = {}
         #: Table -> the step (a key of _CLAUSE) that placed it.
         self.steps: dict[str, str] = {}
-        #: Table -> (step, its name's row, the key files' row): refused
+        #: Table -> (step, its name's row, the key files' rows): refused
         #: by rule (b), worded at the end of :meth:`run`.
-        self._outweighed: dict[str, tuple[str, Repository, Repository]] = {}
+        self._outweighed: dict[
+            str, tuple[str, Repository, list[Repository]]] = {}
         #: Table -> its ``keys/`` listing; None when it could not be read.
         self._keys: dict[str, list[str] | None] = {}
         #: Unplaced table -> its ``keys/`` listing, read only to word
@@ -819,9 +821,9 @@ class _Placement:
             if self._deadline is None:
                 self._deadline = time.monotonic() + self.name_key_files
             self._names_against_key_files()
-        for table, (step, repo, other) in self._outweighed.items():
+        for table, (step, repo, others) in self._outweighed.items():
             self.refused[table] = self._outweighed_sentence(
-                table, step, repo, other)
+                table, step, repo, others)
         # After the key-file step, which may still place such a table.
         # Decision 13: a table named after a retired row is refused.
         named: dict[str, _Named] = {}
@@ -1048,8 +1050,10 @@ class _Placement:
 
     def _names_against_key_files(self) -> None:
         """A table the name step placed whose mirror holds the key file
-        of exactly one other row is refused: the key files say it is
-        that row, its name says another (#1156 review).  Placing it on
+        of another row and not its own row's is refused: the key files
+        say it is not the row its name says (#1156 review); with those of
+        several other rows it is no less another's (#1217).  The test is
+        :meth:`TableJoin.key_file_doubt`'s.  Placing it on
         the key files' row instead would let a later step outweigh an
         earlier one, so neither is guessed."""
         for table in sorted(self.placed):
@@ -1061,20 +1065,33 @@ class _Placement:
             if not key_ids:
                 continue
             matches = [r for r in self.rows if holds_recorded_key(r, key_ids)]
-            if len(matches) != 1 or matches[0].repo_id == repo.repo_id:
+            if not matches or repo in matches:
                 continue
             del self.placed[table]
             # Worded once every step has placed what it can (_outweighed).
             self.refused[table] = ""
-            self._outweighed[table] = (step, repo, matches[0])
+            self._outweighed[table] = (step, repo, matches)
 
     def _outweighed_sentence(
-        self, table: str, step: str, repo: Repository, other: Repository,
+        self, table: str, step: str, repo: Repository,
+        others: list[Repository],
     ) -> str:
         """A table rule (b) refused, with its ways out: its catalog ID
-        as its name (while no other table is that repository), or its
-        own repository's mirror."""
+        as its name (while no other table is that repository, and only
+        when the key files are of one other row), or its own repository's
+        mirror."""
         mirror = self.tables[table].mirror_path
+        if len(others) > 1:
+            return (
+                f"[repos.{table}]: {_CLAUSE[step]} catalog repository "
+                f"'{repo.name}' ({repo.repo_id}), but its mirror {mirror} "
+                f"holds the key files of catalog repositories "
+                f"{_listed_and(others)}, and not its own. Which repository "
+                f"it is is not guessed; nothing was done for "
+                f"[repos.{table}]. Point its mirror_path at its own "
+                f"repository's mirror."
+            )
+        other = others[0]
         held = any(r.repo_id == other.repo_id
                    for r, _e in self.placed.values())
         if (not held and self.reads < Reads.KEY_FILES

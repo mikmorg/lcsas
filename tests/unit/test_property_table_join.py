@@ -12,6 +12,8 @@ often.  Every archive must keep the join's invariants:
 - #1217: a table whose exact name is one active row's, and which no
   mirror path placed, is that row, unless a mirror path gave the row
   another table: no name in another case and no catalog ID takes it;
+- rule (b), #1217: once key files are read, no table is placed by its
+  name while its mirror holds another row's key file and not its own;
 - I7: the order of the tables and of the rows changes nothing;
 - I8: ``find(t)`` is ``repository(t)`` for a table name, and
   ``find(ref(r))`` is ``r`` for every row whose catalog ID is not
@@ -24,6 +26,7 @@ from __future__ import annotations
 
 import sqlite3
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 from hypothesis import given
@@ -119,6 +122,33 @@ def test_an_exact_name_is_never_refused_for_a_later_step(
         if mirror in paths or len(named) != 1 or named[0] in by_path:
             continue
         assert join.repository(table) == named[0]
+
+
+@examples(100)
+@given(_rows, _tables, st.dictionaries(
+    st.sampled_from([*PATHS[1:], "/m/x"]),
+    st.lists(st.sampled_from(IDS), unique=True)))
+def test_a_name_never_outweighs_the_key_files(
+    rows: list[tuple[str, str, bool]], tables: dict[str, str],
+    keys: dict[str, list[str]],
+) -> None:
+    """Row *id-N* records the key file ``key-id-N``; *keys* says whose
+    each mirror holds.  No file is read."""
+    conn = _catalog(rows, list(range(len(rows))))
+    conn.execute("UPDATE repositories SET encryption_key_id = "
+                 "'key-' || repo_id")
+    with patch("lcsas.utils.fs.read_repo_key_ids",
+               lambda m: [f"key-{i}" for i in keys.get(str(m), [])]):
+        join = TableJoin.of(conn, _config(tables, sorted(tables)),
+                            reads=Reads.KEY_FILES)
+    known = {r.repo_id for r in join.repositories}
+    for table, mirror in tables.items():
+        if join.evidence(table) != "name":
+            continue
+        repo = join.repository(table)
+        assert repo is not None
+        held = known & set(keys.get(mirror, []))
+        assert not held or repo.repo_id in held
 
 
 @examples(100)

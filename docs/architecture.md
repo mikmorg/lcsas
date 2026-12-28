@@ -248,7 +248,8 @@ key_escrow (
 > mirror path, then by the catalog name of an active repository, its
 > catalog ID, or the catalog name of an active repository ignoring case,
 > then by key file (`scan` only). A table its name placed is refused
-> when its mirror holds the key file of exactly one other repository. A
+> when its mirror holds the key file of another repository, or of
+> several, and not its own (#1217). A
 > retired repository is never placed by its name: a table named after a
 > retired repository, and placed by no mirror path, catalog ID or key
 > file, is always refused (#1160 decision 13). It names nothing, so

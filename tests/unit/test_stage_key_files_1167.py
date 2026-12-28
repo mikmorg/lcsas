@@ -4,8 +4,8 @@ A catalog rebuilt from discs, before any scan, holds two active sets:
 ``photos`` (key file KA) and ``docs`` (KD).  ``[repos.photos]`` points at
 the docs mirror (a typo, or a copy-paste).  ``lcsas scan`` joins at
 ``Reads.KEY_FILES`` and refuses that table by rule (b): a table placed
-by its name is refused when its mirror holds the key file of exactly one
-other row.  ``lcsas stage`` joined at ``Reads.PATHS`` only, so it placed
+by its name is refused when its mirror holds the key file of another row
+and not its own row's.  ``lcsas stage`` joined at ``Reads.PATHS`` only, so it placed
 the table by its name and registered docs' packs under photos' ID,
 recorded docs' key id on photos' row and wrote docs' metadata as
 photos'.
@@ -106,6 +106,33 @@ def test_a_table_at_another_sets_mirror_is_refused_as_scan_refuses_it(
     assert join.with_status("D", "active").refused == join.refused
     with pytest.raises(RefusedTablesError, match="Nothing was staged.$"):
         join.refuse_any("Nothing was staged.")
+
+
+def test_a_mirror_holding_the_key_files_of_two_other_sets_is_refused(
+    tmp_path: Path,
+) -> None:
+    """#1217: the key files of one other set refused the table, those of
+    two let it through, and stage wrote their packs as its own.  With its
+    own key file among them it is placed, as before."""
+    conn = _catalog(("A", "photos", "", KA), ("D", "docs", "", KD),
+                    ("M", "music", "", "c" * 64))
+    wrong = _keys_mirror(tmp_path, "wrong", KD, "c" * 64)
+    cfg = _config(tmp_path, photos=wrong)
+    for join in (_checked(conn, cfg),
+                 TableJoin.of(conn, cfg, reads=Reads.KEY_FILES)):
+        assert _placed(join) == {}
+        assert join.refused == {"photos": (
+            "[repos.photos]: its name is the name of catalog repository "
+            f"'photos' (A), but its mirror {wrong} holds the key files of "
+            "catalog repositories 'docs' (D) and 'music' (M), and not its "
+            "own. Which repository it is is not guessed; nothing was done "
+            "for [repos.photos]. Point its mirror_path at its own "
+            "repository's mirror.")}
+    (wrong / "keys" / KA).write_text("{}")
+    for join in (_checked(conn, cfg),
+                 TableJoin.of(conn, cfg, reads=Reads.KEY_FILES)):
+        assert _placed(join) == {"photos": "A"}
+        assert join.refused == {}
 
 
 def test_swapped_mirrors_refuse_both_tables(tmp_path: Path) -> None:
