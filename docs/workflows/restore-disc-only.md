@@ -329,8 +329,9 @@ not yet read, so the packs cannot be planned before reading.
 
 **Prerequisites:**
 
-- LCSAS package importable on the host (`pip install -e .` from the
-  META disc's `lcsas/` tree).
+- LCSAS on the host, or the META disc.  From the disc nothing is
+  installed: type `PYTHONPATH=<META disc>/lcsas/src python3 -m lcsas`
+  where the text below says `lcsas`.
 - The **newest** data disc you have, mounted or extracted (path
   `DISC`), containing `catalog.db` and `metadata/<repo_id>/`.  Its
   snapshot list decides what can be restored: an older disc does not
