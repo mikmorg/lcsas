@@ -339,4 +339,4 @@ class TestCmdRepoRemoveEdges:
         result = main(["--catalog", str(db), "repo", "remove", repo_id])
         assert result == 1
         out = capsys.readouterr().out
-        assert "force" in out.lower()
+        assert "Use --with-packs to delete them" in out
