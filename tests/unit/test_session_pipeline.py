@@ -685,7 +685,7 @@ class TestVerifyFailNoActiveCopy:
     """BURN-05: a failed post-burn verify must not record an ACTIVE copy
     or let the session reach COMPLETE — otherwise the location queries
     count the bad disc as present and `stage --for-location` never
-    re-stages its packs."""
+    re-stages its packs once the ISO is gone."""
 
     def _stage_and_fail_burn(self, env):
         """Stage, then burn with verification failing (mocked burn)."""
@@ -712,15 +712,24 @@ class TestVerifyFailNoActiveCopy:
                                            active_only=False)
             assert copies == []
 
-        # The location still needs every staged pack — `lcsas stage
-        # --for-location Home_Shelf` must re-select all of them.
-        missing = get_unarchived_or_missing_at_location(conn, "Home_Shelf")
-        assert {p.sha256 for p in missing} == {p.sha256 for p in env["packs"]}
+        # The location still needs every staged pack.
+        every = {p.sha256 for p in env["packs"]}
+        missing = get_unarchived_or_missing_at_location(
+            conn, "Home_Shelf", failed_hold=False)
+        assert {p.sha256 for p in missing} == every
 
         # FMA-04: the ISOs survive the failed verify so the operator can
         # re-run the burn immediately without re-staging.
         for iso_path in result.iso_paths:
             assert iso_path.exists()
+        # #1216: that burn is the next step, so `lcsas stage
+        # --for-location Home_Shelf` leaves them out until the ISOs are
+        # gone, and then takes them all.
+        assert get_unarchived_or_missing_at_location(conn, "Home_Shelf") == []
+        for iso_path in result.iso_paths:
+            iso_path.unlink()
+        missing = get_unarchived_or_missing_at_location(conn, "Home_Shelf")
+        assert {p.sha256 for p in missing} == every
 
     def test_verify_fail_session_partial_not_complete(self, env):
         conn = env["conn"]

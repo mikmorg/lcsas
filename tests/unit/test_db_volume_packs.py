@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import contextlib
+import sqlite3
+
+import pytest
 
 from lcsas.db.packs import register_pack
 from lcsas.db.volume_packs import (
@@ -28,6 +31,22 @@ def _make_pack(conn, sha="abc123", size=1000, repo="repo_a"):
     return register_pack(conn, sha256=sha, size_bytes=size, repo_id=repo)
 
 
+def assert_a_pack_is_on_a_volume_once(conn: sqlite3.Connection) -> None:
+    """#1335: the ``volume_packs`` table itself refuses a second row for a
+    volume and pack it has, and a row that lacks one of the two.  Plain
+    INSERTs: every writer in LCSAS uses one that ignores a repeat."""
+    before = conn.execute("SELECT COUNT(*) FROM volume_packs").fetchone()[0]
+    row = conn.execute("SELECT volume_id, pack_id FROM volume_packs").fetchone()
+    assert row is not None, "the test needs a pack on a volume"
+    volume_id, pack_id = row[0], row[1]
+    for pair in ((volume_id, pack_id), (volume_id, None), (None, pack_id)):
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute("INSERT INTO volume_packs (volume_id, pack_id) "
+                         "VALUES (?, ?)", pair)
+    assert conn.execute(
+        "SELECT COUNT(*) FROM volume_packs").fetchone()[0] == before
+
+
 class TestLinkOnePack:
     def test_basic_link(self, memory_db):
         vol = _make_vol(memory_db)
@@ -46,6 +65,14 @@ class TestLinkOnePack:
 
         ids = get_pack_ids_for_volume(memory_db, vol.volume_id)
         assert ids.count(pack.pack_id) == 1
+
+    def test_the_table_refuses_a_second_row(self, memory_db):
+        """#1335; test_db_schema.py and test_db_rebuild.py ask the same of
+        a migrated catalog and of a rebuilt one."""
+        vol = _make_vol(memory_db)
+        pack = _make_pack(memory_db)
+        bulk_link_packs(memory_db, vol.volume_id, [pack.pack_id])
+        assert_a_pack_is_on_a_volume_once(memory_db)
 
     def test_multiple_packs_on_volume(self, memory_db):
         vol = _make_vol(memory_db)

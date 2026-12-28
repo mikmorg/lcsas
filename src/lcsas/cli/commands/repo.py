@@ -418,24 +418,15 @@ def _warn_retired_lacking(conn: Any, repo_id: str, name: str) -> None:
     which of its packs a location lacks, or no disc holds, while its
     mirror can still burn them."""
     from lcsas.db.queries import (
-        DURABLE_VOLUME_STATUSES,
         get_packs_missing_at_location,
+        get_unarchived_packs,
     )
     from lcsas.db.repos import locations_keeping_discs
 
-    durable = ", ".join(f"'{s}'" for s in DURABLE_VOLUME_STATUSES)
     lacking = [(loc, k) for loc in locations_keeping_discs(conn)
                if (k := sum(1 for p in get_packs_missing_at_location(conn, loc)
                             if p.repo_id == repo_id))]
-    unburned = int(conn.execute(
-        f"""SELECT COUNT(*) FROM packs p
-           WHERE p.repo_id = ? AND p.is_pruned = 0
-             AND NOT EXISTS (
-                 SELECT 1 FROM volume_packs vp
-                 JOIN volumes v ON v.volume_id = vp.volume_id
-                 WHERE vp.pack_id = p.pack_id AND v.status IN ({durable}))""",
-        (repo_id,),
-    ).fetchone()[0])
+    unburned = len(get_unarchived_packs(conn, repo_id))
     if not lacking and not unburned:
         return
     what = " and ".join(f"{loc} lacks {k}" for loc, k in lacking)

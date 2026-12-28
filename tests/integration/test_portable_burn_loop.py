@@ -385,8 +385,9 @@ def test_failed_readback_verify_imports_as_staging_with_no_copy(site_a, site_b):
     """Doc "Partial burn that passes write but fails verify": burn-iso exits 1
     but still writes the receipt.  On A the volume stays STAGING (#483; it
     never reaches BURNED or VERIFIED), VERIFY_FAIL is logged, and no copy is
-    recorded, because a failed disc is not a copy (#514).  Its packs are
-    still unarchived, so the next ``lcsas stage`` offers them again."""
+    recorded, because a failed disc is not a copy (#514).  While A keeps
+    the ISO the next step is to burn it again, so ``lcsas stage`` takes
+    none of its packs (#1216); once it is gone, it takes them."""
     rc, receipt_path, _burn = site_b.burn(
         session=site_a.session_id, location=_SITE,
         disc_id=_pvd_volume_id(site_b.iso), verify=False,
@@ -407,11 +408,18 @@ def test_failed_readback_verify_imports_as_staging_with_no_copy(site_a, site_b):
     provenance = json.loads(site_a.events("BURN_RECEIPT_IMPORTED")[0]["detail"])
     assert provenance["verify_passed"] is False
 
-    # The failed disc's packs go back to the pool: a second stage takes them.
+    # The ISO is kept to burn again: a stage makes no second volume of it.
     failed_packs = {r["pack_id"] for r in site_a.query(
         "SELECT vp.pack_id FROM volume_packs vp JOIN volumes v USING (volume_id) "
         "WHERE v.label = ?", site_a.label)}
     assert failed_packs
+    site_a.lcsas("stage")
+    assert [r["label"] for r in site_a.query(
+        "SELECT label FROM volumes")] == [site_a.label]
+
+    # The ISO is gone: the failed disc's packs go back to the pool.
+    for row in site_a.query("SELECT iso_path FROM session_volumes"):
+        Path(row["iso_path"]).unlink()
     assert site_a.lcsas("stage") == 0
     restaged = {r["pack_id"] for r in site_a.query(
         "SELECT vp.pack_id FROM volume_packs vp JOIN volumes v USING (volume_id) "

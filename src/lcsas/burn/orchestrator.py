@@ -62,14 +62,17 @@ from lcsas.db.label_mark import (
 from lcsas.db.lifecycle import Refusal, VolumeLifecycle
 from lcsas.db.locations import ensure_location
 from lcsas.db.models import Pack, SessionVolume, Volume
-from lcsas.db.pack_copies import packs_released
+from lcsas.db.pack_copies import (
+    DURABLE_SQL,
+    holds_its_packs_sql,
+    packs_released,
+)
 from lcsas.db.password_state import (
     KEEP_OLD_PASSWORD,
     SplitDriftError,
     password_states,
 )
 from lcsas.db.queries import (
-    DURABLE_VOLUME_STATUSES,
     archived_pack_labels,
     get_unarchived_or_missing_at_location,
     get_unarchived_packs,
@@ -833,7 +836,6 @@ def burned_siblings_warning(
     deleted = [str(r[0]) for r in conn.execute(
         f"SELECT label FROM volumes WHERE volume_id IN ({ids}) "
         "ORDER BY label", list(volume_ids))]
-    durable = ",".join("?" * len(DURABLE_VOLUME_STATUSES))
     burned = [str(r[0]) for r in conn.execute(
         f"""SELECT DISTINCT v.label FROM session_volumes sv
             JOIN volumes v USING (volume_id)
@@ -841,11 +843,11 @@ def burned_siblings_warning(
                   SELECT session_id FROM session_volumes
                   WHERE volume_id IN ({ids}))
               AND sv.volume_id NOT IN ({ids})
-              AND (v.status IN ({durable})
+              AND (v.status IN {DURABLE_SQL}
                    OR EXISTS (SELECT 1 FROM volume_copies vc
                               WHERE vc.volume_id = v.volume_id))
             ORDER BY v.label""",
-        [*volume_ids, *volume_ids, *DURABLE_VOLUME_STATUSES])]
+        [*volume_ids, *volume_ids])]
     if not burned:
         return ""
     # The stage that takes the packs again: the one for the location the
@@ -2002,9 +2004,10 @@ class BurnOrchestrator:
                         "Not staging packs that are already on volumes "
                         "waiting to be burned: %s. Burn them with 'lcsas "
                         "burn --session <id>', or 'lcsas session abort "
-                        "<id>' to stage their packs again.%s",
+                        "<id>' to stage their packs again.%s%s",
                         _describe_waiting(burnable),
                         self._no_abort_note(burnable),
+                        self._failed_disc_note(burnable),
                     )
                 if refused:
                     logger.warning(
@@ -2026,13 +2029,16 @@ class BurnOrchestrator:
                     f"({_describe_waiting(killed)}).",
                 )
             if held:
-                hint = ("lcsas burn --session <id> --location <name>, or "
-                        "lcsas session abort <id> to discard the waiting ISOs."
-                        + self._no_abort_note(held))
                 # #1155: never a burn that 'burn' refuses after a password
                 # split: the fix of each session a split refuses, then,
                 # for the others, the burn.
                 refused = self._refused_burns(held)
+                hint = ("lcsas burn --session <id> --location <name>, or "
+                        "lcsas session abort <id> to discard the waiting ISOs."
+                        + self._no_abort_note(held)
+                        + self._failed_disc_note(
+                            {s: v for s, v in held.items()
+                             if s not in refused}))
                 if refused:
                     fixes = " ".join(p.next_step for p in refused.values())
                     hint = (fixes if len(refused) == len(held)
@@ -2386,6 +2392,8 @@ class BurnOrchestrator:
 
         # Write session manifest JSON
         self._write_session_manifest(session_id, session_dir, manifests)
+        from lcsas.db.connection import refresh_statistics
+        refresh_statistics(self._conn)
 
         return StageResult(
             session_id=session_id,
@@ -3113,11 +3121,9 @@ class BurnOrchestrator:
                 )
             }
             allow = _complete_snapshots(snapshot_needs, kept_packs)
-        durable_sql = ", ".join("?" * len(DURABLE_VOLUME_STATUSES))
         discs = {str(r[2]) for r in rows} | {
             str(r[0]) for r in self._conn.execute(
-                f"SELECT label FROM volumes WHERE status IN ({durable_sql})",
-                DURABLE_VOLUME_STATUSES,
+                f"SELECT label FROM volumes WHERE status IN {DURABLE_SQL}",
             )
         }
         for place, (volume_id, iso_path, label, media_name) in enumerate(
@@ -3431,7 +3437,8 @@ class BurnOrchestrator:
         A snapshot is left off this session's discs when it needs packs
         that are neither on a durable volume nor in this session.  When
         every such pack sits on a volume that waits to be burned (never
-        burned, its disc not failed), burning both sessions would leave
+        burned, or its disc failed its check and the ISO is kept to burn
+        it again, #1216), burning both sessions would leave
         the highest-labelled disc without that snapshot, and no later
         ``stage`` would carry it: every pack is then archived.  So stop
         before anything is created and name the waiting session.
@@ -3513,21 +3520,50 @@ class BurnOrchestrator:
             # #1299: its discs may have been burned with burn-iso, their
             # receipts not imported yet; 'session abort' would then delete
             # volumes that are on discs.
-            step = (" ".join(r.receipt_fix or r.fix for r in plan.refusals)
-                    if plan.refused else
-                    f"Burn it first ({plan.command}). If its discs were "
-                    f"burned on another computer, import their receipts "
-                    f"instead (lcsas catalog import-receipts <receipt "
-                    f"files>). Only if none of its discs was burned, you "
-                    f"can discard it (lcsas session abort {session_id}). "
-                    f"Then stage again.")
+            failed, step = (
+                ("", " ".join(r.receipt_fix or r.fix for r in plan.refusals))
+                if plan.refused else self._waiting_gap_steps(
+                    session_id, labels[session_id], plan.command))
             parts.append(
                 f"Session {session_id} "
                 f"({', '.join(sorted(labels[session_id]))}) is staged and "
-                f"waits to be burned. Staging now would leave {sets} {off}. "
-                f"{step}"
+                f"waits to be burned. {failed}Staging now would leave {sets} "
+                f"{off}. {step}"
             )
         raise WaitingSessionGapError(" ".join(parts))
+
+    def _waiting_gap_steps(
+        self, session_id: str, waiting: Iterable[str], command: str,
+    ) -> tuple[str, str]:
+        """What :meth:`_refuse_waiting_gap` says of a session that
+        ``burn`` takes (*command*): which of its *waiting* volumes had a
+        disc that failed its check (#1216; "" when none did), and what to
+        do.  The abort is offered as
+        :func:`~lcsas.burn.next_step.on_their_way_steps` words it: not
+        when it would be refused (:func:`half_burned`), and with no
+        condition when every volume of the session without a disc had a
+        failed one."""
+        from lcsas.burn.next_step import failed_disc_labels
+
+        no_disc = self._session_volumes_without_disc(session_id)
+        names = [label for _vid, label, _status in no_disc]
+        failed = failed_disc_labels(self._conn, sorted(waiting))
+        note = (f"The last disc of {', '.join(failed)} failed its check, and "
+                f"the ISO is kept to burn it again. " if failed else "")
+        discard = f"discard it (lcsas session abort {session_id}). "
+        if half_burned(self._conn, [vid for vid, _label, _status in no_disc]):
+            discard = ""
+        elif not failed:
+            discard = (f"Only if none of its discs was burned, you can "
+                       f"{discard}")
+        elif len(failed_disc_labels(self._conn, names)) == len(names):
+            discard = f"Or {discard}"
+        else:
+            discard = f"Only if no good disc of it was burned, you can {discard}"
+        return note, (
+            f"Burn it first ({command}). If its discs were burned on another "
+            f"computer, import their receipts instead (lcsas catalog "
+            f"import-receipts <receipt files>). {discard}Then stage again.")
 
     def _refuse_while_on_their_way(
         self, for_location: str, repo_ids: Sequence[str] | None,
@@ -3582,11 +3618,11 @@ class BurnOrchestrator:
         for *for_location*: if it is, staging its packs again masters a
         second set of discs of the same data.  The owner burns it, naming
         the location, imports its receipts, or discards it, first.  A
-        volume whose disc failed verification does not count, as in
+        volume whose disc failed verification counts while its ISO is
+        kept to burn it again, as in
         ``get_unarchived_or_missing_at_location``.  No override.
         """
         from lcsas.db.first_disc import STAGED_FOR_UNKNOWN_SQL
-        from lcsas.db.volume_events import legacy_iso_check_sql
 
         wanted = {p.sha256 for p in packs}
         if not wanted:
@@ -3599,12 +3635,7 @@ class BurnOrchestrator:
                JOIN packs p ON p.pack_id = vp.pack_id
                JOIN session_volumes sv ON sv.volume_id = v.volume_id
                WHERE {STAGED_FOR_UNKNOWN_SQL}
-                 AND NOT EXISTS (
-                     SELECT 1 FROM volume_events e
-                     WHERE e.volume_id = v.volume_id
-                       AND e.event_type = 'VERIFY_FAIL'
-                       AND NOT {legacy_iso_check_sql("e")}
-                 )"""
+                 AND {holds_its_packs_sql(self._conn, "v")}"""
         ):
             if str(r["sha256"]) in wanted:
                 sessions.setdefault(str(r["session_id"]), set()).add(
@@ -3628,8 +3659,10 @@ class BurnOrchestrator:
         whose packs ``--for-location`` holds back (#642).
 
         Pack SHA-256 -> (label, burn session, location) for every pack
-        on a never-burned volume (STAGING/BURNING) of a burn session
-        whose disc did not fail verification.  Broader than
+        on a never-burned volume (STAGING/BURNING) of a burn session;
+        not one whose disc failed verification and whose ISO is gone
+        (:func:`~lcsas.db.pack_copies.released_after_failure`).
+        Broader than
         :meth:`_hold_back_waiting` on purpose: a pack this stage does not
         take only matters when it is on such a volume, whichever path
         left it out (plain stage holds back the finished ones,
@@ -3641,13 +3674,12 @@ class BurnOrchestrator:
         whether a volume that may still be burned holds it, whatever its
         ISO, its hash or its stage (#665, #862, #968 all still hold it
         until the session is aborted), and it names the volume's newest
-        session.  A volume whose disc failed verification is left out,
-        where ``Why`` calls it :data:`~lcsas.burn.next_step.Why.RETRY`:
-        its packs count as missing (#642), and a stage takes them again.
+        session.  A volume whose disc failed verification
+        (:data:`~lcsas.burn.next_step.Why.RETRY`) is among them while its
+        ISO is kept: its re-burn is still to come (#1216).
         """
         from lcsas.burn.next_step import ANY_LOCATION
         from lcsas.db.first_disc import STAGED_FOR_UNKNOWN_SQL
-        from lcsas.db.volume_events import legacy_iso_check_sql
 
         # #1204: a volume staged by rc7 or older is for no known location,
         # never the [defaults] location it records.
@@ -3663,13 +3695,7 @@ class BurnOrchestrator:
                FROM volumes v
                JOIN volume_packs vp ON vp.volume_id = v.volume_id
                JOIN packs p ON p.pack_id = vp.pack_id
-               WHERE v.status IN ('STAGING', 'BURNING')
-                 AND NOT EXISTS (
-                     SELECT 1 FROM volume_events e
-                     WHERE e.volume_id = v.volume_id
-                       AND e.event_type = 'VERIFY_FAIL'
-                       AND NOT {legacy_iso_check_sql("e")}
-                 )
+               WHERE {holds_its_packs_sql(self._conn, "v")}
                  AND (? IS NULL OR v.location = ?
                       OR {STAGED_FOR_UNKNOWN_SQL})
                ORDER BY v.volume_id DESC""",
@@ -4482,6 +4508,16 @@ class BurnOrchestrator:
             f"on them ('lcsas session abort' refuses and says more)."
         )
 
+    def _failed_disc_note(self, held: Mapping[str, list[str]]) -> str:
+        """#1216: what a hint about the waiting volumes *held* adds for
+        those whose last disc failed its check: the re-burn, as
+        ``status`` names it; "" when there is none."""
+        from lcsas.burn.next_step import failed_disc_steps
+
+        steps = failed_disc_steps(
+            self._conn, [v for labels in held.values() for v in labels])
+        return f" {steps}" if steps else ""
+
     def _refuse_half_burned(
         self, volume_ids: Sequence[int], *, allow: bool,
     ) -> None:
@@ -4968,7 +5004,6 @@ class BurnOrchestrator:
         if not mine:
             return packs, []
 
-        durable = ", ".join(f"'{s}'" for s in DURABLE_VOLUME_STATUSES)
         held_ids: set[int] = set()
         ids = [p.pack_id for p in mine]
         for start in range(0, len(ids), 500):
@@ -4976,7 +5011,7 @@ class BurnOrchestrator:
             held_ids.update(int(r[0]) for r in self._conn.execute(
                 f"""SELECT DISTINCT vp.pack_id FROM volume_packs vp
                    JOIN volumes v ON v.volume_id = vp.volume_id
-                   WHERE v.status IN ({durable})
+                   WHERE v.status IN {DURABLE_SQL}
                      AND vp.pack_id IN ({",".join("?" * len(chunk))})""",
                 chunk,
             ))
@@ -5121,23 +5156,20 @@ class BurnOrchestrator:
 
         A volume is waiting when it was never burned (STAGING/BURNING),
         its staging finished (the ISO hash is recorded, #665) and its ISO
-        is still in the staging area.  As for ``stage --for-location``
-        (#642), a volume whose disc failed verification does not hold its
-        packs back.  Returns the remaining packs and the waiting volumes'
+        is still in the staging area: one whose disc failed verification
+        too, for it is to be burned again (#728, #1216).  Returns the
+        remaining packs and the waiting volumes'
         labels per burn session.
 
         Not the burn plan's :class:`~lcsas.burn.next_step.Why`, on
         purpose: this asks, of each pack, whether a volume on its way to
         a disc holds it, across every session (the volume's newest one),
         for any location.  ``Why`` asks what one burn at one location
-        does with each volume of one session, and calls a volume whose
-        disc failed verification
-        :data:`~lcsas.burn.next_step.Why.RETRY`, which this does not
-        hold back (#642).  A session whose stage was killed (#862) is
+        does with each volume of one session.  A session whose stage was
+        killed (#862) is
         held here and said apart (:meth:`_killed_stage_sessions`).
         """
         from lcsas.db.sessions import staged_iso_present, staging_incomplete
-        from lcsas.db.volume_events import legacy_iso_check_sql
 
         rows = self._conn.execute(
             f"""SELECT v.volume_id, v.label,
@@ -5147,13 +5179,7 @@ class BurnOrchestrator:
                        ORDER BY julianday(bs.created_at) DESC, sv.rowid DESC
                        LIMIT 1) AS session_id
                FROM volumes v
-               WHERE v.status IN ('STAGING', 'BURNING')
-                 AND NOT EXISTS (
-                     SELECT 1 FROM volume_events e
-                     WHERE e.volume_id = v.volume_id
-                       AND e.event_type = 'VERIFY_FAIL'
-                       AND NOT {legacy_iso_check_sql("e")}
-                 )
+               WHERE {holds_its_packs_sql(self._conn, "v")}
                ORDER BY v.label"""
         ).fetchall()
         waiting: dict[int, tuple[str, str]] = {}

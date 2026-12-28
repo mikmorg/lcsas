@@ -230,8 +230,8 @@ The end-to-end flow inside a single session:
      exactly the ISO's length is read back and its SHA-256 compared with
      the recorded one (`src/lcsas/burn/device_verify.py`); on pass, transition `BURNING →
      VERIFIED`; on fail, emit a `VERIFY_FAIL` event and return the volume
-     to `STAGING` (#483), so its packs are unarchived again and the next
-     `lcsas stage` offers them.  A failed disc is not recorded
+     to `STAGING` (#483).  Its ISO is kept: burn the session again.  A
+     stage leaves its packs out until the ISO is gone (#1216).  A failed disc is not recorded
      (BURN-05) and the session ends `PARTIAL`.  A burn whose new disc
      fails where a disc of the volume is already in service at that
      location (a `--reburn`, or a disc recorded there before) leaves
@@ -541,6 +541,13 @@ created (`BurnOrchestrator._refuse_waiting_gap`, on every path: plain,
     (lcsas catalog import-receipts <receipt files>). Only if none of its
     discs was burned, you can discard it (lcsas session abort S1). Then
     stage again.
+
+When the last disc of a waiting volume failed its check and its ISO is
+kept, the refusal says so, and that the ISO is there to burn it again
+(#1216).  If that is so of every volume of the session that has no disc,
+the abort is offered with no condition.  The abort is not offered while
+another volume of the session has a disc in service at that location: it
+would be refused (#1318).
 
 A stage for one location does not say "for good": the next stage for it
 that has new packs carries the snapshot too.
@@ -889,8 +896,12 @@ pack selection (selection is fixed at stage time).
    location** are left out, so staging again before the receipts of a
    split-machine burn are imported does not master the same data twice
    (#642).  A volume whose disc failed verification (`VERIFY_FAIL`
-   event) does not hold its packs back; `lcsas session abort` or
-   `lcsas catalog reconcile --fix` releases the others.
+   event) holds its packs back too while its ISO is in the staging area:
+   burn it again with `lcsas burn --session <id> --location <name>`,
+   which `stage` names when it finds nothing else to stage (#1216).
+   Once the ISO is gone, the next stage takes its packs.  `lcsas session
+   abort <id>` releases the packs of any waiting volume, and `lcsas
+   catalog reconcile --fix` those of one whose ISO is gone.
 3. Bin-pack, stage, ISO, ECC, burn — same as the normal pipeline.  Each
    new volume records `<name>` as its location (`volumes.location`, the
    location it was staged for; the configured default when
@@ -1154,7 +1165,12 @@ The pipeline is interrupt-safe in three places:
    `lcsas burn --session <id> --location <name>`. It skips every volume
    that already has a verified disc at that location (here volumes 1-2;
    the log names each) and burns only 3-5 (#814). When all of them pass,
-   the session is `COMPLETE`. If every volume already has a verified disc
+   the session is `COMPLETE`. Until then `stage` does not take the
+   packs of volume 3 (a second volume of the same data, #1216): it says
+   which disc failed and names this burn. To give the volume up instead,
+   run `lcsas session abort <id>` (refused while another volume of the
+   session has a disc in service at that location, see below) and stage
+   again. If every volume already has a verified disc
    there, it burns nothing and says so. To burn a volume there again
    anyway (to replace a disc), add `--reburn`. The catalog keeps one disc
    record per volume and location, so the new disc's burn date and

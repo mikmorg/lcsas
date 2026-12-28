@@ -12,21 +12,37 @@ already covered, and once the ISO is gone the step is to stage again.
 from __future__ import annotations
 
 import hashlib
+import sqlite3
 from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
 
+from lcsas.burn.next_step import on_their_way_steps, stageable_pack_count
+from lcsas.burn.operator import NullOperatorPrompt
+from lcsas.burn.orchestrator import BurnOrchestrator, NothingToStageError
 from lcsas.cli.main import main
-from lcsas.db.connection import get_connection
+from lcsas.config.media import MediaType
+from lcsas.db.connection import get_connection, get_memory_connection
+from lcsas.db.disc_failures import reburn_needs
 from lcsas.db.locations import ensure_location
+from lcsas.db.pack_copies import pack_copies
 from lcsas.db.packs import register_pack
+from lcsas.db.queries import (
+    get_unarchived_or_missing_at_location,
+    waiting_volumes_for_location,
+)
 from lcsas.db.repos import register_repo
 from lcsas.db.schema import create_all
 from lcsas.db.sessions import add_session_volume, create_session
-from lcsas.db.volume_packs import bulk_link_packs
-from lcsas.db.volumes import create_volume
+from lcsas.db.volume_packs import bulk_link_packs, get_pack_ids_for_volume
+from lcsas.db.volumes import create_volume, list_volumes
 from lcsas.iso.xorriso import MediaStatus
+from tests.unit.test_session_pipeline import (
+    _make_config,
+    _seed_packs,
+    _wire_drive_identity,
+)
 
 SESSION = "sess-728"
 LABEL = "VOL_728"
@@ -150,3 +166,112 @@ def test_partial_session_not_covered_still_warns(staged, capsys):
     out = _status(cfg, capsys)
     assert f"session {SESSION} is PARTIAL" in out
     assert f"lcsas burn --session {SESSION} --location" in out
+
+
+def test_scan_counts_the_packs_once_the_iso_is_gone(
+    staged, tmp_path, monkeypatch, capsys,
+):
+    """#1216: while the ISO is kept, the packs of the failed disc are the
+    re-burn's; once it is gone a stage takes them and ``scan`` says so."""
+    cfg, db, iso = staged
+    _burn_fails_verify(cfg, tmp_path, monkeypatch, capsys)
+    conn = get_connection(db)
+    try:
+        assert get_unarchived_or_missing_at_location(conn, LOCATION) == []
+        assert stageable_pack_count(conn) == 0
+        iso.unlink()
+        assert stageable_pack_count(conn) == 1
+        # status names their step on the needs-re-burn line alone.
+        assert stageable_pack_count(conn, failed_burns=False) == 0
+        assert len(get_unarchived_or_missing_at_location(
+            conn, LOCATION)) == 1
+    finally:
+        conn.close()
+
+
+def _three_volumes(tmp_path: Path) -> tuple[BurnOrchestrator, sqlite3.Connection]:
+    """Three packs, each too large to share a TEST_TINY disc with another
+    (its metadata takes more than half of it), and a drive
+    whose second read-back differs from the ISO."""
+    config = _make_config(tmp_path, num_repos=1, media=MediaType.TEST_TINY)
+    conn = get_memory_connection()
+    create_all(conn)
+    register_repo(conn, "family", "Family",
+                  str(config.repositories["family"].mirror_path))
+    _seed_packs(conn, config, num_packs=3, pack_size=700_000)
+    xorriso = MagicMock()
+
+    def create_iso(source_dir, output_iso, volume_label, **kwargs):
+        Path(output_iso).write_bytes(b"\0" * 1024)
+        return Path(output_iso)
+
+    xorriso.create_iso.side_effect = create_iso
+    _wire_drive_identity(xorriso)
+    reads: list[str] = []
+
+    def read_back(device: str, length: int) -> str:
+        reads.append(device)
+        return ("0" * 64 if len(reads) == 2
+                else hashlib.sha256(b"\0" * length).hexdigest())
+
+    return BurnOrchestrator(config, conn, xorriso, MagicMock(),
+                            device_reader=read_back,
+                            prompt=NullOperatorPrompt()), conn
+
+
+@pytest.mark.parametrize("for_location", [None, "Home_Shelf"])
+def test_disc_two_of_three_fails(tmp_path: Path,
+                                 for_location: str | None) -> None:
+    orch, conn = _three_volumes(tmp_path)
+    try:
+        first = orch.stage()
+        receipts = orch.burn_session(first.session_id, "Home_Shelf")
+        assert [r.verify_passed for r in receipts] == [True, False, True]
+        bad = first.manifests[1]
+        assert receipts[1].volume_id == bad.volume_id
+        need = [(n.label, n.location) for n in reburn_needs(conn)]
+        assert need == [(bad.volume_label, "Home_Shelf")]
+
+        with pytest.raises(NothingToStageError) as exc:
+            orch.stage(for_location=for_location)
+        assert (f"lcsas burn --session {first.session_id} --location "
+                f"Home_Shelf") in exc.value.recovery_hint
+        # The other volumes have discs there: the abort is refused, so it
+        # is not offered as the way out.
+        assert "or, only if no" not in exc.value.recovery_hint
+        assert len(list_volumes(conn)) == 3
+        assert [(n.label, n.location) for n in reburn_needs(conn)] == need
+
+        bad.iso_path.unlink()
+        [new] = orch.stage(for_location=for_location).manifests
+        assert (get_pack_ids_for_volume(conn, new.volume_id)
+                == get_pack_ids_for_volume(conn, bad.volume_id))
+        # That is the remedy: nothing more is needed of the failed one.
+        assert reburn_needs(conn) == []
+    finally:
+        conn.close()
+
+
+def test_a_failed_disc_waits_like_another_volume(staged, tmp_path, monkeypatch,
+                                                 capsys) -> None:
+    """What says a volume's packs are on their way says so of a failed
+    disc whose ISO is kept too (#1216)."""
+    cfg, db, iso = staged
+    _burn_fails_verify(cfg, tmp_path, monkeypatch, capsys)
+    conn = get_connection(db)
+    try:
+        assert waiting_volumes_for_location(conn, LOCATION) == [
+            (LABEL, SESSION, 1)]
+        [copies] = pack_copies(conn, LOCATION).values()
+        assert (copies.discs, copies.waiting) == (0, 1)
+        text = on_their_way_steps(conn, {SESSION: [LABEL]}, LOCATION)
+        assert (f"The last disc of {LABEL} failed its check, and the ISO is "
+                f"kept to burn it again. Burn it ({BURN_STEP});") in text
+        assert (f"; or discard it (lcsas session abort {SESSION}) and "
+                f"stage again.") in text
+        iso.unlink()
+        assert waiting_volumes_for_location(conn, LOCATION) == []
+        [copies] = pack_copies(conn, LOCATION).values()
+        assert copies.waiting == 0
+    finally:
+        conn.close()

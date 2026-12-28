@@ -16,6 +16,7 @@ import pytest
 from lcsas.burn.operator import NullOperatorPrompt
 from lcsas.burn.orchestrator import BurnOrchestrator, NothingToStageError
 from lcsas.db.connection import get_memory_connection
+from lcsas.db.locations import ensure_location
 from lcsas.db.packs import register_pack
 from lcsas.db.repos import register_repo
 from lcsas.db.schema import create_all
@@ -85,14 +86,28 @@ def test_iso_gone_releases_packs(env):
     assert len(second.manifests) == 1
 
 
-def test_verify_failed_volume_does_not_hold_packs(env):
-    """As for --for-location (#642/#483): a failed disc releases its packs."""
+def test_verify_failed_volume_holds_packs_while_its_iso_is_kept(env):
+    """#1216: the next step for a failed disc is to burn the kept ISO
+    again (#728), so a stage takes none of its packs and says so.  Once
+    the ISO is gone the packs are free (#483)."""
     orch, conn = env["orch"], env["conn"]
     first = orch.stage()
-    add_event(conn, first.manifests[0].volume_id, "VERIFY_FAIL",
+    [m] = first.manifests
+    ensure_location(conn, "Bank")
+    add_event(conn, m.volume_id, "VERIFY_FAIL", location="Bank",
               detail="test")
-    second = orch.stage()
-    assert len(second.manifests) == 1
+    with pytest.raises(NothingToStageError) as exc:
+        orch.stage()
+    assert m.volume_label in str(exc.value)
+    assert (f"The last disc of {m.volume_label} failed its check. Its ISO "
+            f"is still in the staging area: burn it again with 'lcsas burn "
+            f"--session {first.session_id} --location Bank'."
+            ) in exc.value.recovery_hint
+
+    m.iso_path.unlink()
+    [again] = orch.stage().manifests
+    assert (get_pack_ids_for_volume(conn, again.volume_id)
+            == get_pack_ids_for_volume(conn, m.volume_id))
 
 
 def test_burned_session_then_stage_is_still_nothing(env):

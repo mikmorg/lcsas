@@ -23,6 +23,7 @@ from lcsas.burn.next_step import (
 from lcsas.cli.common import (
     _load_config_opt,
     _oldest_pack_text,
+    _oldest_text,
     _open_catalog,
     _resolve_db_path,
     _size_text,
@@ -41,6 +42,7 @@ from lcsas.db.first_disc import staged_for_unknown_ids
 from lcsas.log import get_logger, log_to_stderr
 
 if TYPE_CHECKING:
+    from collections.abc import Collection
     from pathlib import Path
 
     from lcsas.config.settings import LCSASConfig
@@ -739,11 +741,10 @@ def locations_behind(
 
 
 def _single_disc_burn(
-    single_disc_packs: list[Pack],
-    live_map: dict[int, list[Volume]],
-    anywhere: list[BurnPlan],
+    labels: Collection[str], anywhere: list[BurnPlan],
 ) -> bool:
     """Whether the single-disc warning may name a burn of a kept session.
+    *labels* are the volumes that hold the packs on only one disc.
 
     False only when every kept session holding a volume of those packs
     is one ``burn`` refuses (staged before a password split, #1150); its
@@ -752,9 +753,7 @@ def _single_disc_burn(
     *anywhere* are the burn plans of the sessions that keep ISOs, at a
     location not named yet.
     """
-    labels = {v.label for p in single_disc_packs
-              for v in live_map.get(p.pack_id, [])}
-    holders = [plan for plan in anywhere if labels & set(plan.kept)]
+    holders = [plan for plan in anywhere if set(labels) & set(plan.kept)]
     return not holders or any(not plan.split_refused for plan in holders)
 
 
@@ -922,13 +921,12 @@ def cmd_status(args: argparse.Namespace) -> int:
 def _cmd_status(args: argparse.Namespace) -> int:
     from lcsas.burn.orchestrator import unfinished_stage_refusal
     from lcsas.db.lifecycle import VolumeLifecycle
+    from lcsas.db.pack_copies import STAYING_SQL, single_disc_packs
     from lcsas.db.password_state import KEEP_OLD_PASSWORD
     from lcsas.db.queries import (
         get_archive_status_summary,
         get_ghost_volumes,
-        get_live_volumes_for_packs,
         get_lost_volume_ids,
-        get_redundancy_report,
         volume_display_status,
     )
     from lcsas.db.sessions import (
@@ -1042,7 +1040,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
             (str(r["label"]), f"{r['status']}, but no disc of it is recorded")
             for r in conn.execute(
                 "SELECT v.label, v.status FROM volumes v "
-                "WHERE v.status IN ('BURNED', 'VERIFIED') AND NOT EXISTS "
+                f"WHERE v.status IN {STAYING_SQL} AND NOT EXISTS "
                 "(SELECT 1 FROM volume_copies vc "
                 "WHERE vc.volume_id = v.volume_id) ORDER BY v.label"
             )
@@ -1116,12 +1114,9 @@ def _cmd_status(args: argparse.Namespace) -> int:
         ghost_labels = [v.label for v in unburned
                         if v.label not in with_iso
                         and v.label not in failed_labels]
-        # FMA-08: packs that live on exactly one disc.  Packs in
-        # the <2-copies report with at least one live holder are on one
-        # disc; zero-holder packs are the unarchived/staged buckets above.
-        under = get_redundancy_report(conn, min_copies=2)
-        live_map = get_live_volumes_for_packs(conn, [p.pack_id for p in under])
-        single_disc_packs = [p for p in under if live_map.get(p.pack_id)]
+        # FMA-08: packs that live on exactly one disc.  Those on no disc
+        # are in the unarchived/staged buckets above.
+        single = single_disc_packs(conn)
         password_changed = _password_changes(conn, config)
         status_join = _status_join(conn, config)
         split_drift = _split_drift(conn, config, status_join,
@@ -1190,13 +1185,12 @@ def _cmd_status(args: argparse.Namespace) -> int:
             s.session_id: _partial_step(conn, s.session_id)
             for s in partial_sessions if s.session_id not in covered_sessions
         }
-        single_disc_burn = _single_disc_burn(single_disc_packs, live_map,
-                                             anywhere)
+        single_disc_burn = _single_disc_burn(single.labels, anywhere)
         waiting_off_disc = off_disc_clause(conn, waiting) if waiting else ""
         unknown_ids = staged_for_unknown_ids(conn)
         incomplete_off_disc = (off_disc_clause(conn, incomplete)
                                if incomplete else "")
-        to_stage = stageable_pack_count(conn)
+        to_stage = stageable_pack_count(conn, failed_burns=False)
         # #1314: the collections whose location lacks packs.
         behind = locations_behind(conn, config, status_join)
         one_location = _one_location_packs(conn, config, status_join)
@@ -1210,8 +1204,6 @@ def _cmd_status(args: argparse.Namespace) -> int:
         keeping = set(locations_keeping_discs(conn))
         retired_gaps = [g for g in retired_packs_missing(conn)
                         if g.location in keeping]
-        retired_ids = {str(r[0]) for r in conn.execute(
-            "SELECT repo_id FROM repositories WHERE status = 'retired'")}
         # #1009: how many meta discs are in service, and where.
         from lcsas.db.meta_discs import (
             has_meta_discs_table,
@@ -1247,7 +1239,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
                 burn_unknown=burn_unknown,
                 partial_sessions=[s.session_id for s in partial_sessions],
                 needs_reburn=reburn_needs,
-                single_disc_packs=len(single_disc_packs),
+                single_disc_packs=single.packs,
                 stale_count=stale_count,
                 older_than_days=args.older_than_days,
                 stage_running=None if running is None else {
@@ -1464,16 +1456,14 @@ def _cmd_status(args: argparse.Namespace) -> int:
                 label, loc, reburn_hints[(label, loc)],
             )
     # #1299: how long the second location has lagged.
-    oldest_single = _oldest_pack_text(single_disc_packs)
+    oldest_single = _oldest_text([single.oldest] if single.oldest else [])
     # #1318: the stage each line below names does not take a retired
     # repository's packs: say how many of them are such.
-    retired_single = sum(1 for p in single_disc_packs
-                         if p.repo_id in retired_ids)
     single_tail = (
         (f" The oldest was {oldest_single}." if oldest_single else "")
-        + (f" {retired_single} of them are of a retired repository, which "
-           f"no stage burns again." if retired_single else ""))
-    if single_disc_packs and config is not None and config.collections:
+        + (f" {single.retired} of them are of a retired repository, which "
+           f"no stage burns again." if single.retired else ""))
+    if single.packs and config is not None and config.collections:
         # #1314: with collections the same volumes are not burned at the
         # other location: it may keep another media type, other backup
         # sets and a minimum fill.  Each collection is staged by itself.
@@ -1497,11 +1487,11 @@ def _cmd_status(args: argparse.Namespace) -> int:
             "WARNING: %d pack(s) (%s) exist on only one disc. Each "
             "collection has its own volumes, %s 'lcsas status --redundancy' "
             "lists them by volume.%s",
-            len(single_disc_packs),
-            _size_text(sum(p.size_bytes for p in single_disc_packs)),
+            single.packs,
+            _size_text(single.size_bytes),
             how, single_tail,
         )
-    elif single_disc_packs and single_disc_burn:
+    elif single.packs and single_disc_burn:
         logger.warning(
             "WARNING: %d pack(s) (%s) exist on only one disc. To put them "
             "on a second disc at another location: while their burn "
@@ -1510,12 +1500,12 @@ def _cmd_status(args: argparse.Namespace) -> int:
             "keep their labels); otherwise stage new volumes for it with "
             "'%s' and burn them. 'lcsas "
             "status --redundancy' lists them by volume.%s",
-            len(single_disc_packs),
-            _size_text(sum(p.size_bytes for p in single_disc_packs)),
+            single.packs,
+            _size_text(single.size_bytes),
             stage_command(ANY_LOCATION),
             single_tail,
         )
-    elif single_disc_packs:
+    elif single.packs:
         # #1150: 'burn' refuses every kept session that holds them.
         logger.warning(
             "WARNING: %d pack(s) (%s) exist on only one disc. To put them "
@@ -1524,8 +1514,8 @@ def _cmd_status(args: argparse.Namespace) -> int:
             "burn them. Their burn session's ISOs in the staging area were "
             "staged before a password split, so do not burn them again. "
             "'lcsas status --redundancy' lists them by volume.%s",
-            len(single_disc_packs),
-            _size_text(sum(p.size_bytes for p in single_disc_packs)),
+            single.packs,
+            _size_text(single.size_bytes),
             stage_command(ANY_LOCATION),
             single_tail,
         )

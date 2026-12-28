@@ -110,7 +110,8 @@ summary (volume count, pack count, packs behind the whole archive).
    `missing = archived - held` (`src/lcsas/db/queries.py`). A pack is
    held at a location when an `ACTIVE` disc there belongs to a durable
    (`BURNED`/`VERIFIED`/`CONSOLIDATING`) volume that links it and the
-   pack is not pruned (`_HELD_AT_LOCATION`, #680). `location status` and
+   pack is not pruned (`HELD_AT_LOCATION` in
+   `src/lcsas/db/pack_copies.py`, #680). `location status` and
    `stage --for-location` use the same rule, so all three agree.
 6. The handler emits one line per location with a status of
    `all current`, `holds every burned pack` (when some packs are on no
@@ -177,8 +178,8 @@ which packs are present there, which ones are missing, grouped by repository.
    (`src/lcsas/cli/commands/location.py`).
 3. `get_packs_at_location(conn, name)` returns the set of `pack_id` row ids
    of packs held at this location: not pruned, and linked to a durable
-   volume with an `ACTIVE` disc there (`_HELD_AT_LOCATION`,
-   `src/lcsas/db/queries.py`, #680).
+   volume with an `ACTIVE` disc there (`HELD_AT_LOCATION`,
+   `src/lcsas/db/pack_copies.py`, #680).
 4. `get_packs_missing_at_location(conn, name)` returns Pack rows that
    are archived (not pruned, on a durable volume) but **not** held at
    this location (`src/lcsas/db/queries.py`).
@@ -749,7 +750,7 @@ operating LCSAS in a multi-location production setup:
    by then.
 
 8. **Per-location counts ignore volumes that are not durable** (the
-   `_HELD_AT_LOCATION` rule in `src/lcsas/db/queries.py`): a
+   `HELD_AT_LOCATION` rule in `src/lcsas/db/pack_copies.py`): a
    `DEPRECATED` volume (for example one superseded by consolidation) or a
    never-burned one holds nothing, even while its disc records are still
    `ACTIVE`. A location whose discs have all been taken out of service

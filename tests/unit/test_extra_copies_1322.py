@@ -47,6 +47,7 @@ from lcsas.db.packs import mark_pruned, register_pack
 from lcsas.db.queries import (
     get_pick_list,
     get_pick_list_with_alternates,
+    get_redundancy_report,
     waiting_pack_count,
     waiting_volumes_for_location,
 )
@@ -192,6 +193,15 @@ def _disc_ids(conn: sqlite3.Connection, vol: Volume) -> list[int]:
         (vol.volume_id,))]
 
 
+def _second_disc(conn: sqlite3.Connection, vol: Volume, date: str) -> int:
+    """A second disc of *vol* in service at Home, and its number
+    (``add_volume_copy`` would replace the first)."""
+    return int(conn.execute(
+        "INSERT INTO volume_copies (volume_id, location, status, burn_date) "
+        "VALUES (?, ?, 'ACTIVE', ?)", (vol.volume_id, HOME, date),
+    ).lastrowid or 0)
+
+
 def _counts(conn: sqlite3.Connection, location: str | None) -> dict[str, tuple[int, int]]:
     """``{first letter of the pack: (discs, waiting)}``."""
     return {c.pack.sha256[0]: (c.discs, c.waiting)
@@ -281,10 +291,7 @@ class TestCounts:
         [a] = _reg(cat, "a")
         vol = _vol(cat, "V1", [a], (HOME, "2026-01-01"))
         [first] = _disc_ids(cat, vol)
-        second = int(cat.execute(
-            "INSERT INTO volume_copies (volume_id, location, status, "
-            "burn_date) VALUES (?, ?, 'ACTIVE', '2026-01-02')",
-            (vol.volume_id, HOME)).lastrowid or 0)
+        second = _second_disc(cat, vol, "2026-01-02")
         _check(cat, vol, False, "2026-03-01")
         assert failed_discs(cat) == {first, second}
         _check(cat, vol, True, "2026-03-02", disc_id=second)
@@ -292,6 +299,31 @@ class TestCounts:
         [d] = pack_discs(cat, HOME)
         assert d.labels_text == "V1 (2 discs, last check of 1 failed)"
         assert not d.only_on_failed
+
+    def test_a_copy_is_a_disc_for_every_reader(self, cat) -> None:
+        """#1335: the readers that count copies agree.  a: one disc, its
+        volume linked to it twice; b: two discs of one volume; c: one
+        disc each of two volumes.  All at Home, for the readers that ask
+        for a location."""
+        a, b, c = _reg(cat, "a", "b", "c")
+        v1 = _vol(cat, "V1", [a], (HOME, "2026-01-01"))
+        bulk_link_packs(cat, v1.volume_id, [a.pack_id])
+        v2 = _vol(cat, "V2", [b], (HOME, "2026-01-02"))
+        _second_disc(cat, v2, "2026-01-03")
+        _vol(cat, "V3", [c], (HOME, "2026-01-04"))
+        _vol(cat, "V4", [c], (HOME, "2026-01-05"))
+        for location in (HOME, None):
+            assert _counts(cat, location) == {
+                "a": (1, 0), "b": (2, 0), "c": (2, 0)}
+            assert copies_histogram(cat, location) == {
+                1: (1, 100), 2: (2, 200)}
+        assert {d.pack.sha256[0]: d.copies
+                for d in pack_discs(cat, HOME)} == {"a": 1, "b": 2, "c": 2}
+        # The report gives no number: under 2 is a, under 3 all of them.
+        assert [p.sha256[0] for p in get_redundancy_report(cat, 1)] == []
+        assert [p.sha256[0] for p in get_redundancy_report(cat, 2)] == ["a"]
+        assert [p.sha256[0] for p in get_redundancy_report(cat, 3)] == [
+            "a", "b", "c"]
 
     def test_the_histogram_and_its_text(self, cat) -> None:
         a, b, c = _reg(cat, "a", "b", "c")
@@ -353,6 +385,15 @@ class TestWhichPacks:
         _vol(cat, "V2", [a, b], (HOME, "2026-02-01"))
         _vol(cat, "V3", [a], (HOME, "2026-02-02"))
         assert _choose(cat, mirror, [new]) == "cba"
+
+    def test_not_a_pack_planned_for_the_last_volume(self, cat, mirror) -> None:
+        """#1335: a is on an older disc at Home, so it is a candidate,
+        and the volume being filled holds it already."""
+        a, b, new = _reg(cat, "a", "b", "f")
+        _on_disk(mirror, [a, b, new])
+        _vol(cat, "V1", [a, b], (HOME, "2026-01-01"))
+        assert _choose(cat, mirror, [new]) == "ab"
+        assert _choose(cat, mirror, [a, new]) == "b"
 
     def test_a_pack_only_a_failed_disc_holds_comes_first(self, cat, mirror) -> None:
         a, b, c, new = _reg(cat, "a", "b", "c", "f")
@@ -591,6 +632,42 @@ class TestStage:
         [listing] = [p for p in tree.glob("metadata/*/LCSAS_PACKS.txt")
                      if "fam" in p.parent.name]
         assert listing.read_text().count(vol.label) >= 3
+
+    def test_a_pack_of_the_volume_is_no_extra_copy_of_it(
+        self, box, monkeypatch,
+    ) -> None:
+        """#1335: the volume has each pack once, though an older disc at
+        the location holds the new pack too.  A stage does not plan a
+        pack its location has, so that disc is recorded between the plan
+        and the fill."""
+        cfg, db = box
+        real = ExtraCopyChooser.__init__
+
+        def init(self, conn, volumes, **more) -> None:
+            [(planned, _bytes)] = volumes
+            assert [p.size_bytes for p in planned] == [3000]
+            _vol(conn, "OLDER", planned, ("Bank_Box", "2025-01-01"),
+                 location="Bank_Box")
+            conn.commit()
+            real(self, conn, volumes, **more)
+
+        monkeypatch.setattr(ExtraCopyChooser, "__init__", init)
+        assert _stage(cfg, "--collection", "box") == 0
+        assert _sizes_on(db) == [[1000, 2000], [3000], [1000, 2000, 3000]]
+        conn = get_connection(db)
+        try:
+            vol = max(list_volumes(conn), key=lambda v: v.volume_id)
+        finally:
+            conn.close()
+        assert vol.used_bytes == 6000
+        [tree] = [p for p in (db.parent / "staging").glob(f"*/{vol.label}")
+                  if p.is_dir()]
+        session = json.loads((tree.parent / "session.json").read_text())
+        [entry] = session["volumes"]
+        assert (entry["pack_count"], entry["total_data_bytes"]) == (3, 6000)
+        assert len(set(entry["pack_ids"])) == len(entry["pack_ids"]) == 3
+        assert sorted(p.stat().st_size for p in (tree / "data").rglob("*")
+                      if p.is_file()) == [1000, 2000, 3000]
 
     def test_no_fill(self, box, capsys) -> None:
         cfg, db = box

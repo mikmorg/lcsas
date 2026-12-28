@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import fcntl
 import json
+import logging
 import os
 import sqlite3
 import sys
@@ -15,6 +16,8 @@ from pathlib import Path
 
 from lcsas.db.schema import CURRENT_SCHEMA_VERSION, get_schema_version
 from lcsas.exceptions import CatalogError, CatalogLockTimeout, CatalogUnreadableError
+
+_logger = logging.getLogger(__name__)
 
 # Command label written into the lock file so a waiter can name the holder.
 # Set by the CLI before taking the lock; falls back to a generic label.
@@ -260,6 +263,31 @@ def locked_connection(
             yield conn
         finally:
             conn.close()
+
+
+#: How many index rows ``ANALYZE`` reads of each index: SQLite's own
+#: advice for a sample good enough to choose an index by, and it takes
+#: milliseconds on a catalog of millions of rows.
+_ANALYSIS_LIMIT = 400
+
+
+def refresh_statistics(conn: sqlite3.Connection) -> None:
+    """Tell SQLite how large the tables are, so it chooses the right index
+    and join order (#1225): at the end of a scan, a stage and a catalog
+    rebuild, which are what makes a catalog grow.
+
+    ``ANALYZE`` with a limit, not ``PRAGMA optimize``, whose behaviour
+    depends on the SQLite version.  It changes no answer.  The work is
+    done and committed by then, so an error here is logged, not raised.
+    """
+    if conn.in_transaction:
+        # Never part of someone else's transaction.
+        return
+    try:
+        conn.execute(f"PRAGMA analysis_limit={_ANALYSIS_LIMIT}")
+        conn.execute("ANALYZE")
+    except sqlite3.Error as exc:
+        _logger.debug("The catalog's statistics were not refreshed: %s", exc)
 
 
 def get_memory_connection() -> sqlite3.Connection:

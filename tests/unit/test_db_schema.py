@@ -19,6 +19,7 @@ from lcsas.db.schema import (
     get_schema_version,
     migrate,
 )
+from tests.unit.test_db_volume_packs import assert_a_pack_is_on_a_volume_once
 
 # Historical v5 catalog DDL, replayed verbatim (FMA-02).  This is the
 # shape of a real catalog created at v4 and migrated 4→5: the v5
@@ -972,6 +973,16 @@ class TestEnsureSchema:
                       "session_volumes", "volume_events", "snapshots")
         }
         assert set(counts.values()) == {1}, counts
+        conn.close()
+
+    def test_v5_catalog_keeps_a_pack_on_a_volume_once(self):
+        """#1335: after every migration step too, the table refuses a
+        second row for one volume and pack."""
+        conn = get_memory_connection()
+        seed_v5_catalog(conn)
+        seed_v5_rows(conn)
+        assert ensure_schema(conn) == CURRENT_SCHEMA_VERSION
+        assert_a_pack_is_on_a_volume_once(conn)
         conn.close()
 
     def test_refuses_future_schema(self):

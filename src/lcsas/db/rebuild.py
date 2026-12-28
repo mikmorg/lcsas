@@ -20,7 +20,7 @@ from lcsas.db.disc_catalog import (
 )
 from lcsas.db.lifecycle import VolumeLifecycle
 from lcsas.db.repos import REPO_STATUSES
-from lcsas.db.schema import CURRENT_SCHEMA_VERSION
+from lcsas.db.schema import CURRENT_SCHEMA_VERSION, STATISTICS_TABLES
 from lcsas.db.snapshots import DISC_BLANKED_SNAPSHOT_COLUMNS
 from lcsas.db.volume_events import VALID_EVENT_TYPES
 from lcsas.exceptions import CatalogError
@@ -1231,9 +1231,10 @@ ONE_DRIVE_STEPS = (
 )
 
 
-# Tables whose rows a disc catalog does not bring: the schema version, and
-# the locations 'lcsas init' registers from the config (#968).
-_NOT_RECORDS = frozenset({"schema_version", "locations", "sqlite_sequence"})
+# Tables whose rows a disc catalog does not bring: the schema version, the
+# locations 'lcsas init' registers from the config (#968), and SQLite's own.
+_NOT_RECORDS = frozenset({"schema_version", "locations", "sqlite_sequence",
+                          *STATISTICS_TABLES})
 
 
 def _refuse_output_with_records(output_db: Path) -> None:
@@ -1371,7 +1372,7 @@ def _promote_read_discs(
     records that a burn of it failed its check, so the disc that was
     read may be that failed disc.
     """
-    from lcsas.db.volume_events import legacy_iso_check_sql
+    from lcsas.db.pack_copies import disc_failed_sql
 
     for uuid_ in sorted(own_uuids):
         row = conn.execute(
@@ -1382,9 +1383,8 @@ def _promote_read_discs(
             continue
         volume_id, label = row[0], row[1]
         failed = conn.execute(
-            "SELECT 1 FROM volume_events e WHERE e.volume_id = ? "
-            "AND e.event_type = 'VERIFY_FAIL' "
-            f"AND NOT {legacy_iso_check_sql('e')} LIMIT 1",
+            f"SELECT 1 FROM volumes v WHERE v.volume_id = ? "
+            f"AND {disc_failed_sql('v')}",
             (volume_id,),
         ).fetchone()
         if failed is not None:
@@ -1595,7 +1595,7 @@ def rebuild_catalog(
     # #1093: the output may be the path of a live master catalog that a
     # cron 'scan' or 'stage' writes, so the rebuild holds the catalog
     # lock from the check that it holds no records to the last write.
-    from lcsas.db.connection import catalog_lock
+    from lcsas.db.connection import catalog_lock, refresh_statistics
 
     with catalog_lock(output_db, timeout=lock_timeout):
         _refuse_output_with_records(output_db)
@@ -1610,6 +1610,8 @@ def rebuild_catalog(
 
         conn = _open_output(output_db)
         try:
-            return _merge_disc_catalogs(conn, sources)
+            result = _merge_disc_catalogs(conn, sources)
+            refresh_statistics(conn)
+            return result
         finally:
             conn.close()

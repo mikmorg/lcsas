@@ -305,12 +305,11 @@ def _start_discs(
 
     A location holds a volume when an ACTIVE disc of it is there and the
     volume is durable: the same rule as ``location list`` and
-    ``stage --for-location`` (``_HELD_AT_LOCATION`` in db/queries.py).
+    ``stage --for-location`` (:mod:`lcsas.db.pack_copies`).
     """
     from lcsas.db.label_mark import label_seq
-    from lcsas.db.queries import DURABLE_VOLUME_STATUSES
+    from lcsas.db.pack_copies import DISCS_IN_SERVICE
 
-    durable = ", ".join(f"'{s}'" for s in DURABLE_VOLUME_STATUSES)
     try:
         unrecorded = conn.execute(
             """SELECT 1 FROM volumes v
@@ -326,13 +325,11 @@ def _start_discs(
         if unrecorded is not None:
             return ()
         rows = conn.execute(
-            f"""SELECT DISTINCT vc.location, v.label FROM volumes v
-               JOIN volume_copies vc ON vc.volume_id = v.volume_id
-               JOIN volume_packs vp ON vp.volume_id = v.volume_id
-               JOIN packs p ON p.pack_id = vp.pack_id
-               WHERE p.repo_id = ?
-                 AND vc.status = 'ACTIVE'
-                 AND v.status IN ({durable})""",
+            f"""SELECT DISTINCT vc.location, hv.label {DISCS_IN_SERVICE}
+                 AND EXISTS (
+                     SELECT 1 FROM volume_packs vp
+                     JOIN packs p ON p.pack_id = vp.pack_id
+                     WHERE vp.volume_id = hv.volume_id AND p.repo_id = ?)""",
             (repo_id,),
         ).fetchall()
     except sqlite3.Error:
@@ -356,14 +353,11 @@ def locations_keeping_discs(conn: sqlite3.Connection) -> tuple[str, ...]:
     """The locations that keep an ACTIVE disc of a durable volume, sorted
     (#1020).  A location registered with nothing burned there is not
     one: heir text never names a location that holds no disc at all."""
-    from lcsas.db.queries import DURABLE_VOLUME_STATUSES
+    from lcsas.db.pack_copies import DISCS_IN_SERVICE
 
-    durable = ", ".join(f"'{s}'" for s in DURABLE_VOLUME_STATUSES)
     try:
         rows = conn.execute(
-            f"""SELECT DISTINCT vc.location FROM volume_copies vc
-               JOIN volumes v ON v.volume_id = vc.volume_id
-               WHERE vc.status = 'ACTIVE' AND v.status IN ({durable})"""
+            f"SELECT DISTINCT vc.location {DISCS_IN_SERVICE}"
         ).fetchall()
     except sqlite3.Error:
         return ()
