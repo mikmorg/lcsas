@@ -148,7 +148,8 @@ class CorruptMirrorPacksError(CorruptPacksError, StagingError):
                          "and back up again with 'rustic backup --force': "
                          "what your files still hold is stored again.")
         lines.append("Then run 'rustic check --read-data', 'lcsas scan' and "
-                     "'lcsas stage' again. See docs/TROUBLESHOOTING.md.")
+                     "'lcsas stage' again. See "
+                     "docs/guides/occasional-tasks.md.")
         Exception.__init__(self, "\n".join(lines))
         self.recovery_hint = ""
         self.corrupt = corrupt

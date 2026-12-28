@@ -176,8 +176,9 @@ catalogued yet?" command.
       (`DeltaAnalyzer.split_gone`, `src/lcsas/packs/mirror_damage.py`).
       Without a `password_file`, or when the index cannot be read, the
       check is skipped (scan says so) and the pack is recorded as pruned,
-      as before.  Repair: see `docs/TROUBLESHOOTING.md`, "Mirror of ... is
-      damaged".
+      as before.  Repair: see
+      [occasional-tasks.md](../guides/occasional-tasks.md#when-a-command-stops),
+      "Mirror of ... is damaged".
    e. Compute unarchived totals via `get_unarchived` /
       `get_total_unarchived_bytes` (`DeltaAnalyzer`,
       `src/lcsas/packs/delta.py`), after steps c and d, so the count is

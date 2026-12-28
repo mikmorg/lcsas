@@ -18,6 +18,7 @@ for the first time, follow [getting-started.md](getting-started.md) first.
 - [Consolidate old volumes](#consolidate-old-volumes)
 - [Re-burn the archive onto fresh discs](#re-burn-the-archive-onto-fresh-discs)
 - [Make a new META disc](#make-a-new-meta-disc)
+- [When a command stops](#when-a-command-stops)
 
 ## How to read this page
 
@@ -1352,3 +1353,109 @@ later (for a new location); otherwise delete it too:
 ```bash
 rm -rf ~/lcsas/meta ~/lcsas/meta.iso
 ```
+
+## When a command stops
+
+Most messages say themselves what to do. These need more words. For a restore
+that stops, see [TROUBLESHOOTING.md](../TROUBLESHOOTING.md).
+
+### `Waiting for the catalog lock: held by '...' (pid N, ...)`
+
+Another `lcsas` command holds the catalog lock — commonly a
+`lcsas burn` that runs for hours.  Your command is queued and will
+proceed automatically when the holder finishes.
+
+- **Ctrl-C is safe for the *waiting* command** — it cancels only the
+  command you just started, never the one holding the lock.
+- **Do NOT kill the holding process.** The named pid may be mid-burn;
+  killing it can abort a burn.  Let it finish, or wait at another time.
+- For scripts that must not block forever, pass `--lock-timeout <seconds>`
+  (or set `LCSAS_LOCK_TIMEOUT`).  On expiry the command exits with code
+  **75** (`EX_TEMPFAIL`) so the caller can retry later, instead of hanging.
+  (`lcsas scan` also exits 75 for reasons of its own: see
+  [below](#lcsas-scan-exits-75).)
+
+The lock lives in `<catalog>.lock`.  **Never delete it manually.**  The
+kernel releases the underlying `flock` automatically the instant the
+holding process exits (even on a crash or `kill -9`); the file itself is
+inert and removing it does not unstick anything — it only discards the
+holder-identity stamp the next waiter would have read.
+
+### The `lcsas` exit codes
+
+| Code | Means |
+|---|---|
+| 0 | Done, or nothing to do: `lcsas stage` with nothing new to stage says `No packs need staging.` and exits 0. |
+| 1 | A problem to fix. The messages say which. So does a stage that finds nothing to take because volumes staged earlier still wait for their discs: that location is not up to date. |
+| 2 | The command line is wrong, whatever the archive holds, and nothing was done: an unknown or renamed option or command, a command that needs a subcommand, a missing option, options that do not go together, or a value out of range. Also `lcsas restore from-disc` refusing an older disc when a newer one is there. |
+| 75 | Try again later: the catalog lock was not free in time (`--lock-timeout`), or `lcsas scan` must run again. |
+| 130 | You stopped it with Ctrl-C. |
+| 141 | The program reading its output went away (`lcsas ... \| head`). |
+
+`lcsas --help` ends with the same list. `lcsas recovery verify` exits with `make`'s code.
+
+`lcsas restore from-disc` exits as the Python reader on the discs does: 4 when it finished but could not restore some items (`RESTORE_FAILURES.txt` in the restore folder lists them), 74 when the disk is full, 75 when you stopped it at a disc prompt, and 77 for a wrong password. Its 75 also means "run the same command again".
+
+### `lcsas scan` exits 75
+
+Exit code 75 (`EX_TEMPFAIL`) means "try again", not "broken".
+The last lines of the scan say which of two things happened:
+
+- `The scan of <set> was incomplete`: part of the mirror could not be
+  read (a permission error, or a mirror that is not mounted and shows no
+  pack at all).  Packs under the unreadable path were not registered,
+  and none was recorded as pruned.  Mount the mirror (or fix its
+  permissions) and run `lcsas scan` again.
+- `Packs of <set> are gone from the mirror and were NOT recorded as
+  pruned`: more packs vanished than one scan may record as pruned
+  (more than 10, and more than 20% of the set's packs).  That is usually
+  a half-mounted mirror: mount it and scan again.  If you really ran
+  `rustic prune` and it removed that many, confirm with
+  `lcsas scan --yes-prune`.
+
+A cron job that runs `lcsas scan` after each backup can treat 75 as
+"retry later" and 1 as "look at this now".
+
+### `Mirror of '<set>' is damaged: N pack file(s) are missing but its index still needs ...`
+
+A pack file went missing from a mirror's `data/` folder while the mirror's index
+still lists it: a disk fault, an fsck, a stray delete.  It is not a
+prune, so LCSAS does not record it as pruned: `scan` exits 1,
+and `stage` refuses when the lost file holds a tree of a snapshot, or
+when it would have to stage the lost file.
+
+The message lists each lost pack with its path and the discs that hold
+it.  To repair, mount one of those discs and copy each file back:
+
+    cp /mnt/disc/data/98/98f010e8...  <mirror>/data/98/98f010e8...
+    rustic -r <mirror> --password-file <password file> check
+    lcsas scan
+
+`rustic check` must report no missing pack, and `lcsas scan` then runs
+clean.  A pack that is on no disc cannot be copied back; repair the
+mirror from its own backup, or let rustic rebuild what it can
+(`rustic repair index`, then a new backup) and expect the snapshots
+that needed the pack to be incomplete.
+
+### `Mirror of '<set>' is damaged: N pack file(s) are CORRUPT ...`
+
+A pack file is in the
+mirror, but its content no longer matches its name: a disk fault, or a
+copy cut short.  `stage` reads every pack before it burns it, so the
+damage does not reach a disc; a pack that is on discs already is not read
+again until something stages it.  The message lists each pack with the
+discs that hold a good copy.
+
+- **On a disc:** mount that disc and copy the file back over the bad one,
+  as for a missing pack above.
+- **On no disc:** take the file from the mirror's own backup.  Without
+  one, move it out of the mirror (keep it: part of it may be readable),
+  run `rustic repair index`, then back up again with `rustic backup
+  --force` (it reads every file again); what your files still hold is
+  stored again, and older snapshots that needed the pack stay
+  incomplete.
+
+Then run `rustic check --read-data`, `lcsas scan` and `lcsas stage`.  To
+find such damage while discs and files can still repair it, read a part
+of the mirror each month, for example
+`rustic check --read-data-subset 1/12` in January, `2/12` in February.

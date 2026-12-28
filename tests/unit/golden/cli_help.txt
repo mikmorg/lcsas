@@ -73,7 +73,7 @@ exit codes:
   141  the program reading the output went away
 'lcsas restore from-disc' also exits 2 for a disc older than another disc it
 found, 4 when some items were not restored, 74 for a full disk and 77 for a
-wrong password; docs/TROUBLESHOOTING.md says more.
+wrong password; docs/guides/occasional-tasks.md says more.
 ===== lcsas init --help =====
 usage: lcsas init [-h] [--catalog PATH]
 
