@@ -8,7 +8,8 @@ a ``lost`` flag, and adds ``meta_discs``.
 
 The migration is tested on the real v1.0 catalogs (made by a scratch
 install, ``tests/fixtures/catalogs/make_catalogs.py``): every row of
-every table comes through as it was.
+every table comes through as it was, but for what v13 moved
+(test_schema_v13.py).
 """
 
 from __future__ import annotations
@@ -33,9 +34,10 @@ FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "catalogs"
 #: The schema v10 disc catalog kept for good: v1.0's catalog is made again
 #: at its tag, by an LCSAS that writes v11 (test_catalogs_across_releases).
 V10_CATALOG = "schema-v10/catalog.db.gz"
+#: The disc columns of v10 that every later schema has too.
 V10_COPY_COLUMNS = (
     "id", "volume_id", "location", "status", "burn_date", "notes",
-    "iso_sha256", "iso_size_bytes", "last_verified_at", "media_serial",
+    "last_verified_at", "media_serial",
 )
 
 
@@ -45,17 +47,18 @@ def _unpack(name: str, dst: Path) -> Path:
     return dst
 
 
-def _rows(db: Path) -> dict[str, list[tuple[object, ...]]]:
+def _rows(db: Path) -> dict[str, list[dict[str, object]]]:
     """Every row of every table but schema_version, volume_copies and
     sqlite_sequence, in rowid order."""
     conn = sqlite3.connect(db)
+    conn.row_factory = sqlite3.Row
     try:
         tables = [r[0] for r in conn.execute(
             "SELECT name FROM sqlite_master WHERE type='table' "
             "AND name NOT IN ('schema_version', 'volume_copies', "
             "'sqlite_sequence', 'meta_discs') ORDER BY name")]
-        return {t: conn.execute(f"SELECT * FROM {t} ORDER BY rowid").fetchall()
-                for t in tables}
+        return {t: [dict(r) for r in conn.execute(
+            f"SELECT * FROM {t} ORDER BY rowid")] for t in tables}
     finally:
         conn.close()
 
@@ -129,12 +132,21 @@ def test_migration_keeps_every_row(tmp_path: Path, name: str) -> None:
 
     assert _version(db) == CURRENT_SCHEMA_VERSION
     after = _rows(db)
-    # v12 adds volume_events.disc_id last, NULL on every old event: the
-    # old events name no disc.
-    events = after.pop("volume_events")
-    assert [row[-1] for row in events] == [None] * len(events)
-    after["volume_events"] = [row[:-1] for row in events]
-    assert after == before
+    # The old events name no disc (v12).
+    assert {row["disc_id"] for row in after["volume_events"]} == {None}
+    # v13 keeps a volume's ISO on the volume and no session's progress.
+    isos = {v["volume_id"]: (v["iso_sha256"], v["iso_size_bytes"])
+            for v in after["volumes"]}
+    for row in before["session_volumes"]:
+        assert (row.pop("iso_sha256") or None,
+                row.pop("iso_size_bytes")) == isos[row["volume_id"]]
+    for row in before["burn_sessions"]:
+        if row["status"] in ("PARTIAL", "COMPLETE"):
+            row["status"] = "STAGED"
+    assert set(after) == set(before)
+    for table, rows in before.items():
+        assert [{c: new[c] for c in old} for old, new in zip(
+            rows, after[table], strict=True)] == rows, table
     assert _copies(db) == copies  # ids included
     conn = sqlite3.connect(db)
     try:
