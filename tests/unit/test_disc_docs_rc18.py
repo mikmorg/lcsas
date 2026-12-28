@@ -34,3 +34,15 @@ def test_pages_say_when_the_tools_folder_stays_after_exit_4(
     assert flat.count(rule) == times, page
     assert "After any exit but 0 the" not in flat
     assert "On every exit but 0 and 4" not in flat
+
+
+def test_restore_txt_says_what_becomes_of_a_file_with_the_lists_name() -> None:
+    """#1226 (restore-python-13): the list replaces a restored file of the
+    same name, and a run with nothing to list deletes one that starts as
+    a list does; the page said neither."""
+    flat = _flat((RECOVERY_DOCS / "RESTORE.txt").read_text(encoding="utf-8"))
+    section = flat[flat.index(" ITEMS NOT RESTORED A restore can end"):]
+    section = section[:section.index("Not a problem")]
+    assert ("A file of your own with that name, at the top of the restore "
+            "folder, is replaced by the list.") in section
+    assert "a restore with nothing to list brings it back" in section

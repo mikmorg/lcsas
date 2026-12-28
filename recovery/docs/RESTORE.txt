@@ -587,7 +587,11 @@ file RESTORE_FAILURES.txt in the folder you restored into: one line
 per item, with the path and the reason.  At the end the restore says
 how many there were.  Each restore writes the file anew: one that an
 earlier restore left in the folder is removed when the next one
-starts.
+starts.  A file of your own with that name, at the top of the restore
+folder, is replaced by the list.  It is still on the discs: a restore
+with nothing to list brings it back, and rustic and restic write no
+such list (RESTORE_STANDARD_TOOLS.txt).  An old list that was backed
+up with your files is deleted at the end of the restore.
 
 Not a problem (the restore still counts as complete, exit code 0):
 
