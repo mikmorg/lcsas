@@ -143,9 +143,10 @@ by hand; the .bat prints that hint at the password prompt. See
 [`docs/guides/recovery-runbook.md`](../guides/recovery-runbook.md).
 
 Architecture detection (section "Detect target (arch + OS)") maps
-`PROCESSOR_ARCHITECTURE` (`AMD64`/`x86`) and `PROCESSOR_ARCHITEW6432` to
-the `x86_64-pc-windows-gnu` target triple; ARM64 is rejected with a
-winget/rustic workaround message, and `LCSAS_PLATFORM` overrides the
+`PROCESSOR_ARCHITECTURE` (`AMD64`/`x86`/`ARM64`) and
+`PROCESSOR_ARCHITEW6432` to the `x86_64-pc-windows-gnu` target triple
+(Windows 11 on ARM runs x86-64 programs itself, #1219; where they do not
+start, `:t1_check` says so), and `LCSAS_PLATFORM` overrides the
 choice. The triple is known before the relocation, which copies only
 that triple's programs. The binary itself is the C codebase with the
 Win32/POSIX shim `recovery/src/lcsas-restore/posix_compat.h` papering
@@ -167,8 +168,9 @@ layout) or several.
 
 **Prerequisites:**
 
-- Windows 10 build 1709 or later, or Windows 11 (any build). ARM64
-  Windows is rejected (no aarch64 Windows binary ships).
+- Windows 10 build 1709 or later, or Windows 11 (any build), 64-bit.
+  On an ARM computer Windows 11 (untested; no aarch64 Windows binary
+  ships).
 - A USB optical drive (or built-in) that reads the disc format the
   archive was burned to.
 - The META disc plus the data discs.
@@ -908,8 +910,8 @@ owner's #627 decisions):
     `LCSAS_MOUNT_DIRS`) and `test_keyshare_windows_wine.py`.
 - Static checks: `tests/recovery_hardening/test_restore_bat_password_lifetime.py`
   (the `%TEMP%` password file is deleted on every terminal path) and
-  `tests/unit/test_restore_bat_dispatcher.py` (target naming, the ARM64
-  rejection message, `LCSAS_PLATFORM`, the non-empty-target warning).
+  `tests/unit/test_restore_bat_dispatcher.py` (target naming, the triple
+  on ARM64, `LCSAS_PLATFORM`, the non-empty-target warning).
 - `recovery/tests/test_e2e_windows.sh` runs
   `bin/x86_64-windows/lcsas-restore.exe` under wine against a synthetic
   v2 (zstd) repository (tier 1 only).
@@ -942,9 +944,10 @@ owner's #627 decisions):
   drill is a release gate in #476.
 - **UAC (intentional: manual gate #476).** The restore path is designed
   to need no elevation; no test runs `restore.bat` from an elevated CMD.
-- **ARM64 Windows (intentional: not shipped).** The rejection text is
-  pinned by
-  `tests/unit/test_restore_bat_dispatcher.py::test_restore_bat_rejects_windows_arm64_with_explanation`.
+- **ARM64 Windows (gap: never run).** The x86-64 programs are used there
+  (#1219), pinned by
+  `tests/unit/test_restore_bat_dispatcher.py::test_restore_bat_runs_the_x86_64_programs_on_windows_arm64`;
+  no test runs on an ARM computer, and no ARM binary ships.
 
 ## Consolidated source refs
 

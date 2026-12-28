@@ -204,8 +204,13 @@ REM target triple: bin\x86_64-pc-windows-gnu\.  The variable is named
 REM ARCH for historical reasons; treat it as the target triple.  It is
 REM known before the relocation, which copies only this triple (#612).
 REM
-REM Override with LCSAS_PLATFORM if auto-detection misfires (e.g. running
-REM under an x86 emulator on Windows ARM64).
+REM Windows on ARM (ARM64) gets the same triple (#1219): Windows 11 runs
+REM x86-64 programs there itself.  Windows 10 on ARM runs only 32-bit
+REM ones, and 32-bit Windows (x86) none of these: there the start check
+REM (:t1_check) says that the program does not start.  Up to rc17 ARM64
+REM was refused, with a workaround that cannot read a set from the discs.
+REM
+REM Override with LCSAS_PLATFORM if auto-detection misfires.
 set "ARCH="
 if defined LCSAS_PLATFORM (
     set "ARCH=%LCSAS_PLATFORM%"
@@ -213,20 +218,12 @@ if defined LCSAS_PLATFORM (
     if /i "%PROCESSOR_ARCHITECTURE%"=="AMD64"   set "ARCH=x86_64-pc-windows-gnu"
     if /i "%PROCESSOR_ARCHITECTURE%"=="x86"     set "ARCH=x86_64-pc-windows-gnu"
     if /i "%PROCESSOR_ARCHITEW6432%"=="AMD64"   set "ARCH=x86_64-pc-windows-gnu"
-    if /i "%PROCESSOR_ARCHITECTURE%"=="ARM64" (
-        echo ERROR: Windows ARM64 is not yet supported in the bundled toolchain.
-        echo Reason: upstream rustic does not ship aarch64-pc-windows-msvc.
-        echo Workaround: install rustic via winget or build from source, then run
-        echo  rustic.exe --repository "D:\metadata\<set>" --password-file PWFILE
-        echo             restore latest TARGETDIR
-        pause
-        exit /b 1
-    )
+    if /i "%PROCESSOR_ARCHITECTURE%"=="ARM64"   set "ARCH=x86_64-pc-windows-gnu"
 )
 
 if "%ARCH%"=="" (
     echo ERROR: unsupported processor architecture: %PROCESSOR_ARCHITECTURE%
-    echo Supported: AMD64 / x86 ^(both map to x86_64-pc-windows-gnu^)
+    echo Supported: AMD64 / x86 / ARM64 ^(all map to x86_64-pc-windows-gnu^)
     pause
     exit /b 1
 )

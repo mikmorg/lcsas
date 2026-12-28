@@ -4,7 +4,9 @@ LCSAS RESTORE ON WINDOWS -- STEP BY STEP
 WHO THIS IS FOR
 
 You are running Windows 10 (version 1709 / October 2017 or later)
-or Windows 11.  You have inherited a collection of LCSAS discs and
+or Windows 11, 64-bit.  (A Windows computer with an ARM processor
+needs Windows 11; the restore has not been tried on one.)  You have
+inherited a collection of LCSAS discs and
 you want to read the files on them.  You have the password for the
 archive, or enough of its share cards.
 

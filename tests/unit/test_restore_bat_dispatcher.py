@@ -3,8 +3,7 @@
 Windows `.bat` scripts can't be executed on Linux, so we settle for
 static-content assertions: the file must contain the post-Phase-21.1
 target string, must NOT carry the pre-Phase-21.1 ``x86_64-windows``
-string, and must explicitly reject Windows ARM64 with a documented
-workaround.
+string, and must run the x86-64 programs on Windows on ARM too.
 """
 
 from __future__ import annotations
@@ -47,18 +46,21 @@ def test_restore_bat_does_not_use_legacy_arch_name():
         assert "set \"ARCH=aarch64-windows\"" not in stripped
 
 
-def test_restore_bat_rejects_windows_arm64_with_explanation():
-    """Windows ARM64 is a Phase 21.1 §6 Q1 deferred target — restore.bat
-    must explicitly fail (not silently fall through to a non-existent
-    binary) when run on it, and the message must mention winget or
-    'install rustic' so the user knows what to do."""
-    content = RESTORE_BAT.read_text()
-    assert "ARM64" in content
-    assert (
-        "Windows ARM64 is not yet supported" in content
-        or "ARM64 is not supported" in content
-    )
-    assert ("winget" in content) or ("install rustic" in content.lower())
+def test_restore_bat_runs_the_x86_64_programs_on_windows_arm64():
+    """#1219 (restore-bat-4): ARM64 was refused with exit 1 and told to
+    install rustic, which cannot read a set from the discs.  Windows 11
+    on ARM runs x86-64 programs itself, so it gets the same triple; where
+    they do not start (Windows 10 on ARM), the start check says so
+    (test_restore_bat_checks_that_the_restore_program_starts).  Not
+    tried on a real ARM computer."""
+    code = [ln.strip() for ln in RESTORE_BAT.read_text().splitlines()
+            if ln.strip() and not ln.strip().startswith("REM")]
+    arm = [ln for ln in code if '=="ARM64"' in ln]
+    assert [" ".join(ln.split()) for ln in arm] == [
+        'if /i "%PROCESSOR_ARCHITECTURE%"=="ARM64" set "ARCH=x86_64-pc-windows-gnu"'
+    ], arm
+    text = "\n".join(code).lower()
+    assert "winget" not in text and "install rustic" not in text
 
 
 def test_restore_bat_honors_lcsas_target_override():

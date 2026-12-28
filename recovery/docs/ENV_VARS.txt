@@ -177,9 +177,10 @@ LCSAS_PLATFORM
             misreports on an emulated or cross-compiled host.
             Relocated, restore.sh copies only that triple's folder.
   Windows:  restore.bat reads it too: unset, it picks
-            x86_64-pc-windows-gnu from PROCESSOR_ARCHITECTURE (AMD64
-            or x86), and refuses ARM64.  It copies only that triple's
-            programs into the tools folder.
+            x86_64-pc-windows-gnu from PROCESSOR_ARCHITECTURE (AMD64,
+            x86 or ARM64: Windows 11 on ARM runs the same programs).
+            It copies only that triple's programs into the tools
+            folder.
   Why:      Opt-in — auto-detection is correct in the vast majority of
             cases; overriding it is an escape hatch for unusual hosts.
 
