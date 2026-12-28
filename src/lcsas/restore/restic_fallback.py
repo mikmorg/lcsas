@@ -977,7 +977,10 @@ def _link_target(node: dict[str, Any]) -> tuple[bytes, str | None]:
         text = node.get("linktarget")
         if not isinstance(text, str):
             return b"", "the link has no target"
-        data = text.encode("utf-8", "surrogatepass")
+        try:
+            data = text.encode("utf-8")
+        except UnicodeEncodeError:  # half a surrogate pair: no character
+            return b"", "the link target cannot be decoded"
     if len(data) > _LINK_TARGET_MAX:
         return b"", "the link target is too long"
     if not data:

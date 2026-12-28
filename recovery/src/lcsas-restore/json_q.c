@@ -360,6 +360,22 @@ lcsas_json_obj_get(const char *src,
     return -1;
 }
 
+/* The value of the \uXXXX escape at src[i], which must end before `end`,
+ * or -1 when there is none. */
+static long
+u_escape(const char *src, size_t i, size_t end)
+{
+    long v = 0;
+    int k;
+    if (i + 5 >= end || src[i] != '\\' || src[i + 1] != 'u') return -1;
+    for (k = 2; k < 6; k++) {
+        int d = nyb_v((int)(unsigned char)src[i + (size_t)k]);
+        if (d < 0) return -1;
+        v = (v << 4) | d;
+    }
+    return v;
+}
+
 long
 lcsas_json_decode_string(const char *src,
                          const lcsas_json_tok *tok,
@@ -384,16 +400,20 @@ lcsas_json_decode_string(const char *src,
                 case 'r':  if (n + 1 >= out_cap) return -1; out[n++] = '\r'; break;
                 case 't':  if (n + 1 >= out_cap) return -1; out[n++] = '\t'; break;
                 case 'u': {
-                    int hi, lo, b3, b4;
-                    unsigned long cp;
-                    if (i + 5 >= tok->end) return -1;
-                    hi = nyb_v((int)(unsigned char)src[i + 2]);
-                    lo = nyb_v((int)(unsigned char)src[i + 3]);
-                    b3 = nyb_v((int)(unsigned char)src[i + 4]);
-                    b4 = nyb_v((int)(unsigned char)src[i + 5]);
-                    if (hi < 0 || lo < 0 || b3 < 0 || b4 < 0) return -1;
-                    cp = ((unsigned long)hi << 12) | ((unsigned long)lo << 8) |
-                         ((unsigned long)b3 << 4) | (unsigned long)b4;
+                    long cp = u_escape(src, i, tok->end);
+                    if (cp < 0) return -1;
+                    if (cp >= 0xD800L && cp <= 0xDFFFL) {
+                        /* #1226: a character above U+FFFF is two escapes,
+                         * a high surrogate and a low one: one 4-byte UTF-8
+                         * character.  Half a pair is no character (tier 3
+                         * refuses it too). */
+                        long low = u_escape(src, i + 6, tok->end);
+                        if (cp > 0xDBFFL || low < 0xDC00L || low > 0xDFFFL)
+                            return -1;
+                        cp = 0x10000L + ((cp - 0xD800L) << 10)
+                             + (low - 0xDC00L);
+                        i += 6;
+                    }
                     if (cp < 0x80) {
                         if (n + 1 >= out_cap) return -1;
                         out[n++] = (char)cp;
@@ -401,9 +421,15 @@ lcsas_json_decode_string(const char *src,
                         if (n + 2 >= out_cap) return -1;
                         out[n++] = (char)(0xC0 | (cp >> 6));
                         out[n++] = (char)(0x80 | (cp & 0x3F));
-                    } else {
+                    } else if (cp < 0x10000L) {
                         if (n + 3 >= out_cap) return -1;
                         out[n++] = (char)(0xE0 |  (cp >> 12));
+                        out[n++] = (char)(0x80 | ((cp >>  6) & 0x3F));
+                        out[n++] = (char)(0x80 |  (cp        & 0x3F));
+                    } else {
+                        if (n + 4 >= out_cap) return -1;
+                        out[n++] = (char)(0xF0 |  (cp >> 18));
+                        out[n++] = (char)(0x80 | ((cp >> 12) & 0x3F));
                         out[n++] = (char)(0x80 | ((cp >>  6) & 0x3F));
                         out[n++] = (char)(0x80 |  (cp        & 0x3F));
                     }

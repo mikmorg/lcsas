@@ -443,6 +443,22 @@ def _builder_refused_tree() -> BuilderTree:
     }
 
 
+def _builder_surrogate_pairs() -> BuilderTree:
+    """A name and a link target with a character above U+FFFF, and a link
+    target that is half of such a pair (no character)."""
+    from tests.unit.tier3_repo_builder import RawNode
+
+    def link(target: str) -> RawNode:
+        return RawNode({"type": "symlink", "mode": 0o777,
+                        "linktarget": target})
+
+    return {
+        "link": link("\U0001f600"),
+        "link-half": link("\ud83d"),
+        "photo \U0001f600.jpg": b"photo\n",
+    }
+
+
 def _builder_spread_file_tree() -> BuilderTree:
     """A file of three content blobs, each blob in a pack of its own."""
     from tests.unit.tier3_repo_builder import Blob
@@ -621,6 +637,25 @@ CASES: list[Case] = [
         tree=_NAMES_TREE,
         expect=Outcome(exit=ReaderExit.OK, summary=_DONE),
         replaces="test_name_escaping_differential.py (tiers 1 and 3)",
+    ),
+    Case(
+        # #1226: the builder writes JSON with every character outside
+        # ASCII as \u escapes, one above U+FFFF as two (a surrogate
+        # pair).  Tier 1 restored it under two 3-byte sequences.
+        name="a character above U+FFFF stored as two escapes",
+        repo="builder",
+        tree=_builder_surrogate_pairs(),
+        expect=Outcome(
+            exit=ReaderExit.NOT_ALL_RESTORED,
+            restored={"photo \U0001f600.jpg".encode(): File(b"photo\n"),
+                      b"link": Link("\U0001f600".encode())},
+            failures=(
+                ("link-half",
+                 "link refused: the link target cannot be decoded"),
+            ),
+            summary=_NOT_ALL,
+        ),
+        replaces="new (#1226)",
     ),
     Case(
         name="names refused and not decodable",

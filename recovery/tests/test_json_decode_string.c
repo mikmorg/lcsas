@@ -290,6 +290,51 @@ int main(void)
         }
     }
 
+    /* 9. #1226: a character above U+FFFF is stored as two \u escapes (a
+     *    surrogate pair): one 4-byte UTF-8 character, not two of 3
+     *    bytes.  Half a pair is no character: -1. */
+    {
+        static const struct {
+            const char *src; size_t cap; long want; const char *text;
+        } T[] = {
+            { "{\"k\":\"a\\uD83D\\uDE00b\"}", 8, 6, "a\xF0\x9F\x98\x80" "b" },
+            { "{\"k\":\"\\ud83d\\ude00\"}",   5, 4, "\xF0\x9F\x98\x80" },
+            { "{\"k\":\"\\ud83d\\ude00\"}",   4, -1, NULL },
+            { "{\"k\":\"\\uD800\\uDC00\"}",   8, 4, "\xF0\x90\x80\x80" },
+            { "{\"k\":\"\\uDBFF\\uDFFF\"}",   8, 4, "\xF4\x8F\xBF\xBF" },
+            { "{\"k\":\"\\uFFFF\"}",           8, 3, "\xEF\xBF\xBF" },
+            { "{\"k\":\"\\uD83D\"}",           8, -1, NULL },  /* high alone */
+            { "{\"k\":\"\\uDE00\"}",           8, -1, NULL },  /* low alone */
+            { "{\"k\":\"\\uD83Dabcdef\"}",     8, -1, NULL },
+            { "{\"k\":\"\\uD83D\\u0041\"}",   8, -1, NULL },
+            { "{\"k\":\"\\uD83D\\uD83D\"}",   8, -1, NULL },
+            { "{\"k\":\"\\uD83D\\n12345\"}",  8, -1, NULL }
+        };
+        size_t k;
+        for (k = 0; k < sizeof T / sizeof T[0]; k++) {
+            lcsas_json_tok toks[8];
+            char buf[16];
+            long idx, rc;
+            memset(buf, GUARD, sizeof buf);
+            idx = parse_and_find(T[k].src, "k", toks, 8);
+            if (idx < 0) {
+                fprintf(stderr, "FAIL pair %lu: not parsed\n",
+                        (unsigned long)k);
+                fails++;
+                continue;
+            }
+            rc = lcsas_json_decode_string(T[k].src, &toks[idx], buf,
+                                          T[k].cap);
+            if (rc != T[k].want
+                    || (rc >= 0 && strcmp(buf, T[k].text) != 0)
+                    || buf[T[k].cap] != (char)GUARD) {
+                fprintf(stderr, "FAIL pair %lu: rc=%ld (expected %ld)\n",
+                        (unsigned long)k, rc, T[k].want);
+                fails++;
+            }
+        }
+    }
+
     if (fails == 0) printf("test_json_decode_string: OK\n");
     return fails ? 1 : 0;
 }
