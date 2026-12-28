@@ -4969,12 +4969,13 @@ for %%I in ("%TARGET%") do set "SP_TDRV=%%~dI"
 if defined CACHE_OK for %%I in ("%LCSAS_PACK_CACHE_DIR%") do set "SP_CDRV=%%~dI"
 if "%RC%"=="74" if defined SP_CDRV if /i "!SP_TDRV!"=="!SP_CDRV!" set "CACHE_ROOM=1"
 if not "!SP_TDRV:~1!"==":" set "CACHE_ROOM="
-if defined CACHE_ROOM (
-    echo  The pack cache, the copies of the discs read so far, is in
-    echo    !LCSAS_PACK_CACHE_DIR!
-    echo  What is in it can be deleted to make room; the restore then
-    echo  asks for those discs again.
-)
+REM Not in a ( ) block: wine's cmd refuses these lines there.
+if not defined CACHE_ROOM goto :cache_room_said
+echo  The pack cache, the copies of the discs read so far, is in
+echo    !LCSAS_PACK_CACHE_DIR!
+echo  What is in it can be deleted to make room; the restore then
+echo  asks for those discs again.
+:cache_room_said
 echo.
 echo  The files restored so far are kept in:
 echo    !TARGET!
