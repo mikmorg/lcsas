@@ -377,3 +377,87 @@ def test_a_split_with_no_spare_card_says_so(k: int, n: int) -> None:
     spare = " ".join(_share_card(k=2, n=5)[0].split())
     assert ("Losing more than 3 of the 5 shares means the password can never "
             "be rebuilt.") in spare
+
+
+# ── #1220 cli-keys-estate-cmds-6: whose archive a card belongs to ────
+
+
+def _words_of_four(n: int, skip: int = 0) -> str:
+    """*n* of the shortest share words: the most that fit on a line."""
+    from lcsas.keyshare.wordlist import WORDLIST
+
+    words = [w for w in WORDLIST if len(w) == 4][skip:skip + n]
+    assert len(words) == n
+    return " ".join(words)
+
+
+OWNERS = [
+    ("Jane Smith", "Family photos 2000-2025"),
+    # The worst text: nothing but share words, far too long for a line.
+    (_words_of_four(40), _words_of_four(50, skip=40)),
+    (_words_of_four(9), _words_of_four(9, skip=9)),
+    ("owner", "academic acid"),
+    ("Jane\nSmith", "Family photographs and home videos from 1998 on,\n"
+                    "scanned letters and papers"),
+]
+
+
+@pytest.mark.parametrize("owner,archive", OWNERS)
+def test_owner_text_never_becomes_part_of_the_share(
+    owner: str, archive: str,
+) -> None:
+    """A wrapped line of the archive's description made of share words
+    would be read as part of the share."""
+    from lcsas.keyshare import KeyShareError, split_shares
+
+    shares = _shares(30, 2, 3)
+    cards = [_share_card_text("photos", i, 2, 3, m, "2026-12-28", 1234,
+                              owner=owner, archive=archive)
+             for i, m in enumerate(shares, start=1)]
+    for card, share in zip(cards, shares, strict=True):
+        assert extract_mnemonic(card) == share
+        assert max(map(len, card.splitlines())) <= WIDTH
+    # Run together, as standard input of a combiner.
+    assert [m for _line, m in split_shares("".join(cards))[0]] == shares
+    # A mistyped word is still named by its place in the share.
+    head, words = cards[0].split("THE SHARE WORDS")
+    word = shares[0].split()[6]
+    assert f"  7 {word}" in words
+    with pytest.raises(KeyShareError, match="word 7 'qqqq' is not a share word"):
+        extract_mnemonic(head + "THE SHARE WORDS"
+                         + words.replace(f"  7 {word}", "  7 qqqq", 1))
+
+
+@pytest.mark.parametrize("owner,archive", OWNERS)
+def test_cards_name_the_owner_and_the_archive_on_one_line_each(
+    owner: str, archive: str,
+) -> None:
+    password = _recovery_card_text(
+        repo="photos", key_file_name="photos.pw", storage_hints="",
+        card_date="2026-12-28", label_prefix="LCSAS", check_code="fdcc",
+        owner=owner, archive=archive)
+    share = _share_card_text("photos", 1, 2, 3, _shares(30, 2, 3)[0],
+                             "2026-12-28", 1234, owner=owner, archive=archive)
+    for card in (share, password):
+        assert max(map(len, card.splitlines())) <= WIDTH
+        for label, text in (("Owner", owner), ("Archive", archive)):
+            (line,) = [ln for ln in card.splitlines()
+                       if re.match(rf"{label}\s*: ", ln)]
+            shown = line.split(": ", 1)[1]
+            whole = " ".join(text.split())
+            assert shown == whole or (
+                shown.endswith("...") and whole.startswith(shown[:-3]))
+
+
+def test_no_owner_text_leaves_no_line() -> None:
+    for card in (_share_card()[0], _password_card(),
+                 _share_card_text("photos", 1, 2, 3, _shares(30, 2, 3)[0],
+                                  "2026-12-28", 1234, owner="  ", archive="\n")):
+        assert not re.search(r"^(Owner|Archive)\s*:", card, re.MULTILINE)
+
+
+def test_the_share_card_says_how_to_keep_it() -> None:
+    flat = " ".join(_share_card()[0].split())
+    assert ("KEEPING THIS CARD Keep it private, and never with the backup "
+            "discs. Give it only to the person who restores this archive. If "
+            "it is lost, tell the owner of the archive.") in flat

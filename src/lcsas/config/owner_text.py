@@ -4,8 +4,9 @@ print, and which pages refuse it.
 *Owner text* is ``archive_owner``, ``archive_description``,
 ``technical_contact`` and the *password hint* (``password_hints``, where
 the password is kept).  It is printed on every data disc, the meta
-disc, the estate card and the password card, and a burned disc can
-never be changed.  So it is printed exactly as written, or left out:
+disc and the cards (a share card has only ``archive_owner`` and
+``archive_description``, #1220), and a burned disc can never be
+changed.  So it is printed exactly as written, or left out:
 never as a *placeholder*.  A placeholder is text that still holds the
 config template's ``EDIT ME`` (any case); for the password hint, the
 example text of the config docs is one too (#960, #1009, #1144, #1154).
@@ -21,7 +22,9 @@ Two questions, one answer each:
   :class:`OwnerTextRefusedError` with the one problem to fix.  Which problems
   refuse which page is one row per :class:`PrintedOn` (the table at the
   end of this module).  ``config check`` reports every problem any row
-  can refuse (:func:`owner_text_report`).
+  can refuse (:func:`owner_text_report`).  The share cards have no row:
+  ``password split`` refuses nothing for owner text, and leaves out a
+  placeholder.
 
 The order of the checks: a placeholder in an owner field first (no flag
 covers it: the way out is to replace the text, or remove the key), then

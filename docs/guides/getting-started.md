@@ -233,7 +233,7 @@ grep -n "EDIT ME" ~/.config/lcsas/lcsas.toml
 It must print nothing. LCSAS itself refuses an `EDIT ME` left in any of
 them: `lcsas config check` reports it, and `lcsas stage` and `lcsas estate
 card` stop until it is replaced. To leave `archive_owner` or
-`technical_contact` off the discs, remove the line.
+`technical_contact` off the discs and the cards, remove the line.
 
 To use other discs, change `media_type`. The media types are:
 

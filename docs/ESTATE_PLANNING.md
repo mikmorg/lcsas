@@ -115,6 +115,15 @@ theft.
   Hand the cards to separate trusted share holders or places (e.g. three
   relatives, a friend, one attorney), never to a place where discs are kept.
   No single share holder can read the archive.
+  Once the cards are printed, **delete the folder of card files**: together
+  those files are the password.
+
+  Share cards and password cards print `archive_owner` and
+  `archive_description` from `lcsas.toml` on purpose, so that a holder, years
+  later, knows whose card it is and what it is for (#1220). Whoever finds a
+  card learns that too. To keep it off the cards, leave `archive_owner` and
+  `archive_description` out of `lcsas.toml`; the discs and the estate card
+  then leave them out as well.
   With `--config`, the split's **K/N and identifier are recorded in the
   catalog** so disc instructions can be derived from the split you actually
   performed (and the next-step reminder is printed).

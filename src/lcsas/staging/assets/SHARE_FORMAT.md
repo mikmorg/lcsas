@@ -59,6 +59,11 @@ with or without their numbers, and "word N" in an error is the word numbered
 N on the card. Older cards print the words on one line, unnumbered; they are
 read the same way.
 
+A card printed since rc18 also names the `Owner` and the `Archive`, when the
+owner wrote them in lcsas.toml (#1220). Each is one line, cut to fit, and the
+two are never next to each other: a combiner reads lines made of share words
+as part of the share, and the owner's text may be such words.
+
 ## 2. How to reconstruct (summary)
 
 The restore scripts on the META disc (`restore.sh`, `restore.bat`) ask for

@@ -110,6 +110,24 @@ def _share_word_rows(mnemonic: str) -> list[str]:
     ]
 
 
+def _owner_line(label: str, text: str) -> list[str]:
+    """A card line of owner text (#1220), or no line when it is empty.
+
+    One line, cut to the card width, never wrapped: the share combiners
+    read a run of lines that are nearly all share words as a share, and
+    the owner's text may be such words.  *label* ends in a colon, which is
+    no share word, and what fits beside it is less than a share.  Keep two
+    such lines apart on a share card: together they could be one.
+    """
+    text = " ".join(text.split())
+    if not text:
+        return []
+    room = _CARD_WIDTH - len(label) - 1
+    if len(text) > room:
+        text = text[:room - 3].rstrip() + "..."
+    return [f"{label} {text}"]
+
+
 def _card_files(threshold: int) -> str:
     """The card files a by-hand combiner command takes, for a split any
     *threshold* cards of which rebuild the password (#1220)."""
@@ -126,6 +144,9 @@ def _share_card_text(
     mnemonic: str,
     split_date: str,
     split_id: int,
+    *,
+    owner: str = "",
+    archive: str = "",
 ) -> str:
     """Build a plain-language printable 'share card' for one share.
 
@@ -142,21 +163,32 @@ def _share_card_text(
     the card names no card number ("when it asks for share card 1" was
     printed on card 3 too), and it points at the META disc's
     START_HERE.txt, the one that says how to start.
+
+    #1220: *owner* and *archive* (``archive_owner`` and
+    ``archive_description``, "" for none) say whose card it is.
     """
     words = mnemonic.split()
     files = _card_files(threshold)
     lines = [
         "=============== LCSAS SHARE CARD ===============",
+        *_owner_line("Owner      :", owner),
         f"Backup set : {repo}",
         f"Share      : {index} of {count}",
         f"Split on   : {split_date}",
         f"Split ID   : {split_id:05d}",
+        # Not next to the Owner line: see _owner_line.
+        *_owner_line("Archive    :", archive),
         "",
         "WHAT THIS IS",
         "  This card holds ONE share of the password that unlocks the",
         f"  backup set '{repo}'.",
         f"  The password was split into {count} shares using Shamir",
         "  Secret Sharing (SLIP-0039).",
+        "",
+        "KEEPING THIS CARD",
+        "  Keep it private, and never with the backup discs.  Give it",
+        "  only to the person who restores this archive.  If it is",
+        "  lost, tell the owner of the archive.",
         "",
         "HOW TO USE IT",
         f"  You need ANY {threshold} of the {count} shares to rebuild the",
@@ -218,6 +250,9 @@ def _recovery_card_text(
     card_date: str,
     label_prefix: str,
     check_code: str | None,
+    *,
+    owner: str = "",
+    archive: str = "",
 ) -> str:
     """Build a paper password card for a DEFAULT archive (password not split).
 
@@ -226,14 +261,17 @@ def _recovery_card_text(
     The heir types it when the restore asks for it.  The password file's
     name and the transcription check (``lcsas password card --check
     <typed-file> --code <code>``) are the owner's, under FOR THE OWNER
-    (#955: the heir has neither the file nor ``lcsas``).
+    (#955: the heir has neither the file nor ``lcsas``).  *owner* and
+    *archive* are as on the share card (#1220).
     """
     hints = storage_hints if storage_hints else "(fill in where copies are kept)"
     lines = [
         "=============== LCSAS PASSWORD CARD ===============",
+        *_owner_line("Owner         :", owner),
         f"Backup set    : {repo}",
         f"Made on       : {card_date}",
         f"Data discs    : labeled {label_prefix}_*",
+        *_owner_line("Archive       :", archive),
         "",
         "WHAT THIS IS",
         "  This card records the password that unlocks the backup set",

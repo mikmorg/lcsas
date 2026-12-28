@@ -1433,6 +1433,73 @@ class TestSplitVerifiesAtWrite:
         assert "NOT verified against any repository" in caplog.text
 
 
+class TestCardsNameTheArchive:
+    """#1220: a card found in a drawer says whose archive it is for."""
+
+    @staticmethod
+    def _split(tmp_path: Path, survivability: str) -> tuple[Path, list[Path]]:
+        cfg = _config_file(tmp_path, split="true", split_threshold=2,
+                           split_shares=3)
+        cfg.write_text(cfg.read_text() + "[survivability]\n" + survivability)
+        out = tmp_path / "shares"
+        assert main(["--config", str(cfg), "password", "split", "--repo",
+                     "alpha", "--output", str(out)]) == 0
+        return cfg, _share_card_files(out)
+
+    def test_split_and_card_print_the_owner_and_the_archive(
+        self, tmp_path: Path, capsys,
+    ) -> None:
+        cfg, cards = self._split(
+            tmp_path, 'archive_owner = "Ann Example"\n'
+                      'archive_description = "Family photos"\n')
+        for card in cards:
+            lines = card.read_text(encoding="utf-8").splitlines()
+            assert "Owner      : Ann Example" in lines
+            assert "Archive    : Family photos" in lines
+        capsys.readouterr()
+        assert main(["--config", str(cfg), "password", "card"]) == 0
+        lines = capsys.readouterr().out.splitlines()
+        assert "Owner         : Ann Example" in lines
+        assert "Archive       : Family photos" in lines
+
+    def test_a_placeholder_is_left_out_and_not_refused(
+        self, tmp_path: Path, capsys,
+    ) -> None:
+        cfg, cards = self._split(
+            tmp_path, 'archive_owner = "EDIT ME: your full name"\n'
+                      'archive_description = ""\n')
+        capsys.readouterr()
+        assert main(["--config", str(cfg), "password", "card"]) == 0
+        for text in (cards[0].read_text(encoding="utf-8"),
+                     capsys.readouterr().out):
+            assert "EDIT ME" not in text
+            assert "Owner  " not in text
+            assert "Archive  " not in text
+
+    @pytest.mark.parametrize("old_card", [False, True])
+    def test_record_existing_reads_a_new_card_and_an_old_one(
+        self, tmp_path: Path, capsys, old_card: bool,
+    ) -> None:
+        cfg, cards = self._split(
+            tmp_path, 'archive_owner = "Ann Example"\n'
+                      'archive_description = "academic acid acne acquire"\n')
+        card = cards[0]
+        if old_card:  # as rc17 printed it
+            card.write_text("".join(
+                ln for ln in card.read_text(encoding="utf-8")
+                .splitlines(keepends=True)
+                if not ln.startswith(("Owner  ", "Archive  "))),
+                encoding="utf-8")
+        assert main(["--config", str(cfg), "password", "unsplit", "--repo",
+                     "alpha", "--yes"]) == 0
+        capsys.readouterr()
+        assert main(["--config", str(cfg), "password", "split", "--repo",
+                     "alpha", "--record-existing", "--share-file",
+                     str(card)]) == 0
+        assert ("Recorded the existing 2-of-3 split of repository 'alpha'"
+                in capsys.readouterr().out)
+
+
 class TestCardStamps:
     def test_card_carries_split_date_and_id(self, tmp_path: Path) -> None:
         import re

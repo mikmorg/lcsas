@@ -164,6 +164,8 @@ def cmd_key_card(args: argparse.Namespace) -> int:
         card_date=date.today().isoformat(),
         label_prefix=config.label_prefix,
         check_code=check_code,
+        owner=owner_text.archive_owner,
+        archive=owner_text.archive_description,
     )
 
     if args.out is not None:
@@ -1341,13 +1343,19 @@ def cmd_key_split(args: argparse.Namespace) -> int:
     # the owner's alone.
     out_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
 
+    # #1220: whose card it is.  Never refused: a placeholder is left out.
+    from lcsas.config.owner_text import OwnerText
+
+    owner_text = OwnerText.of(config) if config is not None else None
     set_name = _card_set_name(args, config, args.repo)
     for i, mnemonic in enumerate(mnemonics, start=1):
         share_path = out_dir / f"{args.repo}-share-{i}.txt"
         card_path = out_dir / f"{args.repo}-share-{i}-card.txt"
         _write_private_file(share_path, (mnemonic + "\n").encode("utf-8"))
         card = _share_card_text(
-            set_name, i, threshold, shares, mnemonic, split_date, split_id
+            set_name, i, threshold, shares, mnemonic, split_date, split_id,
+            owner=owner_text.archive_owner if owner_text else "",
+            archive=owner_text.archive_description if owner_text else "",
         )
         _write_private_file(card_path, card.encode("utf-8"))
 
