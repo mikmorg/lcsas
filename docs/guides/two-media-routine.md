@@ -377,6 +377,14 @@ How often is in the
 every disc at home once a year, the offsite discs on each visit and at least
 every three years. That page also says how long a disc takes.
 
+`lcsas status` warns of a disc that was not read for 365 days. So that it
+does not name the offsite discs each year, add one line to the offsite
+collection's table in `lcsas.toml`, on the server:
+
+```toml
+verify_days = 1095
+```
+
 1. On the server, list the discs, the ones never read or read longest ago
    first:
 

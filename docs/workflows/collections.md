@@ -88,6 +88,7 @@ repos        = ["family"]
 | `min_fill_pct` | no | 0 to 100. A last volume filled less than this is not staged; its packs wait. Default: 0 (no minimum: the last volume is staged however full). |
 | `max_volumes` | no | 1 or more. Stage at most this many volumes per run; the rest of the packs wait for the next run ([stage-and-burn.md](stage-and-burn.md#staging-space-and---max-volumes)). `--max-volumes` overrides it. Default: no limit. |
 | `fill_last_volume` | no | `true` or `false`. Fill the space left on the last volume with extra copies of packs the location already has ([below](#extra-copies-on-the-last-disc)). `--fill` and `--no-fill` override it. Default: `[defaults] fill_last_volume`, which is `true` when it is not set. |
+| `verify_days` | no | 1 to 36500. `lcsas status` warns of a disc kept at the location that was not read for this many days. Default: 365. For discs offsite, `1095` is the three years of the [owner schedule](verify-and-audit.md#when-the-server-has-no-drive). Of two collections at one location the shorter time counts, and one without the key counts as 365. |
 
 The location's name is printed on the estate card and on the discs, so
 register an offsite location under a neutral name (`offsite`, not the
@@ -105,8 +106,9 @@ collection has no location or no repositories, names a repository with
 no `[repos.<name>]` table, has an unknown media type, both `media_type`
 and `media_types`, a `media_types` list that is empty, names a type
 twice or names a test type (`TEST_TINY`, `TEST_SMALL`) beside real
-ones, a minimum fill outside 0 to 100, a `max_volumes` below 1, or a `fill_last_volume` that is not `true` or
-`false`. The error names the collection and the key.
+ones, a minimum fill outside 0 to 100, a `max_volumes` below 1, a
+`verify_days` outside 1 to 36500, or a `fill_last_volume` that is not
+`true` or `false`. The error names the collection and the key.
 
 **Source refs:** `load_config`, `_load_collections`,
 `_collection_media_types`, `CollectionConfig`
@@ -496,7 +498,7 @@ output of plain `lcsas status` is unchanged.
   "partial_sessions": [],
   "needs_reburn": [],
   "single_disc_packs": 0,
-  "stale_discs": {"count": 0, "older_than_days": 365},
+  "stale_discs": {"count": 0, "older_than_days": 365, "older_than_days_at": {"Bank_Box": 1095, "Home_Shelf": 365}},
   "stage_running": null,
   "password_changed": [],
   "lost_discs": [],
@@ -626,6 +628,11 @@ output of plain `lcsas status` is unchanged.
   and the text output says "(for a location not known)". Name the
   location when you burn it:
   `lcsas burn --session ID --location <location>`.
+- `stale_discs` counts the discs that were not read for too long:
+  `older_than_days` days, or for a location in `older_than_days_at` the
+  days given there: the `verify_days` of its collection, else 365
+  (#1302). With `--older-than-days N` that number holds for every
+  location and `older_than_days_at` is empty.
 - `packs_to_stage` is how many packs are on no disc and on no staged
   volume, less those of a retired repository, which no stage takes
   (#1227). The text output's last lines name the stage for them.
@@ -689,6 +696,7 @@ Exit codes of `stage --collection`, for a script:
 
 - `[covered]` Config loading, value types, unknown keys and the
   collection checks: `tests/unit/test_collections.py::TestConfig`.
+- `[covered]` `verify_days` (#1302): `tests/unit/test_verify_days_1302.py`.
 - `[covered]` `config check` against the catalog (unknown location,
   unregistered or retired repository, missing password file, no
   catalog): `::TestConfigCheckCatalog`.

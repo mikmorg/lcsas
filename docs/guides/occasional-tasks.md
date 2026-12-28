@@ -124,7 +124,8 @@ lcsas config check
   are on only one disc there, with its label.
 - `status --redundancy` lists the packs that are on fewer than two discs.
 - `status --stale-discs` lists the discs that were not read back within
-  the last year.
+  the last year, or within the `verify_days` of the collection kept at
+  their location.
 - `session list` lists the burn sessions. `STAGED` and `PARTIAL` ones still
   have discs to burn; `COMPLETE` ones have none; `CLEANED` ones have had their ISO images deleted.
 - `repo list` lists the repositories and their mirrors.

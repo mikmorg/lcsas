@@ -211,7 +211,7 @@ one place that decides it
 
 **Purpose:** One-shot human-readable summary of the archive: how many packs total / archived / staged / unarchived / pruned, a table of every volume, and **redundancy / staleness warnings** that flag the data-loss risks worth acting on this week. Two focused report flags drill in further:
 
-- `--stale-discs [--older-than-days N]` — list ACTIVE discs never verified or overdue (default 365 days; FMA-05). A disc whose last check is dated in the future (a computer's clock was wrong) is listed too, until it is read again (#1216).
+- `--stale-discs [--older-than-days N]` — list ACTIVE discs never verified or overdue (default 365 days, or the `verify_days` of the [collection](collections.md#the-config) kept at the disc's location, #1302; `--older-than-days` holds for every location; FMA-05). A disc whose last check is dated in the future (a computer's clock was wrong) is listed too, until it is read again (#1216).
 - `--redundancy [--min-copies N]` — blast-radius report: under-replicated packs grouped by the disc that holds them (default threshold 2; FMA-08).
 - `--volumes` — list every volume. An archive of more than 30 volumes otherwise shows how many volumes have each status, how many discs each location has, and a line only for each volume that needs something: not `VERIFIED`, no disc in service, or a disc that failed its check (#1225). A `DEPRECATED` volume is counted, not listed: its packs are on newer volumes. `--json` always lists every volume.
 - `--json` — the same summary as one JSON document on stdout, for scripts (#701). Messages go to stderr, so stdout holds only the document. Its `locations` table lists, per location, the disc count, the volumes waiting to be burned for it (`label`, `media_type`, `data_bytes`, `session_id`) and the volumes that need a re-burn there. The `format` field is 1; it changes only when a field changes meaning or is removed. Not with `--stale-discs` or `--redundancy`. See [collections.md](collections.md#status---json). The text output is unchanged.
@@ -221,7 +221,7 @@ one place that decides it
 - No external tools — pure SQL.
 
 **Steps:**
-1. Argparse: `status` subparser with `--stale-discs`, `--older-than-days` (default 365), `--redundancy`, `--min-copies` (default 2) (`build_parser()`, `src/lcsas/cli/parser.py`).
+1. Argparse: `status` subparser with `--stale-discs`, `--older-than-days` (default: `verify_days`, else 365), `--redundancy`, `--min-copies` (default 2) (`build_parser()`, `src/lcsas/cli/parser.py`).
 2. Dispatch: `args.command == "status"` → `cmd_status` (`src/lcsas/cli/commands/status.py`).
 3. `cmd_status` opens an existing catalog via `_open_existing_catalog` (read-only; errors if uninitialized).
 4. If `--stale-discs`, delegate to `_print_stale_copies` (FMA-05) and return. If `--redundancy`, delegate to `_print_redundancy_report` (FMA-08) and return.
@@ -358,7 +358,7 @@ Follow this schedule while you, the owner, maintain the archive.
    lcsas --config lcsas.toml verify <LABEL> --disc --location <LOCATION>
    ```
 
-   A pass stamps the disc as read. Plain `lcsas status` warns about any disc not read for a year (365 days). To read every disc in one sitting instead, run `lcsas --config lcsas.toml verify --all --disc` (add `--location <LOCATION>` for one location). META discs are not on the list: read each one once a year too, by mounting it and running `lcsas meta verify <MOUNT>`. It reads every file its two manifests list (`recovery/MANIFEST.sha256` and `MANIFEST.sha256` at the disc root), so the root `restore.sh` and `restore.bat`, `tools/` and `metadata/` are read too; a file neither lists is reported only by `--strict`. It ends with `Meta disc verify PASSED` when every file matches. A META disc built by LCSAS v1.0.0-rc11 to rc13 has no root manifest: it still passes, with a warning that the files outside `recovery/` were not checked (`--strict` fails it). One built by an earlier LCSAS fails with `ABSENT` lines, because it lacks files a META disc now holds.
+   A pass stamps the disc as read. Plain `lcsas status` warns about any disc not read for a year (365 days; a collection's `verify_days` sets another time for its location). To read every disc in one sitting instead, run `lcsas --config lcsas.toml verify --all --disc` (add `--location <LOCATION>` for one location). META discs are not on the list: read each one once a year too, by mounting it and running `lcsas meta verify <MOUNT>`. It reads every file its two manifests list (`recovery/MANIFEST.sha256` and `MANIFEST.sha256` at the disc root), so the root `restore.sh` and `restore.bat`, `tools/` and `metadata/` are read too; a file neither lists is reported only by `--strict`. It ends with `Meta disc verify PASSED` when every file matches. A META disc built by LCSAS v1.0.0-rc11 to rc13 has no root manifest: it still passes, with a warning that the files outside `recovery/` were not checked (`--strict` fails it). One built by an earlier LCSAS fails with `ABSENT` lines, because it lacks files a META disc now holds.
 
 2. **Re-burn as soon as there is any read error.** Do not wait for the next month. A failed `verify` records a `VERIFY_FAIL` event, and `lcsas status` then warns that the volume needs a re-burn. Take the disc out of service, then burn a replacement for its location:
 
@@ -404,7 +404,7 @@ Follow this schedule while you, the owner, maintain the archive.
 The commands above need a disc drive on the computer that holds the catalog. When the discs are burned and read on another computer (the writer computer, `burn-iso`), the same checks are done there and only the result is recorded in the catalog:
 
 - **Discs kept at home:** read every one once a year, on the writer computer. Record each with a `burn-iso --verify-only` receipt; the disc's burn receipt stands in for the ISO, which need not be kept.
-- **Discs kept offsite:** read them on each visit, and every one at least once in three years. Take a computer with a drive along (for 100 GB discs, a BDXL drive), or bring some of the discs home and return them on the next visit. `lcsas status` warns about any disc not read for 365 days, so it will list offsite discs that are on this schedule: that is expected.
+- **Discs kept offsite:** read them on each visit, and every one at least once in three years. Take a computer with a drive along (for 100 GB discs, a BDXL drive), or bring some of the discs home and return them on the next visit. Without more, `lcsas status` warns about any disc not read for 365 days, offsite or not. Set `verify_days = 1095` in the offsite collection, and it warns about a disc there only after three years ([collections.md](collections.md#the-config)).
 - **The monthly test restore:** on the writer computer, from the META disc (`restore.sh` or `restore.bat`), as an heir would.
 - **The META disc:** `lcsas meta verify <MOUNT>` on the writer computer, whenever you read the discs of its location.
 

@@ -371,9 +371,11 @@ def build_parser() -> argparse.ArgumentParser:
                           action="store_true", default=False,
                           help="List discs never verified or not "
                                "verified within the threshold.")
-    status_p.add_argument("--older-than-days", type=int, default=365,
+    status_p.add_argument("--older-than-days", type=int, default=None,
                           help="Staleness threshold in days for --stale-discs "
-                               "and the summary warning (default: 365).")
+                               "and the summary warning, for every location "
+                               "(default: the verify_days of the location's "
+                               "collection, else 365).")
     status_mode.add_argument("--media-batch", type=str, default=None,
                           metavar="NAME",
                           help="List every disc from this media batch, "

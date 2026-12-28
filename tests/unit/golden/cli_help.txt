@@ -172,7 +172,8 @@ options:
                         threshold.
   --older-than-days OLDER_THAN_DAYS
                         Staleness threshold in days for --stale-discs and the
-                        summary warning (default: 365).
+                        summary warning, for every location (default: the
+                        verify_days of the location's collection, else 365).
   --media-batch NAME    List every disc from this media batch, with its
                         location and status: after a read error, the discs
                         that may fail next.

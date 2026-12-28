@@ -224,6 +224,12 @@ class TestConfig:
         pytest.param('location = "X"\nrepos = ["fam"]\nmax_volumes = "2"\n',
                      "max_volumes must be a whole number",
                      id="max-volumes-quoted"),
+        pytest.param('location = "X"\nrepos = ["fam"]\nverify_days = 0\n',
+                     "verify_days must be from 1 to 36500",
+                     id="verify-days-0"),
+        pytest.param('location = "X"\nrepos = ["fam"]\nverify_days = true\n',
+                     "verify_days must be a whole number",
+                     id="verify-days-bool"),
         pytest.param('location = "X"\nrepos = ["fam"]\nmedia_type = "BD26"\n',
                      "media_type 'BD26' is unknown", id="bad-media"),
     ])

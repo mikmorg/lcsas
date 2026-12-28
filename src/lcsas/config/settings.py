@@ -125,6 +125,11 @@ class RepositoryConfig:
     sources: tuple[str, ...] = ()
 
 
+#: How long a disc may go unread before ``lcsas status`` says so, at a
+#: location whose collection sets no ``verify_days``.
+DEFAULT_VERIFY_DAYS = 365
+
+
 @dataclass(frozen=True)
 class CollectionConfig:
     """One ``[collections.<name>]`` table (#701).
@@ -156,6 +161,9 @@ class CollectionConfig:
     # #1322: fill the last volume with extra copies.  None = the
     # [defaults] fill_last_volume.
     fill_last_volume: bool | None = None
+    # #1302: the most days between two read-backs of a disc kept there.
+    # None = DEFAULT_VERIFY_DAYS.
+    verify_days: int | None = None
 
     def __post_init__(self) -> None:
         if self.media_types and self.media_type is None:
@@ -330,7 +338,7 @@ _REPO_TYPES = {
 _COLLECTION_TYPES = {
     "location": "str", "media_type": "str", "media_types": "strlist",
     "min_fill_pct": "number", "max_volumes": "int", "repos": "strlist",
-    "fill_last_volume": "bool",
+    "fill_last_volume": "bool", "verify_days": "int",
 }
 _TYPE_WORDS = {
     "str": "a quoted string",
@@ -477,6 +485,9 @@ def load_config(config_path: Path) -> LCSASConfig:  # noqa: C901
         location = "Home_Shelf"
         media_types = ["MDISC100", "MDISC50", "MDISC25"]
         repos = ["family", "work"]
+        # Optional (#1302): `lcsas status` warns of a disc kept there that
+        # was not read for this many days.  Default: 365.
+        verify_days = 1095
     """
     config_path = config_path.resolve()
     base_dir = config_path.parent
@@ -689,6 +700,12 @@ def _load_collections(
             errors.append(
                 f"{where} max_volumes must be 1 or more, not {max_volumes!r}"
             )
+        verify_days = cfg.get("verify_days")
+        if verify_days is not None and not 1 <= verify_days <= 36_500:
+            errors.append(
+                f"{where} verify_days must be from 1 to 36500 (days), "
+                f"not {verify_days!r}"
+            )
         collections[name] = CollectionConfig(
             name=name,
             location=location,
@@ -698,6 +715,7 @@ def _load_collections(
             max_volumes=max_volumes,
             media_types=listed,
             fill_last_volume=cfg.get("fill_last_volume"),
+            verify_days=verify_days,
         )
     if errors:
         raise ValueError("; ".join(errors))
@@ -756,6 +774,18 @@ def _collection_media_types(
             f"for LCSAS's own tests only"
         )
     return tuple(listed), errors
+
+
+def verify_days_at(config: LCSASConfig | None) -> dict[str, int]:
+    """The most days a disc may go unread at each location a collection
+    keeps discs at (#1302).  Of two collections at one location the
+    shorter time counts; one without ``verify_days`` says
+    :data:`DEFAULT_VERIFY_DAYS`."""
+    days: dict[str, int] = {}
+    for coll in config.collections.values() if config is not None else ():
+        mine = coll.verify_days or DEFAULT_VERIFY_DAYS
+        days[coll.location] = min(mine, days.get(coll.location, mine))
+    return days
 
 
 def tables_in_no_collection(config: LCSASConfig) -> list[str]:

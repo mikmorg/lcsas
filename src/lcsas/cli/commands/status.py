@@ -69,24 +69,51 @@ _CHECK_ELSEWHERE = (
 )
 
 
-def _print_stale_copies(conn: sqlite3.Connection, older_than_days: int) -> int:
+class ReadBackDays(NamedTuple):
+    """How long a disc may go unread before ``status`` says so."""
+
+    #: Where no collection sets another time, or ``--older-than-days``.
+    default: int
+    #: Location -> its own time (``verify_days``, #1302); empty with
+    #: ``--older-than-days``, which holds for every location.
+    at: dict[str, int]
+
+    @property
+    def text(self) -> str:
+        """"365 days", or "365 days (1095 days at Offsite_Safe)"."""
+        other = ", ".join(f"{days} days at {place}"
+                          for place, days in sorted(self.at.items())
+                          if days != self.default)
+        return f"{self.default} days" + (f" ({other})" if other else "")
+
+
+def _read_back_days(
+    typed: int | None, config: LCSASConfig | None,
+) -> ReadBackDays:
+    """The limits in effect; *typed* is ``--older-than-days``."""
+    from lcsas.config.settings import DEFAULT_VERIFY_DAYS, verify_days_at
+
+    if typed is not None:
+        return ReadBackDays(typed, {})
+    return ReadBackDays(DEFAULT_VERIFY_DAYS, verify_days_at(config))
+
+
+def _print_stale_copies(conn: sqlite3.Connection, limit: ReadBackDays) -> int:
     """Report ACTIVE discs overdue for re-verification (FMA-05)."""
     from datetime import UTC, datetime
 
     from lcsas.db.volume_copies import find_stale_copies
     from lcsas.utils.timestamps import is_ahead, parse_utc
 
-    stale = find_stale_copies(conn, older_than_days)
+    stale = find_stale_copies(conn, limit.default, days_at=limit.at)
     if not stale:
         logger.info(
-            f"All ACTIVE discs verified within the last "
-            f"{older_than_days} days."
+            f"All ACTIVE discs verified within the last {limit.text}."
         )
         return 0
     now = datetime.now(UTC)
     logger.info(
-        f"{len(stale)} disc(s) not verified in the last "
-        f"{older_than_days} days:"
+        f"{len(stale)} disc(s) not verified in the last {limit.text}:"
     )
     for label, location, last_verified_at in stale:
         when = parse_utc(last_verified_at)
@@ -478,7 +505,7 @@ def _status_json(
     needs_reburn: list[ReburnNeed],
     single_disc_packs: int,
     stale_count: int,
-    older_than_days: int,
+    read_back: ReadBackDays,
     stage_running: dict[str, Any] | None = None,
     password_changed: list[PasswordChange] | None = None,
     meta_discs: list[dict[str, Any]] | None = None,
@@ -622,7 +649,9 @@ def _status_json(
         "needs_reburn": reburn,
         "single_disc_packs": single_disc_packs,
         "stale_discs": {"count": stale_count,
-                        "older_than_days": older_than_days},
+                        "older_than_days": read_back.default,
+                        # #1302: the locations with a time of their own.
+                        "older_than_days_at": dict(read_back.at)},
         "stage_running": stage_running,
         "password_changed": [
             {"repository": c.name,
@@ -1026,9 +1055,9 @@ def _cmd_status(args: argparse.Namespace) -> int:
 
     doc: dict[str, Any] = {}
     if getattr(args, "db", None):
-        # Pre-tag D4-3: with --catalog the config is needed only for the
-        # password check (#1003).  As in rc12, a config that does not load
-        # does not stop the status; the password check then says nothing.
+        # Pre-tag D4-3: with --catalog the config only adds to the status
+        # (the password check, #1003; the collections).  As in rc12, a
+        # config that does not load does not stop it.
         try:
             config = _load_config_opt(args)
         except ConfigError as e:
@@ -1039,14 +1068,16 @@ def _cmd_status(args: argparse.Namespace) -> int:
         config = _load_config_opt(args)
     db_path = _resolve_db_path(args, config)
     with _open_catalog(args, mode="read", db_path=db_path) as conn:
+        read_back = _read_back_days(args.older_than_days, config)
         if args.stale_copies:
-            return _print_stale_copies(conn, args.older_than_days)
+            return _print_stale_copies(conn, read_back)
         if getattr(args, "media_batch", None) is not None:
             return _print_media_batch(conn, args.media_batch)
         if args.redundancy:
             return _print_redundancy_report(conn, args.min_copies)
 
-        stale_count = len(find_stale_copies(conn, args.older_than_days))
+        stale_count = len(find_stale_copies(conn, read_back.default,
+                                            days_at=read_back.at))
         summary = get_archive_status_summary(conn)
         # #1044: the printed estate card, checked against what it would
         # print now (needs the config: the card is half config).
@@ -1324,7 +1355,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
                 needs_reburn=reburn_needs,
                 single_disc_packs=single.packs,
                 stale_count=stale_count,
-                older_than_days=args.older_than_days,
+                read_back=read_back,
                 stage_running=None if running is None else {
                     k: v for k, v in running.items() if k != "holder"},
                 password_changed=password_changed,
@@ -1597,10 +1628,10 @@ def _cmd_status(args: argparse.Namespace) -> int:
         )
     if stale_count > 0:
         logger.warning(
-            "WARNING: %d disc(s) not verified in the last %d "
-            "days — run 'lcsas status --stale-discs' to list them and "
+            "WARNING: %d disc(s) not verified in the last %s "
+            "— run 'lcsas status --stale-discs' to list them and "
             "'lcsas verify --all --disc' to re-verify. Or %s",
-            stale_count, args.older_than_days, _CHECK_ELSEWHERE,
+            stale_count, read_back.text, _CHECK_ELSEWHERE,
         )
     # #1184: a table never registered: none of its backups reaches a disc.
     for u in unregistered:
