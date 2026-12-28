@@ -64,11 +64,11 @@ def _as_v10(conn: sqlite3.Connection) -> None:
     """Make the empty catalog *conn* a schema-v10 one: the disc table
     with its v10 shape (one disc of a volume per location), no meta
     disc table, and the version 10.  The readers must read both."""
-    from lcsas.db import schema
+    from lcsas.db.schema_history import SQL_CREATE_VOLUME_COPIES_V10
 
     conn.execute("DROP TABLE meta_discs")
     conn.execute("DROP TABLE volume_copies")
-    conn.execute(schema.SQL_CREATE_VOLUME_COPIES_V10)
+    conn.execute(SQL_CREATE_VOLUME_COPIES_V10)
     conn.execute("DELETE FROM schema_version")
     conn.execute("INSERT INTO schema_version (version) VALUES (10)")
 

@@ -5,6 +5,14 @@ from __future__ import annotations
 import logging
 import sqlite3
 
+from lcsas.db.schema_history import (
+    SQL_CREATE_KEY_ESCROW_V12,
+    SQL_CREATE_META_DISCS_V12,
+    SQL_CREATE_REPOSITORIES_V12,
+    SQL_CREATE_SESSION_VOLUMES_V12,
+    SQL_CREATE_VOLUME_COPIES_V12,
+    SQL_CREATE_VOLUME_EVENTS_V12,
+)
 from lcsas.exceptions import CatalogError, LcsasError
 
 _logger = logging.getLogger(__name__)
@@ -227,27 +235,6 @@ CREATE TABLE IF NOT EXISTS volume_copies (
     lost            INTEGER NOT NULL DEFAULT 0,
     FOREIGN KEY (volume_id) REFERENCES volumes (volume_id) ON DELETE CASCADE,
     FOREIGN KEY (location) REFERENCES locations (name)
-);
-"""
-
-# The v10 shape of volume_copies, kept for the v10 -> v11 step and for
-# tests that make a v10 catalog.  Never created by create_all().
-SQL_CREATE_VOLUME_COPIES_V10 = """
-CREATE TABLE IF NOT EXISTS volume_copies (
-    id              INTEGER PRIMARY KEY AUTOINCREMENT,
-    volume_id       INTEGER NOT NULL,
-    location        TEXT    NOT NULL,
-    status          TEXT    NOT NULL DEFAULT 'ACTIVE'
-                    CHECK (status IN ('ACTIVE', 'DEPRECATED', 'DESTROYED')),
-    burn_date       TEXT    NOT NULL,
-    notes           TEXT    DEFAULT '',
-    iso_sha256      TEXT,
-    iso_size_bytes  INTEGER,
-    last_verified_at DATETIME,
-    media_serial    TEXT    NOT NULL DEFAULT '',
-    FOREIGN KEY (volume_id) REFERENCES volumes (volume_id) ON DELETE CASCADE,
-    FOREIGN KEY (location) REFERENCES locations (name),
-    UNIQUE(volume_id, location)
 );
 """
 
@@ -630,7 +617,7 @@ def migrate(conn: sqlite3.Connection) -> int:
             fk_off = True
             cursor.execute("BEGIN IMMEDIATE")
             cursor.execute("ALTER TABLE volume_events RENAME TO volume_events_old")
-            cursor.execute(SQL_CREATE_VOLUME_EVENTS)
+            cursor.execute(SQL_CREATE_VOLUME_EVENTS_V12)
             cursor.execute(
                 "INSERT INTO volume_events "
                 "(event_id, volume_id, event_type, event_date, location, detail) "
@@ -669,7 +656,7 @@ def migrate(conn: sqlite3.Connection) -> int:
             if "session_volumes" not in tables:
                 # Partial legacy catalogs (pre-session era): create fresh
                 # with the column already present.
-                cursor.execute(SQL_CREATE_SESSION_VOLUMES)
+                cursor.execute(SQL_CREATE_SESSION_VOLUMES_V12)
             else:
                 cols = {
                     r[1] for r in cursor.execute(
@@ -699,7 +686,7 @@ def migrate(conn: sqlite3.Connection) -> int:
                 ).fetchall()
             }
             if "volume_copies" not in tables:
-                cursor.execute(SQL_CREATE_VOLUME_COPIES)
+                cursor.execute(SQL_CREATE_VOLUME_COPIES_V12)
             else:
                 cols = {
                     r[1] for r in cursor.execute(
@@ -724,7 +711,7 @@ def migrate(conn: sqlite3.Connection) -> int:
         # disc catalogs that lack it are unaffected.
         if current < 9:
             cursor.execute("BEGIN IMMEDIATE")
-            cursor.execute(SQL_CREATE_KEY_ESCROW)
+            cursor.execute(SQL_CREATE_KEY_ESCROW_V12)
             cursor.execute(
                 "INSERT INTO schema_version (version) VALUES (?)",
                 (9,),
@@ -753,7 +740,7 @@ def migrate(conn: sqlite3.Connection) -> int:
                 # Partial legacy catalogs (and migration-unit fixtures that
                 # carry only the tables a given step touches): create fresh
                 # with the column already present.
-                cursor.execute(SQL_CREATE_REPOSITORIES)
+                cursor.execute(SQL_CREATE_REPOSITORIES_V12)
             else:
                 cols = {
                     r[1] for r in cursor.execute(
@@ -806,7 +793,7 @@ def migrate(conn: sqlite3.Connection) -> int:
             }
             if "volume_events" not in tables:
                 # Partial legacy catalogs and migration-unit fixtures.
-                cursor.execute(SQL_CREATE_VOLUME_EVENTS)
+                cursor.execute(SQL_CREATE_VOLUME_EVENTS_V12)
             else:
                 cols = {
                     r[1] for r in cursor.execute(
@@ -880,7 +867,7 @@ def _migrate_v10_to_v11(
     }
     if "volume_copies" not in tables:
         # Partial legacy catalogs and migration-unit fixtures.
-        cursor.execute(SQL_CREATE_VOLUME_COPIES)
+        cursor.execute(SQL_CREATE_VOLUME_COPIES_V12)
     else:
         cols = {
             str(r[1]) for r in cursor.execute(
@@ -893,7 +880,7 @@ def _migrate_v10_to_v11(
             ).fetchone()
             if "sqlite_sequence" in tables else None
         )
-        cursor.execute(SQL_CREATE_VOLUME_COPIES.replace(
+        cursor.execute(SQL_CREATE_VOLUME_COPIES_V12.replace(
             "volume_copies (", "volume_copies_v11 (", 1))
         # A column an old partial catalog lacks is left to its default.
         names = ", ".join(c for c in _V10_COPY_COLUMNS if c in cols)
@@ -911,7 +898,7 @@ def _migrate_v10_to_v11(
             )
         if "volume_events" in tables:
             cursor.execute(_V10_LOST_FATE_SQL)
-    cursor.execute(SQL_CREATE_META_DISCS)
+    cursor.execute(SQL_CREATE_META_DISCS_V12)
     for idx_sql in (
         "CREATE INDEX IF NOT EXISTS idx_volume_copies_volume_id "
         "ON volume_copies (volume_id);",
