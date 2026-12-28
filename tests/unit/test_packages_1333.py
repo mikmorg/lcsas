@@ -233,6 +233,30 @@ def test_the_example_config_is_the_guides(trees: dict[str, Path]) -> None:
     load_config(example)
 
 
+def test_a_build_replaces_the_packages_of_an_earlier_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The guide installs with ``lcsas-core_*.deb lcsas_*.deb``: each must
+    match one file, also after a second build."""
+    def dpkg_deb(command: list[str], **_: object) -> None:
+        Path(command[-1]).write_text("a package")
+
+    monkeypatch.setattr(deb.shutil, "which", lambda name: name)
+    monkeypatch.setattr(deb, "rustic_program", lambda pin, archive: b"")
+    monkeypatch.setattr(deb, "_commit_time", lambda: "0")
+    monkeypatch.setattr(deb, "lay_out", lambda *args: None)
+    monkeypatch.setattr(deb.subprocess, "run", dpkg_deb)
+    for name in ("lcsas-core_0.9_all.deb", "lcsas-burner_0.9_all.deb",
+                 "lcsas_0.9_amd64.deb", "lcsas_0.9_arm64.deb"):
+        (tmp_path / name).touch()
+    others = {tmp_path / "lcsas-other_1_all.deb", tmp_path / "notes.txt"}
+    for path in others:
+        path.touch()
+    built = deb.build(tmp_path, "amd64")
+    assert len(built) == 3
+    assert set(tmp_path.iterdir()) == others | set(built)
+
+
 # --------------------------------------------------------------------- #
 # The folder and the workflow
 # --------------------------------------------------------------------- #

@@ -6,7 +6,9 @@
 
 Run it from a git checkout, as an ordinary user.  It needs Python 3.11, git
 and dpkg-deb, and it downloads rustic (about 20 MB) unless --rustic-archive
-names the file.  The packages go to FOLDER (default: dist/deb).
+names the file.  The packages go to FOLDER (default: dist/deb), in place of
+those of an earlier build: it holds one set, so that a "lcsas_*.deb" typed
+there means one file.  Give each architecture its own FOLDER.
 
 It only writes files here: it uploads and publishes nothing.  See
 packaging/README.md for what is in each package and when they may be
@@ -262,6 +264,17 @@ def _commit_time() -> str:
         check=True, capture_output=True, text=True).stdout.strip()
 
 
+def _remove_others(output: Path, built: list[Path]) -> None:
+    """Delete the packages of earlier builds (another version or
+    architecture) from *output*.  The guide installs with globs, and apt
+    must not be given two versions of one package."""
+    for package in PACKAGES:
+        for path in sorted(output.glob(f"{package}_*.deb")):
+            if path not in built:
+                path.unlink()
+                print(f"removed {path}, of an earlier build")
+
+
 def build(output: Path, arch: str, rustic_archive: Path | None = None) -> list[Path]:
     """Build the three packages into *output*; returns their files."""
     if shutil.which("dpkg-deb") is None:
@@ -283,6 +296,7 @@ def build(output: Path, arch: str, rustic_archive: Path | None = None) -> list[P
                 ["dpkg-deb", "--build", "--root-owner-group", "-Zxz",
                  str(tree), str(target)], check=True, env=env)
             built.append(target)
+    _remove_others(output, built)
     return built
 
 
