@@ -344,7 +344,7 @@ and a burn need someone who puts discs in.
   set `PATH` in the crontab, and `LCSAS_CONFIG` if your config is not in the
   usual place.
 - Schedule `rustic forget --prune` so that it never runs while a stage may
-  ([why](getting-started.md#11-the-cycle-you-repeat)).
+  ([why](getting-started.md#11-the-cycle-back-up-stage-burn)).
 
 With the Docker image, [docker-install.md](docker-install.md) has the
 scripts for it.
