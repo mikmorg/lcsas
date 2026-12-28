@@ -72,16 +72,16 @@ def _packs_of(iso: Path) -> set[str]:
     }
 
 
-def _assert_typed_password_opens(meta: Path, pwfile: Path | None,
-                                 disc: str) -> None:
-    """#967: the typed password (the restored set's second key) opens
+def _assert_password_opens(meta: Path, pwfile: Path | None, password: str,
+                           disc: str) -> None:
+    """#967, #1062: *password* (one of the restored set's extra keys) opens
     the set from this disc's copy of its metadata, by tier 1's
     ``--list-snapshots`` (what restore.bat's password check runs)."""
     from tests.recovery_hardening._diff_helpers import find_restore_bin
 
     assert pwfile is not None
-    assert pwfile.read_bytes() == fixture_lib.WINDOWS_E2E_TYPED_PASSWORD.encode()
-    assert len(list((meta / "keys").iterdir())) == 2, disc
+    assert pwfile.read_bytes() == password.encode()
+    assert len(list((meta / "keys").iterdir())) == 3, disc
     tier1 = find_restore_bin()
     if tier1 is None:
         pytest.skip("no lcsas-restore binary; run `make -C recovery`")
@@ -105,6 +105,7 @@ def test_windows_e2e_fixture_discs_use_uuid_ids_and_names(tmp_path: Path) -> Non
         other_set_names=fixture_lib.WINDOWS_E2E_OTHER_SET_NAMES,
         split_sets=fixture_lib.WINDOWS_E2E_SPLIT_SETS,
         typed_password=fixture_lib.WINDOWS_E2E_TYPED_PASSWORD,
+        env_password=fixture_lib.WINDOWS_E2E_ENV_PASSWORD,
     )
     sets = json.loads(fx.sets_path.read_text(encoding="ascii"))
     every = [sets["restore"], *sets["others"]]
@@ -143,8 +144,12 @@ def test_windows_e2e_fixture_discs_use_uuid_ids_and_names(tmp_path: Path) -> Non
             ), (iso.name, want["name"])
             seen.add(folder)
             if folder == restore["id"]:
-                _assert_typed_password_opens(tmp_path / f"x{n}" / folder,
-                                             fx.typed_password_file, iso.name)
+                for pwfile, password in (
+                    (fx.typed_password_file, fixture_lib.WINDOWS_E2E_TYPED_PASSWORD),
+                    (fx.env_password_file, fixture_lib.WINDOWS_E2E_ENV_PASSWORD),
+                ):
+                    _assert_password_opens(tmp_path / f"x{n}" / folder,
+                                           pwfile, password, iso.name)
     assert restore["id"] in seen
 
     # The multi-disc proof (#517, #617): the restored set's OWN packs need

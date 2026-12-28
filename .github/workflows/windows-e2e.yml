@@ -136,6 +136,8 @@ jobs:
               split_sets=fixture_lib.WINDOWS_E2E_SPLIT_SETS,
               # The typed-password leg's password (#967).
               typed_password=fixture_lib.WINDOWS_E2E_TYPED_PASSWORD,
+              # The env-password leg's password (#1062).
+              env_password=fixture_lib.WINDOWS_E2E_ENV_PASSWORD,
           )
           artifacts = {
               "meta_iso": str(fx.meta_iso),
@@ -174,6 +176,7 @@ jobs:
           cp fixture-out/manifest-*.json      upload/
           cp fixture-out/repo.pw              upload/repo.pw
           cp fixture-out/repo-typed.pw        upload/repo-typed.pw
+          cp fixture-out/repo-env.pw          upload/repo-env.pw
           cp fixture-out/sets.json            upload/sets.json
           cp -r fixture-out/cards             upload/cards
           cat upload/sets.json
@@ -537,6 +540,23 @@ jobs:
           Invoke-RelocationLeg -Fixture (Join-Path $PWD 'fixture') `
             -BatRel 'restore.bat' -TargetName 'restored-typed-specials' `
             -PasswordFile 'repo-typed.pw'
+
+      # ---- #1062: a password with letters outside ASCII on real cmd ---------
+      # restore.bat writes the password to a file for tier 1, which reads
+      # UTF-8.  Up to rc17 real cmd wrote it in the active code page (437
+      # here), so a right password with a u-umlaut was called wrong.  wine
+      # has no code page switch and cannot show it.  Given in
+      # LCSAS_PASSWORD, which goes through the same :write_pw as a typed
+      # one: rc 0, the tree byte-exact, no lcsas-pw-* left.
+      - name: Env-password leg — LCSAS_PASSWORD with letters outside ASCII
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          $ErrorActionPreference = "Stop"
+          . (Join-Path $env:GITHUB_WORKSPACE 'repo/tests/e2e/windows_e2e_lib.ps1')
+          Invoke-RelocationLeg -Fixture (Join-Path $PWD 'fixture') `
+            -BatRel 'restore.bat' -TargetName 'restored-env-password' `
+            -PasswordFile 'repo-env.pw' -EnvPassword
 
       # ---- #517: eject the meta disc after relocation ------------------------
       # LAST before the dismount step, because it ejects the meta ISO (the

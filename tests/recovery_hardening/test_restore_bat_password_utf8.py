@@ -4,26 +4,27 @@ cmd writes redirected text in the active code page (OEM 850 or 437 on a
 Western Windows), and tier 1 hashes the bytes of the file's first line.
 A password with a letter outside ASCII ("Jürgen") was written as
 4A 81 72 ... where the backup used UTF-8 (4A C3 BC 72 ...), so it was
-never accepted.  restore.bat now switches to code page 65001 for the
-write (and for the typed answer) and sets the old one back on the same
-line.
+never accepted.  `chcp 65001` on the line of the write (rc15 to rc17) did
+not change it: a cmd that is running keeps the code page it had when it
+began the line.  Found on Windows 11 in the rc17 drill.  Now a cmd started
+after the switch does the write.
 
 What these tests can prove, and what they cannot:
 
-* The shape (no wine needed): every write of %PWFILE% by echo or
-  ``set /p``, and the typed answer, runs between ``chcp 65001`` and the
-  ``chcp`` that sets the old page back, on one line.
+* The shape (no wine needed): the write runs in a child cmd, between
+  ``chcp 65001`` and the ``chcp`` that sets the old page back, on one
+  line, with the password in the environment and never on its command line.
 * ``:cp_parse`` under wine: the old code page is read from chcp's line
   in any language, and nothing is switched for 0 or 65001.
 * NOT the bytes: wine has no code page switch (its chcp says "Active
-  code page: 0" and refuses ``chcp 65001``) and writes CP1252, so the
-  bytes written on real Windows can only be checked there.  That check
-  is on the list for the next real-Windows drill.
+  code page: 0" and refuses ``chcp 65001``) and writes CP1252.
+  windows-e2e's env-password leg restores with such a password on real
+  cmd; a TYPED one goes through the same write, and the manual Windows
+  drill types it.
 """
 
 from __future__ import annotations
 
-import re
 import subprocess
 from pathlib import Path
 
@@ -37,37 +38,36 @@ from tests.recovery_hardening.test_restore_bat_wine_smoke import (
     pytestmark,  # noqa: F401  (the wine/skip marks apply here too)
 )
 
-#: A switch to UTF-8 and back, on one line.
-_SWITCHED = re.compile(r"^if defined CP_OLD \(chcp 65001 >nul & (?P<body>.+)"
-                       r"& chcp !CP_OLD! >nul\)$")
+#: The write in UTF-8: switch, a child cmd that writes, switch back.
+_CHILD_WRITE = (
+    '(chcp 65001 >nul & cmd /d /v:on /c "(echo ^!PW_VALUE^!)>"^!PWFILE^!""'
+    ' <nul 2>nul & chcp !CP_OLD! >nul)')
 
 
 def _lines() -> list[str]:
     return RESTORE_BAT.read_text().splitlines()
 
 
-def test_every_password_write_runs_in_utf8() -> None:
-    """Each line that writes %PWFILE% with echo or set /p, and the typed
-    answer, is either inside the one-line switch or the as-is branch that
-    runs only when no code page could be read (wine)."""
+def test_the_password_is_written_by_a_child_cmd_in_utf8() -> None:
+    """One UTF-8 write, by a cmd started after ``chcp 65001``; the other
+    two writes are the as-is branch.  ``chcp`` and a write by this cmd on
+    one line is the shape that failed on real Windows (#1062)."""
     lines = _lines()
-    writes = [i for i, ln in enumerate(lines)
-              if '> "%PWFILE%"' in ln and ("echo" in ln or "set /p" in ln)]
-    typed = [i for i, ln in enumerate(lines) if 'set /p "PW_TYPED=' in ln]
-    assert len(writes) >= 2 and len(typed) == 2, (writes, typed)
-    switched = [i for i in writes + typed
-                if re.match(r"^if (not )?defined PW_PLAIN_ECHO \(chcp 65001 >nul & ",
-                            lines[i].strip())
-                or _SWITCHED.match(lines[i].strip())]
-    assert len(switched) == 3, [lines[i] for i in writes + typed]
-    for i in switched:
-        assert lines[i].rstrip().endswith("& chcp !CP_OLD! >nul)"), lines[i]
-    # The rest run only without a code page to set back.
+    assert [ln for ln in lines if "chcp 65001" in ln
+            and not ln.startswith("REM")] == [_CHILD_WRITE]
     text = "\n".join(lines)
-    plain = text[text.index(":wp_as_is"):text.index(":wp_written")]
-    assert '> "%PWFILE%" echo !PW_VALUE!' in plain, plain
-    assert "if not defined CP_OLD goto :wp_as_is" in text
-    assert 'if not defined CP_OLD set /p "PW_TYPED=Password: "' in text
+    body = text[text.index("\n:write_pw\n"):text.index("\n:wp_written\n")]
+    code = [ln for ln in body.splitlines() if ln and not ln.startswith("REM")]
+    at = code.index(_CHILD_WRITE)
+    # The as-is branch: no code page to set back, the words echo would act
+    # on (ASCII), and a child that wrote nothing.
+    assert code[at - 2:at] == ["if not defined CP_OLD goto :wp_as_is",
+                               "if not defined PW_PLAIN_ECHO goto :wp_as_is"]
+    assert code[at + 1:at + 3] == ['if exist "%PWFILE%" goto :wp_written',
+                                   ":wp_as_is"]
+    assert '> "%PWFILE%" echo !PW_VALUE!' in body
+    assert '> "%PWFILE%" <nul set /p "=!PW_VALUE!"' in body
+    assert sum('> "%PWFILE%"' in ln for ln in code) == 2, code
 
 
 def _sub(text: str, label: str) -> str:

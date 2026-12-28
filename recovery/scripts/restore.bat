@@ -1791,14 +1791,11 @@ echo recovery\docs\RESTORE_WINDOWS.txt, "SHARE CARDS (SPLIT PASSWORDS)".
 :pw_prompt
 echo.
 REM Cleared first: `set /p` keeps the old value on an empty answer.
-REM #1062: read in code page 65001 (UTF-8), as :write_pw writes: typed
-REM at the console the letters arrive whole in any code page, but a
-REM password piped in arrives as bytes, which cmd decodes in the active
-REM code page.  One line, so cmd reads no line of this file in 65001.
+REM Typed at the console, the letters arrive whole in any code page
+REM (#1062).  A password piped in is decoded in the active one: give one
+REM with letters outside ASCII in LCSAS_PASSWORD_FILE instead.
 set "PW_TYPED="
-call :cp_save
-if defined CP_OLD (chcp 65001 >nul & set /p "PW_TYPED=Password: " & chcp !CP_OLD! >nul)
-if not defined CP_OLD set /p "PW_TYPED=Password: "
+set /p "PW_TYPED=Password: "
 REM `if not defined`, not `if "%PW_TYPED%"==""`: a '"' in the password
 REM broke that comparison's syntax (#482).
 if not defined PW_TYPED goto :pw_empty
@@ -2893,12 +2890,17 @@ REM script.
 REM
 REM #1062: the file is written in UTF-8, the bytes the password was set
 REM with (tier 1 hashes the bytes of the file's first line).  cmd writes
-REM redirected text in the active code page, OEM 850 or 437, so a
-REM u-umlaut was written as 81, not C3 BC, and never accepted.  So the write runs
-REM in code page 65001, and the old one is set back on the same line:
-REM cmd reads no line of this file while 65001 is active (Windows 7 cmd
-REM stopped running a batch file in 65001).  No code page read (wine's
-REM chcp says 0): written as before.
+REM redirected text in the code page it knew when it began the line: OEM
+REM 850 or 437, so a u-umlaut was written as 81, not C3 BC, and never
+REM accepted.  `chcp 65001` on the same line did not help (Windows 11, the
+REM rc17 drill): this cmd still wrote 81.  A cmd STARTED after chcp writes
+REM UTF-8, so a child does the write.  It gets the password in its
+REM environment (PW_VALUE), and its /v:on expands it after the line is
+REM parsed, so no character of it acts: ^! below reaches the child as !.
+REM All on one line, so this cmd reads no line of this file while 65001 is
+REM active (Windows 7 cmd stopped running a batch file in 65001).
+REM As before (:wp_as_is): the three words above, no code page read
+REM (wine's chcp says 0), and a child that wrote nothing.
 del /f /q "%PWFILE%" >nul 2>nul
 set "PW_PLAIN_ECHO=1"
 if /i "!PW_VALUE!"=="on" set "PW_PLAIN_ECHO="
@@ -2906,9 +2908,9 @@ if /i "!PW_VALUE!"=="off" set "PW_PLAIN_ECHO="
 if "!PW_VALUE!"=="/?" set "PW_PLAIN_ECHO="
 call :cp_save
 if not defined CP_OLD goto :wp_as_is
-if defined PW_PLAIN_ECHO (chcp 65001 >nul & > "%PWFILE%" echo !PW_VALUE!& chcp !CP_OLD! >nul)
-if not defined PW_PLAIN_ECHO (chcp 65001 >nul & > "%PWFILE%" <nul set /p "=!PW_VALUE!"& chcp !CP_OLD! >nul)
-goto :wp_written
+if not defined PW_PLAIN_ECHO goto :wp_as_is
+(chcp 65001 >nul & cmd /d /v:on /c "(echo ^!PW_VALUE^!)>"^!PWFILE^!"" <nul 2>nul & chcp !CP_OLD! >nul)
+if exist "%PWFILE%" goto :wp_written
 :wp_as_is
 if defined PW_PLAIN_ECHO (
     > "%PWFILE%" echo !PW_VALUE!
