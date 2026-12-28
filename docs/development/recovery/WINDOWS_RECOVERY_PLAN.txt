@@ -391,6 +391,13 @@ NON-GOALS
   * Codesigning the .exe.  Authenticode certificates expire every
     1-3 years and cost money; long-term archival is incompatible
     with cert-rotation.  SmartScreen will show a warning; documented.
+    The cost: Windows 11's Smart App Control, where it is on, blocks
+    unsigned programs that Microsoft does not know, with no way to run
+    them anyway.  Every .exe on the META disc is then blocked,
+    rustic-static.exe too, and the heir needs another computer, to
+    turn it off, or the Python reader (RESTORE_WINDOWS.txt, "SMART APP
+    CONTROL").  restore.bat says so when lcsas-restore.exe does not
+    start (#1219).
   * Anti-virus whitelisting.  Same reasoning.
   * A legacy msvcrt .exe for Windows XP / Vista / unpatched 7.
     Decided against in #491; see Phase W5 below.

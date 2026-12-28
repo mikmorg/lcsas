@@ -811,7 +811,13 @@ Windows workflow inherits. Source refs in parentheses.
   they are (`recovery/docs/FORMAT.txt`). `docs/development/recovery/WINDOWS_RECOVERY_PLAN.txt` in the source repository describes
   the manifest as a plan only. The menu shows only a set's `name_cmd`
   (plain letters), because cmd reads marker files in the console's code
-  page.
+  page. The password file tier 1 reads must be UTF-8: `:write_pw` writes
+  it from a `cmd` started after `chcp 65001` (#1062), and a file of the
+  reader's own is copied byte for byte, so the guide says to save it as
+  UTF-8, and to send the output of `lcsas-shares.exe` to a file rather
+  than retype it from the screen. windows-e2e's env-password leg proves
+  the write with a password outside ASCII given in `LCSAS_PASSWORD`; one
+  typed on a real keyboard is left to the manual drill.
 - **`O_BINARY`:** open flags include `O_BINARY` on Windows (to suppress
   CRLF translation); on POSIX the shim defines `O_BINARY` to `0` so
   call sites use the same constants.

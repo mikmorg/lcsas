@@ -496,9 +496,11 @@ SMART APP CONTROL (Windows 11)
 
 Windows 11 has a setting, Smart App Control, that blocks programs
 that are not signed and that Microsoft does not know.  The recovery
-programs (lcsas-restore.exe, lcsas-shares.exe, lcsas-ecc.exe) are not
-signed, so with it on Windows may block them and offer no way to run
-them anyway.  To see whether it is on: open Windows Security, then
+programs (lcsas-restore.exe, lcsas-shares.exe, lcsas-ecc.exe and
+rustic-static.exe) are not signed, so with it on Windows may block
+them and offer no way to run them anyway.  restore.bat then says that
+the restore program "is there but does not start" (CASE E below).  To
+see whether it is on: open Windows Security, then
 App and browser control, then the Smart App Control settings.
 
 If it is on, any one of these works:
@@ -567,8 +569,11 @@ PowerShell 7.
 
 The script reads the password from the file LCSAS_PASSWORD_FILE names, byte
 for byte, and does not ask for it.  A password with an accented
-letter must be saved in UTF-8 there (Notepad's "UTF-8", the
-default on Windows 10 and 11).  Any file that holds only the
+letter, or any other letter outside A to Z, must be saved in UTF-8
+there: in Notepad, choose File, Save As, and at Encoding pick UTF-8.
+Notepad on Windows 10 before version 1903 has only a UTF-8 that puts a
+mark before the password, which makes it wrong: use the PowerShell
+lines above there.  Any file that holds only the
 password will do, for example one on a USB stick:
 
     set LCSAS_PASSWORD_FILE=E:\password.txt
@@ -648,7 +653,7 @@ keyboard instead.
 
 IF THE MENU DOES NOT SAY THE PASSWORD IS SPLIT, but PASSWORD_INFO.txt
 does (an older disc, for one), use LCSAS_SHARES_DIR as above, or
-rebuild the password yourself and type it at the "Password:" prompt:
+rebuild the password into a file and give restore.bat that file:
 
   STEP 1.  Gather any K share cards of that backup set (printed
            pages headed "LCSAS KEY SHARE" or "SHARE CARD"; each card
@@ -656,26 +661,33 @@ rebuild the password yourself and type it at the "Password:" prompt:
            into its own text file, e.g. C:\Users\me\card1.txt and
            C:\Users\me\card2.txt.
 
-  STEP 2.  Open a Command Prompt at the META disc root (e.g. D:)
+  STEP 2.  Open a Command Prompt (not PowerShell, which would save
+           the file in another form) at the META disc root (e.g. D:)
            and run the bundled combiner:
 
                recovery\bin\x86_64-pc-windows-gnu\lcsas-shares.exe ^
-                   C:\Users\me\card1.txt C:\Users\me\card2.txt
+                   C:\Users\me\card1.txt C:\Users\me\card2.txt ^
+                   > C:\Users\me\password.txt
 
-           It prints the password and nothing else.  Append
-           " > C:\Users\me\password.txt" to the command to save it to
-           a file instead, and use that file as LCSAS_PASSWORD_FILE (see
-           "THE PASSWORD" above).
+           It writes the password to that file and prints nothing.
+           Without the last line it shows the password instead, but a
+           letter outside A to Z may show as another one, and typed
+           as shown it is wrong.
 
-  STEP 3.  Run restore.bat as normal and type the rebuilt password
-           at its "Password:" prompt.
+  STEP 3.  Run restore.bat with that file, then delete the file:
+
+               D:\restore.bat --password-file C:\Users\me\password.txt
+               del C:\Users\me\password.txt
 
 If lcsas-shares.exe will not run on your host, install Python 3
 (see "MANUAL PYTHON RESTORE" below for the python.org steps) and
 use the pure-Python fallback at the META disc root:
 
                python D:\combine_shares.py ^
-                   C:\Users\me\card1.txt C:\Users\me\card2.txt
+                   C:\Users\me\card1.txt C:\Users\me\card2.txt ^
+                   > C:\Users\me\password.txt
+
+then STEP 3 above.
 
 Format + re-implementation details: source/docs/SHARE_FORMAT.md on
 the META disc.
@@ -1477,7 +1489,10 @@ STEP 2.  Open a Command Prompt at the META disc root.  For example,
 STEP 3.  Put the password in a file.  The script reads the password
          from a file (--password-file); it never asks for it
          interactively.  Open Notepad, type the password and nothing
-         else, and save it as e.g. C:\Users\me\pw.txt.  The password
+         else, and save it as e.g. C:\Users\me\pw.txt.  With a letter
+         outside A to Z in it, pick UTF-8 at Encoding in Notepad's
+         Save As box (see "THE PASSWORD" above for Windows 10 before
+         version 1903).  The password
          is readable on screen and on disk while the file exists --
          on a shared machine, save it to removable media instead and
          delete it as soon as the restore finishes.
