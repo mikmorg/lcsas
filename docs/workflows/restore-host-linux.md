@@ -302,14 +302,14 @@ assembling required packs into a local cache and running
   `xorriso`; CI's integration job has both.
   `tests/unit/test_restore_sh_driver.py` checks its command line and
   prompts against `restore.sh` and tier 1 on every run.
+- `tests/integration/test_cli_interrupt_and_pipe.py` — Ctrl-C between two
+  discs: exit 130, and the temporary cache is removed (a `--cache-dir`
+  folder stays).
 
   **Gaps:**
   - No test asserts behaviour when `--volume-dir` exists but is empty
     (currently falls through to "pack not found" then alternate
     retry — the behaviour is correct but not regression-tested).
-  - No test verifies the `ShutdownManager` cleans the temp cache on
-    SIGINT mid-ingest (`ShutdownManager` itself is covered by
-    `tests/unit/test_shutdown.py`; the `restore exec` wiring is not).
 
 **Source refs:**
 - CLI handler: `cmd_restore_exec()` in [`src/lcsas/cli/commands/restore.py`](../../src/lcsas/cli/commands/restore.py)
@@ -694,8 +694,3 @@ must still be readable.
   not surfaced). Decided against (#491): like the rest of the CLI,
   `restore exec` reads the password from a file. The `restore.sh`
   tier-1 path does prompt.
-- **No regression test for cache cleanup on SIGINT** during ingestion
-  (despite the `ShutdownManager` wiring in `run_restore()`,
-  [`src/lcsas/restore/orchestrator.py`](../../src/lcsas/restore/orchestrator.py)).
-  `ShutdownManager` itself is unit-tested (`tests/unit/test_shutdown.py`),
-  but nothing signals a running `restore exec`. (Still open.)
