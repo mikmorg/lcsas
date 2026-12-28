@@ -2008,6 +2008,35 @@ file_mtime() {
     printf '%s\n' "$_fm"
 }
 
+# each_mount_dir: every folder a disc may be mounted at, one a line: each
+# folder of LCSAS_MOUNT_DIRS that is there (sudo mount /dev/sr0 /mnt mounts
+# a disc AT /mnt, #412), then the folders in it.  Which of them is a disc,
+# and of what kind, is for the caller to say (#1228: this walk was written
+# out for each of them, and one had a list of folders of its own).
+each_mount_dir() {
+    _em_ifs="$IFS"; IFS=":"
+    for _em_parent in $LCSAS_MOUNT_DIRS_EFFECTIVE; do
+        IFS="$_em_ifs"
+        if [ -n "$_em_parent" ] && [ -d "$_em_parent" ]; then
+            for _em_dir in "$_em_parent" "$_em_parent"/*; do
+                if [ -d "$_em_dir" ]; then printf '%s\n' "$_em_dir"; fi
+            done
+        fi
+        IFS=":"
+    done
+    IFS="$_em_ifs"
+    return 0
+}
+
+# find_reader_script: the path of tier 3's python_reader.py; 1 when there
+# is none.  At the root of the META disc and of the tools folder.
+find_reader_script() {
+    for _fr in "$RECOVERY/../python_reader.py" "$RECOVERY/python_reader.py"; do
+        if [ -f "$_fr" ]; then printf '%s\n' "$_fr"; return 0; fi
+    done
+    return 1
+}
+
 # is_meta_root DIR: 0 when DIR is the root of a META disc (or a copy).
 is_meta_root() {
     [ -e "$1/recovery/scripts/restore.sh" ] && return 0
@@ -2206,19 +2235,14 @@ disc_foreign() {
 # foreign_discs: the folders under the mount directories that hold a
 # disc of another archive, one a line.
 foreign_discs() {
-    _fd_ifs="$IFS"; IFS=":"
-    for _fd_parent in $LCSAS_MOUNT_DIRS_EFFECTIVE; do
-        IFS="$_fd_ifs"
-        if [ -z "$_fd_parent" ] || [ ! -d "$_fd_parent" ]; then IFS=":"; continue; fi
-        for _fd_mnt in "$_fd_parent" "$_fd_parent"/*; do
-            [ -d "$_fd_mnt/metadata" ] || continue
-            is_meta_mount "$_fd_mnt" && continue
-            is_meta_root "$_fd_mnt" && continue
-            if disc_foreign "$_fd_mnt"; then printf '%s\n' "$_fd_mnt"; fi
-        done
-        IFS=":"
-    done
-    IFS="$_fd_ifs"
+    while IFS= read -r _fd_mnt; do
+        if [ -z "$_fd_mnt" ] || [ ! -d "$_fd_mnt/metadata" ]; then continue; fi
+        is_meta_mount "$_fd_mnt" && continue
+        is_meta_root "$_fd_mnt" && continue
+        if disc_foreign "$_fd_mnt"; then printf '%s\n' "$_fd_mnt"; fi
+    done <<EOF
+$(each_mount_dir)
+EOF
     return 0
 }
 
@@ -2226,19 +2250,14 @@ foreign_discs() {
 # data disc whose sets are all retired (#992), one a line.
 retired_discs() {
     [ -n "$RETIRED_IDS" ] || return 0
-    _rd_ifs="$IFS"; IFS=":"
-    for _rd_parent in $LCSAS_MOUNT_DIRS_EFFECTIVE; do
-        IFS="$_rd_ifs"
-        if [ -z "$_rd_parent" ] || [ ! -d "$_rd_parent" ]; then IFS=":"; continue; fi
-        for _rd_mnt in "$_rd_parent" "$_rd_parent"/*; do
-            [ -d "$_rd_mnt/metadata" ] || continue
-            is_meta_mount "$_rd_mnt" && continue
-            is_meta_root "$_rd_mnt" && continue
-            if disc_all_retired "$_rd_mnt"; then printf '%s\n' "$_rd_mnt"; fi
-        done
-        IFS=":"
-    done
-    IFS="$_rd_ifs"
+    while IFS= read -r _rd_mnt; do
+        if [ -z "$_rd_mnt" ] || [ ! -d "$_rd_mnt/metadata" ]; then continue; fi
+        is_meta_mount "$_rd_mnt" && continue
+        is_meta_root "$_rd_mnt" && continue
+        if disc_all_retired "$_rd_mnt"; then printf '%s\n' "$_rd_mnt"; fi
+    done <<EOF
+$(each_mount_dir)
+EOF
     return 0
 }
 
@@ -2270,27 +2289,22 @@ disc_copies() {
 }
 _disc_copies_scan() {
     _dc_i=0
-    _dc_ifs="$IFS"; IFS=":"
-    for _dc_parent in $LCSAS_MOUNT_DIRS_EFFECTIVE; do
-        IFS="$_dc_ifs"
-        if [ -z "$_dc_parent" ] || [ ! -d "$_dc_parent" ]; then IFS=":"; continue; fi
-        for _dc_mnt in "$_dc_parent" "$_dc_parent"/*; do
-            [ -d "$_dc_mnt/metadata" ] || continue
-            is_meta_mount "$_dc_mnt" && continue
-            _dc_i=$((_dc_i + 1))
-            if is_meta_root "$_dc_mnt"; then
-                _dc_key="1$(label_key '')000000000000"
-            elif disc_foreign "$_dc_mnt"; then
-                continue
-            else
-                _dc_key="2$(label_key "$(disc_label "$_dc_mnt")")"
-                _dc_key="$_dc_key$(printf '%012d' "$(file_mtime "$_dc_mnt/catalog.db")")"
-            fi
-            printf '%s%06d%s%s\n' "$_dc_key" $((999999 - _dc_i)) "$TAB" "$_dc_mnt"
-        done
-        IFS=":"
-    done
-    IFS="$_dc_ifs"
+    while IFS= read -r _dc_mnt; do
+        if [ -z "$_dc_mnt" ] || [ ! -d "$_dc_mnt/metadata" ]; then continue; fi
+        is_meta_mount "$_dc_mnt" && continue
+        _dc_i=$((_dc_i + 1))
+        if is_meta_root "$_dc_mnt"; then
+            _dc_key="1$(label_key '')000000000000"
+        elif disc_foreign "$_dc_mnt"; then
+            continue
+        else
+            _dc_key="2$(label_key "$(disc_label "$_dc_mnt")")"
+            _dc_key="$_dc_key$(printf '%012d' "$(file_mtime "$_dc_mnt/catalog.db")")"
+        fi
+        printf '%s%06d%s%s\n' "$_dc_key" $((999999 - _dc_i)) "$TAB" "$_dc_mnt"
+    done <<EOF
+$(each_mount_dir)
+EOF
     return 0
 }
 
@@ -2502,8 +2516,7 @@ a_tier_is_here() {
         fi
     fi
     [ "${LCSAS_ALLOW_PYTHON_TIER:-1}" = 1 ] || return 1
-    [ -f "$RECOVERY/../python_reader.py" ] \
-        || [ -f "$RECOVERY/python_reader.py" ] || return 1
+    find_reader_script >/dev/null || return 1
     if [ -z "$OLD_ARM" ]; then
         if [ -x "$_at_bin/python/bin/python3" ] || [ -x "$_at_bin/python/python.exe" ] \
            || [ -x "$_at_bin/python/bin/python" ]; then
@@ -4703,7 +4716,7 @@ tier3_none_why() {
 # Probe tier 3 (CPython + python_reader.py) availability using
 # the same search rules as the tier-3 dispatch block far below (the
 # interpreter through find_tier3_python, after the tier-2b probe; the
-# script list is repeated there, keep the two in lock-step).
+# script through find_reader_script).
 _have_tier3_python=0
 _have_tier3_script=0
 _tier3_pybin_probe=""
@@ -4712,11 +4725,7 @@ TIER3_PY_SKIPPED=""
 TIER3_PY_WHY=""
 TIER3_HOST_OLD=""
 if [ "${LCSAS_ALLOW_PYTHON_TIER:-1}" = "1" ]; then
-    for cand in "$RECOVERY/../python_reader.py" "$RECOVERY/python_reader.py"; do
-        if [ -f "$cand" ]; then
-            _tier3_script_probe="$cand"; _have_tier3_script=1; break
-        fi
-    done
+    if _tier3_script_probe="$(find_reader_script)"; then _have_tier3_script=1; fi
 fi
 
 # Probe tier 2b (stock restic / rustic) availability -- the per-target
@@ -4885,10 +4894,8 @@ catalog_consider() {
     # Note the explicit `return 0` -- under `set -e` an implicit
     # return after a failed test would propagate as a non-zero exit.
     [ -f "$1" ] || return 0
-    mt="$(stat -c '%Y' "$1" 2>/dev/null \
-        || stat -f '%m' "$1" 2>/dev/null \
-        || echo 0)"
-    if [ "$mt" -gt "$catalog_pick_mtime" ] 2>/dev/null; then
+    mt="$(file_mtime "$1")"
+    if [ "$mt" -gt "$catalog_pick_mtime" ]; then
         catalog_pick="$1"
         catalog_pick_mtime="$mt"
     fi
@@ -4901,25 +4908,18 @@ for cand in ${STATE_DIR:+"$STATE_DIR/catalog.db"} "$RECOVERY/catalog.db" \
             "$REPO/catalog.db" "$RECOVERY/../catalog.db"; do
     catalog_consider "$cand"
 done
-# Mounted discs: the same LCSAS_MOUNT_DIRS walk as repo discovery and
-# the pack search, the mount dir itself included (a disc mounted AT
-# /mnt, as `sudo mount /dev/sr0 /mnt` does, #412).  This used its own
-# fixed list (/Volumes/* /media/$USER/* /media/* /mnt/*), so it missed
+# Mounted discs: the walk repo discovery does.  This used its own fixed
+# list (/Volumes/* /media/$USER/* /media/* /mnt/*), so it missed
 # /run/media/$USER/* (udisks2 automounts on Fedora, Arch, ...) and a
-# disc at /mnt itself: no catalog, so no disc-swap hints and no size
-# for the free-space preflight.
-OLD_IFS="$IFS"; IFS=":"
-for parent in $LCSAS_MOUNT_DIRS_EFFECTIVE; do
-    IFS="$OLD_IFS"
-    if [ -z "$parent" ] || [ ! -d "$parent" ]; then IFS=":"; continue; fi
-    for mnt in "$parent" "$parent"/*; do
-        [ -d "$mnt" ] || continue
-        disc_foreign "$mnt" && continue
-        catalog_consider "$mnt/catalog.db"
-    done
-    IFS=":"
-done
-IFS="$OLD_IFS"
+# disc at /mnt itself (#412): no catalog, so no disc-swap hints and no
+# size for the free-space preflight.
+while IFS= read -r mnt; do
+    [ -n "$mnt" ] || continue
+    disc_foreign "$mnt" && continue
+    catalog_consider "$mnt/catalog.db"
+done <<EOF
+$(each_mount_dir)
+EOF
 # #610: tier 1 keeps its --catalog file open for the whole run, so a
 # catalog.db on a disc held that disc in the drive.  Tier 1 gets a COPY
 # in the tools folder instead, never a path on a disc.  cp -p keeps the
@@ -4953,10 +4953,7 @@ fi
 if [ -n "${LCSAS_PACK_CACHE_DIR:-}" ] && [ -n "$catalog_pick" ]; then
     _loc_cache="$LCSAS_PACK_CACHE_DIR/.locator-catalog.db"
     if [ -f "$_loc_cache" ]; then
-        _loc_mt="$(stat -c '%Y' "$_loc_cache" 2>/dev/null \
-            || stat -f '%m' "$_loc_cache" 2>/dev/null \
-            || echo 0)"
-        if [ "$catalog_pick_mtime" -gt "$_loc_mt" ] 2>/dev/null; then
+        if [ "$catalog_pick_mtime" -gt "$(file_mtime "$_loc_cache")" ]; then
             printf '[lcsas-restore] catalog advanced; discarding stale locator cache\n' >&2
             rm -f "$_loc_cache"
         fi
@@ -6194,6 +6191,8 @@ add_pack_search() {
 
 # Walk LCSAS_MOUNT_DIRS_EFFECTIVE (same list the repo-discovery loop
 # above honours) so tests and unusual setups can constrain the scan.
+# Not each_mount_dir: the tiers search in the order given, and here the
+# folders in a mount directory come before it.
 OLD_IFS="$IFS"; IFS=":"
 for parent in $LCSAS_MOUNT_DIRS_EFFECTIVE; do
     IFS="$OLD_IFS"
@@ -7152,10 +7151,7 @@ if [ "${LCSAS_ALLOW_PYTHON_TIER:-1}" = "1" ]; then
     # actually runs counts (#714): see find_tier3_python.
     find_tier3_python
     PYBIN="$TIER3_PYBIN"
-    PYREST=""
-    for cand in "$RECOVERY/../python_reader.py" "$RECOVERY/python_reader.py"; do
-        if [ -f "$cand" ]; then PYREST="$cand"; break; fi
-    done
+    PYREST="$(find_reader_script || true)"
     if [ -n "$PYBIN" ] && [ -n "$PYREST" ]; then
         if [ -n "$TIER3_PYLOADER" ]; then
             printf '[tier 3] the bundled Python cannot start on its own here (no musl loader on this host); running it through the bundled loader %s\n' \
