@@ -714,7 +714,7 @@ def _collection_media_types(
     capacity is a rung of the error-correction layout.  ``media_type``
     in the same table, an empty list, an unknown name, a name given
     twice and a test type beside a real one are errors: a test type
-    gets no error correction and no LCSAS source, and the last volume
+    gets no error correction, and the last volume
     of a real archive must never land on one.
     """
     names = cfg.get("media_types")

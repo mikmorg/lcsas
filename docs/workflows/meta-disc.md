@@ -556,7 +556,8 @@ software step on a running OS — the disc is not bootable.)
    backup set from the same discs; when you decline, the tools folder
    goes.
 
-For scripted runs use `recovery/scripts/restore_auto.sh`; on Windows use
+For scripted runs use `recovery/scripts/restore_auto.sh`, with one drive
+from a copy of the whole META disc on the computer (its `--help`); on Windows use
 `restore.bat` (`docs/workflows/restore-windows.md`). (The older Bash
 driver `restore_legacy.sh`, with its `INSERT DISC:` prompt and
 "Directory Mode", was retired in #689.)

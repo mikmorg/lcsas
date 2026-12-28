@@ -94,6 +94,7 @@ def _run(
 @pytest.mark.parametrize(
     "sysname,machine,expected_target",
     [
+        ("Linux",           "amd64",   "x86_64-unknown-linux-musl"),
         ("Linux",           "aarch64", "aarch64-unknown-linux-musl"),
         ("Linux",           "armv7l",  "armv7-unknown-linux-gnueabihf"),
         ("Darwin",          "arm64",   "aarch64-apple-darwin"),
@@ -202,33 +203,28 @@ def test_lcsas_target_overrides_uname(tmp_path: Path) -> None:
     assert "CORRECT_TARGET_BINARY_RAN" in result.stdout
 
 
-def test_detect_arch_sh_used_when_present(tmp_path: Path) -> None:
-    """When $RECOVERY/scripts/detect_arch.sh is executable, restore.sh uses
-    it to determine MACHINE instead of calling uname directly (line 380)."""
+def test_no_detect_arch_sh_is_run(tmp_path: Path) -> None:
+    """#1228: restore.sh has one table of computers (host_triple), and
+    runs no detect_arch.sh, also not one in recovery/scripts/."""
     recovery = _make_recovery(tmp_path)
-    target_triple = "x86_64-unknown-linux-musl"
-    _install_target_stub(recovery, target_triple)
+    _install_target_stub(recovery, "aarch64-unknown-linux-musl")
 
-    # Create the detect_arch.sh in the recovery/scripts dir.
     scripts_dir = recovery / "scripts"
     scripts_dir.mkdir(exist_ok=True)
     detect_arch = scripts_dir / "detect_arch.sh"
-    detect_arch.write_text("#!/bin/sh\necho 'x86_64'\n")
+    ran = tmp_path / "detect_arch-ran"
+    detect_arch.write_text(f"#!/bin/sh\n: > '{ran}'\necho 'x86_64'\n")
     detect_arch.chmod(0o755)
 
-    uname_dir = _fake_uname_dir(tmp_path, "Linux", "aarch64")  # uname would say aarch64
+    uname_dir = _fake_uname_dir(tmp_path, "Linux", "aarch64")
     result = _run(recovery, tmp_path / "restored", uname_dir)
 
-    # detect_arch.sh says x86_64, so the x86_64 stub should run even though
-    # uname would return aarch64.
     assert result.returncode == 0, (
-        f"expected exit 0 when detect_arch.sh present; rc={result.returncode}\n"
+        f"rc={result.returncode}\n"
         f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
     )
-    assert "CORRECT_TARGET_BINARY_RAN" in result.stdout, (
-        f"x86_64 stub should run when detect_arch.sh returns x86_64; "
-        f"stdout:\n{result.stdout}"
-    )
+    assert "CORRECT_TARGET_BINARY_RAN" in result.stdout, result.stdout
+    assert not ran.exists()
 
 
 def test_unsupported_os_exits_1(tmp_path: Path) -> None:

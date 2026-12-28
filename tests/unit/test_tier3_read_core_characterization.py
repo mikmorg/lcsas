@@ -130,7 +130,8 @@ def test_restore_log_in_order_with_a_damaged_index_and_snapshot(
     tmp_path: Path, capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.delenv("LCSAS_PROGRESS", raising=False)  # "Counted ..."
+    monkeypatch.delenv("LCSAS_PROGRESS", raising=False)
+    monkeypatch.delenv("LCSAS_TIER3_AES", raising=False)
     repo, bad_index, bad_snap, good_snap = _damaged_index_and_snapshot(
         tmp_path)
     restorer = _restorer(repo)
@@ -143,7 +144,6 @@ def test_restore_log_in_order_with_a_damaged_index_and_snapshot(
         *_load_lines(bad_index, bad_snap),
         f"{_PREFIX}Restoring the backup of 2026-01-15 10:30.",
         f"{_PREFIX}Restoring to <tmp>/out",
-        f"{_PREFIX}Counted 2 file(s) to restore.",
         f"{_PREFIX}FAILED (continuing): <tmp>/out/a.txt — "
         f"'Blob not found in index: {a_blob}'",
         f"{_PREFIX}ERROR: 1 item(s) were NOT restored.",

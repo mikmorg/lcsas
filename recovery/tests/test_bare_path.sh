@@ -54,7 +54,6 @@ mkdir -p "$META/recovery/scripts"
 
 # Copy in the recovery tree we'd ship.
 cp "$RECOVERY/scripts/restore.sh"      "$META/recovery/scripts/"
-cp "$RECOVERY/scripts/detect_arch.sh"  "$META/recovery/scripts/"
 chmod +x "$META/recovery/scripts/"*.sh
 cp "$RECOVERY/build/lcsas-restore"     "$META/recovery/bin/x86_64/"
 chmod +x "$META/recovery/bin/x86_64/lcsas-restore"

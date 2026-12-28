@@ -119,8 +119,7 @@ def _build_representative_staging(
         conn.close()
 
     # Now run the full holographic injection sequence the orchestrator
-    # uses on TEST_TINY (write_lcsas_source is gated off for test media —
-    # we deliberately match that to keep the budget honest).
+    # uses.
     config = LCSASConfig(
         mirror_base_path=mirror_root,
         staging_path=tmp_path / "staging",
@@ -162,8 +161,6 @@ def _build_representative_staging(
     # #1001: the share combiner (combine_shares.py, keyshare/ and
     # SHARE_FORMAT.md, about 82 KB) goes on every disc, test media too.
     injector.write_share_combiner()
-    # NOTE: write_lcsas_source is skipped by the orchestrator on test
-    # media; we mirror that here.
     injector.write_start_here(config)
     injector.write_key_info(config)
     injector.write_config_summary(config)

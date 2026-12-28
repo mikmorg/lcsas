@@ -1,5 +1,8 @@
 #!/bin/sh
-# restore_auto.sh -- non-interactive variant of restore.sh.
+# restore_auto.sh -- restore every backup set with one password file.
+#
+# It asks no question while that file opens every set and every disc
+# needed is in a drive.
 #
 # Reads password from $LCSAS_PASSWORD_FILE (must be set).  Restores the latest
 # snapshot of every backup set (repository) it finds, each into its own
@@ -7,13 +10,33 @@
 #
 # ONE PASSWORD FOR EVERY SET: it serves only an archive whose backup
 # sets all open with the same password, the one in that file.  It hands
-# the same file to every set, and a set with a password of its own
-# stops with exit 77 ("wrong password") and counts as failed.  For
+# the same file to every set.  On a terminal, restore.sh asks for the
+# password or the share cards of a set the file does not open.  Without
+# a terminal, a set with a password of its own stops with exit 77
+# ("wrong password") and counts as failed.  For
 # such an archive run restore.sh itself, once per set (it asks which
 # set, and its password).  This is
-# the meta disc's one automation script (#689); on the disc run it as
+# the meta disc's one automation script (#689).
+#
+# FOR A RUN WITH NOBODY THERE, take the terminal away: put </dev/null at
+# the end of the command.  Then nothing is asked for: not a password,
+# and not a disc that is not in a drive.
+#
+# HOW TO RUN IT.  With the META disc and the data discs in drives of
+# their own, or mounted from image files, run it from the disc:
 #   LCSAS_PASSWORD_FILE=/full/path/pw sh /mnt/recovery/scripts/restore_auto.sh \
 #       /mnt/recovery ~/restored
+# With one drive, copy the META disc to the computer first and run the
+# copy: run from the disc, the script keeps the disc busy to the end, so
+# no data disc can go in (#1218).
+#   mkdir ~/meta-copy
+#   cp -R /mnt/. ~/meta-copy
+#   chmod -R u+w ~/meta-copy
+# Then take the META disc out, put your newest data disc in, and:
+#   LCSAS_PASSWORD_FILE=/full/path/pw \
+#       sh ~/meta-copy/recovery/scripts/restore_auto.sh \
+#       ~/meta-copy/recovery ~/restored
+# (Copy the whole disc: recovery/ alone does not hold all it needs.)
 #
 # Where it looks for the sets (each a folder holding keys/):
 #   $RECOVERY/repos/*/           when $RECOVERY/repos/ exists; otherwise
@@ -88,6 +111,7 @@ RECOVERY="$1"
 TARGET="$2"
 fail=0
 partial=0
+data_disc_in=0
 NL='
 '
 
@@ -154,7 +178,11 @@ else
         IFS="$_ifs"
         if [ -n "$_parent" ] && [ -d "$_parent" ]; then
             for _mnt in "$_parent" "$_parent"/*; do
-                if [ -d "$_mnt/metadata" ]; then add_sets "$_mnt/metadata" index; fi
+                if [ -d "$_mnt/metadata" ]; then
+                    add_sets "$_mnt/metadata" index
+                    # A META disc has metadata/ too; it is no data disc.
+                    if [ ! -e "$_mnt/recovery/scripts/restore.sh" ]; then data_disc_in=1; fi
+                fi
             done
         fi
         IFS=":"
@@ -170,6 +198,23 @@ if [ -z "$sets" ]; then
     printf '    Nothing was restored.  Run restore.sh itself with a data disc\n' >&2
     printf '    mounted, and LCSAS_BACKUP_SET=<id> to choose the set.\n' >&2
     exit 1
+fi
+
+# Two things said before the first set (#1218); the run goes on.
+if [ ! -w "$RECOVERY" ]; then
+    {
+        printf '!!! %s cannot be written to, so it looks like the META disc\n' "$RECOVERY"
+        printf '    itself.  The disc stays busy for the whole run: with one drive no data\n'
+        printf '    disc can go in.  If you have one drive, stop this (Ctrl-C), copy the\n'
+        printf '    disc to this computer and run the copy: "sh %s --help" says how.\n' "$0"
+    } >&2
+fi
+if [ ! -d "$RECOVERY/repos" ] && [ "$data_disc_in" = 0 ]; then
+    {
+        printf '!!! No data disc is mounted.  Each set is restored from the META disc'"'"'s copy\n'
+        printf '    of its backup list, which may lack the newest backups: mount the newest\n'
+        printf '    data disc before you start.\n'
+    } >&2
 fi
 
 # ── Restoring one set ─────────────────────────────────────────────

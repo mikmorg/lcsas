@@ -406,9 +406,13 @@ If `restore.sh` produces an error you can't resolve via
 [troubleshooting.md](../TROUBLESHOOTING.md), the META disc also
 ships fallback paths:
 
-- **`recovery/scripts/restore_auto.sh`** — non-interactive POSIX-sh
-  wrapper intended for CI pipelines, the META disc's one automation
-  script.  Takes two positional arguments
+- **`recovery/scripts/restore_auto.sh`** — POSIX-sh wrapper intended
+  for CI pipelines, the META disc's one automation script.  It asks no
+  question while the password file opens every set.  On a terminal,
+  `restore.sh` asks for the password or the share cards of a set the
+  file does not open; without one, that set fails with exit 77.  For an
+  unattended run take the terminal away (`</dev/null`), which also turns
+  the disc prompt off.  Takes two positional arguments
   (`restore_auto.sh RECOVERY_ROOT TARGET_ROOT`; on the META disc
   `RECOVERY_ROOT` is `/mnt/recovery`) and reads the password from the
   `LCSAS_PASSWORD_FILE` environment variable (which must be set).  It runs
@@ -417,7 +421,10 @@ ships fallback paths:
   added after the META disc was made is restored too), restoring its
   latest snapshot into `TARGET_ROOT/<id>`, and exits 1 when it finds
   none.  It turns off the newest-disc and "another set?" questions, so
-  mount your newest data disc first.  Each set gets its own tools
+  mount your newest data disc first (it says so when no data disc is
+  mounted).  Run from the disc it keeps the META disc busy to the end:
+  with one drive, copy the whole META disc to the computer and run the
+  copy (`restore_auto.sh --help`).  Each set gets its own tools
   folder, `<tools folder>-<id>`, so a stopped set keeps its `resume.sh`
   while later sets run.  `q` at a disc prompt (exit 75), Ctrl-C (130)
   or a full disk (exit 1) ends the whole run, naming the set; run the

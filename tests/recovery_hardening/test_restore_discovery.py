@@ -39,7 +39,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 RESTORE_SH = REPO_ROOT / "recovery" / "scripts" / "restore.sh"
 
 # Default rust-triple the C build chooses on Linux x86_64; matches
-# what detect_arch.sh emits.  Tests run on the host arch so this is
+# what restore.sh picks there.  Tests run on the host arch so this is
 # the only target we need a stub for.
 HOST_TARGET = "x86_64-unknown-linux-musl"
 

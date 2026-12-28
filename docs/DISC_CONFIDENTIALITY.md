@@ -71,7 +71,8 @@ following in the clear. The META disc carries the same key files and
   mirror, and the disc records them. They show when each backup ran,
   much as the catalog's snapshot times do.
 - **On discs made before v1.0.0-rc10 only: Python `.pyc` files.** The
-  LCSAS source copied to a data disc (`lcsas_src/`), and the bundled
+  LCSAS source copied to a data disc (`lcsas_src/`, on discs made before
+  v1.0.0-rc18), and the bundled
   Python on a META disc, could carry `__pycache__/*.pyc` files. Each one
   records the full path of the file it was compiled from on the computer
   that made the disc, which shows a user name and a folder layout.

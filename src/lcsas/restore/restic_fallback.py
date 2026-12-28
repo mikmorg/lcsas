@@ -236,13 +236,6 @@ def _duration_words(seconds: float) -> str:
     days, hours = divmod(hours, 24)
     return n(days, "day") + (f" {n(hours, 'hour')}" if hours else "")
 
-# The file-count pass reads every tree blob; the restore pass then needs
-# the same trees again.  On a multi-disc archive a second read can mean
-# a second disc prompt (#602), so the count pass keeps the trees it read
-# (checked against their hash) for the restore pass, up to this many
-# bytes of tree data.  Trees past the cap are read again, as before.
-_TREE_CACHE_MAX_BYTES = 128 * 1024 * 1024  # 128 MiB
-
 # Resume (#729): a file already at its path with the node's size and an
 # mtime within this many seconds of the node's is kept, not read again.
 # FAT stores times in 2-second steps (#787).
@@ -2184,10 +2177,6 @@ class PurePythonRestorer:
         self._master_key: MasterKey | None = None
         # The repository, read through its index (see _ensure_loaded).
         self._repo: Repository | None = None
-        # Tree blobs kept from the count pass for the restore pass
-        # (#602); emptied when restore() returns.
-        self._tree_cache: dict[str, bytes] = {}
-        self._tree_cache_bytes = 0
         self._snapshots: list[SnapshotMeta] | None = None
         # #1064: the snapshot files that could not be read.
         self._unreadable_snapshots: list[str] = []
@@ -2229,8 +2218,9 @@ class PurePythonRestorer:
         self._progress_total_files: int = 0
         self._progress_done_files: int = 0
         self._progress_done_bytes: int = 0
-        # #967: the bytes of the files to restore (from the count pass),
-        # when the restore pass started, and when a line was last said.
+        # #967: the bytes of the files to restore (the snapshot's own
+        # total; 0: not known), when the restore started, and when a line
+        # was last said.
         self._progress_total_bytes: int = 0
         self._progress_started: float = 0.0
         self._progress_last_emit_time: float = 0.0
@@ -2305,25 +2295,19 @@ class PurePythonRestorer:
         # #1008: where to, not the snapshot id.
         _log(f"Restoring to {target}")
 
-        # Reset progress state for this restore call.  The pre-pass
-        # below only reads tree blobs (which are small), not data
-        # blobs, so the cost is negligible relative to the restore.
+        # Reset progress state for this restore call.  #1008: the totals
+        # are the snapshot's own.  Every rustic snapshot has them; a
+        # snapshot without them gets progress lines with no total (a pass
+        # over all its folders counted them, and asked for their discs
+        # before the first file was restored: #1228).
         self._progress_done_files = 0
         self._progress_done_bytes = 0
-        self._progress_total_files = 0
-        self._progress_total_bytes = 0
+        self._progress_total_files = snap.total_files or 0
+        self._progress_total_bytes = snap.total_bytes or 0
         self._progress_emitted = False
         self._resumed = 0
         if self._progress_enabled:
-            self._progress_total_files = self._count_files(snap.tree)
-            # #1008: the snapshot's own totals when it has them: the
-            # count above stops at a folder on a disc not in a drive.
-            if snap.total_files is not None:
-                self._progress_total_files = snap.total_files
-            if snap.total_bytes is not None:
-                self._progress_total_bytes = snap.total_bytes
-            _log(f"Counted {self._progress_total_files} file(s) to restore.")
-            self._say_slow_aes_estimate()
+            self._say_size(snap)
         self._progress_started = time.monotonic()
         self._progress_last_emit_time = self._progress_started
 
@@ -2345,9 +2329,6 @@ class PurePythonRestorer:
             if self._rows:
                 self._write_failure_manifest(target)
             raise
-        finally:
-            self._tree_cache.clear()
-            self._tree_cache_bytes = 0
 
         # Force a final 100% line so the last reported count matches
         # the total — otherwise the heir sees e.g. 47/50 and
@@ -2693,11 +2674,7 @@ class PurePythonRestorer:
     # ── Blob Reading ─────────────────────────────────────────────
 
     def _read_blob(self, blob_id: str) -> bytes:
-        """The blob *blob_id* (see ``Repository.read_blob``): a tree the
-        count pass read and checked comes from the tree cache (#602)."""
-        cached = self._tree_cache.get(blob_id)
-        if cached is not None:
-            return cached
+        """The blob *blob_id* (see ``Repository.read_blob``)."""
         assert self._repo is not None
         return self._repo.read_blob(blob_id)
 
@@ -3248,50 +3225,6 @@ class PurePythonRestorer:
         if not getattr(exc, SKIPPED_ATTR, False):
             _log(f"FAILED (continuing): {shown} — {exc}")
 
-    def _count_files(self, tree_id: str) -> int:
-        """Pre-pass: count file nodes reachable from *tree_id*.
-
-        Only tree blobs are read (which are typically a small
-        fraction of total bytes), so this is cheap even on large
-        repositories.  Used to provide N/M-style progress reporting.
-
-        The trees read are kept, up to ``_TREE_CACHE_MAX_BYTES``, so the
-        restore pass does not read them (and ask for their disc) again.
-        """
-        total = 0
-        # Iterative DFS to avoid recursion-depth limits on deep trees.
-        stack: list[str] = [tree_id]
-        visited: set[str] = set()
-        while stack:
-            tid = stack.pop()
-            if tid in visited:
-                continue
-            visited.add(tid)
-            try:
-                tree_data = self._read_blob(tid)
-            except (IntegrityError, KeyError, OSError):
-                # Corrupted, missing or unreadable (EIO) tree blob — give
-                # up the count; _restore_tree catches the same errors and
-                # records the failure.  Missing OSError here aborted the
-                # whole restore before the tolerant pass began (#481).
-                return total
-            if self._tree_cache_bytes + len(tree_data) <= _TREE_CACHE_MAX_BYTES:
-                self._tree_cache[tid] = tree_data
-                self._tree_cache_bytes += len(tree_data)
-            try:
-                nodes = _tree_nodes(tree_data)
-            except ValueError:
-                # #1127: badly stored; the walk lists the folder.
-                continue
-            for node in nodes:
-                ntype = node.get("type")
-                if ntype == "file":
-                    total += 1
-                    self._progress_total_bytes += _node_size(node)
-                elif ntype == "dir" and isinstance(node.get("subtree"), str):
-                    stack.append(node["subtree"])
-        return total
-
     def missing_packs_by_snapshot(
         self, held_packs: Collection[str],
     ) -> list[tuple[SnapshotMeta, frozenset[str]]]:
@@ -3426,20 +3359,29 @@ class PurePythonRestorer:
         self._progress_last_emit_time = now
         self._progress_emitted = True
 
-    def _say_slow_aes_estimate(self) -> None:
-        """#967: with the slow pure-Python AES, say before the restore
-        starts how long the snapshot takes at that speed (25 GB: about
-        two days), so a heir knows what to expect, or to find a
-        computer with OpenSSL.  Quiet with a native AES."""
-        total = self._progress_total_bytes
-        if total <= 0 or _aes_ctr_fast().backend.name != "pure":
+    def _say_size(self, snap: SnapshotMeta) -> None:
+        """How many files the snapshot holds, when it says.
+
+        #967: with the slow pure-Python AES, also how long it takes at
+        that speed (25 GB: about two days), before the restore starts, so
+        a heir knows what to expect, or to find a computer with OpenSSL.
+        Of a snapshot that does not say its size, only the speed."""
+        slow = _aes_ctr_fast().backend.name == "pure"
+        files = ("" if snap.total_files is None
+                 else f"{snap.total_files} file(s)")
+        if slow and snap.total_bytes:
+            took = _duration_words(snap.total_bytes / _PURE_AES_BYTES_PER_SECOND)
+            _log(
+                f"This snapshot holds {snap.total_bytes / 1e6:.1f} MB"
+                f"{' in ' + files if files else ''}. At about 0.15 MB/s "
+                f"(the slow built-in AES) that takes about {took}."
+            )
             return
-        _log(
-            f"This snapshot holds {total / 1e6:.1f} MB in "
-            f"{self._progress_total_files} file(s). At about 0.15 MB/s "
-            "(the slow built-in AES) that takes about "
-            f"{_duration_words(total / _PURE_AES_BYTES_PER_SECOND)}."
-        )
+        if files:
+            _log(f"This snapshot holds {files}.")
+        if slow and snap.total_bytes is None:
+            _log("The slow built-in AES restores about 0.15 MB/s: 1 GB takes "
+                 f"about {_duration_words(1e9 / _PURE_AES_BYTES_PER_SECOND)}.")
 
     def _apply_metadata(
         self, node: dict[str, Any], path: Path, *, is_link: bool = False

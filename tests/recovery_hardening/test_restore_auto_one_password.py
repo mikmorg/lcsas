@@ -40,7 +40,13 @@ def test_help_says_one_password_for_every_set() -> None:
                          capture_output=True, text=True, timeout=30)
     assert res.returncode == 0, res.stderr
     assert "ONE PASSWORD FOR EVERY SET" in res.stdout
-    assert "a set with a password of its own" in " ".join(res.stdout.split())
+    flat = " ".join(res.stdout.split())
+    assert "a set with a password of its own" in flat
+    # #1227: it said "non-interactive"; on a terminal restore.sh asks.
+    assert "non-interactive" not in flat
+    assert ("On a terminal, restore.sh asks for the password or the share cards "
+            "of a set the file does not open.") in flat
+    assert "put </dev/null at the end of the command" in flat
 
 
 def test_sets_with_their_own_passwords_end_in_77_and_say_restore_sh(

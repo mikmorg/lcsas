@@ -44,8 +44,7 @@ def smallest_measurement() -> DiscMetadataSize:
     conn = get_memory_connection()
     create_all(conn)
     try:
-        return measure_disc_metadata(conn, {}, pack_count=0, volume_count=1,
-                                     with_source=False)
+        return measure_disc_metadata(conn, {}, pack_count=0, volume_count=1)
     finally:
         conn.close()
 

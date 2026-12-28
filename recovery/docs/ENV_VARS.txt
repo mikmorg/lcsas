@@ -44,10 +44,11 @@ the end lists them apart from the variables you may set.
   Developer only: read by the Makefile, the META disc build or the
   test suite, never by a restore program:
       LCSAS_BLIND_ACK_COST, LCSAS_RECOVERY_CACHE, LCSAS_OPTIONAL_ARCHES
-  Internal: the scripts set them for their own next run (see INTERNAL
-  VARIABLES below):
+  Internal: the scripts set them for their own next run, or for tier 1
+  (see INTERNAL VARIABLES below):
       LCSAS_RELOCATED, LCSAS_PASSWORD_FILE_ARG, LCSAS_RESUME,
-      LCSAS_ANOTHER_PASS, LCSAS_NEXT_FOLDER, LCSAS_SETS_RESTORED
+      LCSAS_ANOTHER_PASS, LCSAS_NEXT_FOLDER, LCSAS_SETS_RESTORED,
+      LCSAS_META_IMAGE
 
 ────────────────────────────────────────────────────────────────────
 VARIABLE               DEFAULT   SINCE   WHAT IT DOES
@@ -552,6 +553,12 @@ LCSAS_TIER_FALLBACK
             carry-on command it prints is
             LCSAS_TIER_FALLBACK=1 sh <tools folder>/resume.sh
             (resume.sh takes the switch from in front of it).
+            When a tier failed in another way and there is a next one,
+            the plain carry-on command comes first, and then "If it
+            stops the same way again, run:" with the same command and
+            the switch in front (since rc18, #1224).  Not after exit
+            4, 74, 75 or 77, where another tier does not help, nor
+            after Ctrl-C.
             1 → run each non-last tier as a subprocess; fall through to
             the next tier (tier 2, then tier 3) on non-zero exit.
             Never after tier-1 exit 77 (wrong password) or 75 (q at
@@ -627,7 +634,9 @@ LCSAS_PROGRESS
   Since:    Phase 22
   Read by:  tier 3 only
   What:     Controls the periodic progress output on stderr of the
-            tier-3 Python reader ("N/M files, X MB").
+            tier-3 Python reader ("N/M files, X MB of Y MB"; without
+            M and Y for a snapshot that does not say its totals.
+            rustic always writes them).
             Set LCSAS_PROGRESS=0 to silence it.  Any other value
             (including unset) enables it.  Tier 1 does not read this
             variable: lcsas-restore always prints its
@@ -883,6 +892,12 @@ LCSAS_SETS_RESTORED
   far, one a line, to its run for the next set, so that "Restore
   another backup set?" is not asked once every set is restored.  Not
   a knob; do not set manually.
+
+LCSAS_META_IMAGE
+  Internal: restore.sh sets it for tier 1: 1 when the META disc is
+  mounted from an image file (a loop device), else 0.  An image is in
+  no drive, so tier 1's disc box then does not say to eject the META
+  disc.  Not a knob; do not set manually.
 
 LCSAS_PROC_MOUNTS
   Internal test seam: restore.sh reads this file instead of

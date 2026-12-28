@@ -50,7 +50,7 @@ WHAT'S ON THE META DISC
                                     of computer; their manuals are in
                                     recovery/docs/.
   recovery/scripts/restore_auto.sh  Automation only: restores every
-                                    backup set with no questions.
+                                    backup set with one password file.
   python_reader.py                  The Python reader, the last resort.
                                     restore.sh uses it when it must.
   combine_shares.py                 Rebuilds a split password from its
@@ -317,7 +317,8 @@ in this order.  Each one says how to answer.
   3. The folder to restore into.  restore.sh offers one:
          Restore to which folder? (ENTER: /home/alice/restored; Q then ENTER: stop):
      ENTER takes ~/restored; or type the full path of a folder,
-     starting with / or ~/.  Q then ENTER stops (exit code 65).  A
+     starting with / or ~/, or drag the folder into the terminal
+     window.  Q then ENTER stops (exit code 65).  A
      folder inside the tools folder, or one it cannot restore into,
      is refused, and it asks again.  A folder in RAM (a live USB
      stick's home folder, or a /tmp in RAM) is lost when the computer
@@ -341,7 +342,9 @@ in this order.  Each one says how to answer.
 
   4. The password.  What you type is not shown, and restore.sh says
      so ("Nothing shows on the screen while you type the password:
-     that is normal.").  An empty answer is
+     that is normal.").  It says where to find it too: on the set's
+     password card, and PASSWORD_INFO.txt on a data disc says where
+     that password is kept.  An empty answer is
      asked again, and so is a password the backup set does not
      accept: it is checked before the restore starts.  Q then ENTER
      stops (exit code 77).  A password that is just the letter q
@@ -398,6 +401,27 @@ and it needs that password in a file:
 
     LCSAS_PASSWORD_FILE=/full/path/to/password.txt \
         sh /mnt/recovery/scripts/restore_auto.sh /mnt/recovery ~/restored
+
+Run like that it keeps the META disc busy to the end, so with one
+drive no data disc can go in.  With one drive, copy the META disc to
+the computer first:
+
+    mkdir ~/meta-copy
+    cp -R /mnt/. ~/meta-copy
+    chmod -R u+w ~/meta-copy
+
+Take the META disc out, put your newest data disc in, and run the copy:
+
+    LCSAS_PASSWORD_FILE=/full/path/to/password.txt \
+        sh ~/meta-copy/recovery/scripts/restore_auto.sh \
+        ~/meta-copy/recovery ~/restored
+
+It asks no question while the password file opens every set.  On a
+terminal, restore.sh asks for the password or the share cards of a set
+the file does not open; without a terminal that set ends with exit code
+77 and counts as failed.  For a run with nobody there, put </dev/null
+at the end of the command: then a disc that is not in a drive is not
+asked for either.
 
 Each backup set goes into its own folder under ~/restored.  Mount your
 newest data disc first: the script also restores the backup sets on it.
@@ -1358,9 +1382,10 @@ before invoking restore.sh.
   LCSAS_TIER_FALLBACK=1
       Fall through to the next tier on a non-zero exit.  Default
       (unset or 0): restore.sh runs tier 1 and exits with its exit
-      code, so a tier-1 crash ends the run.  Use this when you
-      suspect a tier-1 bug and want the cascade to try tier 2 /
-      tier 3 instead.  Tier 3 is the last resort: nothing comes
+      code, so a tier-1 crash ends the run.  Use this when the
+      restore stops the same way twice (restore.sh then prints the
+      command to type): the cascade goes on to tier 2 / tier 3
+      instead.  Tier 3 is the last resort: nothing comes
       after it.  With no tier 1 here (missing, or it will not run),
       tiers 2 and 2b fall through without this setting.  Exception:
       a wrong password (tier-1

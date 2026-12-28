@@ -1961,6 +1961,7 @@ print_prompt(lcsas_disc_locator *l, const char *hex, int names_discs)
     lcsas_catalog *cat = effective_catalog(l);
     size_t i;
     int listed;
+    const char *image;
 
     fputc('\n', o);
     fputs("+----------------------------------------------------------+\n", o);
@@ -2049,7 +2050,12 @@ print_prompt(lcsas_disc_locator *l, const char *hex, int names_discs)
     if (listed == 0) print_search_path(o, "(no disc found)");
 
     fputs("|                                                          |\n", o);
-    if (l->meta_disc && meta_disc_is_live(l->meta_disc)) {
+    /* #1303: restore.sh sets it to 1 when the META disc is mounted from
+     * an image file: it is in no drive, and an eject would take out the
+     * data disc. */
+    image = getenv("LCSAS_META_IMAGE");
+    if (l->meta_disc && meta_disc_is_live(l->meta_disc)
+            && !(image && strcmp(image, "1") == 0)) {
         fputs("| Single-drive restore: if your machine has only ONE       |\n", o);
         fputs("| optical drive, eject the META disc first, then           |\n", o);
         fputs("| insert the disc named above into the SAME drive.         |\n", o);

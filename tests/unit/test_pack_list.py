@@ -187,7 +187,7 @@ def test_a_size_that_is_not_a_whole_number_is_refused(size: object) -> None:
 def test_the_file_is_required_in_every_set() -> None:
     assert PACK_LIST == "LCSAS_PACKS.txt"
     assert PACK_LIST in SET_FILES
-    paths = required_data_disc_paths(["s1", "s2"], test_media=True)
+    paths = required_data_disc_paths(["s1", "s2"])
     assert "metadata/s1/LCSAS_PACKS.txt" in paths
     assert "metadata/s2/LCSAS_PACKS.txt" in paths
 
@@ -398,9 +398,9 @@ def test_the_metadata_reserve_counts_the_pack_lists(tmp_path: Path) -> None:
     _orch_, conn, config, _packs = _orch(tmp_path, num_packs=2, pack_size=50)
     mirrors = {"family": config.repositories["family"].mirror_path}
     few = measure_disc_metadata(conn, mirrors, pack_count=0,
-                                volume_count=1, with_source=False)
+                                volume_count=1)
     many = measure_disc_metadata(conn, mirrors, pack_count=10_000,
-                                 volume_count=1, with_source=False)
+                                 volume_count=1)
     assert (many.repositories - few.repositories
             == 10_000 * PACK_LIST_BYTES_PER_PACK)
 

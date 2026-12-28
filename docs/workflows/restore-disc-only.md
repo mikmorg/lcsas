@@ -98,7 +98,6 @@ of each ISO contains:
 | `RESTORE_INSTRUCTIONS.txt` | written by `write_restore_instructions()` | Plain-text steps for a human. |
 | `START_HERE.txt`, `PASSWORD_INFO.txt`, `CONFIG_SUMMARY.txt`, `DISC_CARE.txt` | survivability docs (`write_start_here()`, `write_key_info()`, `write_config_summary()`, `write_disc_care()`) | Onboarding for a non-technical finder. |
 | `combine_shares.py`, `keyshare/`, `SHARE_FORMAT.md` | written by `write_share_combiner()` (#1001) | Rebuilds a split password from its share cards with Python 3.10 or newer, no META disc needed: `python3 combine_shares.py card1.txt card2.txt > ~/password.txt`. |
-| `lcsas_src/restore/`, `lcsas_src/utils/`, `lcsas_src/db/` | `write_lcsas_source()` | The LCSAS source subpackages (for inspection or re-running). |
 
 The password (`PASSWORD_INFO.txt` lists which one) is **never** on the
 disc; the heir must supply it
@@ -330,8 +329,9 @@ not yet read, so the packs cannot be planned before reading.
 
 **Prerequisites:**
 
-- LCSAS package importable on the host (`pip install -e .` from the
-  bundled `lcsas_src/` or the META disc's tree).
+- LCSAS on the host, or the META disc.  From the disc nothing is
+  installed: type `PYTHONPATH=<META disc>/lcsas/src python3 -m lcsas`
+  where the text below says `lcsas`.
 - The **newest** data disc you have, mounted or extracted (path
   `DISC`), containing `catalog.db` and `metadata/<repo_id>/`.  Its
   snapshot list decides what can be restored: an older disc does not
@@ -727,8 +727,8 @@ practical options:
    the right one.
 2. **Drive the reader from a Python REPL or short script**:
    import it from the on-disc `python_reader.py`
-   (or from `lcsas_src/restore/restic_fallback.py` on the disc —
-   bundled by `HolographicInjector.write_lcsas_source()`). Open the
+   (or from `lcsas/src/lcsas/restore/restic_fallback.py` on the META
+   disc). Open the
    backup set's folder `path` (a `Path`) with
    `repo = Repository(path, try_keys(path / "keys", password))`, where
    `password` is the password as bytes (`read_password_file()` reads
@@ -893,7 +893,7 @@ Required reading (repo-relative):
 - `src/lcsas/restore/_python_reader_cli.py` — the Python reader's
   command line (`build_parser()`, `main()`), inlined last.
 - `src/lcsas/staging/metadata.py` — `HolographicInjector`
-  (class), `write_standalone_restorer()`, `write_lcsas_source()`,
+  (class), `write_standalone_restorer()`,
   `write_restore_instructions()`, `inject_catalog()`,
   `write_volume_info()`.
 - `src/lcsas/restore/executor.py` — `prepare_cache()`,

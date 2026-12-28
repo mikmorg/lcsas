@@ -319,3 +319,63 @@ class TestMetaDiscLayout:
         assert "no backup set found" in res.stderr
         assert "Nothing was restored" in res.stderr
         assert run.calls() == []
+
+
+# ---------------------------------------------------------------------------
+# #1218: run off the META disc on a computer with one drive
+# ---------------------------------------------------------------------------
+
+_BUSY = "The disc stays busy for the whole run"
+_NO_DATA_DISC = "No data disc is mounted."
+
+
+class TestOneDrive:
+    @pytest.mark.skipif(os.geteuid() == 0, reason="root can write to any folder")
+    def test_a_recovery_folder_that_cannot_be_written_to_is_named(self, tmp_path):
+        """The script runs off the META disc, which so stays busy: a
+        one-drive computer waited for a data disc that could not go in."""
+        run = _Run(tmp_path)
+        _make_repo(tmp_path / "metadata", "set-a")
+        _write_stub(run.recovery)
+        run.recovery.chmod(0o555)
+        try:
+            res = run.run(str(run.recovery), str(run.target))
+        finally:
+            run.recovery.chmod(0o755)
+        assert res.returncode == 0, res.stderr
+        assert res.stderr.count(_BUSY) == 1, res.stderr
+        assert [c.split("|")[0] for c in run.calls()] == ["set-a"]
+
+    def test_a_copy_on_the_computer_is_not_warned_about(self, tmp_path):
+        """The recipe of the header: the copied tree still finds the sets
+        in the metadata/ folder next to recovery/."""
+        disc = tmp_path / "disc"
+        _make_repo(disc / "metadata", "set-a")
+        _write_stub(disc / "recovery")
+        run = _Run(tmp_path)
+        copy = tmp_path / "meta-copy"
+        copy.mkdir()
+        subprocess.run(["cp", "-R", f"{disc}/.", str(copy)], check=True, timeout=30)
+        res = run.run(str(copy / "recovery"), str(run.target))
+        assert res.returncode == 0, res.stderr
+        assert _BUSY not in res.stderr, res.stderr
+        assert [c.split("|")[0] for c in run.calls()] == ["set-a"]
+
+    @pytest.mark.parametrize("mounted", ["nothing", "meta", "data"])
+    def test_no_data_disc_in_is_said(self, tmp_path, mounted):
+        """'latest' was then the META disc's copy, and nothing said so.  A
+        META disc under the mount folders is no data disc."""
+        run = _Run(tmp_path)
+        _make_repo(tmp_path / "metadata", "set-a")
+        _write_stub(run.recovery)
+        disc = tmp_path / "mnt" / "disc"
+        disc.mkdir(parents=True)
+        if mounted != "nothing":
+            _make_repo(disc / "metadata", "set-a")
+            (disc / "metadata" / "set-a" / "index").mkdir()
+        if mounted == "meta":
+            _write_stub(disc / "recovery")
+        res = run.run(str(run.recovery), str(run.target),
+                      env=run.env(LCSAS_MOUNT_DIRS=str(tmp_path / "mnt")))
+        assert res.returncode == 0, res.stderr
+        assert (_NO_DATA_DISC in res.stderr) is (mounted != "data"), res.stderr

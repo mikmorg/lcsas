@@ -12,6 +12,7 @@ metadata and a pack.
 from __future__ import annotations
 
 import logging
+import re
 import shutil
 import subprocess
 from collections import namedtuple
@@ -87,7 +88,6 @@ def _reserve(conn, config, packs, media, *, configured=None):
                           if configured is None else configured),
         measure=lambda pack_count, volume_count: measure_disc_metadata(
             conn, mirrors, pack_count=pack_count, volume_count=volume_count,
-            with_source=not media.is_test,
         ),
     )
 
@@ -124,21 +124,35 @@ def test_measurement_counts_the_index_catalog_and_tools(tmp_path,
     orch, conn, config = _orch(tmp_path, monkeypatch)
     mirrors = {"family": config.repositories["family"].mirror_path}
     small = measure_disc_metadata(conn, mirrors, pack_count=4,
-                                  volume_count=1, with_source=False)
+                                  volume_count=1)
     _big_index(config, 600_000)
     big = measure_disc_metadata(conn, mirrors, pack_count=4,
-                                volume_count=1, with_source=False)
+                                volume_count=1)
     assert big.repositories - small.repositories >= 600_000
-    # The tier-3 reader always; the LCSAS source only on production media.
-    with_source = measure_disc_metadata(conn, mirrors, pack_count=4,
-                                        volume_count=1, with_source=True)
+    # The tier-3 reader and the share combiner.
     assert small.tools > 100_000
-    assert with_source.tools > small.tools + 100_000
     # The catalog grows with the stage's rows.
     more = measure_disc_metadata(conn, mirrors, pack_count=100_000,
-                                 volume_count=1, with_source=False)
+                                 volume_count=1)
     assert more.catalog >= small.catalog + 100_000 * 36
     assert big.reserve == big.total + big.margin > big.total
+
+
+@pytest.mark.parametrize("media", [MediaType.TEST_TINY, MediaType.CD700])
+def test_disc_contents_names_every_entry_of_a_staged_disc(
+        tmp_path, monkeypatch, media):
+    """#1224: production discs carried lcsas_src/, which the DISC
+    CONTENTS list of RESTORE_INSTRUCTIONS.txt did not name, and test
+    media, on which every rehearsal ran, did not have it."""
+    orch, _conn, _config = _orch(tmp_path, monkeypatch, media=media)
+    result = orch.stage()
+    assert result.manifests
+    for manifest in result.manifests:
+        root = manifest.staging_path
+        text = (root / "RESTORE_INSTRUCTIONS.txt").read_text(encoding="utf-8")
+        contents = text[text.index("DISC CONTENTS\n"):]
+        named = set(re.findall(r"^  (\S+?)/?(?:\s|$)", contents, re.MULTILINE))
+        assert named == {p.name for p in root.iterdir()}
 
 
 def test_reserve_is_the_larger_of_configured_and_measured(tmp_path,
