@@ -14,7 +14,9 @@ the old "the table can keep its name" advice led to).
 from __future__ import annotations
 
 import logging
+import sqlite3
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -170,6 +172,53 @@ def test_a_table_named_by_the_catalog_id_is_shown_by_the_catalog_name(
                  "--yes", "--output", str(out)) == 0
     share = (out / f"{PHOTOS}-share-1-card.txt").read_text(encoding="utf-8")
     assert "Backup set : photos\n" in share and PHOTOS not in share
+
+
+def test_a_card_of_a_table_named_by_the_catalog_id_is_recorded(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    """#1217: a split the catalog could not record is recorded from one of
+    its cards with the --repo word LCSAS prints, the table name.  The card
+    has the catalog name, and was refused as another backup set's; a card
+    from before that change has the catalog ID, and is still taken."""
+    pw = tmp_path / "pw"
+    pw.write_text("a long enough password for the test\n")
+    a = archive(tmp_path, [
+        Repo("photos", key=PHOTOS,
+             table=f'password_file = "{pw}"\n{SPLIT_2_OF_3}'),
+        Repo("documents", table=NOT_SPLIT)])
+    out = tmp_path / "shares"
+    card = out / f"{PHOTOS}-share-1-card.txt"
+    with patch("lcsas.cli.commands.key._record_split_by_name",
+               side_effect=sqlite3.OperationalError("database is locked")):
+        assert a.run("password", "split", "--repo", PHOTOS,
+                     "--no-verify-repo", "--output", str(out)) == 1
+    assert (f"password split --repo {PHOTOS} --record-existing "
+            f"--share-file {card}") in caplog.text
+    text = card.read_text(encoding="utf-8")
+    assert "Backup set : photos\n" in text
+    older = tmp_path / "older-card.txt"
+    older.write_text(text.replace("Backup set : photos\n",
+                                  f"Backup set : {PHOTOS}\n"),
+                     encoding="utf-8")
+    other = tmp_path / "other-card.txt"
+    other.write_text(text.replace("Backup set : photos\n",
+                                  "Backup set : documents\n"),
+                     encoding="utf-8")
+
+    def record(path: Path) -> int:
+        return a.run("password", "split", "--repo", PHOTOS,
+                     "--record-existing", "--share-file", str(path))
+
+    rows = "SELECT repo_id, threshold, shares FROM key_escrow"
+    assert record(other) == 1
+    assert "is a card of backup set 'documents'" in caplog.text
+    assert a.sql(rows) == []
+    assert record(card) == 0
+    assert a.sql(rows) == [(PHOTOS, 2, 3)]
+    a.sql("DELETE FROM key_escrow")
+    assert record(older) == 0
+    assert a.sql(rows) == [(PHOTOS, 2, 3)]
 
 
 def test_a_table_named_by_the_catalog_id_keeps_it_when_the_name_is_taken(

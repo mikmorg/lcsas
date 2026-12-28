@@ -908,6 +908,10 @@ def _record_existing_split(args: argparse.Namespace) -> int:
             return 1
         table, catalog_name, unjoined = found
         set_names |= {catalog_name} | ({table} if table else set())
+    else:
+        # #1217: the cards of a table named by its catalog ID have the
+        # name the discs give the set, not the --repo word.
+        set_names.add(_card_set_name(args, config, name))
     section = f"[repos.{table}]" if table is not None else "[defaults]"
     split, cfg_k, cfg_n = config.repo_split(table if table is not None
                                             else name)
