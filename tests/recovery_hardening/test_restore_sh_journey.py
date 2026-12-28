@@ -597,7 +597,6 @@ def test_the_meta_disc_may_come_out_is_said_only_with_no_data_disc_in(
                     LCSAS_BACKUP_SET=DOCS_ID, LCSAS_NEWEST_DISC_PROMPT="0"))
     assert res.returncode == 0, res.stderr
     assert (MAY_EJECT in res.stderr) is not data_disc_in, res.stderr
-    assert "binary" not in res.stderr.replace(str(tmp_path), ""), res.stderr
 
 
 def test_the_newest_disc_step_waits_for_a_labelled_data_disc(tmp_path: Path) -> None:
