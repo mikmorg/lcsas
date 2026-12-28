@@ -499,3 +499,19 @@ def test_the_last_line_says_what_was_not_compared(
     assert main(["meta", "verify", str(meta)]) == 0
     assert caplog.records[-1].getMessage().startswith(
         "Meta disc verify PASSED: ")
+
+
+def test_a_damaged_pin_file_is_a_problem_the_check_names(tmp_path: Path) -> None:
+    """#1223: a strict verify says so once, beside its other findings."""
+    from lcsas.meta.upstream import (
+        check_bundled_upstream,
+        check_dvdisaster_source,
+    )
+
+    recovery = tmp_path / "recovery"
+    recovery.mkdir()
+    (recovery / "UPSTREAM.sha256").write_text("\x00\x00damaged\n")
+    result = check_bundled_upstream(recovery, tmp_path / "cache", (LINUX,))
+    check_dvdisaster_source(tmp_path, result)
+    [problem] = result.problems
+    assert "line 1 is not a pin" in problem

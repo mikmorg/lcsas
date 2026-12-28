@@ -368,23 +368,20 @@ jobs:
         # (the Go original, not rustic, not bundled) is present.  No job
         # installed one, so that gate silently skipped forever: a rustic
         # upstream change that broke stock-restic readability of an LCSAS repo
-        # would have passed CI green.  Pin restic 0.19.0 and verify it against
-        # the SHA-256 already recorded in recovery/UPSTREAM.sha256, read
-        # straight from that manifest so the hash can never drift from the pin.
+        # would have passed CI green.  The version and the SHA-256 are both
+        # read from the restic row of recovery/UPSTREAM.sha256 (#1223), so
+        # this tests the restic the META disc carries.
         run: |
           set -euo pipefail
-          asset="restic_0.19.0_linux_amd64.bz2"
-          # Read the pinned hash from the manifest (repo root is the cwd here);
-          # $2 == <path> skips comment lines and never re-hardcodes the value.
-          expected=$(awk -v a="restic/x86_64-unknown-linux-musl/$asset" \
-            '$2 == a {print $1}' recovery/UPSTREAM.sha256)
-          if [ -z "$expected" ]; then
-            echo "no pinned hash for $asset in recovery/UPSTREAM.sha256" >&2
-            exit 1
-          fi
+          row=$(grep -E '^[0-9a-f]{64}  restic/x86_64-unknown-linux-musl/' \
+            recovery/UPSTREAM.sha256)
+          expected=${row%% *}
+          asset=${row##*/}
+          version=${asset#restic_}
+          version=${version%%_*}
           mkdir -p "$HOME/.local/bin"
           cd "$(mktemp -d)"
-          url="https://github.com/restic/restic/releases/download/v0.19.0/$asset"
+          url="https://github.com/restic/restic/releases/download/v$version/$asset"
           echo "Downloading $url"
           curl -fsSL -o restic.bz2 "$url"
           actual=$(sha256sum restic.bz2 | awk '{print $1}')

@@ -1636,21 +1636,17 @@ class TestPinnedDvdisasterSourceName:
         # No UPSTREAM.sha256 in the recovery dir -> None (builder.py:64).
         assert pinned_dvdisaster_source_name(tmp_path) is None
 
-    def test_skips_malformed_and_non_dvdisaster_lines(self, tmp_path: Path):
-        # A comment, a blank line, a single-field (malformed) line, and a
-        # valid non-dvdisaster pin -> the loop falls through to None
-        # (builder.py:71 the <2-parts continue, builder.py:75 the return).
+    def test_skips_comments_and_other_pins(self, tmp_path: Path):
         (tmp_path / "UPSTREAM.sha256").write_text(
             "# a comment\n"
             "\n"
-            "onlyonefield\n"
-            "deadbeef  rustic/bin/rustic\n"
+            f"{'0' * 64}  rustic/bin/rustic\n"
         )
         assert pinned_dvdisaster_source_name(tmp_path) is None
 
     def test_returns_basename_for_dvdisaster_pin(self, tmp_path: Path):
         (tmp_path / "UPSTREAM.sha256").write_text(
-            "deadbeef  dvdisaster/src/dvdisaster-0.79.5.tar.bz2\n"
+            f"{'0' * 64}  dvdisaster/src/dvdisaster-0.79.5.tar.bz2\n"
         )
         assert (
             pinned_dvdisaster_source_name(tmp_path)
@@ -1685,7 +1681,7 @@ class TestBundleDvdisasterSource:
         recovery.mkdir()
         # UPSTREAM.sha256 present but with NO dvdisaster/src pin.
         (recovery / "UPSTREAM.sha256").write_text(
-            "deadbeef  rustic/bin/rustic\n"
+            f"{'0' * 64}  rustic/bin/rustic\n"
         )
         out = tmp_path / "out"
         out.mkdir()

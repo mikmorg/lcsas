@@ -28,6 +28,7 @@ import io
 import json
 import os
 import posixpath
+import re
 import tarfile
 import zipfile
 from dataclasses import dataclass, field
@@ -96,22 +97,31 @@ def default_cache_root() -> Path:
     return Path.home() / ".cache" / "lcsas" / "recovery-binaries"
 
 
+#: A row, as sha256sum writes it.  fetch_upstream.sh has the same rule.
+_PIN_ROW = re.compile(r"([0-9a-f]{64})  ([^/ ]+)/([^/ ]+)/([^/ ]+)")
+
+
 def read_upstream_pins(manifest: Path) -> list[UpstreamPin]:
-    """Parse UPSTREAM.sha256.  Empty when the file is absent."""
+    """Parse UPSTREAM.sha256.  Empty when the file is absent.
+
+    Raises UpstreamError on a line that is neither a pin, a comment nor
+    empty.  It used to be skipped, so a pin with a typing mistake was the
+    same as no pin (#1223).
+    """
     if not manifest.is_file():
         return []
     pins: list[UpstreamPin] = []
-    for line in manifest.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
+    text = manifest.read_text(encoding="utf-8", errors="replace")
+    for number, line in enumerate(text.splitlines(), start=1):
         if not line or line.startswith("#"):
             continue
-        parts = line.split()
-        if len(parts) < 2:
-            continue
-        rel = parts[-1].split("/")
-        if len(rel) != 3:
-            continue
-        pins.append(UpstreamPin(parts[0].lower(), rel[0], rel[1], rel[2]))
+        row = _PIN_ROW.fullmatch(line)
+        if row is None:
+            raise UpstreamError(
+                f"{manifest} line {number} is not a pin (<SHA-256>, two "
+                f"spaces, <category>/<target>/<file>): {line!r}"
+            )
+        pins.append(UpstreamPin(*row.groups()))
     return pins
 
 
@@ -485,8 +495,13 @@ def check_dvdisaster_source(
     ``--allow-no-dvdisaster-source``, or before discs said so, has it
     listed in ``not_on_disc``.
     """
-    pin = dvdisaster_source_pin(
-        read_upstream_pins(disc_root / "recovery" / "UPSTREAM.sha256"))
+    try:
+        pin = dvdisaster_source_pin(
+            read_upstream_pins(disc_root / "recovery" / "UPSTREAM.sha256"))
+    except UpstreamError as exc:
+        if str(exc) not in result.problems:  # check_bundled_upstream's too
+            result.problems.append(str(exc))
+        return
     if pin is None:
         return
     rel = f"{DVDISASTER_SOURCE_SUBDIR}/{pin.filename}"
@@ -535,7 +550,12 @@ def check_bundled_upstream(
         if any((recovery_root / "bin" / t).is_dir() for t in targets):
             result.unchecked.append("recovery/UPSTREAM.sha256 (absent)")
         return result
-    pins = read_upstream_pins(pin_file)
+    try:
+        pins = read_upstream_pins(pin_file)
+    except UpstreamError as exc:
+        # A damaged disc: one more problem, beside the manifest's.
+        result.problems.append(str(exc))
+        return result
     for target in targets:
         bin_dir = recovery_root / "bin" / target
         if not bin_dir.is_dir():
