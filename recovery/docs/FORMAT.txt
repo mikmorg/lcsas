@@ -25,13 +25,15 @@ KEY FILE
       "hostname": "...",
       "username": "...",
       "kdf": "scrypt",
-      "N":     32768,
+      "N":     131072,
       "r":     8,
       "p":     1,
       "salt":  "<base64>",
       "data":  "<base64>"
     }
 
+  - N, r and p are the scrypt cost: use the numbers in the file.  rustic
+    0.11 writes the ones above (N=2^17); restic writes about N=2^15.
   - The "salt" field is the scrypt salt (typically 32 random bytes).
   - The "data" field is the AEAD-encrypted master key (JSON form):
        { "encrypt": "<b64 32 bytes>",

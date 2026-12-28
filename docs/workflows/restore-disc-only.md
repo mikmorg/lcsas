@@ -600,7 +600,7 @@ All symbol references below are to
 
 1. **Master-key derivation (per repository, once).** Open a JSON file from
    `metadata/<repo>/keys/` and run scrypt with the params it embeds
-   (`N`, `r`, `p`, default `N=32768, r=8, p=1`)
+   (`N`, `r`, `p`; rustic writes `N=131072, r=8, p=1`)
    (`_load_master_key()`).
 2. **Divide the 64-byte derived key** into a 32-byte AES-256 key, a
    16-byte AES-128 key for Poly1305 nonce encryption, and a 16-byte
