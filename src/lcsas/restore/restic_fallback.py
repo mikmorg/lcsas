@@ -103,21 +103,13 @@ def visible_text(text: str) -> str:
 # ── Progress reporting tunables ──────────────────────────────────
 #
 # Tier-3 restore is slow (a few MB/s at best).  An heir watching a quiet
-# terminal can't tell "frozen" from "still working", so we emit a
-# periodic status line whenever EITHER threshold is reached:
-#
-#   * _PROGRESS_FILES_INTERVAL files have been restored since last emit, OR
-#   * _PROGRESS_BYTES_INTERVAL bytes have been written since last emit.
-#
-# These are module-level so tests can monkeypatch them down to fire
-# on a tiny synthetic repository.  Set environment variable LCSAS_PROGRESS=0
-# to silence progress output entirely.
-_PROGRESS_FILES_INTERVAL = 50
-_PROGRESS_BYTES_INTERVAL = 64 * 1024 * 1024  # 64 MiB
-# #967: and by time, checked after every blob, so a slow restore is
-# never silent (the reviewer saw 9 MB in 75 s with no line): the first
-# line once _PROGRESS_FIRST_SECONDS have passed, then one every
-# _PROGRESS_SECONDS, each with the time left at the rate so far.
+# terminal can't tell "frozen" from "still working", so a status line is
+# printed by time (#967), checked after every blob and file: the first
+# once _PROGRESS_FIRST_SECONDS have passed, then one every
+# _PROGRESS_SECONDS, each with the time left at the rate so far.  Tier 1
+# has the same times (tree.c).  (#1303: not also for every 50 files or
+# 64 MB, which filled the screen of a fast restore.)  Set environment
+# variable LCSAS_PROGRESS=0 to silence progress output entirely.
 _PROGRESS_FIRST_SECONDS = 5.0
 _PROGRESS_SECONDS = 30.0
 #: The pure-Python AES's speed, for the estimate said before the
@@ -2237,8 +2229,6 @@ class PurePythonRestorer:
         self._progress_total_files: int = 0
         self._progress_done_files: int = 0
         self._progress_done_bytes: int = 0
-        self._progress_last_emit_files: int = 0
-        self._progress_last_emit_bytes: int = 0
         # #967: the bytes of the files to restore (from the count pass),
         # when the restore pass started, and when a line was last said.
         self._progress_total_bytes: int = 0
@@ -2320,8 +2310,6 @@ class PurePythonRestorer:
         # blobs, so the cost is negligible relative to the restore.
         self._progress_done_files = 0
         self._progress_done_bytes = 0
-        self._progress_last_emit_files = 0
-        self._progress_last_emit_bytes = 0
         self._progress_total_files = 0
         self._progress_total_bytes = 0
         self._progress_emitted = False
@@ -3393,12 +3381,12 @@ class PurePythonRestorer:
         return [(snap, tree_missing(snap.tree)) for snap in self._snapshots]
 
     def _emit_progress(self, *, force: bool = False) -> None:
-        """Emit a progress line to stderr if a threshold has been hit.
+        """Emit a progress line to stderr if one is due.
 
         No-op when ``LCSAS_PROGRESS=0`` is set in the environment.
 
         Args:
-            force: Bypass the threshold check (used for the final
+            force: Whether or not one is due (used for the final
                 100% line at end of restore).
         """
         if not self._progress_enabled:
@@ -3406,17 +3394,10 @@ class PurePythonRestorer:
 
         done_files = self._progress_done_files
         done_bytes = self._progress_done_bytes
-        delta_files = done_files - self._progress_last_emit_files
-        delta_bytes = done_bytes - self._progress_last_emit_bytes
         now = time.monotonic()
         wait = (_PROGRESS_SECONDS if self._progress_emitted
                 else _PROGRESS_FIRST_SECONDS)
-        timed = (delta_files > 0 or delta_bytes > 0) and (
-            now - self._progress_last_emit_time >= wait)
-        if not force and not timed and (
-            delta_files < _PROGRESS_FILES_INTERVAL
-            and delta_bytes < _PROGRESS_BYTES_INTERVAL
-        ):
+        if not force and now - self._progress_last_emit_time < wait:
             return
 
         # Skip the force-emit if no files have been restored yet — no
@@ -3442,8 +3423,6 @@ class PurePythonRestorer:
         else:
             _log(f"Progress: {done_files} files restored, {mb:.1f} MB{of}.")
 
-        self._progress_last_emit_files = done_files
-        self._progress_last_emit_bytes = done_bytes
         self._progress_last_emit_time = now
         self._progress_emitted = True
 

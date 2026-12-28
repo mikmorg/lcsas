@@ -1888,6 +1888,55 @@ static void test_1008_progress_lines(void)
     lcsas_progress_start(NULL);
 }
 
+/* The progress lines `p` prints when it is asked `times` times whether
+ * one is due: counted off a file put in the place of stderr. */
+static int
+timed_lines(lcsas_progress *p, int times)
+{
+    FILE *log = tmpfile();
+    char line[256];
+    int n = 0;
+    int saved = dup(2);
+    fflush(stderr);
+    if (log == NULL || saved < 0) return -1;
+    dup2(fileno(log), 2);
+    while (times-- > 0) lcsas_progress_tick(p, 1000);
+    fflush(stderr);
+    dup2(saved, 2);
+    close(saved);
+    rewind(log);
+    while (fgets(line, sizeof line, log) != NULL) {
+        if (strstr(line, "[lcsas-restore] progress: ") != NULL) n++;
+    }
+    fclose(log);
+    return n;
+}
+
+static void test_1303_progress_by_time(void)
+{
+    /* Not by the number of blobs: a line after 5 seconds, then one
+     * every 30.  The time of the last line is moved back, not waited
+     * for. */
+    lcsas_progress p;
+    int n[5];
+    lcsas_progress_init(&p);
+    n[0] = timed_lines(&p, 500);        /* no time has passed */
+    p.last_line = time(NULL) - 6;
+    n[1] = timed_lines(&p, 500);        /* the first: after 5 s */
+    p.last_line = time(NULL) - 15;
+    n[2] = timed_lines(&p, 500);        /* the next: not after 15 s */
+    p.last_line = time(NULL) - 31;
+    n[3] = timed_lines(&p, 500);        /* but after 30 s */
+    p.last_line = time(NULL) + 7200;    /* the clock was set back 2 h */
+    n[4] = timed_lines(&p, 500);
+    if (n[0] != 0 || n[1] != 1 || n[2] != 0 || n[3] != 1 || n[4] != 0
+            || p.last_line > time(NULL)) {
+        fprintf(stderr, "FAIL 1303 progress by time: %d %d %d %d %d\n",
+                n[0], n[1], n[2], n[3], n[4]);
+        fails++;
+    }
+}
+
 static void test_909_quit_stops(void)
 {
     /* 'q' at the disc prompt (the locator's reader_quit): the walk
@@ -3045,6 +3094,7 @@ int main(void)
     test_909_root_listing_fails();
     test_1008_counts();
     test_1008_progress_lines();
+    test_1303_progress_by_time();
     test_1134_skip_unreadable();
     test_909_quit_stops();
     test_909_hardlink_not_to_failed_file();

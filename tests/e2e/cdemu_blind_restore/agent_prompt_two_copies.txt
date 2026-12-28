@@ -270,7 +270,8 @@ them interleaved with normal output.
       [lcsas-restore] progress: N of M files, X of Y MB
       N counts the files restored so far, of M in the backup.
       The first progress line is emitted at 0 before any
-      disc is read.  Do NOT treat silence for up to 60 seconds
+      disc is read, the next after 5 seconds, then one every
+      30 seconds.  Do NOT treat silence for up to 60 seconds
       as a hang — slow optical drives can take that long between
       progress lines.
 

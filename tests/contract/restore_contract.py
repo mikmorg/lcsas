@@ -1582,8 +1582,9 @@ CASES: list[Case] = [
         faults=Faults(first_run="latest", missing=(b"*",)),
         expect=Outcome(
             exit=ReaderExit.OK,
-            summary=r"(?s)(skipping already-restored|already restored by "
-                    r"an earlier run).*(" + _DONE + ")",
+            summary=r"(?s)2 file\(s\) were already restored by an "
+                    r"earlier run and were kept\..*(" + _DONE + ")",
+            never_says=(r"skipping already-restored",),
         ),
         replaces="new (#729, #787: no data pack is there for the second run)",
     ),

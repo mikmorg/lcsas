@@ -17,10 +17,9 @@ What this test catches:
   - A regression that breaks the ``LCSAS_PROGRESS=0`` escape hatch
     (operators must be able to silence the chatter on quiet hosts).
 
-The test deliberately monkeypatches the file/byte thresholds down so
-the tiny synthetic repo (2 files, ~30 bytes) trips the threshold.  In
-production the defaults are intentionally chunkier so progress isn't
-spammy on a normal restore.
+A line comes by time: after 5 seconds, then every 30 (#967, #1303).  The
+tests set those times to 0, or move the clock, so that a tiny synthetic
+repo (2 files, ~30 bytes) prints one.
 """
 
 from __future__ import annotations
@@ -56,9 +55,9 @@ _PROGRESS_RE = re.compile(
 
 def test_progress_line_emitted_during_restore(tmp_path, capsys, monkeypatch):
     """A progress line lands on stderr between the start and end banners."""
-    # Force the thresholds down so the 2-file synthetic repo trips them.
-    monkeypatch.setattr(restic_fallback, "_PROGRESS_FILES_INTERVAL", 1)
-    monkeypatch.setattr(restic_fallback, "_PROGRESS_BYTES_INTERVAL", 1)
+    # A line is always due.
+    monkeypatch.setattr(restic_fallback, "_PROGRESS_FIRST_SECONDS", 0.0)
+    monkeypatch.setattr(restic_fallback, "_PROGRESS_SECONDS", 0.0)
     # Keep progress enabled regardless of host env.
     monkeypatch.setenv("LCSAS_PROGRESS", "1")
 
@@ -86,10 +85,9 @@ def test_progress_line_emitted_during_restore(tmp_path, capsys, monkeypatch):
 
 def test_progress_silenced_by_env_var(tmp_path, capsys, monkeypatch):
     """LCSAS_PROGRESS=0 fully silences the progress output."""
-    # Even with thresholds set to fire on every file, the env-var gate
-    # should suppress the output.
-    monkeypatch.setattr(restic_fallback, "_PROGRESS_FILES_INTERVAL", 1)
-    monkeypatch.setattr(restic_fallback, "_PROGRESS_BYTES_INTERVAL", 1)
+    # A line is always due, but the env-var gate suppresses it.
+    monkeypatch.setattr(restic_fallback, "_PROGRESS_FIRST_SECONDS", 0.0)
+    monkeypatch.setattr(restic_fallback, "_PROGRESS_SECONDS", 0.0)
     monkeypatch.setenv("LCSAS_PROGRESS", "0")
 
     repo = _build_test_repo(tmp_path)
@@ -104,7 +102,7 @@ def test_progress_silenced_by_env_var(tmp_path, capsys, monkeypatch):
 
 def test_progress_final_line_at_completion(tmp_path, capsys, monkeypatch):
     """The last progress line reports the full N/N total, not a partial."""
-    # Use default thresholds (which won't fire on a tiny repo) so the
+    # Use the default times (a tiny repo is done before the first) so the
     # ONLY progress line comes from the force-emit at the end.  That
     # final line must show all files done, not e.g. 1/2.
     monkeypatch.setenv("LCSAS_PROGRESS", "1")
@@ -148,10 +146,8 @@ def _clock(monkeypatch, step: float) -> None:
 
 def test_a_slow_restore_says_progress_by_time_with_the_time_left(
         tmp_path, capsys, monkeypatch):
-    """#967: below every file and byte threshold (the defaults, on a
-    2-file repository), a slow restore still prints a line once the
-    first-line delay has passed, saying of how much and how long is
-    left at the rate so far.  The reviewer saw 9 MB in 75 s with no
+    """#967: a slow restore prints a line once the first-line delay has
+    passed, saying of how much and how long is left at the rate so far.  The reviewer saw 9 MB in 75 s with no
     line at all.  The clock here moves 10 s per reading."""
     monkeypatch.setenv("LCSAS_PROGRESS", "1")
     _clock(monkeypatch, 10.0)
@@ -170,17 +166,20 @@ def test_a_slow_restore_says_progress_by_time_with_the_time_left(
 
 def test_a_fast_restore_is_not_chattier(tmp_path, capsys, monkeypatch):
     """#967: under the first-line delay (the clock barely moves) only
-    the final 100% line is printed, as before."""
+    the final 100% line is printed.  #1303: however many files there are
+    (it was a line for every 50 files or 64 MB too)."""
+    from tests.unit.tier3_repo_builder import build_repo
+
     monkeypatch.setenv("LCSAS_PROGRESS", "1")
     _clock(monkeypatch, 0.001)
 
-    repo = _build_test_repo(tmp_path)
+    repo = build_repo(tmp_path, {f"f{i:03d}": b"x%d" % i for i in range(120)})
     restorer = PurePythonRestorer(repo, password=PASSWORD)
     restorer.restore(target=tmp_path / "restored")
 
     err = capsys.readouterr().err
     lines = [ln for ln in err.splitlines() if "Progress:" in ln]
-    assert len(lines) == 1 and "2/2 files restored" in lines[0], err
+    assert len(lines) == 1 and "120/120 files restored" in lines[0], err
     assert "left" not in lines[0], err
 
 
@@ -217,8 +216,8 @@ def test_standalone_bundle_includes_progress_code():
     compile(bundle, "<python_reader.py>", "exec")
 
     for sentinel in (
-        "_PROGRESS_FILES_INTERVAL",
-        "_PROGRESS_BYTES_INTERVAL",
+        "_PROGRESS_FIRST_SECONDS",
+        "_PROGRESS_SECONDS",
         "_emit_progress",
         "_count_files",
         "LCSAS_PROGRESS",
@@ -250,8 +249,8 @@ def test_progress_default_on_for_truthy_envs(env_value, tmp_path, capsys, monkey
     Defensive: an operator setting LCSAS_PROGRESS to anything other
     than "0" (including unset) must continue to see progress output.
     """
-    monkeypatch.setattr(restic_fallback, "_PROGRESS_FILES_INTERVAL", 1)
-    monkeypatch.setattr(restic_fallback, "_PROGRESS_BYTES_INTERVAL", 1)
+    monkeypatch.setattr(restic_fallback, "_PROGRESS_FIRST_SECONDS", 0.0)
+    monkeypatch.setattr(restic_fallback, "_PROGRESS_SECONDS", 0.0)
     if env_value == "":
         monkeypatch.delenv("LCSAS_PROGRESS", raising=False)
     else:

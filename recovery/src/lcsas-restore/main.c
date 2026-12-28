@@ -881,6 +881,11 @@ main(int argc, char **argv)
             rc = EXIT_DISK_FULL;
             goto out;
         }
+        /* #1227: the Python reader's words. */
+        if (progress.files_kept > 0)
+            fprintf(stderr,
+                    "[lcsas-restore] %llu file(s) were already restored by "
+                    "an earlier run and were kept.\n", progress.files_kept);
         if (tree_rc == LCSAS_TREE_INCOMPLETE) {
             /* Issue #781: the walk finished, but some items were not
              * restored (each one is named above).  Not 0, so the

@@ -2103,13 +2103,15 @@ main(void)
         }
 
         /* Re-run tree_restore: should be idempotent (Issue #92 resume).
-         * The "already restored, skipping" code path in tree.c
-         * (lines 114-119) must trigger because the target file exists
-         * with the expected size. */
+         * The "skipping already-restored" code path in tree.c must
+         * trigger because the target file exists with the expected
+         * size; each such file is named with --verbose only (#1227). */
+        lcsas_verbose = 1;
         rc = lcsas_tree_restore(
             repo, &mk, &ix, FIXTURE_TREE_BLOB_HEX, target, target,
             NULL, NULL
         );
+        lcsas_verbose = 0;
         if (rc != 0) {
             fprintf(stderr, "FAIL: tree_restore re-run rc=%d\n", rc);
             fails++;
