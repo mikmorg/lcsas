@@ -82,3 +82,21 @@ def test_exit_64_is_not_explained_by_a_disc_for_one_machine() -> None:
     six machines; "an aarch64 META disc" does not exist."""
     text = (RECOVERY_DOCS / "RESTORE.txt").read_text(encoding="utf-8")
     assert "aarch64 META disc" not in text
+
+
+def test_windows_guide_says_how_long_and_where_the_copies_go() -> None:
+    """#1302 (steady-state-scale-4): the Windows guide gave no disc count
+    and no time, and named the variable that moves the copies off drive
+    C: only under "ITEMS NOT RESTORED"."""
+    text = (RECOVERY_DOCS / "RESTORE_WINDOWS.txt").read_text(encoding="utf-8")
+    assert text.count("\nHOW LONG AND HOW MUCH SPACE\n") == 1
+    section = text.split("\nHOW LONG AND HOW MUCH SPACE\n", 1)[1].split("\n\u2500")[0]
+    assert "you put each data disc in about once" in _flat(section)
+    assert "minutes" in section
+    assert "        set LCSAS_PACK_CACHE_DIR=E:" in section
+    assert "does not delete a folder you named yourself" in _flat(section)
+    script = (REPO_ROOT / "recovery" / "scripts" / "restore.bat").read_text(
+        encoding="utf-8")
+    assert "if not defined LCSAS_PACK_CACHE_DIR (" in script
+    need = text.split("You DO need:", 1)[1].split("QUICK START", 1)[0]
+    assert "HOW LONG AND HOW MUCH SPACE" in need

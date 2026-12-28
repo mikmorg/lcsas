@@ -187,8 +187,9 @@ layout) or several.
   that. When a drive is short it gives the numbers and, as the size is
   an estimate, asks `Carry on anyway? [y/N]`: `y` goes on, anything
   else stops. `LCSAS_SKIP_SPACE_CHECK=1` skips
-  the check; `RESTORE_WINDOWS.txt` ("DESTINATION FOLDER NOTES")
-  explains it.
+  the check; `RESTORE_WINDOWS.txt` ("RESTORE FOLDER NOTES")
+  explains it, and "HOW LONG AND HOW MUCH SPACE" there says how to put
+  the pack cache on another drive.
 
 **Steps:**
 

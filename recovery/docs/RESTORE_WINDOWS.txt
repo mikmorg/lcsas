@@ -28,7 +28,7 @@ You DO need:
     the size of the files you restore.  That restores every backup
     set with each disc put in about once.  One backup set needs about
     twice its own size: the files, and the restore's copy of what it
-    reads from the discs (see "RESTORE FOLDER NOTES" below).
+    reads from the discs (see "HOW LONG AND HOW MUCH SPACE" below).
     START_HERE.txt on the META disc may give
     an estimate of the archive's size.
 
@@ -321,10 +321,10 @@ not used and not copied; one line says so.  So is a disc of this
 archive burned before this backup set was added; its line calls it an
 older disc of this archive.
 
-The first time the restore reads from a data disc, it copies all of
-that disc's packs to this computer, so you put each disc in about
-once.  The copy sits in the tools folder (usually on drive C:) and
-is deleted when the restore has finished.
+The first time the restore reads from a data disc, it copies what it
+needs from it to this computer, so you put each disc in about once.
+The copy sits in the tools folder (usually on drive C:) and is deleted
+when the restore has finished.
 
 ────────────────────────────────────────────────────────────────────
 A DISC IS MISSING OR WILL NOT READ
@@ -931,7 +931,8 @@ RESTORE FOLDER NOTES
     room to spare, it copies the other backup sets on those discs as
     well, so that restoring another one needs no disc again; when
     there is not, it says so once.  The copy is deleted when the
-    restore has finished.
+    restore has finished.  To put it on another drive, see "HOW LONG
+    AND HOW MUCH SPACE" below.
 
   * If the original archive has more data than you have free disk
     space, the restore would fail partway through.  restore.bat
@@ -1057,6 +1058,34 @@ RESTORE FOLDER NOTES
     they had in the backup.  lcsas-restore.exe before rc15 left the
     date of the restore on them; a resume over a folder an older
     release restored writes those files once more.
+
+────────────────────────────────────────────────────────────────────
+HOW LONG AND HOW MUCH SPACE
+────────────────────────────────────────────────────────────────────
+
+  * Discs: you put each data disc in about once, however many backups
+    there are.
+
+  * Time: a full 25 GB disc takes about 15 minutes to read, and a
+    restore of 20 GB from one disc took about 27 minutes in all.  Count
+    about half an hour for each full 25 GB disc, and about four times
+    that for a 100 GB disc.  A slow drive or a scratched disc takes
+    longer.
+
+  * Space: the files need the size of the backup set, and the copy of
+    what is read from the discs needs about the same again.  The other
+    backup sets on the discs are copied too only when the drive has
+    room to spare.
+
+  * The copy goes to the tools folder, usually on drive C:.  When C: is
+    small, put it on another drive, for example a USB disk E:.  Open a
+    Command Prompt and type (D: is the drive of the META disc):
+
+        set LCSAS_PACK_CACHE_DIR=E:\lcsas-packs
+        D:\restore.bat
+
+    restore.bat does not delete a folder you named yourself: delete it
+    when the restore has finished.
 
 ────────────────────────────────────────────────────────────────────
 ITEMS NOT RESTORED
