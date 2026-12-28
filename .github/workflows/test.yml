@@ -181,7 +181,9 @@ jobs:
         # #1223: a skip ceiling more than 2 above the skips fails now (this
         # one was 10 over 3).  PR run of #1320 (2026-12-23): 4 skipped, two
         # visudo variants, the release-tag check and the reach check.
-        run: python3 scripts/ci_min_passed.py /tmp/unit.xml --min-passed 7757 --max-skipped 4 --max-xfailed 0
+        # rc18 round 1, PR run of #1337 (2026-12-28): 8182 passed, 4 skipped.
+        # --min-passed 8018 (2% below).
+        run: python3 scripts/ci_min_passed.py /tmp/unit.xml --min-passed 8018 --max-skipped 4 --max-xfailed 0
 
       - name: Lifecycle reach check (without --cov)
         # test_every_status_write_is_reached_by_a_row traces the status

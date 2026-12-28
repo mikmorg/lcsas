@@ -40,6 +40,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import threading
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -265,6 +266,37 @@ class _Ran:
     argv: list[list[str]]
 
 
+def _wine_cmd(argv: list[str], env: dict[str, str], cwd: Path,
+              folder: str, password: str | None) -> tuple[int, str]:
+    """Run it; return the exit code and what it said.  The password is
+    sent only once its prompt is out: wine's ``set /p`` takes everything
+    that is in the pipe as one answer."""
+    if password is None:
+        res = subprocess.run(argv, input=folder, env=env, cwd=cwd,
+                             capture_output=True, text=True, errors="replace",
+                             timeout=180)
+        return res.returncode, res.stdout + res.stderr
+    proc = subprocess.Popen(argv, env=env, cwd=cwd, bufsize=0,
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT)
+    assert proc.stdin is not None and proc.stdout is not None
+    stop = threading.Timer(180, proc.kill)
+    stop.start()
+    try:
+        proc.stdin.write(folder.encode())
+        seen = b""
+        while b"Password: " not in seen:
+            chunk = os.read(proc.stdout.fileno(), 4096)
+            if not chunk:
+                break
+            seen += chunk
+        rest, _ = proc.communicate(password.encode())
+    finally:
+        stop.cancel()
+    out = (seen + rest).decode("utf-8", "replace").replace("\r\n", "\n")
+    return proc.returncode, out
+
+
 def _run(rig: _Rig, meta: _Meta, drives: dict[str, Path],
          env_extra: dict[str, str] | None = None, *,
          args: tuple[str, ...] = (), tools_name: str | None = None,
@@ -294,15 +326,13 @@ def _run(rig: _Rig, meta: _Meta, drives: dict[str, Path],
                 "LCSAS_FORCE_NONEMPTY_RESTORE_FOLDER", "LCSAS_PACK_CACHE_DIR",
                 "LCSAS_TIER_FALLBACK", "LCSAS_RELOCATED"):
         env.pop(var, None)
-    answers = "E:\\restored\n"
     if type_password:
         env.pop("LCSAS_PASSWORD")
-        answers += PASSWORD + "\n"
     env.update(env_extra or {})
-    res = subprocess.run(
+    rc, out = _wine_cmd(
         ["wine", "cmd", "/c", "E:\\recovery\\scripts\\restore.bat", *args],
-        input=answers, env=env, cwd=wine.prefix / "drive_c",
-        capture_output=True, text=True, errors="replace", timeout=180)
+        env, wine.prefix / "drive_c", "E:\\restored\n",
+        PASSWORD + "\n" if type_password else None)
     argv_file = meta.bindir / "rustic-static.argv"
     calls: list[list[str]] = []
     if argv_file.is_file():
@@ -313,8 +343,7 @@ def _run(rig: _Rig, meta: _Meta, drives: dict[str, Path],
                 call = []
             else:
                 call.append(line)
-    return _Ran(rc=res.returncode, out=res.stdout + res.stderr,
-                tools=wine.prefix / "drive_c" / name, argv=calls)
+    return _Ran(rc=rc, out=out, tools=wine.prefix / "drive_c" / name, argv=calls)
 
 
 def _no_tier2_folder(ran: _Ran) -> list[Path]:
