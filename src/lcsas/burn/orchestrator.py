@@ -50,7 +50,7 @@ from lcsas.config.media import (
     largest_media_type,
     media_type_text,
 )
-from lcsas.config.restage import restage_command, stage_command
+from lcsas.config.restage import stage_command
 from lcsas.config.settings import LCSASConfig, RepositoryConfig
 from lcsas.config.table_join import Reads, TableJoin
 from lcsas.db.label_mark import (
