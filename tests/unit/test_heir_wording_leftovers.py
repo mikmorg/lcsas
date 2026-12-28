@@ -208,7 +208,7 @@ def _bat_retired_sentence() -> str:
     for ln in lines[at:]:
         if ln == "goto :eof":
             break
-        if ln.startswith("echo   ") and "None of its backups" not in ln:
+        if ln.startswith("echo   "):
             said.append(ln[len("echo "):])
     return _flat(" ".join(said).replace("!RT_NAME!", "photos")
                  .replace("!RT_DATE!", "2026-03-02")
@@ -240,6 +240,29 @@ def test_both_scripts_print_the_same_retired_sentence() -> None:
     assert sh == _flat(want), sh
     assert bat == _flat(want), bat
     assert re.fullmatch(_RETIRED_SENTENCE, bat), bat
+
+
+def test_both_scripts_say_the_same_of_a_retired_set_with_no_disc() -> None:
+    """#1217: a "-" label is also a set whose discs were all recorded lost
+    or deprecated.  An heir may still find one, so neither script says
+    that no disc holds its backups: they say to use it."""
+    bat = RESTORE_BAT.read_text(encoding="utf-8")
+    bat = bat[bat.index("\n:say_retired\n"):bat.index("\n:say_foreign\n")]
+    sh = RESTORE_SH.read_text(encoding="utf-8")
+    sh = sh[sh.index("\nsay_retired() {"):sh.index("\nsay_retired_disc() {")]
+    sh = sh[:sh.index("    else\n")]
+    said = {
+        "restore.bat": " ".join(re.findall(
+            r"^if not defined RT_LABEL echo +(.*)$", bat, re.M)
+        ).replace("!RT_NAME!", "photos"),
+        "restore.sh": " ".join(re.findall(
+            r"printf '  ([^']*?)\\n'", sh)).replace("%s", "photos"),
+    }
+    want = _flat("photos: retired.  The archive lists no disc in service for "
+                 "it.  If you have discs of it, use the highest-numbered one "
+                 "you have as the newest data disc.")
+    assert {k: _flat(v) for k, v in said.items()} == {
+        "restore.bat": want, "restore.sh": want}
 
 
 def test_restore_bat_retired_lines_have_no_parentheses() -> None:

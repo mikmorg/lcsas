@@ -2128,7 +2128,12 @@ say_retired() {
     # The name is text off a disc: printed as data with %s (#606).
     printf '\nA retired backup set:\n' >&2
     if [ -z "$_sy_lab" ] || [ "$_sy_lab" = - ]; then
-        printf '  %s: retired.  None of its backups is on a disc.\n' "$_sy_name" >&2
+        # "-": its discs are all out of service, or it was never burned
+        # (#1217).  One may still be in the drive now, so say to use it.
+        printf '  %s: retired.  The archive lists no disc in service for it.\n' \
+               "$_sy_name" >&2
+        printf '  If you have discs of it, use the highest-numbered one you have\n' >&2
+        printf '  as the newest data disc.\n' >&2
     else
         printf '  %s: retired after %s.  Its backups are on the discs\n' \
                "$_sy_name" "$_sy_date" >&2
