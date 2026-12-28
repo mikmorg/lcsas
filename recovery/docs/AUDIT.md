@@ -217,11 +217,11 @@ the fix.
 
 ### Phase 14.2 — filename normalization parity (issue #195)
 
-Tier-1's `lcsas_path_safe_name` (`path.c`) rejects names with a
-leading `/`, empty segments (`//`), and `..` segments.  These
-rules are unit-pinned in `recovery/tests/test_path.c` (`dotdot`,
-`dotdot-start`, `dotdot-passwd`, `absolute`, `abs-bare`,
-`trailing-slash`, `dotdot-trail`, `empty`).  The `gen_fixture.py`
+Tier-1's `lcsas_name_refusal` (`path.c`) refuses a decoded name that is
+empty, `.` or `..`, or that holds a `/` or a NUL byte, so a name is
+always one entry of its folder.  These rules are unit-pinned in
+`recovery/tests/test_path.c` (`empty`, `dot`, `dotdot`, `slash`,
+`absolute`, `escape`, `trail`, `nul`).  The `gen_fixture.py`
 restic-format fixture used by `test_repo.c` already injects
 malicious node names (`"../escape"`, `"foo/bar"`, evil symlink
 `"../../../etc/passwd"`) and the test asserts none of them

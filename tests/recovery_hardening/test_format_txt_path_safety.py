@@ -5,12 +5,12 @@ audits the tier-1 binary against.  Two PATH SAFETY claims drifted from
 the code (T1C-03):
 
   (a) The spec said symlinks with ABSOLUTE linktargets are REJECTED, but
-      lcsas_path_safe_symlink deliberately *allows* any absolute target
-      (issue #187, for rustic/tier-2 parity).  The doc must say absolute
+      the tree walk restores every link as stored (issues #187, #782,
+      for rustic/tier-2 parity).  The doc must say absolute
       targets are restored as-is with NO containment guarantee, not that
       they are rejected.
   (b) The spec said names containing NUL bytes are REJECTED.  This is now
-      enforced (decode_path_component length-checks the decoded string),
+      enforced (lcsas_name_refusal, path.c, checks the decoded name),
       so the NUL-rejection claim must REMAIN in the spec.
 
 This is the FORMAT.txt-specific leg of the system-wide docs-vs-reality
@@ -54,7 +54,7 @@ def test_absolute_symlinks_documented_as_restored_not_rejected() -> None:
     assert "restored as-is" in section, (
         "FORMAT.txt PATH SAFETY no longer states that absolute symlink "
         "targets are 'restored as-is'.  The binary allows absolute "
-        "targets (path.c, issue #187); the spec must say so."
+        "targets (tree.c, issues #187, #782); the spec must say so."
     )
     assert "containment" in section and "not" in section, (
         "FORMAT.txt PATH SAFETY must note that containment is NOT "
@@ -76,10 +76,24 @@ def test_absolute_symlinks_documented_as_restored_not_rejected() -> None:
 
 def test_nul_in_names_still_rejected() -> None:
     """PATH SAFETY must still claim NUL bytes in names are rejected —
-    decode_path_component now enforces this (T1C-03)."""
+    lcsas_name_refusal enforces this (T1C-03)."""
     section = _path_safety_section().lower()
     assert "nul" in section and "reject" in section, (
         "FORMAT.txt PATH SAFETY must still state that names containing "
         "NUL bytes are REJECTED — the binary enforces this via "
-        "decode_path_component (T1C-03)."
+        "lcsas_name_refusal (T1C-03)."
     )
+
+
+def test_every_check_path_h_declares_is_one_the_binary_runs() -> None:
+    """#1228: path.c kept checks of a whole path and of a link's target
+    that nothing but their own tests called, under a header that said the
+    restore relied on them."""
+    src = REPO_ROOT / "recovery" / "src" / "lcsas-restore"
+    header = re.sub(r"/\*.*?\*/", "", (src / "path.h").read_text(), flags=re.S)
+    declared = re.findall(r"\b(lcsas_\w+)\(", header)
+    assert "lcsas_name_refusal" in declared, declared
+    callers = "".join(f.read_text() for f in src.glob("*.c")
+                      if f.name != "path.c")
+    unused = [name for name in declared if f"{name}(" not in callers]
+    assert not unused, f"path.h declares checks no restore runs: {unused}"
