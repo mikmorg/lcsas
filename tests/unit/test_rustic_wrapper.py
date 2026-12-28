@@ -144,13 +144,13 @@ class TestRestore:
         assert str(target) in cmd
 
 
-class TestPasswordPathMasking:
-    """Tests for password-path masking in exceptions (R3-H6)."""
+class TestPasswordPathInErrors:
+    """#1220: the path of the password file is no secret, and an error
+    that hides it does not say which file was wrong."""
 
     @patch("lcsas.rustic.wrapper.subprocess.run")
-    def test_exception_masks_password_path_in_stderr(self, mock_run, runner):
-        """Password path should be masked in stderr of the raised exception."""
-        pw_file = Path("/very/secret/password/file.txt")
+    def test_the_error_names_the_password_file(self, mock_run, runner):
+        pw_file = Path("/keys/family.key")
         exc = subprocess.CalledProcessError(
             1, ["rustic", "-r", str(REPO), "--password-file", str(pw_file), "init"],
             stderr=f"fatal error with password file {pw_file}",
@@ -160,7 +160,5 @@ class TestPasswordPathMasking:
         with pytest.raises(subprocess.CalledProcessError) as exc_info:
             runner._run(["init"], REPO, pw_file, check=True)
 
-        # The password path should be masked in stderr
-        if exc_info.value.stderr:
-            assert str(pw_file) not in exc_info.value.stderr
-            assert "***" in exc_info.value.stderr
+        assert exc_info.value.stderr == exc.stderr
+        assert str(pw_file) in exc_info.value.cmd

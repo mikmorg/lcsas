@@ -430,8 +430,7 @@ owner's filesystem — never in the staging area or on disc.
    each repository's key ID and key filename for the human reader.
    (`HolographicInjector.write_key_info` in `src/lcsas/staging/metadata.py`)
 4. `SubprocessRusticRunner._run` passes `--password-file <path>` per
-   call; the path is scrubbed from error output via
-   `mask_password_path`. (`SubprocessRusticRunner._run` in
+   call. (`SubprocessRusticRunner._run` in
    `src/lcsas/rustic/wrapper.py`)
 
 **Expected outcome:**
@@ -441,7 +440,9 @@ owner's filesystem — never in the staging area or on disc.
   this disc.
 - `PASSWORD_INFO.txt` names each repository's key ID and key filename — never the
   password.
-- Rustic error logs never include the password file path.
+- A rustic error names the password file it was given; the path is no
+  secret, and it says which file was wrong. The password itself is never
+  on a command line or in a log.
 
 **Variant axes that apply:**
 
@@ -460,8 +461,7 @@ owner's filesystem — never in the staging area or on disc.
     packs on the volume" contract; would silently regress if
     `_get_mirror_paths` changed.
   - No test checks that the owner's password never appears in
-    staging output. `mask_password_path` is tested but not within the
-    staging pipeline.
+    staging output.
   - No assertion on `metadata/<repo_id>/keys/` permissions.
 
 **Source refs:**
@@ -471,7 +471,6 @@ owner's filesystem — never in the staging area or on disc.
 - Metadata subdir list: `METADATA_SUBDIRS` in `src/lcsas/utils/pack_layout.py`
 - PASSWORD_INFO renderer: `HolographicInjector.write_key_info` in `src/lcsas/staging/metadata.py`
 - Rustic password handling: `SubprocessRusticRunner._run` in `src/lcsas/rustic/wrapper.py`
-- Password masking: `mask_password_path` in `src/lcsas/log.py`
 
 ---
 
