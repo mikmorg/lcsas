@@ -78,6 +78,19 @@ def _sync_mirrors_before_stage(
     return True
 
 
+def named_collection(config: LCSASConfig, name: str) -> CollectionConfig:
+    """The ``[collections.<name>]`` table *name*; raises InputError when
+    there is none."""
+    collection = config.collections.get(name)
+    if collection is None:
+        known = ", ".join(sorted(config.collections)) or "none"
+        raise InputError(
+            f"Unknown collection '{name}': the config has no "
+            f"[collections.{name}] table (its collections: {known})."
+        )
+    return collection
+
+
 def _stage_collection_and_fill(
     args: argparse.Namespace, config: LCSASConfig,
 ) -> tuple[CollectionConfig | None, float]:
@@ -105,13 +118,7 @@ def _stage_collection_and_fill(
                 f"--collection {name} sets the repositories, the location "
                 f"and the media type; do not also pass {', '.join(clash)}."
             )
-        collection = config.collections.get(name)
-        if collection is None:
-            known = ", ".join(sorted(config.collections)) or "none"
-            raise InputError(
-                f"Unknown collection '{name}': the config has no "
-                f"[collections.{name}] table (its collections: {known})."
-            )
+        collection = named_collection(config, name)
         problems = collection_password_errors(config, [name])
         if problems:
             raise InputError("; ".join(problems))

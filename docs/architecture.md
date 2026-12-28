@@ -759,6 +759,7 @@ lcsas restore plan  SNAPSHOT_ID --repo REPO        Generate restore pick list
 lcsas restore exec  SNAPSHOT_ID RESTORE_FOLDER        Execute restore from discs
                     --repo REPO --password-file F
 lcsas consolidate   VOL_IDS... --media-type TYPE Plan/execute consolidation
+                    [--collection NAME]             (its location and media type)
                     [--execute] [--deprecate]       (--deprecate deprecates sources
                                                     after a successful --execute)
 lcsas location add  NAME [--description DESC]      Register a location

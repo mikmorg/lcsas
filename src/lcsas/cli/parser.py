@@ -1052,6 +1052,15 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Media type for the consolidated volumes "
                              "(default: media_type in [defaults] of "
                              "lcsas.toml; MDISC100 with no config).")
+    cons_p.add_argument("--collection", type=str, default=None,
+                        metavar="NAME",
+                        help="Consolidate for the collection NAME: its "
+                             "location and its media type (the largest of a "
+                             "media_types list). With --all: only the "
+                             "VERIFIED volumes whose discs in service are "
+                             "all at that location; the others that have a "
+                             "disc there are named. Not with --location or "
+                             "--media-type.")
     cons_p.add_argument("--execute", action="store_true", default=False,
                         help="Stage the active packs on new volumes (without "
                              "deprecating the source volumes); burn them "

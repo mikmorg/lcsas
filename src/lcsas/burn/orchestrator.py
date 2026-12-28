@@ -1601,6 +1601,8 @@ class BurnOrchestrator:
         again: str | None = None,
         collection: str | None = None,
         fill_last_volume: bool = False,
+        held_location: str | None = None,
+        held_repos: Sequence[str] = (),
     ) -> StageResult:
         """Stage all unarchived packs into ISOs, creating a burn session.
 
@@ -1654,6 +1656,13 @@ class BurnOrchestrator:
                 for ``pack_sha256s``: the discs a consolidation replaces
                 would be counted as copies.  ``lcsas stage`` passes the
                 config's ``fill_last_volume`` (default true).
+            held_location: With ``pack_sha256s`` only: the location whose
+                discs alone count as holding packs (#1292), for the sets
+                *held_repos* (their repo_ids), as a stage of
+                ``for_location`` has it for the sets it stages.
+                ``consolidate --collection`` passes the collection's
+                location and its sets (#1302), so also a set that has no
+                pack on the volumes consolidated.
 
         Returns:
             StageResult with burn session ID, manifests, and ISO paths.
@@ -1669,12 +1678,17 @@ class BurnOrchestrator:
         # makes discs that location restores alone: a pack counts as on
         # discs only when a disc in service there holds it.  Not for
         # consolidation (pack_sha256s), whose location is where the new
-        # volumes go, often [defaults]'s, not a copy the owner chose.
+        # volumes go, often [defaults]'s, not a copy the owner chose;
+        # unless it is one for a collection, which says so (held_location,
+        # #1302).
         self._held_location = (for_location if pack_sha256s is None
-                               else None)
-        self._located_repos = (
-            self._staged_sets(repo_ids) if self._held_location is not None
-            else frozenset())
+                               else held_location)
+        if self._held_location is None:
+            self._located_repos = frozenset()
+        elif pack_sha256s is None:
+            self._located_repos = self._staged_sets(repo_ids)
+        else:
+            self._located_repos = frozenset(held_repos)
         if max_volumes is not None and max_volumes < 1:
             raise InputError(f"max_volumes must be 1 or more, not {max_volumes}")
 
