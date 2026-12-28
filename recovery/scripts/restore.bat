@@ -4961,16 +4961,19 @@ if "%RC%"=="74" echo  The disk is full.  Free some space ^(or restore to a bigge
 if "%RC%"=="74" echo  disk^), then carry on as below.
 REM #1219: the pack cache is often the biggest thing on that disk.
 REM Said only when it is on the drive that filled up, the restore
-REM folder's: elsewhere, deleting it gives that drive no room.
-set "CACHE_ROOM="
-set "SP_TDRV="
-set "SP_CDRV="
+REM folder's: elsewhere, deleting it gives that drive no room.  One
+REM question a line: wine 9's cmd said "Syntax error" to all in one.
+if not "%RC%"=="74" goto :cache_room_said
+if not defined CACHE_OK goto :cache_room_said
 for %%I in ("%TARGET%") do set "SP_TDRV=%%~dI"
-if defined CACHE_OK for %%I in ("%LCSAS_PACK_CACHE_DIR%") do set "SP_CDRV=%%~dI"
-if "%RC%"=="74" if defined SP_CDRV if /i "!SP_TDRV!"=="!SP_CDRV!" set "CACHE_ROOM=1"
-if not "!SP_TDRV:~1!"==":" set "CACHE_ROOM="
-REM Not in a ( ) block: wine's cmd refuses these lines there.
-if not defined CACHE_ROOM goto :cache_room_said
+for %%I in ("%LCSAS_PACK_CACHE_DIR%") do set "SP_CDRV=%%~dI"
+if not "!SP_TDRV:~1!"==":" goto :cache_room_said
+if /i not "!SP_TDRV!"=="!SP_CDRV!" goto :cache_room_said
+echo  The pack cache, the copies of the discs read so far, is in
+echo    !LCSAS_PACK_CACHE_DIR!
+echo  What is in it can be deleted to make room; the restore then
+echo  asks for those discs again.
+:cache_room_said
 echo  The pack cache, the copies of the discs read so far, is in
 echo    !LCSAS_PACK_CACHE_DIR!
 echo  What is in it can be deleted to make room; the restore then
