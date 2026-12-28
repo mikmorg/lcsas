@@ -479,7 +479,9 @@ layout) or several.
     `LCSAS_PASSWORD_FILE` (copied byte for byte with `copy /b`),
     `LCSAS_PASSWORD`, `LCSAS_SHARES_DIR`, the share cards
     (when the marker says the set is split), and the keyboard. The
-    script says once that a typed password is visible. Before tier 1
+    script says once that a typed password is visible; once a typed one
+    (or typed share cards) is accepted, `:clear_typed` runs `cls` and
+    `doskey /reinstall` and says again what is restored (#1226). Before tier 1
     starts, `lcsas-restore.exe --list-snapshots` tries it
     (`:pw_check`): exit 77 means a key rejected it, and the script says
     `That password is wrong: it does not open the backup set <name>.`

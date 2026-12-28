@@ -1422,6 +1422,27 @@ def test_restore_bat_names_only_sections_its_guide_has():
         assert any(where in ln for ln in body[at:at + 3]), label
 
 
+def test_restore_bat_clears_what_was_typed_before_the_restore():
+    """#1226 (restore-bat-11): a typed password or share card stayed on
+    the screen, and in the window's list of typed lines, for the hours
+    the restore runs.  Only a typed one: what a file, a variable or
+    LCSAS_SHARES_DIR gave was never shown.  That real cmd clears both is
+    not something a test here or windows-e2e (no console) can see."""
+    content = RESTORE_BAT.read_text()
+    code = _code(content)
+    marked = [i for i, ln in enumerate(code) if ln == 'set "PW_ON_SCREEN=1"']
+    assert [code[i - 1] for i in marked] == [
+        "if not defined PW_TYPED goto :pw_empty",
+        "if not defined SHARE goto :share_empty"]
+    ok = code.index(":pw_ok")
+    assert "if defined PW_ON_SCREEN call :clear_typed" in code[ok:ok + 3]
+    body = _label_body(content, ":clear_typed")
+    assert "cls" in body and "doskey /reinstall >nul 2>nul <nul" in body
+    after = "\n".join(body[body.index("cls"):])
+    assert "!SET_NAME!" in after and "!TARGET!" in after
+    assert [ln for ln in code if ln == "cls"] == ["cls"]
+
+
 def test_restore_bat_takes_password_file():
     """#953: restore.sh takes --password-file FILE; restore.bat refused
     it as an unknown argument.  It sets LCSAS_PASSWORD_FILE (a full
@@ -1483,7 +1504,10 @@ def test_restore_bat_heir_inputs_966():
     code = _code(content)
     assert 'if /i "%~1"=="--list-snapshots" goto :pa_list' in code
     assert code[code.index(":tier1_present") + 1] == "if defined LIST_SNAPSHOTS goto :pw_section"
-    assert code[code.index(":pw_ok") + 1] == "if defined LIST_SNAPSHOTS goto :list_snapshots"
+    assert code[code.index(":pw_ok") + 1:code.index(":pw_ok") + 4] == [
+        "call :t1_check",
+        "if defined PW_ON_SCREEN call :clear_typed",
+        "if defined LIST_SNAPSHOTS goto :list_snapshots"]
     listing = _label_body(content, ":list_snapshots")
     assert '"%BIN%" --repo "%REPO%" --password-file "%PWFILE%" --list-snapshots <nul' in listing
     i = code.index(":pw_ok")

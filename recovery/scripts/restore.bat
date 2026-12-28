@@ -65,7 +65,7 @@ REM instead.  With this set, cmd does not look in the current folder.
 REM In this script's own scope only: every program started here gets it.
 set "NoDefaultCurrentDirectoryInExePath=1"
 REM The script's own state, never taken from the caller's environment.
-for %%V in (CACHE_SET_HERE ANOTHER_PASS STAYING_ON_DISC METADATA_SET_HERE PW_NOTE_SAID NEWEST_ROOT LIST_SNAPSHOTS OLDER_LABEL T1_HERE T1_BAD) do set "%%V="
+for %%V in (CACHE_SET_HERE ANOTHER_PASS STAYING_ON_DISC METADATA_SET_HERE PW_NOTE_SAID NEWEST_ROOT LIST_SNAPSHOTS OLDER_LABEL T1_HERE T1_BAD PW_ON_SCREEN) do set "%%V="
 REM The ids of the backup sets restored in this run, and how many (#966).
 set "RESTORED_LIST= "
 set "RESTORED_N=0"
@@ -1813,6 +1813,7 @@ set /p "PW_TYPED=Password: "
 REM `if not defined`, not `if "%PW_TYPED%"==""`: a '"' in the password
 REM broke that comparison's syntax (#482).
 if not defined PW_TYPED goto :pw_empty
+set "PW_ON_SCREEN=1"
 if /i "!PW_TYPED!"=="q" goto :pw_gave_up
 REM C: back to the share cards, after P at them (#966).
 if defined SPLIT_K if defined PW_OWN if exist "%KS_EXE%" if /i "!PW_TYPED!"=="c" goto :pw_cards
@@ -1968,6 +1969,7 @@ REM "any share card you have not typed yet").
 set "SHARE="
 set /p "SHARE=Words of the card: "
 if not defined SHARE goto :share_empty
+set "PW_ON_SCREEN=1"
 if /i "!SHARE!"=="q" goto :shares_gave_up
 if /i "!SHARE!"=="p" goto :shares_own
 REM R starts again, with any card (#966).
@@ -2250,6 +2252,7 @@ REM Antivirus may take the program away once it has run: looked at again
 REM (#1219).  Without it the way on is the one of a missing program: tier
 REM 2 when one place holds the set, else :tier1_missing.
 call :t1_check
+if defined PW_ON_SCREEN call :clear_typed
 if defined LIST_SNAPSHOTS goto :list_snapshots
 REM --snapshot ID that is the start of no snapshot of the set (#966): said
 REM now, and no way to carry on is offered, as it would fail the same
@@ -4739,6 +4742,24 @@ if exist "%TARGET%\LCSAS_NOT_FINISHED.txt" echo  rustic-static.exe left there ma
 echo ============================================================
 pause
 exit /b 1
+
+:clear_typed
+REM #1226 (restore-bat-11): the password, or the share cards, typed in
+REM this window stay on its screen for the hours the restore runs, and
+REM the arrow keys bring them back.  cls clears the screen and what can
+REM be scrolled back to, doskey /reinstall the list of typed lines.  A
+REM password from a file or a variable was never shown: nothing is
+REM cleared then.  What the restore works on is said again.
+set "PW_ON_SCREEN="
+doskey /reinstall >nul 2>nul <nul
+cls
+echo.
+echo  The window was cleared, so that what you typed does not stay on it.
+if defined LIST_SNAPSHOTS goto :eof
+echo  Restoring !SET_NAME! into:
+echo     !TARGET!
+echo  A click in this window pauses it: press Esc to go on.
+goto :eof
 
 :say_stay_why
 REM Why the copy may have failed, and what a reader with one disc drive

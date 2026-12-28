@@ -878,6 +878,11 @@ def test_password_asked_again_until_it_is_right(fresh: _Wine, tmp_path: Path) ->
     assert "[tier 1] running" not in wrong, "the restore ran on a wrong password"
     assert out.count("[tier 1] running") == 1, out
     assert out.count("is shown on the screen") == 1, out
+    # #1226: the window is cleared once, after the right password, and
+    # what is restored is said again.
+    cleared = out.index("The window was cleared, so that what you typed")
+    assert out.rindex("Password: ") < cleared < out.index("[tier 1] running"), out
+    assert out.count("The window was cleared") == 1, out
     _assert_restored(wine.drive_c / "docs", docs, out)
     assert not list(wine.temp.glob("lcsas-pw-*")), "password file left"
     assert (tools / ".done").is_file()
@@ -1640,6 +1645,7 @@ def test_password_file_with_the_right_password_restores_and_is_kept(
     assert "using the password in the file LCSAS_PASSWORD_FILE names" in out, out
     assert "Password: " not in out, "asked for the password LCSAS_PASSWORD_FILE gave"
     assert "That password is wrong" not in out, out
+    assert "The window was cleared" not in out, "nothing was typed (#1226)"
     assert out.count("[tier 1] running") == 1, out
     _assert_restored(wine.drive_c / f"docs-{where}", docs, out)
     assert pw_file.read_bytes() == content, "the reader's password file changed or went"

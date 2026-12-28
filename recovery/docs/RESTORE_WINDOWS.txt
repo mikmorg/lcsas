@@ -540,7 +540,9 @@ they write the password in UTF-8 too.
 
 THE PASSWORD IS VISIBLE WHILE YOU TYPE IT.  Plain CMD cannot hide
 it; the script says so before it asks.  Make sure nobody can see
-your screen.
+your screen.  Once the password (or the share cards) is typed right,
+the script clears the window and its list of typed lines, so nothing
+of it stays there while the restore runs.
 
 To type it hidden, use Windows PowerShell (it comes with Windows 10
 and 11).  Open PowerShell and run these lines.  They ask for the
