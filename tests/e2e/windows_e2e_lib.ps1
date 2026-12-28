@@ -2489,3 +2489,83 @@ function Invoke-Tier2JunctionLeg {
     }
     Write-Host "Tier-2 junction leg passed: rustic-static.exe restored the set from the pack cache through a junction; tree byte-exact; the old junction removed, not followed; the cache unchanged."
 }
+
+# ---------------------------------------------------------------------
+# Leg (doc-15): tier 2 with a wrong password.  Uses what the junction leg
+# just before it left in RUNNER_TEMP: the META disc's copy with no
+# lcsas-restore.exe, and the pack cache that holds the whole set.  Nothing
+# tries the password before rustic-static.exe then, which says a wrong one
+# in its own words and exits 1; restore.bat finds those words through a
+# pipe and must end with 77.  wine's cmd sends no stderr into that pipe,
+# so only this leg shows it (the wine_gap in tests/contract/
+# script_contract.py).
+# ---------------------------------------------------------------------
+function Invoke-Tier2WrongPasswordLeg {
+    param(
+        [string]$Fixture,
+        [string]$TargetName = 'restored-tier2-wrong-password'
+    )
+    $ErrorActionPreference = 'Stop'
+    $PSNativeCommandUseErrorActionPreference = $false
+    $sets = Get-FixtureSets -Fixture $Fixture
+    $id = $sets.restore.id
+    $metaCopy = Join-Path $env:RUNNER_TEMP 'tier2-meta'
+    $cache = Join-Path $env:RUNNER_TEMP 'tier2-pack-cache'
+    $bat = Join-Path $metaCopy 'restore.bat'
+    foreach ($p in @($bat, (Join-Path $cache 'data'),
+                     (Join-Path $metaCopy 'recovery\bin\x86_64-pc-windows-gnu\rustic-static.exe'))) {
+        if (-not (Test-Path -LiteralPath $p)) { throw "no ${p}: this leg runs right after Invoke-Tier2JunctionLeg" }
+    }
+    Clear-ToolsDir
+    $tools = Get-ToolsDir
+    $target = Join-Path $env:RUNNER_TEMP $TargetName
+    if (Test-Path -LiteralPath $target) { Remove-Item -Recurse -Force -LiteralPath $target }
+    New-Item -ItemType Directory -Force -Path $target | Out-Null
+    $answers = Join-Path $env:RUNNER_TEMP "answers-$TargetName.txt"
+    @($target, 'definitely-the-wrong-password', '', '', '', '', '', '') |
+        Set-Content -Path $answers -Encoding ascii
+    $outFile = Join-Path $env:RUNNER_TEMP "out-$TargetName.txt"
+    $pwBefore = Get-TempNames 'lcsas-pw-*'
+    $env:LCSAS_NO_RELOCATE = '1'
+    $env:LCSAS_BACKUP_SET = $id
+    $env:LCSAS_PACK_CACHE_DIR = $cache
+    try {
+        cmd /c "`"$bat`" < `"$answers`" > `"$outFile`" 2>&1"
+        $rc = $LASTEXITCODE
+    } finally {
+        foreach ($v in @('LCSAS_NO_RELOCATE', 'LCSAS_BACKUP_SET', 'LCSAS_PACK_CACHE_DIR')) {
+            Remove-Item "Env:$v" -ErrorAction SilentlyContinue
+        }
+    }
+    $out = Get-Content -LiteralPath $outFile -Raw
+    Write-Host '----- restore.bat output -----'
+    Write-Host $out
+    Write-Host '----- end output -----'
+    Write-Host "restore.bat exit code: $rc"
+
+    $problems = New-Object 'System.Collections.Generic.List[string]'
+    if ($rc -ne 77) { $problems.Add("exit code $rc (want 77: rustic-static.exe refused the password)") }
+    if ($out -notmatch '\[tier 2\] running') { $problems.Add('tier 2 did not run') }
+    if ($out -notmatch 'could not decrypt the backup set with that password') {
+        $problems.Add('restore.bat did not say that the password is wrong')
+    }
+    if ($out -cmatch 'Restore complete\.') { $problems.Add("'Restore complete.' after a wrong password") }
+    if (Test-Path -LiteralPath (Join-Path $target 'LCSAS_NOT_FINISHED.txt')) {
+        $problems.Add('LCSAS_NOT_FINISHED.txt left, though rustic-static.exe wrote nothing')
+    }
+    $pwLeft = @(Get-TempNames 'lcsas-pw-*' | Where-Object { $pwBefore -notcontains $_ })
+    if ($pwLeft.Count -gt 0) { $problems.Add("password file(s) left in %TEMP%: $($pwLeft -join ', ')") }
+    # A junction still there goes by itself first (rmdir, no /s): the
+    # delete of the tools folder must not go through it.
+    foreach ($l in @((Join-Path $tools "in-place\tier2-repo\$id\data"), (Join-Path $tools "tier2-repo\$id\data"))) {
+        if (Test-Path -LiteralPath $l) {
+            $problems.Add("the junction $l is still there")
+            cmd /c "rmdir `"$l`""
+        }
+    }
+    Clear-ToolsDir
+    if ($problems.Count -gt 0) {
+        throw ("tier-2 wrong-password leg failed:`n  - " + ($problems -join "`n  - "))
+    }
+    Write-Host 'Tier-2 wrong-password leg passed: rustic-static.exe refused the password; exit 77.'
+}

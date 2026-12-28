@@ -903,6 +903,11 @@ owner's #627 decisions):
     outside ASCII, #1062); the
     launcher then finishes the restore with no META disc, exit 0, and
     the tools folder and launcher are gone.
+  - *Tier-2 junction leg — rustic-static.exe reads the pack cache through
+    a junction* (#1231) and *Tier-2 wrong-password leg —
+    rustic-static.exe refuses the password, exit 77*: a copy of the META
+    disc with no `lcsas-restore.exe`; the restore, then the same run with
+    a wrong password.
 - The wine suites run the real `restore.bat` through wine's `cmd`. They
   are local pre-filters, not gates: wine's `cmd` is an approximation of
   Windows', and it does not end a batch at `(goto) 2>nul`, so it cannot

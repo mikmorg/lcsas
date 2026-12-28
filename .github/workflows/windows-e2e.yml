@@ -677,6 +677,22 @@ jobs:
             -Pins (Join-Path $env:GITHUB_WORKSPACE 'repo/recovery/UPSTREAM.sha256') `
             -TargetName 'restored-tier2-junction'
 
+      # ---- Tier 2 with a wrong password --------------------------------------
+      # Right after the step above, with its META copy (no lcsas-restore.exe)
+      # and its pack cache: rustic-static.exe is the first to try the
+      # password and refuses it in its own words; restore.bat must find them
+      # and end with 77.  wine's cmd cannot show this (the wine_gap in
+      # tests/contract/script_contract.py).
+      - name: Tier-2 wrong-password leg — rustic-static.exe refuses the password, exit 77
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          $ErrorActionPreference = "Stop"
+          . (Join-Path $env:GITHUB_WORKSPACE 'repo/tests/e2e/windows_e2e_lib.ps1')
+          Invoke-Tier2WrongPasswordLeg -Fixture (Join-Path $PWD 'fixture')
+          # The leg expects 77 from cmd /c; the step's result is the leg's.
+          exit 0
+
       - name: Dismount ISOs
         if: always()
         shell: pwsh

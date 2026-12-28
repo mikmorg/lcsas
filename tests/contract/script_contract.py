@@ -491,7 +491,8 @@ SCRIPT_CASES: tuple[ScriptCase, ...] = (
                   "stderr into that pipe (not inside the old tier-2 ( ) block, "
                   "and, since #1231, not at top level either), so the words "
                   "are not seen and the run ends with exit 1.  windows-e2e "
-                  "does not run this case."),
+                  "runs this case on real cmd: its step \"Tier-2 "
+                  "wrong-password leg\"."),
     ),
     ScriptCase(
         name="tier 2b restic says wrong password (exit 12)",
