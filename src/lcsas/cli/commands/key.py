@@ -768,8 +768,9 @@ def _record_split_by_name(
 
     *name* is found like every other ``--repo`` (#687), on the config
     join of *config* (:meth:`TableJoin.find`).  *key_file*, the key file
-    the split password opens, goes into ``repositories.encryption_key_id``: ``stage`` refuses once it is
-    gone from the mirror (#956).  Returns the repository's repo_id.
+    the split password opens, goes into
+    ``repositories.encryption_key_id``: ``stage`` refuses once it is gone
+    from the mirror (#956).  Returns the repository's repo_id.
     *made*: when the split was made (:class:`SplitDate`); None is now.
     """
     from lcsas.config.table_join import Reads, TableJoin

@@ -551,6 +551,7 @@ output of plain `lcsas status` is unchanged.
   "stale_discs": {"count": 0, "older_than_days": 365, "older_than_days_at": {"Bank_Box": 1095, "Home_Shelf": 365}},
   "stage_running": null,
   "password_changed": [],
+  "old_password_only": [],
   "lost_discs": [],
   "meta_discs": [{"burn_date": "2026-11-12T09:30:00+00:00", "disc_number": 1, "location": "Home_Shelf", "lcsas_version": "1.0.0"}],
   "staged_before_split": [],
@@ -608,6 +609,12 @@ output of plain `lcsas status` is unchanged.
   until the next `stage` that stages a volume (not split) or the next
   `password split` (split). An empty list does not say that a disc opens
   with today's password.
+- `old_password_only` lists each location that keeps discs of a
+  repository whose password was changed, and no disc made since (#1302),
+  as `{"repository": NAME, "location": LOCATION, "changed_on": DATE}`: every
+  disc there opens with the old password only. It ends when a volume
+  staged after the change is burned for that location. It is empty for a
+  change recorded before schema v13, which has no date.
 - `meta_discs` lists the META discs in service that `lcsas meta record`
   recorded (schema v11, #1009), each with its `disc_number`, `location`,
   `burn_date` and the `lcsas_version` that recorded it. It is null on a

@@ -44,13 +44,17 @@ from lcsas.utils.sizes import size_text
 from lcsas.utils.timestamps import days_since_oldest
 
 if TYPE_CHECKING:
-    from collections.abc import Collection
+    from collections.abc import Collection, Sequence
     from pathlib import Path
 
     from lcsas.config.settings import LCSASConfig
     from lcsas.config.table_join import TableJoin
     from lcsas.db.models import Pack, Volume
-    from lcsas.db.password_state import PasswordChange, SplitDate
+    from lcsas.db.password_state import (
+        OldPasswordLocation,
+        PasswordChange,
+        SplitDate,
+    )
     from lcsas.db.queries import RetiredUnburned
     from lcsas.db.volume_copies import LostDisc
 
@@ -264,6 +268,38 @@ def _print_redundancy_report(conn: sqlite3.Connection, min_copies: int) -> int:
 #: stale NFS/CIFS mount blocks a stat() for the mount's timeout.  The
 #: meta build's probe bound (``lcsas.meta.builder._MIRROR_PROBE_TIMEOUT_S``).
 MIRROR_PROBE_TIMEOUT_S = 5.0
+
+
+def _old_password_locations(
+    conn: sqlite3.Connection, join: TableJoin | None,
+    changed: Collection[PasswordChange],
+) -> list[OldPasswordLocation]:
+    """:func:`~lcsas.db.password_state.old_password_locations`, less the
+    repositories in *changed*: their password changed again and nothing was
+    staged since, which has a warning of its own."""
+    from lcsas.db.password_state import old_password_locations
+
+    said = {c.name for c in changed}
+    names = {} if join is None else join.config_names()
+    return [o for o in old_password_locations(conn, names)
+            if o.name not in said]
+
+
+def _old_password_text(old: OldPasswordLocation) -> str:
+    """The warning for one location with no disc that opens with the new
+    password (#1302)."""
+    from lcsas.db.password_state import KEEP_OLD_PASSWORD
+
+    stage = restage_command(
+        old.location, None if old.table is None else {old.table})
+    return (
+        f"no disc at {old.location} opens with the new password of "
+        f"'{old.name}': every disc kept there was staged before the change "
+        f"was recorded ({old.changed_at[:10]}). Run '{stage}' and burn the "
+        f"new volume for {old.location}; if there is nothing to stage, do it "
+        f"after the next backup and 'lcsas scan'. A META disc made since the "
+        f"change opens with the new password too. {KEEP_OLD_PASSWORD}"
+    )
 
 
 def _password_changes(
@@ -519,6 +555,7 @@ def _status_json(
     read_back: ReadBackDays,
     stage_running: dict[str, Any] | None = None,
     password_changed: list[PasswordChange] | None = None,
+    old_password: Sequence[OldPasswordLocation] = (),
     meta_discs: list[dict[str, Any]] | None = None,
     split_late: list[StagedBeforeSplit] | None = None,
     split_drift: list[SplitDrift] | None = None,
@@ -552,6 +589,10 @@ def _status_json(
     key file is no longer in the mirror, with the date of the recorded
     split (null when the password is not split).  An empty list does not
     say that every disc opens with today's passwords.
+
+    ``old_password_only`` (#1302) lists each location that keeps discs of
+    a repository whose password was changed, and none made since:
+    ``{repository, location, changed_on}``.
 
     ``split_drift`` (#1160 fork 2) lists each active repository whose
     split in lcsas.toml disagrees with the catalog's record, as
@@ -670,6 +711,11 @@ def _status_json(
              "split_on": (None if c.split_on is None
                           else _split_on_json(c.split_on))}
             for c in password_changed or []
+        ],
+        "old_password_only": [
+            {"repository": o.name, "location": o.location,
+             "changed_on": o.changed_at[:10]}
+            for o in old_password
         ],
         # #1009: the meta discs in service; null on a catalog older than
         # schema v11, which cannot record them.
@@ -1283,6 +1329,8 @@ def _cmd_status(args: argparse.Namespace) -> int:
         single = single_disc_packs(conn)
         password_changed = _password_changes(conn, config)
         status_join = _status_join(conn, config)
+        old_password = _old_password_locations(
+            conn, status_join, password_changed)
         split_drift = _split_drift(conn, config, status_join,
                                    _typed_globals(args))
         unregistered, unchecked = _unregistered_tables(config, status_join)
@@ -1414,6 +1462,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
                 stage_running=None if running is None else {
                     k: v for k, v in running.items() if k != "holder"},
                 password_changed=password_changed,
+                old_password=old_password,
                 meta_discs=meta_json,
                 split_late=[r.split for r in split_late
                             if r.split is not None],
@@ -1466,7 +1515,8 @@ def _cmd_status(args: argparse.Namespace) -> int:
         )
     _log_lost_discs(lost)
     # #1003: only what is true while it shows.  Once the new key file is
-    # recorded this goes quiet, whether or not a new disc is burned.
+    # recorded this goes quiet, and the lines after it (#1302) name each
+    # location until it keeps a disc that opens with the new password.
     for change in password_changed:
         if change.split_on is not None:
             logger.warning("WARNING: %s %s", change.split_text(),
@@ -1480,6 +1530,8 @@ def _cmd_status(args: argparse.Namespace) -> int:
             "--repo %s). %s",
             change.name, change.name, KEEP_OLD_PASSWORD,
         )
+    for old in old_password:
+        logger.warning("WARNING: %s", _old_password_text(old))
     # #1160 fork 2: the next stage refuses while lcsas.toml and the
     # recorded split disagree; say so before it does.
     for drift in split_drift:

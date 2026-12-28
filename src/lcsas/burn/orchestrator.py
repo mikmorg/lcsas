@@ -165,6 +165,7 @@ from lcsas.utils.timestamps import days_since_oldest
 
 if TYPE_CHECKING:
     from lcsas.burn.next_step import BurnPlan
+    from lcsas.db.models import Repository
 
 _logger = logging.getLogger(__name__)
 
@@ -2118,12 +2119,13 @@ class BurnOrchestrator:
         # Pre-tag D4-1: the key files it replaces are kept, and put back
         # if no volume of this stage is made (_after_failed_stage), so the
         # change is still reported until a disc staged after it exists.
-        key_before: dict[str, str] = {}
+        # The date of the change is the start of this stage, so the volumes
+        # it makes count as made after it (#1302).
+        key_before: list[Repository] = []
         if key_updates:
             from lcsas.db.repos import get_repo, set_encryption_key_id
             for repo_id, key_id in key_updates.items():
-                key_before[repo_id] = get_repo(
-                    self._conn, repo_id).encryption_key_id
+                key_before.append(get_repo(self._conn, repo_id))
                 set_encryption_key_id(self._conn, repo_id, key_id,
                                       commit=False)
             self._conn.commit()
@@ -2740,7 +2742,7 @@ class BurnOrchestrator:
         manifests: list[BurnManifest],
         planned: int,
         snapshot_needs: dict[str, dict[str, frozenset[str]]],
-        key_before: Mapping[str, str] | None = None,
+        key_before: Sequence[Repository] = (),
         left_off_ctx: _LeftOffCtx | None = None,
         *,
         all_or_nothing: bool = False,
@@ -2765,8 +2767,8 @@ class BurnOrchestrator:
         not *manifests*, which an interrupt can catch one volume behind.
         Never raises: the stage's own error is what the caller sees.
 
-        *key_before* (repo_id -> key file) is what the stage's password
-        record replaced (#956).  With no finished volume it is written
+        *key_before* are the repositories whose key file the stage recorded
+        anew, as they were before (#956).  With no finished volume it is written
         back, so ``status`` and the next ``stage`` still report the change
         (pre-tag D4-1): no disc staged after the change exists.
         """
@@ -2819,7 +2821,7 @@ class BurnOrchestrator:
                 "%s. See 'lcsas session list'.", session_id, exc,
             )
 
-    def _restore_key_ids(self, key_before: Mapping[str, str] | None) -> None:
+    def _restore_key_ids(self, key_before: Sequence[Repository]) -> None:
         """Put back the key files a failed stage recorded (pre-tag D4-1).
 
         Committed on its own, before the session is removed, so a later
@@ -2827,17 +2829,17 @@ class BurnOrchestrator:
         """
         if not key_before:
             return
-        from lcsas.db.repos import set_encryption_key_id
+        from lcsas.db.repos import restore_key_record
         try:
-            for repo_id, key_id in key_before.items():
-                set_encryption_key_id(self._conn, repo_id, key_id,
-                                      commit=False)
+            for repo in key_before:
+                restore_key_record(self._conn, repo, commit=False)
             self._conn.commit()
         except Exception as exc:  # never hide the stage's own error
             _logger.error(
                 "Could not put back the recorded key file of %s after the "
                 "failed stage: %s. 'lcsas status' may not report the "
-                "password change.", ", ".join(sorted(key_before)), exc,
+                "password change.",
+                ", ".join(sorted(repo.repo_id for repo in key_before)), exc,
             )
 
     def _refinalise_kept(

@@ -54,6 +54,10 @@ class Repository:
     # gone for good, not merely unmounted — see lcsas.db.repos.
     # Catalogs older than v10 have no column and read back as 'active'.
     status: str = "active"
+    # When a changed key file was recorded (schema v13, #1302): volumes
+    # made before it open with the old password.  None: no change is on
+    # record, or an older catalog.
+    key_changed_at: str | None = None
 
 
 @dataclass(frozen=True)

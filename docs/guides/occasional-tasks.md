@@ -726,13 +726,17 @@ disc and the old password.
    one: that is expected, and step 5 has made the new cards. `lcsas
    status` shows a warning that the password changed, and asks for a new
    password card if you have not made one since the change, until a
-   `lcsas stage` has staged a volume after the change.
+   `lcsas stage` has staged a volume after the change. From then on it
+   names each location where no disc opens with the new password yet, with
+   the stage command for it, until you have burned a disc staged after the
+   change for that location. (A password changed before LCSAS
+   v1.0.0-rc18 has no recorded date, so `lcsas status` names no location
+   for it.)
 
    With collections, stage each one with `--partial`
    (`lcsas stage --collection NAME --partial`): a collection held back by
    its minimum fill would otherwise get no disc that opens with the new
-   password, and the warning in `lcsas status` ends as soon as any one
-   location has been staged.
+   password.
 
    Then put that newest disc in the drive, mount it at a fixed place, and
    restore from it with the new password file:

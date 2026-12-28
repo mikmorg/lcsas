@@ -48,6 +48,9 @@ def _row_to_repo(row: sqlite3.Row) -> Repository:
         encryption_key_id=row["encryption_key_id"],
         created_at=created_at,
         status=status or REPO_STATUS_ACTIVE,
+        # Absent on catalogs older than v13.
+        key_changed_at=(row["key_changed_at"]
+                        if "key_changed_at" in row.keys() else None),  # noqa: SIM118
     )
 
 
@@ -181,10 +184,35 @@ def set_encryption_key_id(
     ``stage`` the current one after the password of a repository with no
     recorded split changed.  ``stage`` compares it with the mirror's
     ``keys/``.
+
+    When it replaces another key file, ``key_changed_at`` becomes now: the
+    password was changed, and only a volume made from now on opens with the
+    new one (#1302).  A first key file is no change, nor is one in place of
+    a stray file ``repo add`` once took for the key (#1220).
     """
+    old = get_repo(conn, repo_id).encryption_key_id
     conn.execute(
         "UPDATE repositories SET encryption_key_id = ? WHERE repo_id = ?",
         (key_id, repo_id),
+    )
+    if old != key_id and len(old) == 64:
+        conn.execute(
+            "UPDATE repositories SET key_changed_at = ? WHERE repo_id = ?",
+            (utc_now(), repo_id),
+        )
+    if commit:
+        conn.commit()
+
+
+def restore_key_record(
+    conn: sqlite3.Connection, before: Repository, *, commit: bool = True,
+) -> None:
+    """Put back the key file and the date of its change as *before* has
+    them: the stage that recorded a new one made no volume (#956)."""
+    conn.execute(
+        "UPDATE repositories SET encryption_key_id = ?, key_changed_at = ? "
+        "WHERE repo_id = ?",
+        (before.encryption_key_id, before.key_changed_at, before.repo_id),
     )
     if commit:
         conn.commit()

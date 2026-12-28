@@ -1,0 +1,177 @@
+"""#1302 (recovery-ops-11): after a password change, ``status`` names each
+location where no disc opens with the new password.
+
+Its warning ended once any one location had been staged: another location,
+held back by its minimum fill, kept only discs that open with the old
+password, and nothing said so.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from pathlib import Path
+from typing import Any
+from unittest.mock import patch
+
+import pytest
+
+from lcsas.db.connection import get_connection
+from lcsas.db.repos import (
+    get_repo,
+    register_repo,
+    restore_key_record,
+    set_encryption_key_id,
+    set_repo_status,
+)
+from tests.unit.password_state_archive import (
+    KEY_NOW,
+    KEY_OLD,
+    Archive,
+    Repo,
+    archive,
+    said,
+)
+from tests.unit.unverified_stage import STAGE
+
+LINE = "WARNING: no disc at {at} opens with the new password of 'photos'"
+BEFORE = "2020-01-01T00:00:00.000+00:00"
+
+
+def _burned(a: Archive, *locations: str, created: str = BEFORE) -> None:
+    """A verified volume with a pack of photos, made at *created*, with a
+    disc at each of *locations*."""
+    conn = get_connection(a.db)
+    n = conn.execute("SELECT COUNT(*) FROM volumes").fetchone()[0] + 900
+    vid = conn.execute(
+        "INSERT INTO volumes (label, uuid, media_type, capacity_bytes, "
+        "status, location, created_at) VALUES (?, ?, 'TEST_TINY', 1000, "
+        "'VERIFIED', ?, ?)",
+        (f"T_2020_{n:04d}", f"uuid-{n}", locations[0], created)).lastrowid
+    (pack,) = conn.execute(
+        "SELECT MIN(pack_id) FROM packs WHERE repo_id = ?",
+        (a.repo_id("photos"),)).fetchone()
+    conn.execute("INSERT INTO volume_packs VALUES (?, ?)", (vid, pack))
+    for where in locations:
+        conn.execute("INSERT OR IGNORE INTO locations (name) VALUES (?)",
+                     (where,))
+        conn.execute(
+            "INSERT INTO volume_copies (volume_id, location, burn_date, "
+            "last_verified_at) VALUES (?, ?, ?, ?)",
+            (vid, where, created, created))
+    conn.commit()
+    conn.close()
+
+
+def _status(
+    a: Archive, caplog: pytest.LogCaptureFixture,
+    capsys: pytest.CaptureFixture[str],
+) -> tuple[list[str], list[dict[str, Any]]]:
+    with said(caplog) as logged:
+        assert a.run("status") == 0
+    capsys.readouterr()
+    assert a.run("status", "--json") == 0
+    doc = json.loads(capsys.readouterr().out)
+    return ([t for _lv, t in logged if "opens with the new password of" in t],
+            doc["old_password_only"])
+
+
+def _changed_at(a: Archive) -> str | None:
+    ((when,),) = a.sql("SELECT key_changed_at FROM repositories "
+                       "WHERE name = 'photos'")
+    return when
+
+
+def test_each_location_is_named_until_it_has_a_newer_disc(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    a = archive(tmp_path, [Repo("photos", recorded_key=KEY_OLD, packs=2)])
+    _burned(a, "Home", "Bank")
+    # The change is not recorded yet: the older warning covers it.
+    assert _status(a, caplog, capsys) == ([], [])
+    assert a.stage() == 0
+    changed = _changed_at(a)
+    assert changed is not None
+    lines, doc = _status(a, caplog, capsys)
+    assert [line.startswith(LINE.format(at=at))
+            for line, at in zip(lines, ("Bank", "Home"), strict=True)] == [
+        True, True]
+    assert "'lcsas stage --for-location Bank'" in lines[0]
+    assert "A META disc made since the change opens" in lines[0]
+    assert "Keep the old password card" in lines[0]
+    assert doc == [{"repository": "photos", "location": at,
+                    "changed_on": changed[:10]} for at in ("Bank", "Home")]
+
+    # A volume made since, burned for Home: Bank still has none.
+    _burned(a, "Home", created="2999-01-01T00:00:00.000+00:00")
+    lines, doc = _status(a, caplog, capsys)
+    assert [e["location"] for e in doc] == ["Bank"]
+    assert len(lines) == 1 and lines[0].startswith(LINE.format(at="Bank"))
+    _burned(a, "Bank", created="2999-01-01T00:00:00.000+00:00")
+    assert _status(a, caplog, capsys) == ([], [])
+
+
+def test_the_volume_of_the_stage_that_records_the_change_counts(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Its key files are the new ones, so its disc opens with the new
+    password: the change is dated before the volume, not after."""
+    a = archive(tmp_path, [Repo("photos", recorded_key=KEY_OLD, packs=2)])
+    assert a.stage() == 0
+    ((made,),) = a.sql("SELECT created_at FROM volumes")
+    changed = _changed_at(a)
+    assert changed is not None and changed <= made
+    a.sql("UPDATE volumes SET status = 'VERIFIED'")
+    a.sql("INSERT INTO volume_copies (volume_id, location, burn_date) "
+          "SELECT volume_id, 'Home', created_at FROM volumes")
+    assert _status(a, caplog, capsys) == ([], [])
+
+
+def test_a_stage_that_makes_no_volume_records_no_change(
+    tmp_path: Path,
+) -> None:
+    a = archive(tmp_path, [Repo("photos", recorded_key=KEY_OLD)])
+    with patch("lcsas.iso.xorriso.SubprocessXorrisoRunner.create_iso",
+               side_effect=RuntimeError("mastering failed (test)")):
+        assert a.run(*STAGE) == 1
+    assert a.sql("SELECT encryption_key_id, key_changed_at "
+                 "FROM repositories") == [(KEY_OLD, None)]
+
+
+def test_a_retired_repository_is_not_named(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    a = archive(tmp_path, [Repo("photos", recorded_key=KEY_NOW)])
+    _burned(a, "Home")
+    conn = get_connection(a.db)
+    set_encryption_key_id(conn, a.repo_id("photos"), "f" * 64)
+    set_encryption_key_id(conn, a.repo_id("photos"), KEY_NOW)
+    conn.close()
+    assert len(_status(a, caplog, capsys)[1]) == 1
+    conn = get_connection(a.db)
+    set_repo_status(conn, a.repo_id("photos"), "retired")
+    conn.close()
+    assert _status(a, caplog, capsys) == ([], [])
+
+
+@pytest.mark.parametrize(("old", "new", "changed"), [
+    ("", KEY_NOW, False),           # the first key file
+    (KEY_NOW, KEY_NOW, False),      # the same one again
+    (".DS_Store", KEY_NOW, False),  # a stray file, never a key (#1220)
+    (KEY_OLD, KEY_NOW, True),
+])
+def test_what_counts_as_a_change(
+    memory_db: sqlite3.Connection, old: str, new: str, changed: bool,
+) -> None:
+    register_repo(memory_db, "r", "photos", "/m", old)
+    before = get_repo(memory_db, "r")
+    assert before.key_changed_at is None
+    set_encryption_key_id(memory_db, "r", new)
+    after = get_repo(memory_db, "r")
+    assert after.encryption_key_id == new
+    assert (after.key_changed_at is not None) is changed
+    restore_key_record(memory_db, before)
+    assert get_repo(memory_db, "r") == before

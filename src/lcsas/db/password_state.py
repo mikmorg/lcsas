@@ -26,9 +26,9 @@ from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, overload
+from typing import TYPE_CHECKING, Literal, NamedTuple, overload
 
-from lcsas.db.old_catalogs import keeps_facts_in_notes, splits_by_name
+from lcsas.db.old_catalogs import columns, keeps_facts_in_notes, splits_by_name
 from lcsas.exceptions import StagingError
 from lcsas.utils.timestamps import parse_utc, utc_now
 
@@ -924,6 +924,53 @@ def password_states(
              else join.config_names() if join is not None else {})
     return PasswordStates(conn, config, join, names, keys, probe_timeout,
                           tolerate_damage)
+
+
+class OldPasswordLocation(NamedTuple):
+    """A location whose every disc in service opens with a repository's
+    old password only."""
+
+    #: The repository's table, or its catalog name.
+    name: str
+    #: Its table; None when it has none.
+    table: str | None
+    location: str
+    #: When the change was recorded, as stored.
+    changed_at: str
+
+
+def old_password_locations(
+    conn: sqlite3.Connection, config_names: Mapping[str, str],
+) -> list[OldPasswordLocation]:
+    """#1302: the locations that keep a disc with packs of an active
+    repository whose password was changed, and no disc in service made
+    since.  By repository, then location.  *config_names*: catalog ID ->
+    table name.
+
+    Every disc carries the key files of all repositories as they were when
+    its volume was staged.  So one volume made since the change, whatever
+    packs it holds, opens at its location with the new password.  Empty on
+    a catalog older than schema v13, which has no date of the change."""
+    if "key_changed_at" not in columns(conn, "repositories"):
+        return []
+    found = [
+        OldPasswordLocation(config_names.get(str(r[0]), str(r[1])),
+                            config_names.get(str(r[0])), str(r[2]), str(r[3]))
+        for r in conn.execute(
+            """SELECT DISTINCT r.repo_id, r.name, d.location, r.key_changed_at
+               FROM repositories r
+               JOIN packs p ON p.repo_id = r.repo_id
+               JOIN volume_packs vp ON vp.pack_id = p.pack_id
+               JOIN volume_copies d ON d.volume_id = vp.volume_id
+                    AND d.status = 'ACTIVE'
+               WHERE r.key_changed_at IS NOT NULL AND r.status = 'active'
+                 AND NOT EXISTS (
+                     SELECT 1 FROM volume_copies n
+                     JOIN volumes nv ON nv.volume_id = n.volume_id
+                     WHERE n.location = d.location AND n.status = 'ACTIVE'
+                       AND julianday(nv.created_at)
+                           >= julianday(r.key_changed_at))""")]
+    return sorted(found, key=lambda o: (o.name, o.location))
 
 
 def set_split(
