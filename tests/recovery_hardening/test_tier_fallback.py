@@ -168,10 +168,19 @@ def test_no_other_tier_is_named_where_it_does_not_help(tmp_path: Path, code: int
     recovery = tmp_path / "recovery"
     recovery.mkdir()
     _make_repo(recovery)
-    _install_failing_binary(recovery, "lcsas-restore", exit_code=code)
+    # Only the restore itself fails: a --help of 128 or more fails the
+    # pre-flight, and tier 1 would not be started at all.
+    stub = _install_failing_binary(recovery, "lcsas-restore", exit_code=code)
+    stub.write_text(stub.read_text().replace("#!/bin/sh\n", textwrap.dedent("""\
+        #!/bin/sh
+        for a in "$@"; do
+            case "$a" in --help|--list-*) exit 0 ;; esac
+        done
+    """)))
     res = _run(recovery, tmp_path / "restored",
                {"LCSAS_TOOLS_DIR": str(tmp_path / "tools")})
     assert res.returncode == code, res.stderr
+    assert "FAKE lcsas-restore: simulated crash" in res.stderr, res.stderr
     assert "LCSAS_TIER_FALLBACK" not in res.stderr, res.stderr
 
 
