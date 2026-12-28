@@ -20,7 +20,8 @@
  * --mount-parent names directories whose children are scanned on
  * every retry (so a disc auto-mounted AFTER the binary started is
  * found).  Defaults: $LCSAS_MOUNT_DIRS (colon-separated; on Windows
- * semicolon-separated) or /Volumes:/media:/mnt:/run/media.  Windows
+ * semicolon-separated) or /Volumes:/media/$USER:/media:/mnt:
+ * /run/media/$USER:/run/media, as in restore.sh.  Windows
  * has no default parents: there the root of every optical drive is
  * searched on each retry instead.
  *
@@ -126,14 +127,40 @@
  * design doc (MULTI_DISC_DESIGN.txt §"DRIVER SCRIPT CHANGES").
  * Windows has none: the locator searches every optical drive's root
  * there instead, and these paths would only be listed, never found. */
-static const char *DEFAULT_MOUNT_PARENTS[] = {
-    "/Volumes",
-    "/media",
-    "/mnt",
-    "/run/media"
+static const struct {
+    const char *path;
+    int per_user;   /* path + $USER, where desktops mount discs */
+} DEFAULT_MOUNT_PARENTS[] = {
+    { "/Volumes", 0 },
+    { "/media/", 1 },
+    { "/media", 0 },
+    { "/mnt", 0 },
+    { "/run/media/", 1 },
+    { "/run/media", 0 }
 };
 #define N_DEFAULT_MOUNT_PARENTS \
     (sizeof DEFAULT_MOUNT_PARENTS / sizeof DEFAULT_MOUNT_PARENTS[0])
+
+/* The default mount parent `k`, or NULL to leave it out: the two
+ * per-user folders (#1227) when $USER is unset, empty, too long, or no
+ * plain folder name. */
+static const char *
+default_mount_parent(size_t k)
+{
+    static char user_dirs[N_DEFAULT_MOUNT_PARENTS][288];
+    const char *path = DEFAULT_MOUNT_PARENTS[k].path;
+    const char *user;
+
+    if (!DEFAULT_MOUNT_PARENTS[k].per_user) return path;
+    user = getenv("USER");
+    if (user == NULL || user[0] == '\0' || user[0] == '.'
+            || strchr(user, '/') != NULL
+            || strlen(path) + strlen(user) >= sizeof user_dirs[k])
+        return NULL;
+    strcpy(user_dirs[k], path);
+    strcat(user_dirs[k], user);
+    return user_dirs[k];
+}
 #endif
 
 static void
@@ -175,7 +202,8 @@ usage(const char *argv0)
         "disc inserted AFTER the binary started is discovered.  Multiple\n"
         "--mount-parent flags may be supplied.  When none are given, the\n"
         "binary reads colon-separated $LCSAS_MOUNT_DIRS, then falls back\n"
-        "to /Volumes:/media:/mnt:/run/media.  On Windows the variable is\n"
+        "to /Volumes:/media/$USER:/media:/mnt:/run/media/$USER:/run/media\n"
+        "(as restore.sh does).  On Windows the variable is\n"
         "semicolon-separated, there is no fallback, and every optical\n"
         "drive (D:\\ and so on) is searched on each retry anyway.\n"
         "\n"
@@ -517,8 +545,8 @@ main(int argc, char **argv)
      * freshly-inserted discs.  Precedence (highest first):
      *   1. one or more --mount-parent CLI flags
      *   2. $LCSAS_MOUNT_DIRS colon-separated env var (';' on Windows)
-     *   3. compiled-in defaults (/Volumes, /media, /mnt, /run/media;
-     *      none on Windows, which searches its optical drives instead)
+     *   3. compiled-in defaults (DEFAULT_MOUNT_PARENTS; none on
+     *      Windows, which searches its optical drives instead)
      * The driver script reuses the same env var, so the C and shell
      * sides stay in sync. */
     if (n_mount_parents == 0) {
@@ -542,7 +570,8 @@ main(int argc, char **argv)
             size_t k;
             for (k = 0; k < N_DEFAULT_MOUNT_PARENTS
                      && n_mount_parents < MAX_MOUNT_PARENTS; k++) {
-                mount_parents[n_mount_parents++] = DEFAULT_MOUNT_PARENTS[k];
+                const char *parent = default_mount_parent(k);
+                if (parent) mount_parents[n_mount_parents++] = parent;
             }
 #endif
         }

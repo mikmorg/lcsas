@@ -25,6 +25,7 @@ blind test doesn't have to.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -443,6 +444,42 @@ def test_too_many_mount_parents_fails(tmp_path: Path) -> None:
     assert "too many" in err and "mount-parent" in err, err
 
 
+@pytest.mark.parametrize("user, want", [
+    ("alice", 6), (None, 4), ("", 4), ("..", 4), ("a/b", 4), ("x" * 400, 4),
+])
+def test_default_mount_parents_have_the_users_folders(
+        tmp_path: Path, user: str | None, want: int) -> None:
+    """#1227: run by itself, tier 1 looks where the desktop mounts discs
+    (/media/$USER, /run/media/$USER) too, as restore.sh does.  A $USER
+    that is no folder name leaves the two out."""
+    repo = _fixture_repo()
+    if repo is None:
+        pytest.skip("fixture repo not generated; run gen_fixture.py")
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("USER", "LCSAS_MOUNT_DIRS")}
+    if user is not None:
+        env["USER"] = user
+    res = subprocess.run(
+        [str(_find_bin()), "--repo", str(repo), "--password-file",
+         str(_make_pwfile(tmp_path)), "--list-snapshots", "--verbose"],
+        capture_output=True, text=True, env=env, timeout=30)
+    assert res.returncode == 0, res.stderr
+    assert f"mount-parents={want} " in res.stderr, res.stderr
+
+
+def test_default_mount_parents_are_restore_shs() -> None:
+    """#1227: the folders and their order, in tier 1 and in restore.sh."""
+    main_c = (REPO_ROOT / "recovery/src/lcsas-restore/main.c").read_text()
+    table = main_c.split("DEFAULT_MOUNT_PARENTS[] = {")[1].split("};")[0]
+    parents = [path + ("USER" if per_user == "1" else "") for path, per_user
+               in re.findall(r'\{ "([^"]+)", ([01]) \}', table)]
+    sh = (REPO_ROOT / "recovery/scripts/restore.sh").read_text()
+    m = re.search(r'^LCSAS_MOUNT_DIRS_DEFAULT="(.*)"$', sh, re.M)
+    assert m is not None
+    assert m[1].replace("$(id -un 2>/dev/null)", "USER").split(":") == parents
+    assert len(parents) == 6
+
+
 def test_too_many_pack_search_fails(tmp_path: Path) -> None:
     """Sibling of test_too_many_mount_parents: --pack-search has the same
     MAX_PACK_SEARCH cap (64) and must fail loud, not silently truncate.
@@ -783,8 +820,6 @@ def test_fixture_backup_date_lines(tmp_path: Path) -> None:
     and at the end; an older backup with the newest beside it.  (Here,
     in the coverage-c run's list, for main.c's date lines; the readers'
     agreement is test_readers_backup_date.py, with real rustic.)"""
-    import re
-
     repo = _fixture_repo()
     if repo is None:
         pytest.skip("fixture repo not generated; run gen_fixture.py")
