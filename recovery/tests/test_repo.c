@@ -321,6 +321,67 @@ read_1072(const char *repo, const lcsas_master_key *mk,
     return rc;
 }
 
+/* #1227: a pack shorter than the index says is told in words, with its
+ * path; the numbers show only with --verbose. */
+static void
+test_short_pack_words_1227(void)
+{
+    char tmp[] = "/tmp/lcsas_1227_short_XXXXXX";
+    char dir[1200], path[1400], hexname[65], out[4096];
+    lcsas_master_key mk;
+    lcsas_blob_loc bloc;
+    int v;
+    FILE *f;
+    memset(&mk, 0, sizeof mk);
+    memset(&bloc, 0, sizeof bloc);
+    if (mkdtemp(tmp) == NULL) {
+        fprintf(stderr, "FAIL: 1227 mkdtemp\n");
+        fails++;
+        return;
+    }
+    memset(hexname, 'd', 64);
+    hexname[64] = '\0';
+    lcsas_hex_decode(hexname, 32, bloc.pack_id);
+    bloc.length = 64;
+    bloc.uncompressed_length = -1;
+    snprintf(dir, sizeof dir, "%s/data", tmp);
+    mkdir(dir, 0700);
+    snprintf(dir, sizeof dir, "%s/data/dd", tmp);
+    mkdir(dir, 0700);
+    snprintf(path, sizeof path, "%s/data/dd/%s", tmp, hexname);
+    f = fopen(path, "wb");
+    if (f) {
+        fwrite("short", 1, 5, f);
+        fclose(f);
+    }
+    for (v = 0; v < 2; v++) {
+        FILE *log = NULL;
+        size_t n = 0;
+        int rc;
+        lcsas_verbose = v;
+        rc = read_1072(tmp, &mk, &bloc, NULL, NULL, "", &log);
+        lcsas_verbose = 0;
+        if (log) {
+            rewind(log);
+            n = fread(out, 1, sizeof out - 1, log);
+            fclose(log);
+        }
+        out[n] = '\0';
+        if (rc != LCSAS_REPO_ERR_DAMAGED
+                || strstr(out, "ERROR: pack truncated: ") == NULL
+                || strstr(out, path) == NULL
+                || strstr(out, "shorter than it should be") == NULL
+                || (strstr(out, "it has 5 bytes, and needs 64") != NULL)
+                   != v) {
+            fprintf(stderr, "FAIL: 1227 short pack (verbose %d): rc=%d, "
+                    "said:\n%s\n", v, rc, out);
+            fails++;
+        }
+    }
+    snprintf(path, sizeof path, "rm -rf %s", tmp);
+    (void)system(path);
+}
+
 /* A catalog at `path` holding pack `hex` on L1072_A and, when `two`,
  * on L1072_B too.  Returns it open, or NULL. */
 static lcsas_catalog *
@@ -3399,6 +3460,8 @@ main(void)
             (void)system(path);
         }
     }
+
+    test_short_pack_words_1227();
 
     /* #1072: after #909, so the fault sweep's first-100 window is
      * unchanged. */

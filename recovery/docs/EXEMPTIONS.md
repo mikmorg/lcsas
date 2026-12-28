@@ -117,16 +117,15 @@ repo.c:1031   VOLATILE   snapshot_source malloc fail (#1191): only the fault-inj
 repo.c:1215   VOLATILE   lcsas_repo_load_snapshots out of memory for a snapshot's source or the list (#1191); same fault-inject dependence as 1023
 repo.c:1216   VOLATILE   "
 repo.c:1217   VOLATILE   "
-repo.c:1521   INTRACTABLE   read_blob pread() disc-disconnect EIO/ENXIO classifier; the fstat guard passed, so pread fails only on a real media error / shrink race - hardware/race only
-repo.c:1522   INTRACTABLE   "
-repo.c:1523   INTRACTABLE   "
-repo.c:1524   INTRACTABLE   "
-repo.c:1527   INTRACTABLE   "  (with --verbose, by hand only)
+repo.c:1525   INTRACTABLE   read_blob pread() disc-disconnect EIO/ENXIO classifier; the fstat guard passed, so pread fails only on a real media error / shrink race - hardware/race only
+repo.c:1526   INTRACTABLE   "
+repo.c:1527   INTRACTABLE   "
 repo.c:1528   INTRACTABLE   "
-repo.c:1529   INTRACTABLE   "
-repo.c:1531   INTRACTABLE   read_blob pread generic-errno else-branch + shared exit; needs a non-classified errno from pread (hardware/race)
-repo.c:1534   INTRACTABLE   "
-repo.c:1536   INTRACTABLE   "  (#909: the exit now returns LCSAS_REPO_ERR_UNREADABLE)
+repo.c:1532   INTRACTABLE   read_blob pread generic-errno else-branch + shared exit; needs a non-classified errno from pread (hardware/race)
+repo.c:1535   INTRACTABLE   "  (the numbers, with --verbose only)
+repo.c:1536   INTRACTABLE   "
+repo.c:1537   INTRACTABLE   "
+repo.c:1538   INTRACTABLE   "  (#909: the exit now returns LCSAS_REPO_ERR_UNREADABLE)
 
 # tree.c
 tree.c:276   VOLATILE   nr_report_item row malloc fail (#783): only the fault-inject sweep (coverage-c step 3c) can fail this allocation, and whether its N lands here depends on the allocation count of the test binaries
