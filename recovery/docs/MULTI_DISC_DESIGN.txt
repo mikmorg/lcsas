@@ -69,8 +69,13 @@ data disc, even when a data disc is already in: that one may be older.
     short.
   * ENTER takes the disc that is in.  When a lower-numbered disc than
     one named before is put in, the script says so and asks once more.
-    With no data disc in at the third ENTER, the META disc's copies are
-    used (restore.bat: at the fifth).  Q stops with exit 65.
+    Q stops with exit 65.
+  * No data disc in at the start: S goes on with the META disc's
+    copies.  ENTER with still no data disc in asks again: restore.sh
+    asks for as long as it takes, restore.bat goes on with the META
+    disc's copies after the fifth ENTER.
+  * A data disc in at the start, and none in at the third ENTER: both
+    scripts go on with the META disc's copies.  This question has no S.
   * For each backup set on that disc, its snapshots/ and index/ replace
     the older copy in the tools folder's metadata/ whole.  Its keys/
     are the union of both copies.  A set that is only on the META disc

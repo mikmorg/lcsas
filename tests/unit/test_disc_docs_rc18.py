@@ -50,6 +50,27 @@ def test_exit_codes_say_that_a_list_keeps_the_tools_folder(page: str) -> None:
     assert "goes after exit 0" not in flat
 
 
+def test_multi_disc_page_tells_the_two_newest_disc_questions_apart() -> None:
+    """Docs sweep: the page gave one rule for both questions.  With no data
+    disc in at the start restore.sh asks until S or Q; restore.bat goes on
+    after five ENTERs; with one in at the start both go on after three."""
+    flat = _flat((RECOVERY_DOCS / "MULTI_DISC_DESIGN.txt").read_text(
+        encoding="utf-8"))
+    none_in = flat.split("* No data disc in at the start:", 1)[1].split(" * ")[0]
+    assert "S goes on with the META disc's copies" in none_in
+    assert "restore.sh asks for as long as it takes" in none_in
+    assert "after the fifth ENTER" in none_in
+    assert ("A data disc in at the start, and none in at the third ENTER: "
+            "both scripts go on") in flat
+    scripts = REPO_ROOT / "recovery" / "scripts"
+    bat = (scripts / "restore.bat").read_text(encoding="utf-8")
+    assert "if %ND_TRIES% lss 5 goto :newest_ask" in bat
+    assert "if %NI_N% geq 3 goto :newest_in_tired" in bat
+    sh = (scripts / "restore.sh").read_text(encoding="utf-8")
+    ask = sh.split("printf 'ENTER, S or Q: '", 1)[1].split("elif highest_disc", 1)[0]
+    assert "-ge" not in ask
+
+
 def test_restore_txt_says_what_becomes_of_a_file_with_the_lists_name() -> None:
     """#1226 (restore-python-13): the list replaces a restored file of the
     same name, and a run with nothing to list deletes one that starts as
