@@ -108,18 +108,17 @@ def discs_holding(
     conn: sqlite3.Connection, shas: Iterable[str],
 ) -> dict[str, list[str]]:
     """Pack SHA-256 -> labels of the burned volumes that hold it."""
-    from lcsas.db.queries import DURABLE_VOLUME_STATUSES
+    from lcsas.db.pack_copies import DURABLE_SQL
 
     held: dict[str, list[str]] = {}
-    statuses = ",".join("?" * len(DURABLE_VOLUME_STATUSES))
     for sha in shas:
         rows = conn.execute(
             f"""SELECT v.label FROM volumes v
                 JOIN volume_packs vp ON vp.volume_id = v.volume_id
                 JOIN packs p ON p.pack_id = vp.pack_id
-                WHERE p.sha256 = ? AND v.status IN ({statuses})
+                WHERE p.sha256 = ? AND v.status IN {DURABLE_SQL}
                 ORDER BY v.label""",
-            (sha, *DURABLE_VOLUME_STATUSES),
+            (sha,),
         ).fetchall()
         held[sha] = [str(r[0]) for r in rows]
     return held

@@ -418,7 +418,7 @@ def stageable_pack_count(conn: sqlite3.Connection) -> int:
     repository that is not retired: a stage never burns a retired
     repository again (#1020).
     """
-    from lcsas.db.queries import DURABLE_VOLUME_STATUSES
+    from lcsas.db.pack_copies import DURABLE_VOLUME_STATUSES
     from lcsas.db.repos import REPO_STATUS_RETIRED, list_repos
 
     held = ", ".join(f"'{s}'" for s in (*DURABLE_VOLUME_STATUSES,
@@ -672,6 +672,7 @@ def _burned_split_after_stage(
     #1159: there, its discs in service burned after a split since the
     stage are *stale* (:func:`_stale_discs`).
     """
+    from lcsas.db.pack_copies import STAYING_SQL
     from lcsas.db.volume_copies import discs_of_volume_at, has_verified_disc_at
 
     since = _splits_since(conn, session_id)
@@ -681,10 +682,10 @@ def _burned_split_after_stage(
     replacing: list[str] = []
     stale: list[tuple[str, str, int | None]] = []
     for row in conn.execute(
-        """SELECT v.volume_id, v.label, sv.iso_path
+        f"""SELECT v.volume_id, v.label, sv.iso_path
            FROM session_volumes sv
            JOIN volumes v ON v.volume_id = sv.volume_id
-           WHERE sv.session_id = ? AND v.status IN ('BURNED', 'VERIFIED')
+           WHERE sv.session_id = ? AND v.status IN {STAYING_SQL}
            ORDER BY v.label""",
         (session_id,),
     ):
@@ -1416,12 +1417,11 @@ def _volume_steps(
 def _verify_failed(conn: sqlite3.Connection, volume_id: int) -> bool:
     """Whether a disc of *volume_id* failed verification (BURN-05), as
     ``stage`` counts one (not an ISO check of before schema v12)."""
-    from lcsas.db.volume_events import legacy_iso_check_sql
+    from lcsas.db.pack_copies import disc_failed_sql
 
     return conn.execute(
-        f"""SELECT 1 FROM volume_events e
-            WHERE e.volume_id = ? AND e.event_type = 'VERIFY_FAIL'
-              AND NOT {legacy_iso_check_sql("e")} LIMIT 1""",
+        f"""SELECT 1 FROM volumes v
+            WHERE v.volume_id = ? AND {disc_failed_sql("v")}""",
         (volume_id,),
     ).fetchone() is not None
 

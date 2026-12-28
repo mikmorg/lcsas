@@ -35,6 +35,7 @@ from lcsas.constants import (
     STATUS_VERIFIED,
 )
 from lcsas.db.models import Volume
+from lcsas.db.pack_copies import STAYING_SQL
 from lcsas.db.volume_events import REBUILD_UNKNOWN_NOTE_PREFIX, add_event
 from lcsas.db.volumes import (
     check_deprecation_safe,
@@ -464,14 +465,14 @@ def deprecation_shortfall(
     holders: dict[int, set[int]] = {}
     labels: dict[int, str] = {}
     for pack_id, vid, label in conn.execute(
-        """SELECT vp.pack_id, v.volume_id, v.label
+        f"""SELECT vp.pack_id, v.volume_id, v.label
            FROM volume_packs vp
            JOIN packs p ON p.pack_id = vp.pack_id
            JOIN volume_packs vp2 ON vp2.pack_id = vp.pack_id
            JOIN volumes v ON v.volume_id = vp2.volume_id
            WHERE vp.volume_id = ? AND p.is_pruned = 0
              AND vp2.volume_id != vp.volume_id
-             AND v.status IN ('BURNED', 'VERIFIED')""", (volume_id,)):
+             AND v.status IN {STAYING_SQL}""", (volume_id,)):
         holders.setdefault(int(pack_id), set()).add(int(vid))
         labels[int(vid)] = str(label)
     # Each holder's discs in service: (location, why it has not passed,

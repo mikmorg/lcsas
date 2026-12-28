@@ -62,14 +62,17 @@ from lcsas.db.label_mark import (
 from lcsas.db.lifecycle import Refusal, VolumeLifecycle
 from lcsas.db.locations import ensure_location
 from lcsas.db.models import Pack, SessionVolume, Volume
-from lcsas.db.pack_copies import packs_released
+from lcsas.db.pack_copies import (
+    DURABLE_SQL,
+    holds_its_packs_sql,
+    packs_released,
+)
 from lcsas.db.password_state import (
     KEEP_OLD_PASSWORD,
     SplitDriftError,
     password_states,
 )
 from lcsas.db.queries import (
-    DURABLE_VOLUME_STATUSES,
     archived_pack_labels,
     get_unarchived_or_missing_at_location,
     get_unarchived_packs,
@@ -833,7 +836,6 @@ def burned_siblings_warning(
     deleted = [str(r[0]) for r in conn.execute(
         f"SELECT label FROM volumes WHERE volume_id IN ({ids}) "
         "ORDER BY label", list(volume_ids))]
-    durable = ",".join("?" * len(DURABLE_VOLUME_STATUSES))
     burned = [str(r[0]) for r in conn.execute(
         f"""SELECT DISTINCT v.label FROM session_volumes sv
             JOIN volumes v USING (volume_id)
@@ -841,11 +843,11 @@ def burned_siblings_warning(
                   SELECT session_id FROM session_volumes
                   WHERE volume_id IN ({ids}))
               AND sv.volume_id NOT IN ({ids})
-              AND (v.status IN ({durable})
+              AND (v.status IN {DURABLE_SQL}
                    OR EXISTS (SELECT 1 FROM volume_copies vc
                               WHERE vc.volume_id = v.volume_id))
             ORDER BY v.label""",
-        [*volume_ids, *volume_ids, *DURABLE_VOLUME_STATUSES])]
+        [*volume_ids, *volume_ids])]
     if not burned:
         return ""
     # The stage that takes the packs again: the one for the location the
@@ -3113,11 +3115,9 @@ class BurnOrchestrator:
                 )
             }
             allow = _complete_snapshots(snapshot_needs, kept_packs)
-        durable_sql = ", ".join("?" * len(DURABLE_VOLUME_STATUSES))
         discs = {str(r[2]) for r in rows} | {
             str(r[0]) for r in self._conn.execute(
-                f"SELECT label FROM volumes WHERE status IN ({durable_sql})",
-                DURABLE_VOLUME_STATUSES,
+                f"SELECT label FROM volumes WHERE status IN {DURABLE_SQL}",
             )
         }
         for place, (volume_id, iso_path, label, media_name) in enumerate(
@@ -3586,7 +3586,6 @@ class BurnOrchestrator:
         ``get_unarchived_or_missing_at_location``.  No override.
         """
         from lcsas.db.first_disc import STAGED_FOR_UNKNOWN_SQL
-        from lcsas.db.volume_events import legacy_iso_check_sql
 
         wanted = {p.sha256 for p in packs}
         if not wanted:
@@ -3599,12 +3598,7 @@ class BurnOrchestrator:
                JOIN packs p ON p.pack_id = vp.pack_id
                JOIN session_volumes sv ON sv.volume_id = v.volume_id
                WHERE {STAGED_FOR_UNKNOWN_SQL}
-                 AND NOT EXISTS (
-                     SELECT 1 FROM volume_events e
-                     WHERE e.volume_id = v.volume_id
-                       AND e.event_type = 'VERIFY_FAIL'
-                       AND NOT {legacy_iso_check_sql("e")}
-                 )"""
+                 AND {holds_its_packs_sql("v")}"""
         ):
             if str(r["sha256"]) in wanted:
                 sessions.setdefault(str(r["session_id"]), set()).add(
@@ -3647,7 +3641,6 @@ class BurnOrchestrator:
         """
         from lcsas.burn.next_step import ANY_LOCATION
         from lcsas.db.first_disc import STAGED_FOR_UNKNOWN_SQL
-        from lcsas.db.volume_events import legacy_iso_check_sql
 
         # #1204: a volume staged by rc7 or older is for no known location,
         # never the [defaults] location it records.
@@ -3663,13 +3656,7 @@ class BurnOrchestrator:
                FROM volumes v
                JOIN volume_packs vp ON vp.volume_id = v.volume_id
                JOIN packs p ON p.pack_id = vp.pack_id
-               WHERE v.status IN ('STAGING', 'BURNING')
-                 AND NOT EXISTS (
-                     SELECT 1 FROM volume_events e
-                     WHERE e.volume_id = v.volume_id
-                       AND e.event_type = 'VERIFY_FAIL'
-                       AND NOT {legacy_iso_check_sql("e")}
-                 )
+               WHERE {holds_its_packs_sql("v")}
                  AND (? IS NULL OR v.location = ?
                       OR {STAGED_FOR_UNKNOWN_SQL})
                ORDER BY v.volume_id DESC""",
@@ -4968,7 +4955,6 @@ class BurnOrchestrator:
         if not mine:
             return packs, []
 
-        durable = ", ".join(f"'{s}'" for s in DURABLE_VOLUME_STATUSES)
         held_ids: set[int] = set()
         ids = [p.pack_id for p in mine]
         for start in range(0, len(ids), 500):
@@ -4976,7 +4962,7 @@ class BurnOrchestrator:
             held_ids.update(int(r[0]) for r in self._conn.execute(
                 f"""SELECT DISTINCT vp.pack_id FROM volume_packs vp
                    JOIN volumes v ON v.volume_id = vp.volume_id
-                   WHERE v.status IN ({durable})
+                   WHERE v.status IN {DURABLE_SQL}
                      AND vp.pack_id IN ({",".join("?" * len(chunk))})""",
                 chunk,
             ))
@@ -5137,7 +5123,6 @@ class BurnOrchestrator:
         held here and said apart (:meth:`_killed_stage_sessions`).
         """
         from lcsas.db.sessions import staged_iso_present, staging_incomplete
-        from lcsas.db.volume_events import legacy_iso_check_sql
 
         rows = self._conn.execute(
             f"""SELECT v.volume_id, v.label,
@@ -5147,13 +5132,7 @@ class BurnOrchestrator:
                        ORDER BY julianday(bs.created_at) DESC, sv.rowid DESC
                        LIMIT 1) AS session_id
                FROM volumes v
-               WHERE v.status IN ('STAGING', 'BURNING')
-                 AND NOT EXISTS (
-                     SELECT 1 FROM volume_events e
-                     WHERE e.volume_id = v.volume_id
-                       AND e.event_type = 'VERIFY_FAIL'
-                       AND NOT {legacy_iso_check_sql("e")}
-                 )
+               WHERE {holds_its_packs_sql("v")}
                ORDER BY v.label"""
         ).fetchall()
         waiting: dict[int, tuple[str, str]] = {}

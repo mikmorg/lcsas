@@ -1371,7 +1371,7 @@ def _promote_read_discs(
     records that a burn of it failed its check, so the disc that was
     read may be that failed disc.
     """
-    from lcsas.db.volume_events import legacy_iso_check_sql
+    from lcsas.db.pack_copies import disc_failed_sql
 
     for uuid_ in sorted(own_uuids):
         row = conn.execute(
@@ -1382,9 +1382,8 @@ def _promote_read_discs(
             continue
         volume_id, label = row[0], row[1]
         failed = conn.execute(
-            "SELECT 1 FROM volume_events e WHERE e.volume_id = ? "
-            "AND e.event_type = 'VERIFY_FAIL' "
-            f"AND NOT {legacy_iso_check_sql('e')} LIMIT 1",
+            f"SELECT 1 FROM volumes v WHERE v.volume_id = ? "
+            f"AND {disc_failed_sql('v')}",
             (volume_id,),
         ).fetchone()
         if failed is not None:

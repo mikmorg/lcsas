@@ -936,11 +936,12 @@ def _verify_all_disc(
     nothing (FMA-03: owner error is not evidence).
     """
     from lcsas.db.lifecycle import VolumeLifecycle
+    from lcsas.db.pack_copies import STAYING_SQL
     from lcsas.db.volume_copies import touch_last_verified
     from lcsas.db.volume_events import add_event
 
     params: tuple[Any, ...] = ()
-    where = "vc.status = 'ACTIVE' AND v.status IN ('BURNED', 'VERIFIED')"
+    where = f"vc.status = 'ACTIVE' AND v.status IN {STAYING_SQL}"
     if args.location:
         where += " AND vc.location = ?"
         params = (args.location,)

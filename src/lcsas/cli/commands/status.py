@@ -922,6 +922,7 @@ def cmd_status(args: argparse.Namespace) -> int:
 def _cmd_status(args: argparse.Namespace) -> int:
     from lcsas.burn.orchestrator import unfinished_stage_refusal
     from lcsas.db.lifecycle import VolumeLifecycle
+    from lcsas.db.pack_copies import STAYING_SQL
     from lcsas.db.password_state import KEEP_OLD_PASSWORD
     from lcsas.db.queries import (
         get_archive_status_summary,
@@ -1042,7 +1043,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
             (str(r["label"]), f"{r['status']}, but no disc of it is recorded")
             for r in conn.execute(
                 "SELECT v.label, v.status FROM volumes v "
-                "WHERE v.status IN ('BURNED', 'VERIFIED') AND NOT EXISTS "
+                f"WHERE v.status IN {STAYING_SQL} AND NOT EXISTS "
                 "(SELECT 1 FROM volume_copies vc "
                 "WHERE vc.volume_id = v.volume_id) ORDER BY v.label"
             )

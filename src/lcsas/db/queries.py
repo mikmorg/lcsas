@@ -8,56 +8,22 @@ from typing import Any, NamedTuple
 
 from lcsas.constants import AUTO_DEPRECATED_NOTE_PREFIX, DISPLAY_STATUS_LOST
 from lcsas.db.models import Pack, Volume
+from lcsas.db.pack_copies import (
+    DISCS_IN_SERVICE,
+    DURABLE_SQL,
+    DURABLE_VOLUME_STATUSES,
+    HELD_AT_LOCATION,
+    ON_DURABLE_VOLUME,
+    PACKS_AT,
+    STAYING_SQL,
+    VOLUMES_AT,
+    holds_its_packs_sql,
+)
 from lcsas.db.packs import _row_to_pack
 from lcsas.db.volumes import _row_to_volume
 
 # Conservative batch limit – stays below SQLite's 999-variable limit on old builds.
 _SQLITE_BATCH = 900
-
-# FMA-01: a pack is "archived" only when it is linked to a volume in one of
-# these statuses — i.e. a volume with a disc that physically exists.
-# STAGING/BURNING volumes are an intent, not a disc.  CONSOLIDATING is
-# durable because it is only entered from VERIFIED (the disc exists).
-DURABLE_VOLUME_STATUSES = ("BURNED", "VERIFIED", "CONSOLIDATING")
-
-# SQL literal list built once from the single source of truth above.
-_DURABLE_SQL = "(" + ", ".join(f"'{s}'" for s in DURABLE_VOLUME_STATUSES) + ")"
-
-# EXISTS-condition shared by the archived/unarchived queries below.
-_HAS_DURABLE_LINK = f"""EXISTS (
-    SELECT 1 FROM volume_packs vp
-    JOIN volumes v ON v.volume_id = vp.volume_id
-    WHERE vp.pack_id = p.pack_id
-      AND v.status IN {_DURABLE_SQL}
-)"""
-
-# #1292: "an ACTIVE disc at location L belongs to durable volume hv".
-# Boolean SQL over a ``volumes`` row aliased ``hv``; it takes one
-# positional ``?``, the location name.  The one test of "at L" that
-# _HELD_AT_LOCATION and the #657 snapshot filter of a location stage
-# (get_archived_pack_ids, archived_pack_labels with a location) share,
-# so the packs a location stage counts as held are exactly those its
-# pool leaves out.
-_DISC_AT_LOCATION = f"""(hv.status IN {_DURABLE_SQL} AND EXISTS (
-    SELECT 1 FROM volume_copies hvc
-    WHERE hvc.volume_id = hv.volume_id
-      AND hvc.location = ?
-      AND hvc.status = 'ACTIVE'
-))"""
-
-# #680: the ONE definition of "pack p is held at location L".  Boolean
-# SQL over a ``packs`` row aliased ``p``; it takes one positional ``?``,
-# the location name.  Held = p is not pruned and an ACTIVE disc at L
-# belongs to a durable volume that links p.  A DEPRECATED volume (one
-# superseded by consolidation) and a never-burned STAGING/BURNING volume
-# hold nothing, whatever disc records they still have.  Every per-location
-# query (location list, location status, stage --for-location) uses it.
-_HELD_AT_LOCATION = f"""(p.is_pruned = 0 AND EXISTS (
-    SELECT 1 FROM volume_packs hvp
-    JOIN volumes hv ON hv.volume_id = hvp.volume_id
-    WHERE hvp.pack_id = p.pack_id
-      AND {_DISC_AT_LOCATION}
-))"""
 
 # Q33 / ADR 0003: the ONE definition of a lost volume, "a burned volume
 # with no disc left in service".  Boolean SQL over a ``volumes`` row
@@ -102,7 +68,7 @@ _LOST_VOLUME_SQL = f"""(
     AND NOT EXISTS (SELECT 1 FROM volume_copies lc
                     WHERE lc.volume_id = v.volume_id
                       AND lc.status = 'ACTIVE')
-    AND (v.status IN {_DURABLE_SQL} OR {_DEPRECATED_BY_LOSS_SQL})
+    AND (v.status IN {DURABLE_SQL} OR {_DEPRECATED_BY_LOSS_SQL})
 )"""
 
 
@@ -172,7 +138,7 @@ def get_unarchived_packs(
             f"""SELECT p.* FROM packs p
                WHERE p.is_pruned = 0
                  AND p.repo_id = ?
-                 AND NOT {_HAS_DURABLE_LINK}
+                 AND NOT {ON_DURABLE_VOLUME}
                ORDER BY julianday(p.created_at), p.pack_id""",
             (repo_id,),
         ).fetchall()
@@ -180,7 +146,7 @@ def get_unarchived_packs(
         rows = conn.execute(
             f"""SELECT p.* FROM packs p
                WHERE p.is_pruned = 0
-                 AND NOT {_HAS_DURABLE_LINK}
+                 AND NOT {ON_DURABLE_VOLUME}
                ORDER BY julianday(p.created_at), p.pack_id"""
         ).fetchall()
     return [_row_to_pack(r) for r in rows]
@@ -200,7 +166,7 @@ def get_total_unarchived_bytes(
                FROM packs p
                WHERE p.is_pruned = 0
                  AND p.repo_id = ?
-                 AND NOT {_HAS_DURABLE_LINK}""",
+                 AND NOT {ON_DURABLE_VOLUME}""",
             (repo_id,),
         ).fetchone()
     else:
@@ -208,7 +174,7 @@ def get_total_unarchived_bytes(
             f"""SELECT COALESCE(SUM(p.size_bytes), 0) as total
                FROM packs p
                WHERE p.is_pruned = 0
-                 AND NOT {_HAS_DURABLE_LINK}"""
+                 AND NOT {ON_DURABLE_VOLUME}"""
         ).fetchone()
     if row is None:
         raise RuntimeError("get_total_unarchived_bytes: aggregate query returned no row")
@@ -359,7 +325,7 @@ def get_pick_list(
                 JOIN volumes v ON vp.volume_id = v.volume_id
                 WHERE p.sha256 IN ({placeholders})
                   AND v.status NOT IN ('DEPRECATED', 'DESTROYED')
-                ORDER BY (CASE WHEN v.status IN {_DURABLE_SQL}
+                ORDER BY (CASE WHEN v.status IN {DURABLE_SQL}
                                THEN 0 ELSE 1 END),
                          v.label""",
             batch,
@@ -415,7 +381,7 @@ def get_pick_list_with_alternates(
                 JOIN volumes v ON vp.volume_id = v.volume_id
                 WHERE p.sha256 IN ({placeholders})
                   AND v.status NOT IN ('DEPRECATED', 'DESTROYED')
-                ORDER BY (CASE WHEN v.status IN {_DURABLE_SQL}
+                ORDER BY (CASE WHEN v.status IN {DURABLE_SQL}
                                THEN 0 ELSE 1 END),
                          (CASE WHEN v.status = 'VERIFIED' THEN 0
                                WHEN v.status = 'BURNED' THEN 1
@@ -644,7 +610,7 @@ def get_redundancy_report(
            FROM packs p
            LEFT JOIN volume_packs vp ON p.pack_id = vp.pack_id
            LEFT JOIN volumes v ON vp.volume_id = v.volume_id
-               AND v.status IN {_DURABLE_SQL}
+               AND v.status IN {DURABLE_SQL}
            WHERE p.is_pruned = 0
            GROUP BY p.pack_id
            HAVING copy_count < ?
@@ -669,7 +635,7 @@ def get_one_location_packs(conn: sqlite3.Connection) -> list[Pack]:
            JOIN repositories r ON r.repo_id = p.repo_id
            JOIN volume_packs vp ON vp.pack_id = p.pack_id
            JOIN volumes v ON v.volume_id = vp.volume_id
-               AND v.status IN {_DURABLE_SQL}
+               AND v.status IN {DURABLE_SQL}
            LEFT JOIN volume_copies vc ON vc.volume_id = v.volume_id
            WHERE p.is_pruned = 0 AND r.status = 'active'
              AND (vc.status = 'ACTIVE' OR vc.id IS NULL)
@@ -702,7 +668,7 @@ def get_live_volumes_for_packs(
                 FROM volume_packs vp
                 JOIN volumes v ON v.volume_id = vp.volume_id
                 WHERE vp.pack_id IN ({placeholders})
-                  AND v.status IN {_DURABLE_SQL}
+                  AND v.status IN {DURABLE_SQL}
                   AND (
                       EXISTS (SELECT 1 FROM volume_copies vc
                               WHERE vc.volume_id = v.volume_id
@@ -737,7 +703,7 @@ def get_at_risk_packs_for_volume(
     catalogs may (#968; ``disc destroy`` calls losing them DATA LOSS).
     """
     rows = conn.execute(
-        """SELECT p.*
+        f"""SELECT p.*
            FROM volume_packs vp
            JOIN packs p ON p.pack_id = vp.pack_id
            WHERE vp.volume_id = ?
@@ -747,7 +713,7 @@ def get_at_risk_packs_for_volume(
                  JOIN volumes v2 ON v2.volume_id = vp2.volume_id
                  WHERE vp2.pack_id = vp.pack_id
                    AND vp2.volume_id != ?
-                   AND v2.status IN ('BURNED', 'VERIFIED')
+                   AND v2.status IN {STAYING_SQL}
                    AND (
                        EXISTS (SELECT 1 FROM volume_copies vc
                                WHERE vc.volume_id = v2.volume_id
@@ -801,7 +767,7 @@ def get_durable_volumes_without_active_copies(
     """
     rows = conn.execute(
         f"""SELECT v.* FROM volumes v
-           WHERE v.status IN {_DURABLE_SQL}
+           WHERE v.status IN {DURABLE_SQL}
              AND NOT EXISTS (
                  SELECT 1 FROM volume_copies vc
                  WHERE vc.volume_id = v.volume_id
@@ -819,7 +785,7 @@ def get_lost_volume_packs(
     """Return the packs of a volume that no durable volume holds any more.
 
     Called when a volume's last in-service disc is recorded gone (Q33).
-    Uses the stage pool's own rule (``_HAS_DURABLE_LINK``, the one in
+    Uses the stage pool's own rule (``ON_DURABLE_VOLUME``, the one in
     :func:`get_unarchived_packs`), so ``mirror_only`` is exactly what the
     next ``lcsas stage`` burns again.  ``gone`` holds the pruned packs
     with no durable holder: no disc and no mirror has them any more, so
@@ -835,7 +801,7 @@ def get_lost_volume_packs(
         f"""SELECT p.* FROM packs p
             JOIN volume_packs vpl ON vpl.pack_id = p.pack_id
             WHERE vpl.volume_id = ?
-              AND NOT {_HAS_DURABLE_LINK}
+              AND NOT {ON_DURABLE_VOLUME}
             ORDER BY p.repo_id, p.sha256""",
         (volume_id,),
     ).fetchall()
@@ -888,7 +854,7 @@ def get_archive_status_summary(
                    SELECT 1 FROM volume_packs vp
                    JOIN volumes v ON v.volume_id = vp.volume_id
                    WHERE vp.pack_id = packs.pack_id
-                     AND v.status IN {_DURABLE_SQL}
+                     AND v.status IN {DURABLE_SQL}
                ) THEN 1 ELSE 0 END) as archived,
                SUM(CASE WHEN is_pruned = 0 AND EXISTS (
                    SELECT 1 FROM volume_packs vp
@@ -899,7 +865,7 @@ def get_archive_status_summary(
                    SELECT 1 FROM volume_packs vp
                    JOIN volumes v ON v.volume_id = vp.volume_id
                    WHERE vp.pack_id = packs.pack_id
-                     AND v.status IN {_DURABLE_SQL}
+                     AND v.status IN {DURABLE_SQL}
                ) THEN 1 ELSE 0 END) as staged,
                SUM(CASE WHEN is_pruned = 0 AND NOT EXISTS (
                    SELECT 1 FROM volume_packs vp
@@ -925,7 +891,7 @@ def get_unarchived_or_missing_at_location(
     location: str,
 ) -> list[Pack]:
     """Return packs that either have no volume at all OR are not held at
-    the specified location (``_HELD_AT_LOCATION``, #680). This is the full
+    the specified location (``HELD_AT_LOCATION``, #680). This is the full
     set needed to bring a location completely up to date.
 
     Packs already on a never-burned (STAGING/BURNING) volume staged FOR
@@ -943,25 +909,18 @@ def get_unarchived_or_missing_at_location(
     then refuses its packs (``_refuse_staged_for_unknown``).
     """
     from lcsas.db.first_disc import STAGED_FOR_UNKNOWN_SQL
-    from lcsas.db.volume_events import legacy_iso_check_sql
 
     rows = conn.execute(
         f"""SELECT p.* FROM packs p
            WHERE p.is_pruned = 0
-             AND NOT {_HELD_AT_LOCATION}
+             AND NOT {HELD_AT_LOCATION}
              AND p.pack_id NOT IN (
                  SELECT DISTINCT vp.pack_id
                  FROM volume_packs vp
                  JOIN volumes v ON v.volume_id = vp.volume_id
                  WHERE v.location = ?
-                   AND v.status IN ('STAGING', 'BURNING')
+                   AND {holds_its_packs_sql("v")}
                    AND NOT {STAGED_FOR_UNKNOWN_SQL}
-                   AND NOT EXISTS (
-                       SELECT 1 FROM volume_events e
-                       WHERE e.volume_id = v.volume_id
-                         AND e.event_type = 'VERIFY_FAIL'
-                         AND NOT {legacy_iso_check_sql("e")}
-                   )
              )
            ORDER BY julianday(p.created_at), p.pack_id""",
         (location, location),
@@ -975,7 +934,6 @@ def _waiting_for_location_sql(
     """The FROM and WHERE of the never-burned volumes ``v`` staged for
     *location* and their packs ``p`` that it lacks, and the parameters."""
     from lcsas.db.first_disc import STAGED_FOR_UNKNOWN_SQL
-    from lcsas.db.volume_events import legacy_iso_check_sql
 
     repo_sql, repo_args = "", []
     if repo_ids is not None:
@@ -985,16 +943,10 @@ def _waiting_for_location_sql(
            JOIN volume_packs vp ON vp.volume_id = v.volume_id
            JOIN packs p ON p.pack_id = vp.pack_id
            WHERE v.location = ?
-             AND v.status IN ('STAGING', 'BURNING')
+             AND {holds_its_packs_sql("v")}
              AND NOT {STAGED_FOR_UNKNOWN_SQL}
-             AND NOT EXISTS (
-                 SELECT 1 FROM volume_events e
-                 WHERE e.volume_id = v.volume_id
-                   AND e.event_type = 'VERIFY_FAIL'
-                   AND NOT {legacy_iso_check_sql("e")}
-             )
              AND p.is_pruned = 0
-             AND NOT {_HELD_AT_LOCATION}{repo_sql}""", [
+             AND NOT {HELD_AT_LOCATION}{repo_sql}""", [
         location, location, *repo_args]
 
 
@@ -1029,8 +981,6 @@ def waiting_packs_of(
     never-burned volume staged for any location, held somewhere or not (a
     plain stage leaves them out while its ISO waits, #672).
     """
-    from lcsas.db.volume_events import legacy_iso_check_sql
-
     if volume_ids is not None and not volume_ids:
         return set(), {}
     if location is not None:
@@ -1039,13 +989,7 @@ def waiting_packs_of(
         where, args = f"""FROM volumes v
            JOIN volume_packs vp ON vp.volume_id = v.volume_id
            JOIN packs p ON p.pack_id = vp.pack_id
-           WHERE v.status IN ('STAGING', 'BURNING')
-             AND NOT EXISTS (
-                 SELECT 1 FROM volume_events e
-                 WHERE e.volume_id = v.volume_id
-                   AND e.event_type = 'VERIFY_FAIL'
-                   AND NOT {legacy_iso_check_sql("e")}
-             )
+           WHERE {holds_its_packs_sql("v")}
              AND p.is_pruned = 0""", []
     only = ""
     if volume_ids is not None:
@@ -1118,7 +1062,7 @@ def get_packs_at_location(
 ) -> set[int]:
     """Return the ``pack_id`` row ids of packs held at *location* (#680)."""
     rows = conn.execute(
-        f"SELECT p.pack_id FROM packs p WHERE {_HELD_AT_LOCATION}",
+        f"SELECT p.pack_id FROM packs p WHERE {HELD_AT_LOCATION}",
         (location,),
     ).fetchall()
     return {row["pack_id"] for row in rows}
@@ -1138,8 +1082,8 @@ def get_packs_missing_at_location(
     rows = conn.execute(
         f"""SELECT p.* FROM packs p
            WHERE p.is_pruned = 0
-             AND {_HAS_DURABLE_LINK}
-             AND NOT {_HELD_AT_LOCATION}
+             AND {ON_DURABLE_VOLUME}
+             AND NOT {HELD_AT_LOCATION}
            ORDER BY julianday(p.created_at), p.pack_id""",
         (location,),
     ).fetchall()
@@ -1167,7 +1111,7 @@ def volume_packs_missing_at(
         f"""SELECT DISTINCT p.pack_id FROM packs p
            JOIN volume_packs vp ON vp.pack_id = p.pack_id
            WHERE vp.volume_id IN ({marks}) AND p.is_pruned = 0
-             AND NOT {_HELD_AT_LOCATION}{live}""",
+             AND NOT {HELD_AT_LOCATION}{live}""",
         (*volume_ids, location),
     ).fetchall()
     return len({int(r[0]) for r in rows} - set(leave_out))
@@ -1186,7 +1130,7 @@ def get_location_summary(
     """
     total_archived = conn.execute(
         f"""SELECT COUNT(*) FROM packs p
-           WHERE p.is_pruned = 0 AND {_HAS_DURABLE_LINK}"""
+           WHERE p.is_pruned = 0 AND {ON_DURABLE_VOLUME}"""
     ).fetchone()[0]
 
     names = [
@@ -1200,16 +1144,12 @@ def get_location_summary(
     out: list[dict[str, Any]] = []
     for name in names:
         volume_count = conn.execute(
-            f"""SELECT COUNT(DISTINCT vc.volume_id)
-               FROM volume_copies vc
-               JOIN volumes v ON v.volume_id = vc.volume_id
-               WHERE vc.location = ?
-                 AND vc.status = 'ACTIVE'
-                 AND v.status IN {_DURABLE_SQL}""",
+            f"""SELECT COUNT(DISTINCT vc.volume_id) {DISCS_IN_SERVICE}
+                 AND vc.location = ?""",
             (name,),
         ).fetchone()[0]
         held = conn.execute(
-            f"SELECT COUNT(*) FROM packs p WHERE {_HELD_AT_LOCATION}",
+            f"SELECT COUNT(*) FROM packs p WHERE {HELD_AT_LOCATION}",
             (name,),
         ).fetchone()[0]
         out.append({
@@ -1282,21 +1222,23 @@ def retired_packs_missing(conn: sqlite3.Connection) -> list[RetiredMissing]:
            ORDER BY 1""")]
     found: list[RetiredMissing] = []
     per_repo: dict[str, dict[str, tuple[int, int]]] = {}
+    # location -> repository -> its packs held there.
+    held_at = {
+        location: {str(r[0]): int(r[1]) for r in conn.execute(
+            f"""SELECT p.repo_id, COUNT(*) FROM packs p
+               WHERE {HELD_AT_LOCATION} GROUP BY p.repo_id""", (location,))}
+        for location in names}
     for repo_id, _name in retired:
         total = int(conn.execute(
             f"""SELECT COUNT(*) FROM packs p
                WHERE p.repo_id = ? AND p.is_pruned = 0
-                 AND {_HAS_DURABLE_LINK}""", (repo_id,)).fetchone()[0])
+                 AND {ON_DURABLE_VOLUME}""", (repo_id,)).fetchone()[0])
         if not total:
             continue
-        counts: dict[str, tuple[int, int]] = {}
-        for location in names:
-            held = int(conn.execute(
-                f"""SELECT COUNT(*) FROM packs p
-                   WHERE p.repo_id = ? AND {_HELD_AT_LOCATION}""",
-                (repo_id, location)).fetchone()[0])
-            counts[location] = (total - held, held)
-        per_repo[str(repo_id)] = counts
+        per_repo[str(repo_id)] = {
+            location: (total - held.get(str(repo_id), 0),
+                       held.get(str(repo_id), 0))
+            for location, held in held_at.items()}
     for location in names:
         for repo_id, name in retired:
             counts = per_repo.get(str(repo_id), {})
@@ -1325,7 +1267,7 @@ def get_archived_pack_ids(
     Pruned packs are included: a pack on a burned disc is still there.
 
     #1292: with *location*, only the durable volumes with a disc in
-    service (ACTIVE) at *location* count (``_DISC_AT_LOCATION``), so a
+    service (ACTIVE) at *location* count (``PACKS_AT``), so a
     stage for one location (``--collection``, ``--for-location``) puts
     on its discs only the snapshots that location's discs restore alone.
     """
@@ -1333,18 +1275,13 @@ def get_archived_pack_ids(
         rows = conn.execute(
             f"""SELECT p.sha256 FROM packs p
                WHERE p.repo_id = ?
-                 AND {_HAS_DURABLE_LINK}""",
+                 AND {ON_DURABLE_VOLUME}""",
             (repo_id,),
         ).fetchall()
     else:
         rows = conn.execute(
             f"""SELECT p.sha256 FROM packs p
-               WHERE p.repo_id = ?
-                 AND EXISTS (
-                     SELECT 1 FROM volume_packs hvp
-                     JOIN volumes hv ON hv.volume_id = hvp.volume_id
-                     WHERE hvp.pack_id = p.pack_id
-                       AND {_DISC_AT_LOCATION})""",
+               WHERE p.repo_id = ? AND p.pack_id IN ({PACKS_AT})""",
             (repo_id, location),
         ).fetchall()
     return {r[0] for r in rows}
@@ -1374,7 +1311,8 @@ def archived_pack_labels(
     restore.sh gather every pack a list names, and would ask the heir
     for discs kept at another location.
     """
-    at_location = "" if location is None else f"AND {_DISC_AT_LOCATION}"
+    at_location = "" if location is None else (
+        f"AND hv.volume_id IN ({VOLUMES_AT})")
     params: tuple[str | None, ...] = (repo_id, repo_id)
     if location is not None:
         params += (location,)
@@ -1384,7 +1322,7 @@ def archived_pack_labels(
            JOIN volume_packs vp ON vp.pack_id = p.pack_id
            JOIN volumes hv ON hv.volume_id = vp.volume_id
            WHERE (? IS NULL OR p.repo_id = ?)
-             AND hv.status IN {_DURABLE_SQL}
+             AND hv.status IN {DURABLE_SQL}
              {at_location}""",
         params,
     ).fetchall()
