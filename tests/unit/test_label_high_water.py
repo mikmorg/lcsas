@@ -42,7 +42,7 @@ def orch_env(tmp_path):
     for name in config.repositories:
         register_repo(conn, name, name.title(),
                       str(config.repositories[name].mirror_path))
-    # Two volumes' worth on TEST_TINY (2 MB): 3 packs of 800 KB.
+    # One pack fits a TEST_TINY volume, so 3 packs fill 3 volumes.
     _seed_packs(conn, config, num_packs=3, pack_size=tiny_pack_size(1))
     xorriso = MagicMock()
 
