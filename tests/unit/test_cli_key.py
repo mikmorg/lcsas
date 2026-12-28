@@ -1716,6 +1716,53 @@ class TestKeyVerify:
         assert ("Repository 'alpha' has 2 key files, and every disc carries "
                 f"them all. This password does not open 1 of them: {other}."
                 ) in out
+        assert (f"--password-file {tmp_path / 'alpha.pw'} key remove ID"
+                ) in out
+
+    def test_key_verify_of_an_old_password_never_offers_the_key_in_use(
+        self, tmp_path: Path, capsys
+    ) -> None:
+        """#1220: the key file the old password does not open is the one
+        backups and lcsas use."""
+        cfg = _config_file(tmp_path)
+        keys = tmp_path / "mirror" / "keys"
+        (in_use,) = [p.name for p in keys.iterdir()]
+        old, third = "0b" * 32, "0c" * 32
+        _make_key_file(keys, b"the old password", old)
+        old_file = _write_pw_file(tmp_path / "old.pw", pw=b"the old password")
+        verify = ["--config", str(cfg), "password", "verify", "--repo",
+                  "alpha", "--password-file", str(old_file)]
+        assert main(verify) == 0
+        out = capsys.readouterr().out
+        assert (f"This password opens {old}, and the password in use, in "
+                f"{tmp_path / 'alpha.pw'}, does not: it opens {in_use}. "
+                "Remove neither until password_file holds the password you "
+                "keep.") in out
+        assert "key remove" not in out
+        # One that neither opens may go: with the password in use.
+        _make_key_file(keys, b"another one", third)
+        assert main(verify) == 0
+        out = capsys.readouterr().out
+        assert f"Neither password opens 1 of them: {third}." in out
+        assert (f"--password-file {tmp_path / 'alpha.pw'} key remove ID"
+                ) in out
+        assert str(old_file) not in out
+
+    def test_key_verify_gives_no_removal_command_without_the_password_in_use(
+        self, tmp_path: Path, capsys
+    ) -> None:
+        """#1220: password_file opens nothing, so no command can use it."""
+        cfg = _config_file(tmp_path)
+        good = _write_pw_file(tmp_path / "good.pw")
+        _write_pw_file(tmp_path / "alpha.pw", pw=b"opens nothing")
+        other = "0b" * 32
+        _make_key_file(tmp_path / "mirror" / "keys", b"another one", other)
+        assert main(["--config", str(cfg), "password", "verify", "--repo",
+                     "alpha", "--password-file", str(good)]) == 0
+        out = capsys.readouterr().out
+        assert f"This password does not open 1 of them: {other}." in out
+        assert "key remove" not in out
+        assert "set password_file to the password you keep" in out
 
     def test_key_verify_detects_stale_shares(
         self, tmp_path: Path, capsys

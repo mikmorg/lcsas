@@ -1778,8 +1778,8 @@ def cmd_key_verify(args: argparse.Namespace) -> int:
         print(f"OK: the password unlocks '{args.repo}' {checked}")
     # #1220: the other passwords that open the set.
     note = other_keys_note(
-        repo_cfg.mirror_path, args.repo, [password], "This password",
-        args.password_file or repo_cfg.password_file)
+        repo_cfg.mirror_path, args.repo, repo_cfg.password_file,
+        checked=password)
     if note is not None:
         logger.warning("%s", note)
     return 0

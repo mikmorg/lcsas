@@ -68,7 +68,7 @@ from lcsas.db.label_mark import (
 )
 from lcsas.db.lifecycle import VolumeLifecycle
 from lcsas.db.locations import ensure_location
-from lcsas.db.models import Pack, Repository, SessionVolume, Volume
+from lcsas.db.models import Pack, SessionVolume, Volume
 from lcsas.db.pack_copies import (
     DURABLE_SQL,
     holds_its_packs_sql,
@@ -601,7 +601,6 @@ class BurnOrchestrator:
         # location.  Every disc of the session says so.
         self._snapshot_times: dict[str, dict[str, str]] = {}
         self._said_zstd_is_slow = False  # #1225
-        self._said_of_passwords: set[str] = set()  # #1220, by repo_id
         self._left_off: dict[str, tuple[NewerLeftOff, str]] = {}
         # #1177: set by stage(): each mirror's index file names, taken
         # just before the snapshot check.  Only these index files are
@@ -1347,40 +1346,38 @@ class BurnOrchestrator:
             check_repo_recoverable(
                 mirror, password_file,
                 [p.sha256 for p in last_first if p.repo_id == repo_id])
-            self._warn_of_passwords(repo, mirror, password_file)
 
-    def _warn_of_passwords(
-        self, repo: Repository, mirror: Path, password_file: Path,
-    ) -> None:
-        """#1220: before a disc carries the key files of *repo* for good,
-        say when its password is easy to guess, and when other passwords
-        open it too.  Once for each repository; it never stops a stage."""
+    def _warn_of_passwords(self) -> None:
+        """#1220: before the discs carry the key files for good, say when
+        the password of a repository is easy to guess, and when other
+        passwords open it too.  Every active repository, packs in the plan
+        or not: each disc carries the key files of them all.  One with no
+        known mirror or password_file is passed over; it never stops a
+        stage."""
         from lcsas.burn.format_preflight import other_keys_note
+        from lcsas.config.mirrors import mirror_path
         from lcsas.config.settings import weak_password_warning
-        from lcsas.restore.restic_fallback import (
-            password_from_file_bytes,
-            password_without_mark,
-        )
+        from lcsas.db.repos import get_repo
+        from lcsas.restore.restic_fallback import read_password_file
 
-        if repo.repo_id in self._said_of_passwords:
-            return
-        self._said_of_passwords.add(repo.repo_id)
-        try:
-            data = password_file.read_bytes()
-        except OSError:
-            return  # check_repo_recoverable has read it
-        password = password_from_file_bytes(data)
-        weak = weak_password_warning(password)
-        if weak is not None:
-            _logger.warning("Repository '%s': %s", repo.name, weak)
-        # As the check above tries it: with a byte-order mark, then without.
-        bare = password_without_mark(data)
-        note = other_keys_note(
-            mirror, repo.name,
-            [password] if bare is None else [password, bare],
-            f"The password in {password_file}", password_file)
-        if note is not None:
-            _logger.warning("%s", note)
+        join = self._join()
+        for repo_id in sorted(self._active_repo_ids()):
+            repo = get_repo(self._conn, repo_id)
+            repo_cfg = join.table(repo_id)
+            password_file = repo_cfg.password_file if repo_cfg else None
+            mirror = mirror_path(join, repo)
+            if password_file is None or mirror is None:
+                continue
+            try:
+                password = read_password_file(password_file)
+            except OSError:
+                continue
+            weak = weak_password_warning(password)
+            if weak is not None:
+                _logger.warning("Repository '%s': %s", repo.name, weak)
+            note = other_keys_note(mirror, repo.name, password_file)
+            if note is not None:
+                _logger.warning("%s", note)
 
     def _join(self, *, name_key_files: bool = False) -> TableJoin:
         """The config join of this config and catalog, as they are now
@@ -2016,6 +2013,7 @@ class BurnOrchestrator:
         self._format_preflight(
             sorted(participating_repos),
             [p for packs, _b in volume_plans for p in packs])
+        self._warn_of_passwords()
         # #1322: a set with only extra copies on the disc is held to the
         # same proof, but never fails the stage.
         if chooser is not None:

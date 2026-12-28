@@ -528,23 +528,65 @@ def test_stage_counts_key_files_of_the_same_password(tmp_path, caplog):
 @pytest.mark.parametrize("password,warned", [
     (b"password12345678", 1),
     (b"anvil copper dune ember fjord grape hazel", 0)])
-def test_the_preflight_warns_of_a_weak_password_once(
-    tmp_path, monkeypatch, caplog, password, warned,
+def test_a_weak_password_is_warned_of(
+    tmp_path, caplog, password, warned,
 ):
     pw = tmp_path / "family.key"
     pw.write_bytes(password + b"\n")
     orch, _xorriso = _orch_env(tmp_path, version=2, password_file=pw)
-    monkeypatch.setattr(
-        "lcsas.burn.format_preflight.check_repo_recoverable",
-        lambda *_a: None)
     with caplog.at_level(logging.WARNING):
-        orch._format_preflight(["family"])
-        orch._format_preflight(["family"])  # #1322 checks again
+        orch._warn_of_passwords()
     said = [m for m in _said(caplog) if "Weak password" in m]
     assert len(said) == warned
     if warned:
         assert said[0].startswith("Repository 'Family': Weak password: ")
         assert password.decode() not in said[0]
+
+
+def test_the_warnings_cover_a_repository_with_no_new_packs(tmp_path, caplog):
+    """Its key files go on the disc too; a retired one's do not."""
+    from tests.unit.test_cli_key import _make_key_file as make
+
+    orch, _xorriso = _stage_env(tmp_path)
+    other = "fe" * 32
+    for name in ("Documents", "Old"):
+        repo_dir = tmp_path / "mirror" / name.lower()
+        _build_repo(repo_dir, version=2)
+        make(repo_dir / "keys", b"a password from long ago", other)
+        register_repo(orch._conn, name.lower(), name, str(repo_dir))
+        orch._config.repositories[name.lower()] = RepositoryConfig(
+            name=name.lower(), mirror_path=repo_dir,
+            password_file=_password_file(tmp_path))
+    orch._conn.execute(
+        "UPDATE repositories SET status = 'retired' WHERE repo_id = 'old'")
+    orch._conn.commit()
+    with caplog.at_level(logging.WARNING):
+        orch._warn_of_passwords()
+    (said,) = [m for m in _said(caplog) if "key files" in m]
+    assert said.startswith("Repository 'Documents' has 2 key files")
+    assert f"does not open 1 of them: {other}." in said
+
+
+def test_no_room_for_the_key_check_does_not_stop_a_stage(
+    tmp_path, monkeypatch, caplog,
+):
+    """The temporary folder cannot be made: that says nothing of the key
+    files, and the stage goes on."""
+    from lcsas.burn import format_preflight
+
+    def full(*_a, **_k):
+        raise OSError(28, "No space left on device")
+
+    orch, _xorriso = _stage_env(tmp_path)
+    _add_key(tmp_path, b"a password from long ago", "0b" * 32)
+    monkeypatch.setattr(
+        format_preflight.tempfile, "TemporaryDirectory", full)
+    with caplog.at_level(logging.WARNING):
+        orch._warn_of_passwords()
+    (said,) = [m for m in _said(caplog) if "key files" in m]
+    assert "could not be checked: " in said
+    assert "No space left on device" in said
+    assert "could not be read" not in said and "key remove" not in said
 
 
 def test_stage_names_its_packs_last_registered_first(tmp_path, monkeypatch):

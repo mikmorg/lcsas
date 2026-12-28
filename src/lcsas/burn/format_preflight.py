@@ -30,7 +30,6 @@ from __future__ import annotations
 
 import logging
 import shlex
-import shutil
 import tempfile
 from collections.abc import Sequence
 from pathlib import Path
@@ -45,6 +44,8 @@ from lcsas.restore.restic_fallback import (
     MasterKey,
     NoKeyUnlockedError,
     Repository,
+    password_from_file_bytes,
+    password_without_mark,
     quiet_log,
     try_keys,
     try_keys_with_file,
@@ -244,21 +245,29 @@ def _opens(key_file: Path, passwords: Sequence[bytes]) -> bool | None:
 
     It is tried through the reader's public :func:`try_keys`, alone in a
     private folder that holds a copy of it: the restore path stays as it
-    is."""
+    is.
+
+    Raises:
+        OSError: the private folder or the copy could not be written, which
+            says nothing of the key file.
+    """
+    try:
+        data = key_file.read_bytes()
+    except OSError:
+        return None
     with tempfile.TemporaryDirectory(prefix="lcsas-key-") as tmp:
         one = Path(tmp)
-        try:
-            shutil.copyfile(key_file, one / key_file.name)
-            for password in passwords:
-                try:
-                    try_keys(one, password)
-                except NoKeyUnlockedError as exc:
-                    if not exc.rejected:
-                        return None
-                else:
-                    return True
-        except (IntegrityError, OSError):
-            return None
+        (one / key_file.name).write_bytes(data)
+        for password in passwords:
+            try:
+                try_keys(one, password)
+            except NoKeyUnlockedError as exc:
+                if not exc.rejected:
+                    return None
+            except IntegrityError:
+                return None
+            else:
+                return True
     return False
 
 
@@ -275,18 +284,39 @@ def unlocking_key_file(keys_dir: Path, password: bytes) -> str | None:
     return next((kf.name for kf in key_files if _opens(kf, [password])), None)
 
 
+def _passwords_in(password_file: Path | None) -> list[bytes]:
+    """What *password_file* may hold as the password, as
+    :func:`try_keys_with_file` tries it: with a byte-order mark, then
+    without.  Empty with no file, or one that cannot be read."""
+    if password_file is None:
+        return []
+    try:
+        data = password_file.read_bytes()
+    except OSError:
+        return []
+    bare = password_without_mark(data)
+    first = password_from_file_bytes(data)
+    return [first] if bare is None else [first, bare]
+
+
 def other_keys_note(
-    mirror: Path, repo: str, passwords: Sequence[bytes], whose: str,
-    password_file: Path | None,
+    mirror: Path, repo: str, password_file: Path | None,
+    checked: bytes | None = None,
 ) -> str | None:
     """#1220: what to say when the mirror of *repo* holds more than one
-    key file, or None when it does not (or cannot be read).
+    key file, or None when it does not (or ``keys/`` cannot be listed).
 
     Each key file is a password that opens the backup set, and every disc
     carries them all, so a forgotten one is as good as the password in
-    use.  *whose* names *passwords* in the sentence ("This password");
-    *password_file* is the one for the ``rustic`` command.  Each key file
-    is tried only when there is more than one: about a second each.
+    use, the one in the config's *password_file*.  *checked* is the
+    password ``password verify`` was given; it may be another one, an old
+    one or one not in use yet.  So the command that removes a key file is
+    given only for those neither password opens, always with
+    *password_file*, and only when that opens the mirror.
+
+    Each key file is tried only when there is more than one: about a
+    second for each password.  Never raises :class:`OSError`: this is
+    advice, and stops nothing.
     """
     try:
         ids = real_key_ids(mirror)
@@ -294,24 +324,61 @@ def other_keys_note(
         return None
     if len(ids) < 2:
         return None
-    opened = {i: _opens(mirror / "keys" / i, passwords) for i in ids}
-    others = [i for i in ids if opened[i] is False]
-    unread = [i for i in ids if opened[i] is None]
     note = (f"Repository '{repo}' has {len(ids)} key files, and every disc "
             "carries them all.")
-    if others:
-        file = shlex.quote(str(password_file)) if password_file else "<file>"
+    in_use = _passwords_in(password_file)
+    used: list[str] = []  # opened by the password in use
+    given: list[str] = []  # by *checked* only
+    others: list[str] = []
+    unread: list[str] = []
+    try:
+        for key_id in ids:
+            key_file = mirror / "keys" / key_id
+            opened = _opens(key_file, in_use) if in_use else False
+            if opened is None:
+                unread.append(key_id)
+            elif opened:
+                used.append(key_id)
+            elif checked is None or checked in in_use:
+                others.append(key_id)
+            else:
+                opened = _opens(key_file, [checked])
+                (unread if opened is None else
+                 given if opened else others).append(key_id)
+    except OSError as exc:
+        return (f"{note} Which password opens each of them could not be "
+                f"checked: {exc}.")
+
+    whose = ("This password" if checked is not None
+             else f"The password in {password_file}")
+    if given and used:
         note += (
-            f" {whose} does not open {len(others)} of them: "
-            f"{', '.join(others)}. Each of these is another password that "
-            "opens the backup set. Remove each one that is no longer used "
-            f"(rustic -r {shlex.quote(str(mirror))} --password-file {file} "
-            "key remove ID); discs already staged or burned keep it."
+            f" This password opens {', '.join(given)}, and the password in "
+            f"use, in {password_file}, does not: it opens {', '.join(used)}. "
+            "Remove neither until password_file holds the password you keep."
         )
+        whose = "Neither password"
+    if others:
+        opens = "opens" if whose == "Neither password" else "does not open"
+        note += (
+            f" {whose} {opens} {len(others)} of them: "
+            f"{', '.join(others)}. Each of these is another password that "
+            "opens the backup set."
+        )
+        if used:
+            note += (
+                " Remove each one that is no longer used "
+                f"(rustic -r {shlex.quote(str(mirror))} --password-file "
+                f"{shlex.quote(str(password_file))} key remove ID); discs "
+                "already staged or burned keep it."
+            )
+        else:
+            note += (" Before you remove one, set password_file to the "
+                     "password you keep.")
     if unread:
         note += (f" {len(unread)} could not be read, so it is not known what "
                  f"opens them: {', '.join(unread)}.")
-    if not others and not unread:
+    if not others and not unread and not (given and used):
         note += f" {whose} opens each of them."
     return note
 
