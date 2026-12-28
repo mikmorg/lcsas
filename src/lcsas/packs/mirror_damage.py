@@ -30,6 +30,7 @@ from lcsas.restore.restic_fallback import (
     Repository,
     quiet_log,
     read_password_file,
+    repository_files,
     try_keys,
 )
 from lcsas.staging.builder import CorruptPacksError
@@ -68,9 +69,7 @@ def live_pack_ids(mirror_path: Path, password_file: Path) -> set[str]:
         index_dir = mirror_path / "index"
         docs: list[tuple[str, dict[str, Any]]] = []
         superseded: set[str] = set()
-        for f in sorted(index_dir.iterdir()):
-            if not f.is_file():
-                continue
+        for f in repository_files(index_dir):
             doc = _read_index_file(repo, f.name)
             docs.append((f.name, doc))
             superseded.update(doc.get("supersedes") or [])

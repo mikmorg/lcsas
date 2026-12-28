@@ -1705,13 +1705,24 @@ class TestTryKeysErrorPaths:
             try_keys(keys_dir, b"any-password")
 
     def test_keys_dir_with_only_subdir_raises(self, tmp_path):
-        """Line 286: non-file entries are skipped, then IntegrityError raised."""
+        """A folder is no key file: none was there to try, and nothing
+        is said about the password."""
         from lcsas.restore.restic_fallback import try_keys
         keys_dir = tmp_path / "keys"
         keys_dir.mkdir()
         # Create a subdirectory — not a file — so the loop skips it
         (keys_dir / "subdir").mkdir()
-        with pytest.raises(IntegrityError, match="wrong password"):
+        with pytest.raises(IntegrityError, match="No key files found"):
+            try_keys(keys_dir, b"any-password")
+
+    def test_only_a_file_managers_files_raises(self, tmp_path):
+        """#1219: .DS_Store and ._<id> are no key files either."""
+        from lcsas.restore.restic_fallback import try_keys
+        keys_dir = tmp_path / "keys"
+        keys_dir.mkdir()
+        (keys_dir / ".DS_Store").write_bytes(b"\0\0\0\1Bud1")
+        (keys_dir / ("._" + "ab" * 32)).write_bytes(b"\0\5\x16\7")
+        with pytest.raises(IntegrityError, match="No key files found"):
             try_keys(keys_dir, b"any-password")
 
 

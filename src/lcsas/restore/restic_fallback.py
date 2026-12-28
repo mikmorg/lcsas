@@ -1394,6 +1394,19 @@ def _load_master_key(key_file: Path, password: bytes) -> MasterKey:
         ) from None
 
 
+def repository_files(folder: Path) -> list[Path]:
+    """#1219: the repository's own files in *folder* (``keys/``,
+    ``index/`` or ``snapshots/``), by name.  By tier 1's rule (repo.c),
+    a name that starts with "." or is longer than 64 bytes is none: a
+    file manager's ``.DS_Store`` or ``._<id>`` is passed over without a
+    word, not taken for a damaged file."""
+    return sorted(
+        f for f in folder.iterdir()
+        if not f.name.startswith(".") and len(os.fsencode(f.name)) <= 64
+        and f.is_file()
+    )
+
+
 def try_keys(keys_dir: Path, password: bytes) -> MasterKey:
     """Try all key files in the directory until one works.
 
@@ -1408,18 +1421,16 @@ def try_keys(keys_dir: Path, password: bytes) -> MasterKey:
     bit-rotted file that sorts first can't hide a good one (#481).
 
     Raises:
-        IntegrityError: The keys directory is empty.
+        IntegrityError: The keys directory holds no key file.
         NoKeyUnlockedError: No key file could be decrypted.
     """
-    key_files = sorted(keys_dir.iterdir())
+    key_files = repository_files(keys_dir)
     if not key_files:
         raise IntegrityError(f"No key files found in {keys_dir}")
 
     rejected: list[Path] = []
     corrupt: list[tuple[Path, str]] = []
     for kf in key_files:
-        if not kf.is_file():
-            continue
         try:
             return _load_master_key(kf, password)
         except KeyFileCorruptError as e:
@@ -1709,9 +1720,7 @@ class Repository:
         # #1077: one pass over the files, each parsed document dropped
         # once its entries are read; the superseded files are dropped
         # once every "supersedes" list is known.
-        for idx_file in sorted(index_dir.iterdir()):
-            if not idx_file.is_file():
-                continue
+        for idx_file in repository_files(index_dir):
             parsed = _read_or_skip(read(idx_file.name), idx_file.name,
                                    "index", records, self._skip_damaged)
             if parsed is None:
@@ -2553,9 +2562,7 @@ class PurePythonRestorer:
 
         self._snapshots = []
         self._unreadable_snapshots = []
-        for snap_file in sorted(snap_dir.iterdir()):
-            if not snap_file.is_file():
-                continue
+        for snap_file in repository_files(snap_dir):
             snap = _read_or_skip(read(snap_file.name), snap_file.name,
                                  "snapshot", meta(snap_file.name),
                                  not self._strict)

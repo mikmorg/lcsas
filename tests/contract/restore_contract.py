@@ -239,6 +239,9 @@ class Faults:
     #: first.  A ``catalog`` then puts those packs on its volumes.
     copies: tuple[tuple[str, Literal["good", "damaged", "unreadable"]],
                   ...] = ()
+    #: #1219: what a file manager leaves in ``keys/``, ``index/`` and
+    #: ``snapshots/``: a ``.DS_Store``, and a ``._<id>`` beside each file.
+    stray_files: bool = False
 
 
 @dataclass(frozen=True)
@@ -724,6 +727,17 @@ CASES: list[Case] = [
         faults=Faults(password_file=PASSWORD + b"\r\n"),
         expect=Outcome(exit=ReaderExit.OK, summary=_DONE),
         replaces="new (#641; tier 1 alone: test_tier1_password_file_rule.py)",
+    ),
+    Case(
+        # #1219: tier 3 took each of these for a damaged file and
+        # refused "latest" ("The newest snapshot may be one of them").
+        name="stray files in the repository folders",
+        repo="builder",
+        tree={"a": b"alpha\n"},
+        faults=Faults(stray_files=True),
+        expect=Outcome(exit=ReaderExit.OK, restored={b"a": File(b"alpha\n")},
+                       summary=_DONE, never_says=(r"WARNING",)),
+        replaces="new (#1219)",
     ),
     # #1164: errors outside the restore itself.  Tier 1 says "cannot
     # read password file" or its key-file line; the Python reader the
@@ -1691,6 +1705,11 @@ def run_reader(reader: str, case: Case, built: Built, work: Path) -> Outcome:
     shutil.copytree(built.repo, repo, symlinks=True)
     pwfile = work / "pw"
     pwfile.write_bytes(case.faults.password_file)
+    if case.faults.stray_files:
+        for sub in ("keys", "index", "snapshots"):
+            for f in list((repo / sub).iterdir()):
+                (repo / sub / f"._{f.name}").write_bytes(b"\0\5\x16\7\0\2")
+            (repo / sub / ".DS_Store").write_bytes(b"\0\0\0\1Bud1")
     good_pw = work / "pw-good"
     if case.repo == "builder":
         from tests.unit.tier3_repo_builder import PASSWORD as BUILDER_PW
