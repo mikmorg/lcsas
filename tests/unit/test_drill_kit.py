@@ -636,3 +636,84 @@ def test_the_kit_builder_runs_no_retired_lcsas_command() -> None:
             if words[:len(old)] == old:
                 bad.append(f"line {call.lineno}: lcsas {' '.join(words[:3])}")
     assert not bad, bad
+
+
+# --- --fill ---------------------------------------------------------------
+
+
+def test_fill_bytes_reach_the_share_of_one_disc() -> None:
+    """--fill 92: with what the corpus holds, the added bytes make 92% of
+    the room for packs, on every media type an owner burns."""
+    from lcsas.config.media import MediaType
+
+    have = sum(n * size for _, _, n, size in corpus.CORPUS) + corpus.BIG_FILE[2]
+    for media in MediaType:
+        if media.is_test or media is MediaType.CD700:
+            continue
+        room = kit.media_pack_room(REPO_ROOT, media.name)
+        assert room == media.usable_bytes - 100 * 1_048_576   # default reserve
+        total = have + kit.fill_bytes(92, room, have)
+        assert 0 <= room * 0.92 - total < 1, media
+        # Data is the same share of the disc's data part, so the image with
+        # its ECC is past 90% of the disc.
+        assert total / media.usable_bytes > 0.90, media
+
+
+def test_fill_bytes_refuses_a_corpus_that_is_already_larger() -> None:
+    assert kit.fill_bytes(50, 1000, 500) == 0
+    with pytest.raises(ValueError, match="the corpus alone is 501 bytes"):
+        kit.fill_bytes(50, 1000, 501)
+
+
+def test_write_fill_is_seeded_exact_and_in_the_manifest(
+    tmp_path: Path, small, monkeypatch,
+) -> None:
+    monkeypatch.setattr(corpus, "FILL_FILE_BYTES", 1000)
+    seen = []
+    for name, seed in (("a", "s"), ("b", "s"), ("c", "other")):
+        root = tmp_path / name
+        corpus.build_corpus(root, seed, "windows")
+        before = corpus.corpus_bytes(root)
+        corpus.write_fill(root, seed, 2500)
+        assert corpus.corpus_bytes(root) == before + 2500
+        entries = corpus.scan_sets(root)["photos"]
+        fill = {k: v for k, v in entries.items()
+                if k.startswith("filler (test data)/")}
+        assert [fill[k]["size"] for k in sorted(fill)] == [1000, 1000, 500]
+        assert len({v["sha256"] for v in fill.values()}) == 3
+        assert all(corpus.is_ntfs_safe(part) for k in fill for part in k.split("/"))
+        seen.append({k: v["sha256"] for k, v in fill.items()})
+        _rm(root)
+    assert seen[0] == seen[1] != seen[2]
+
+
+@pytest.mark.parametrize(("extra", "says"), [
+    (["--fill", "92"], "--fill needs --real-media"),
+    (["--real-media", "--fill", "0"], "--fill must be more than 0"),
+    (["--real-media", "--fill", "99"], "at most 98"),
+])
+def test_fill_is_refused(tmp_path: Path, extra: list[str], says: str) -> None:
+    proc = subprocess.run(
+        [sys.executable, str(KIT / "build_kit.py"),
+         "--workdir", str(tmp_path / "kit"), *extra],
+        capture_output=True, text=True,
+    )
+    assert proc.returncode == 2
+    assert says in proc.stderr
+    assert not (tmp_path / "kit").exists()
+
+
+def test_the_fill_is_written_before_the_backup_and_the_manifest() -> None:
+    """The one backup and the manifest must both hold the added files, and
+    a --fill that needs a second disc is refused."""
+    order = [what for _line, what in _main_calls()]
+    assert (order.index("corpus.build_corpus") < order.index("corpus.write_fill")
+            < order.index("corpus.scan_sets") < order.index("backup")), order
+    source = (KIT / "build_kit.py").read_text(encoding="utf-8")
+    assert "if args.fill is not None and len(first_isos) != 1:" in source
+
+
+def test_the_physical_drill_fills_its_disc() -> None:
+    page = (REPO_ROOT / "recovery" / "docs"
+            / "PHYSICAL_DISC_VALIDATION.txt").read_text(encoding="utf-8")
+    assert "--real-media --media BD25 --fill 92 --workdir" in page

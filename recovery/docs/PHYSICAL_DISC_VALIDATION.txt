@@ -74,9 +74,13 @@ PROCEDURE
   STEP 1 -- BUILD A REAL VOLUME WITH THE DRILL KIT
     From <checkout>, with <kit> an empty folder outside it:
 
-      python3 tests/e2e/drill_kit/build_kit.py --real-media --media BD25 --workdir <kit>
+      python3 tests/e2e/drill_kit/build_kit.py --real-media --media BD25 --fill 92 --workdir <kit>
 
-    Give the media type of your blank discs to --media.  --real-media
+    Give the media type of your blank discs to --media.  --fill 92 adds
+    test files until the data takes 92% of the disc's room for it, so
+    the outer part of the disc, where burns fail first, is tested too.
+    <kit> then needs free space of about four times the disc's size.
+    --real-media
     backs up the corpus once and stages one burn session on that
     media, with its RS03 ECC, and does not record it as burned.  It
     writes <kit>/manifest.json, the ground truth every restore below
@@ -168,16 +172,15 @@ PROCEDURE
 
   WHERE TO DAMAGE A DISC (STEPS 4 AND 5)
     A disc is written from the centre outward, and only as far as the
-    image goes: first the data, then the RS03 parity after it.  The
-    image of a --real-media kit is far smaller than the disc (with
-    the default corpus about 500 MB of data, padded with parity to
-    about 0.7 GB; ls -l the ISO the kit staged under <kit>/staging/).
-    On a BD25 it fills a ring only about 2 mm wide, starting about
-    24 mm from the centre, just outside the clear hub; the rest of the
-    disc is blank.  On the data side the written ring is usually a
-    slightly different shade from the blank disc beyond it.  Damage that ring, its inner part
-    most of all: that is the data, the outer part of the ring is
-    parity.  Damage beyond the ring hits blank disc: the disc reads
+    image goes: first the data, then the RS03 parity after it.  With
+    --fill 92 that is almost the whole disc: the written ring starts
+    about 24 mm from the centre, just outside the clear hub, and ends
+    near the edge.  The outer part of it is parity.  Without --fill
+    the default corpus is about 500 MB of data (0.7 GB with parity; ls
+    -l the ISO the kit staged under <kit>/staging/), which on a BD25 is
+    a ring only about 2 mm wide.  On the data side the written ring is
+    usually a slightly different shade from the blank disc beyond it.
+    Damage that ring, its inner part most of all.  Damage beyond the ring hits blank disc: the disc reads
     as before, --check-disc finds no damage, and the step has tested
     nothing.  Note in the run log where the damage is (how far from
     the centre) and how much of the ring it covers.
