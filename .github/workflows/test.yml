@@ -241,8 +241,11 @@ jobs:
         # chase a flake.  #1302: +9 (test_collections_cycles_1302.py, all
         # of which run here): 450.  #1228: -2 (the runner's init and backup
         # tests, gone with those methods); 450 still holds.
+        # rc18 round 2 (run 52277043470): 472 passed / 22 skipped: 462.  The
+        # one more skip is test_dvdisaster_on_an_image_with_no_ecc_data,
+        # which runs in ecc-repair.yml with its file's others.
         run: |
-          python3 scripts/ci_min_passed.py /tmp/integration.xml --min-passed 450 --max-skipped 21 --max-xfailed 0 \
+          python3 scripts/ci_min_passed.py /tmp/integration.xml --min-passed 462 --max-skipped 22 --max-xfailed 0 \
             --require tests/integration/test_disc_only_restore.py::TestDiscOnlyRestore::test_restore_family_from_discs_only \
             --require tests/integration/test_meta_volume_restore.py::TestMetaVolumeRestore::test_restored_files_match_originals \
             --require tests/integration/test_pure_python_restore.py::TestPurePythonFallbackRestore::test_fallback_matches_rustic_restore \
@@ -333,7 +336,11 @@ jobs:
       # (one a release, LCSAS_OLD_RELEASE), which old-release.yml runs:
       # 66.  #1223: a ceiling more than 2 above the skips fails now.
       # +1 pass, restore.bat over 20+ discs (named below): FLOOR = 2087.
-      FLOOR: "2087"
+      # rc18 round 2: PR run 52277043470 (2026-12-28): 2238 passed and 4
+      # fixed since / 66 skipped / 1 xfailed.  FLOOR = 2197 (2% below).
+      # Round 4: PR run 52287474991: 2319 passed and 7 fixed since.
+      # FLOOR = 2280 (2% below).
+      FLOOR: "2280"
       MAX_SKIPPED: "66"
       # #1223: the xfail ceiling.  That run: 1 xfailed (the restore.bat
       # wine_gap case of test_restore_script_outcomes.py, a strict xfail:

@@ -1060,8 +1060,9 @@ If the disc returns I/O errors:
      255, spread over the whole disc.  On a full Blu-ray disc each
      group can lose at most 30 of its 255 sectors, about 12%; on a
      part-filled disc it can lose more.  A wrong sector that nothing
-     marks as damaged counts as two.  "lcsas-ecc info IMAGE" prints
-     the number for your disc on its line "nroots".  Where a group has
+     marks as damaged counts as two.  For your disc's number, run
+        lcsas-ecc info IMAGE
+     and read its line "nroots".  Where a group has
      lost more, lcsas-ecc still repairs every other group.  It writes
      a group back only when the parity rebuilds it and the disc's own
      checksums agree with what it rebuilt; a group it cannot repair,
