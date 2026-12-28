@@ -50,10 +50,13 @@ key ID from the mirror's `keys/` directory.
    catalog ID and a new ID would burn every pack again (#962). Then refuse
    a name or mirror path another repository already has, a name that
    differs only by case included (the error names that repository; the
-   schema has no UNIQUE index, so the command checks, #685, #1217), generate the UUID, INSERT into `repositories`.
+   schema has no UNIQUE index, so the command checks, #685, #1217),
+   generate the UUID, INSERT into `repositories`.
    (`cmd_repo_add` in `src/lcsas/cli/commands/repo.py`)
-2. `register_repo()` writes `repo_id`, `name`, absolute `mirror_path`,
-   and `encryption_key_id`. (`register_repo` in `src/lcsas/db/repos.py`)
+2. `register_repo()` writes `repo_id`, `name`, the absolute `mirror_path`
+   (as the `[repos.<name>]` table with this mirror writes it, symlinks
+   kept, when there is one; else resolved, #1217), and
+   `encryption_key_id`. (`register_repo` in `src/lcsas/db/repos.py`)
 3. The key ID is auto-detected from `mirror_path/keys/`.
    The password file is supplied via TOML config.
    (`read_repo_key_ids` in `src/lcsas/utils/fs.py`)

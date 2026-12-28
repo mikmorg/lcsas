@@ -959,7 +959,7 @@ class _Placement:
         return left if left >= _MIN_PROBE_S else 0.0
 
     def _bounded_resolved(self, path: Path) -> tuple[Path | None, str]:
-        """:func:`_resolved`, after a probe of *path* with what is left
+        """:func:`resolved_path`, after a probe of *path* with what is left
         of the time bound when there is one (#427), and how the probe
         went: answered; probed and silent (:data:`_SILENT`); or never
         started, as the bound was spent (:data:`_UNCHECKED`).
@@ -974,14 +974,14 @@ class _Placement:
 
         left = self._left()
         if left is None or not str(path) or str(path) == ".":
-            return _resolved(path), _ANSWERED
+            return resolved_path(path), _ANSWERED
         if left == 0:
             return None, _UNCHECKED
         found = fs.is_dir_bounded(path, left)
         if found is None:
             self._timed_out.append(str(path))
             return None, _SILENT
-        return (_resolved(path) if found else None), _ANSWERED
+        return (resolved_path(path) if found else None), _ANSWERED
 
     def _active(self) -> list[Repository]:
         return [r for r in self.rows if r.status != REPO_STATUS_RETIRED]
@@ -1356,7 +1356,7 @@ _ANSWERED, _SILENT, _UNCHECKED = "answered", "silent", "unchecked"
 _MIN_PROBE_S = 0.05
 
 
-def _resolved(path: Path) -> Path | None:
+def resolved_path(path: Path) -> Path | None:
     """``path.resolve()``, None when it cannot be (an OSError) or the
     path is blank (``Path('')`` is the current folder, never a mirror)."""
     if not str(path) or str(path) == ".":
@@ -1377,6 +1377,7 @@ __all__ = [
     "TableRefusedError",
     "change_note",
     "new_set_step",
+    "resolved_path",
     "retired_ways_out",
     "scan_may_join",
     "scan_sentence",

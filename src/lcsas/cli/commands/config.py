@@ -72,8 +72,11 @@ def cmd_config_check(args: argparse.Namespace) -> int:
         args, config,
         explicit=isinstance(defaults, dict) and "location" in defaults,
     ))
-    _warn_repo_names(args, config)
-    errors.extend(_config_check_repo_tables(args, config))
+    # One join for both, so they agree about every table (#1217).
+    join = _config_check_join(args, config)
+    if join is not None:
+        _warn_repo_names(join, config)
+        errors.extend(_config_check_repo_tables(join, config))
     # #960, #1009: the owner text goes on every disc; meet each problem
     # here, not at the first stage.
     from lcsas.config.owner_text import owner_text_report
@@ -189,7 +192,27 @@ def _config_check_default_location(
     ]
 
 
-def _warn_repo_names(args: argparse.Namespace, config: LCSASConfig) -> None:
+def _config_check_join(
+    args: argparse.Namespace, config: LCSASConfig,
+) -> TableJoin | None:
+    """The config join ``config check`` reports from, with mirror paths
+    resolved: a table at a symlink of a registered mirror is that
+    repository's.  None without a catalog (it is never created here), or
+    with a damaged one, which other checks report."""
+    from lcsas.config.table_join import Reads, TableJoin
+    from lcsas.exceptions import CatalogError
+
+    db_path = _resolve_db_path(args, config)
+    if not db_path.exists():
+        return None
+    try:
+        with _open_catalog(args, mode="read", db_path=db_path) as conn:
+            return TableJoin.of(conn, config, reads=Reads.PATHS)
+    except CatalogError:
+        return None
+
+
+def _warn_repo_names(join: TableJoin, config: LCSASConfig) -> None:
     """Warn for a ``[repos.X]`` table whose mirror the catalog registered
     under another name (#968).
 
@@ -197,22 +220,8 @@ def _warn_repo_names(args: argparse.Namespace, config: LCSASConfig) -> None:
     the discs already burned keep the name it was registered under: a
     table renamed in the config only splits one set into two names.  A
     warning, not an error: a key that differs from the catalog name is
-    resolved by its mirror path on purpose (#687).  Nothing to check
-    without a catalog.
+    resolved by its mirror path on purpose (#687).
     """
-    from lcsas.config.table_join import Reads, TableJoin
-    from lcsas.exceptions import CatalogError
-
-    if not config.repositories:
-        return
-    db_path = _resolve_db_path(args, config)
-    if not db_path.exists():
-        return
-    try:
-        with _open_catalog(args, mode="read", db_path=db_path) as conn:
-            join = TableJoin.of(conn, config, reads=Reads.NONE)
-    except CatalogError:
-        return  # no catalog yet, or one the collections check reports
     for key, repo_cfg in config.repositories.items():
         if key in join.refused:
             continue  # _config_check_repo_tables reports it
@@ -232,7 +241,7 @@ def _warn_repo_names(args: argparse.Namespace, config: LCSASConfig) -> None:
 
 
 def _config_check_repo_tables(
-    args: argparse.Namespace, config: LCSASConfig,
+    join: TableJoin, config: LCSASConfig,
 ) -> list[str]:
     """``config check`` errors for a catalog repository the config has no
     ``[repos.<name>]`` table for, or no password_file in it (#1009): scan
@@ -242,21 +251,9 @@ def _config_check_repo_tables(
     is an error too: stage and meta build refuse it (#1160 decision 4).
     So is a table no catalog repository is joined to (never registered
     with ``repo add``, #1184: no disc holds it), and a table whose name is
-    another catalog repository's (#1186: two backup sets with one name).
-    Nothing to check without a catalog; the catalog is never created
-    here."""
+    another catalog repository's (#1186: two backup sets with one name)."""
     from lcsas.config.mirrors import missing_repo_tables
-    from lcsas.config.table_join import Reads, TableJoin
-    from lcsas.exceptions import CatalogError
 
-    db_path = _resolve_db_path(args, config)
-    if not db_path.exists():
-        return []
-    try:
-        with _open_catalog(args, mode="read", db_path=db_path) as conn:
-            join = TableJoin.of(conn, config, reads=Reads.PATHS)
-    except CatalogError:
-        return []  # a damaged catalog: other checks report it
     gaps = missing_repo_tables(join)
     errors: list[str] = [join.refused[t] for t in sorted(join.refused)]
     errors += [join.unplaced_sentence(t) for t in join.unplaced_tables()]

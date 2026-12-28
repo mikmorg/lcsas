@@ -259,6 +259,67 @@ def test_the_card_lists_a_table_at_a_symlink_of_the_mirror(
         assert "estate card" not in caplog.text
 
 
+def test_a_symlinked_table_is_found_before_the_first_scan(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    """#1217: [repos.pics] reaches the mirror 'repo add photos' registers
+    through a symlink.  'repo add' records the table's own path, so 'repo
+    retire pics', which compares paths as text only, finds it with no
+    scan; with no such table the resolved path is recorded.  A second
+    'repo add' of the mirror, by either path, is refused."""
+    from lcsas.db.repos import list_repos
+
+    a = archive(tmp_path, [])
+    real = tmp_path / "real"
+    real.mkdir()
+    (real / "config").write_text("x")
+    link = tmp_path / "link"
+    link.symlink_to(real, target_is_directory=True)
+
+    def recorded() -> dict[str, str]:
+        conn = get_connection(a.db)
+        try:
+            return {r.name: r.mirror_path for r in list_repos(conn)}
+        finally:
+            conn.close()
+
+    assert a.run("repo", "add", "photos", str(link)) == 0
+    assert recorded() == {"photos": str(real.resolve())}
+    a.sql("DELETE FROM repositories")
+
+    a.cfg.write_text(a.cfg.read_text()
+                     + f'[repos.pics]\nmirror_path = "{link}"\n')
+    assert a.run("repo", "add", "photos", str(real)) == 0
+    assert recorded() == {"photos": str(link)}
+    for path in (real, link):
+        assert a.run("repo", "add", "again", str(path)) == 1
+    caplog.clear()
+    assert a.run("repo", "retire", "pics") == 0
+    assert "Repository 'photos'" in caplog.text
+    # Retired, with no key file to tell it by: still not added again.
+    for path in (real, link):
+        assert a.run("repo", "add", "again", str(path)) == 1
+    assert list(recorded()) == ["photos"]
+
+
+def test_config_check_warns_of_a_renamed_table_at_a_symlink(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    """#1217: the rename warning compared paths as text, while the rest of
+    'config check' resolved them, so it was silent for a symlink."""
+    a = archive(tmp_path, [Repo("photos", table=None, packs=0)])
+    link = tmp_path / "link-to-photos"
+    link.symlink_to(a.mirror("photos"), target_is_directory=True)
+    a.cfg.write_text(a.cfg.read_text()
+                     + f'[repos.pics]\nmirror_path = "{link}"\n')
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        a.run("config", "check")
+    assert (f"[repos.pics]: its mirror {link} is registered in the catalog "
+            "as 'photos'.") in caplog.text
+    assert "rename it back to [repos.photos]" in caplog.text
+
+
 def test_config_check_refuses_two_backup_sets_of_one_name(
     tmp_path: Path, caplog: pytest.LogCaptureFixture,
 ) -> None:
