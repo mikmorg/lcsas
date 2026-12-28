@@ -481,9 +481,10 @@ than read 25 GB and 50 GB discs.
   change. The discs you have stay good, and a restore reads both kinds.
 - [ ] **When drives that read your discs become hard to find, move the data
   while you still have two that work.** Set the new media type first. Then
-  burn the data again onto the new kind of disc, one location at a time, as in
-  [Re-burn the archive onto fresh discs](guides/occasional-tasks.md#re-burn-the-archive-onto-fresh-discs)
-  (for a collection: `lcsas consolidate --all --collection NAME`). It copies
+  burn the data again onto the new kind of disc, for every location, as in
+  [Re-burn the archive onto fresh discs](guides/occasional-tasks.md#re-burn-the-archive-onto-fresh-discs).
+  With collections on different media types, do one collection at a time:
+  `lcsas consolidate --all --collection NAME --execute`. The data comes
   from the mirror, so the old discs are not read. Keep the old discs until
   every new one is burned and read back, and longer if you want the backups
   that were pruned from the mirror: only the old discs hold those.
