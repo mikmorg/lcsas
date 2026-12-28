@@ -858,6 +858,18 @@ def _reload_disc(
     return True
 
 
+def _not_loaded_yet(check: DiscCheck, not_seen: str) -> str:
+    """*not_seen* in the words for a disc read before the tray was opened
+    and closed: a drive that ends early then still shows the blank, so
+    "truncated burn?" would call a good disc ruined.  The full words stay
+    for a disc that ends early after that step (#1303)."""
+    from lcsas.burn.device_verify import ReadBackError
+
+    if isinstance(check.error, ReadBackError) and check.error.short:
+        return f"it shows only {check.error.offset:,} bytes of it"
+    return not_seen
+
+
 def _new_disc_not_seen(check: DiscCheck) -> str | None:
     """Why a read-back straight after a burn says nothing about the disc
     (#1318), or None when it does.
@@ -940,12 +952,17 @@ def _burn_iso_readback(
     not_seen = _new_disc_not_seen(check) if just_burned else None
     if not_seen is not None:
         logger.info(
-            "The drive %s does not show the new disc yet (%s).",
-            device, not_seen)
+            "The drive %s does not show the new disc yet (%s). That says "
+            "nothing bad about the disc: some drives need the tray opened "
+            "and closed first.",
+            device, _not_loaded_yet(check, not_seen))
         if _reload_disc(runner, device):
             logger.info("Reading the disc once more ...")
             check = read()
             not_seen = _new_disc_not_seen(check)
+        else:
+            # No tray step was made: still nothing bad about the disc.
+            not_seen = _not_loaded_yet(check, not_seen)
     if not_seen is not None:
         logger.error(
             "The drive %s did not show the disc it has just burned: %s. "

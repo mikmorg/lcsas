@@ -149,6 +149,11 @@ def parse_report_lba(output: str) -> dict[str, list[tuple[int, int]]]:
 # "N of M MB written": xorriso's own UPDATE lines and cdrecord's
 # "Track 01: N of M MB written" pacifier.
 _BURN_PROGRESS = re.compile(r"(\d+)\s+of\s+(\d+)\s+MB written")
+# xorriso's line for a step it cannot measure, once a second: "xorriso :
+# UPDATE : Closing track/session. Working since 12 seconds".
+_WAITING_LINE = re.compile(r"^(.*?)\s*Working since \d+ seconds?")
+#: The least time between two such lines of one step (#1303).
+_WAITING_INTERVAL_S = 10.0
 # Lines of output kept for the error message of a failed run.
 _KEEP_LINES = 200
 
@@ -165,8 +170,11 @@ def _run_streaming(
 
     stderr goes into stdout, read as text lines (a pacifier ending in
     ``\r`` is a line too).  A progress line ("N of M MB written") is
-    logged at most every *progress_interval* seconds, the first at once;
-    any other line is logged as it comes.  Returns ``(exit status, the
+    logged at most every *progress_interval* seconds, the first at once.
+    A "Working since N seconds" line is logged at most every
+    :data:`_WAITING_INTERVAL_S` seconds, the first of each step at once
+    (#1303: closing a disc printed hundreds).  Any other line is logged
+    as it comes.  Returns ``(exit status, the
     last lines)``.  On a timeout the process is killed and
     ``subprocess.TimeoutExpired`` raised; on any other exception
     (Ctrl-C) it is killed too, as ``subprocess.run`` does.
@@ -178,6 +186,7 @@ def _run_streaming(
     tail: collections.deque[str] = collections.deque(maxlen=_KEEP_LINES)
     start = time.monotonic()
     last_progress = [float("-inf")]
+    last_waiting: dict[str, float] = {}
 
     def _pump() -> None:
         assert proc.stdout is not None
@@ -186,6 +195,15 @@ def _run_streaming(
             if not line:
                 continue
             tail.append(line)
+            waiting = _WAITING_LINE.match(line)
+            if waiting is not None:
+                now = time.monotonic()
+                step = waiting.group(1)
+                if (now - last_waiting.get(step, float("-inf"))
+                        >= _WAITING_INTERVAL_S):
+                    last_waiting[step] = now
+                    _logger.info("  xorriso: %s", line)
+                continue
             m = _BURN_PROGRESS.search(line)
             if m is None:
                 _logger.info("  xorriso: %s", line)
