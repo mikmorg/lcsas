@@ -29,6 +29,7 @@ from tests.unit.test_session_pipeline import (
     _wire_drive_identity,
     _zeros_device_reader,
 )
+from tests.unit.tiny_media import tiny_pack_size
 
 OLD_LABEL = "MY_ARCH_BD25_2025_0007"
 
@@ -128,7 +129,7 @@ def test_stage_on_an_old_catalog_issues_labels_above_its_discs(tmp_path):
         for name in config.repositories:
             register_repo(conn, name, name.title(),
                           str(config.repositories[name].mirror_path))
-        _seed_packs(conn, config, num_packs=1, pack_size=800_000)
+        _seed_packs(conn, config, num_packs=1, pack_size=tiny_pack_size(1))
         xorriso = MagicMock()
 
         def _create_iso(source_dir, output_iso, volume_label, **kwargs):

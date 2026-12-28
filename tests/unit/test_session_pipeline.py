@@ -45,6 +45,7 @@ from lcsas.db.volumes import get_volume_by_id, get_volume_by_label
 from lcsas.exceptions import BurnError
 from lcsas.iso.xorriso import SubprocessXorrisoRunner
 from lcsas.utils.hashing import sha256_file
+from tests.unit.tiny_media import tiny_pack_size
 from tests.unit.volume_status import force_status
 
 requires_xorriso = pytest.mark.skipif(
@@ -216,9 +217,9 @@ def multi_vol_env(tmp_path):
                       str(config.repositories[name].mirror_path))
 
     # TEST_TINY capacity = 2_097_152 bytes, usable = 2_097_152 (0% ecc).
-    # 3 packs @ 700KB = 2.1MB, plus 1.3MB of metadata on each disc:
-    # one pack a volume.
-    packs = _seed_packs(conn, config, num_packs=3, pack_size=700_000)
+    # One pack fits a volume beside its disc metadata, two do not.
+    packs = _seed_packs(conn, config, num_packs=3,
+                        pack_size=tiny_pack_size(1))
 
     xorriso = MagicMock()
     # create_iso must produce a real file so the ISO-existence check passes

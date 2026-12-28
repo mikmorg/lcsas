@@ -64,6 +64,7 @@ from tests.unit.test_session_pipeline import (
     _zeros_device_reader,
 )
 from tests.unit.tier3_repo_builder import PASSWORD, build_repo
+from tests.unit.tiny_media import tiny_pack_size
 
 A, B, C, D = "aa" * 32, "bb" * 32, "cc" * 32, "dd" * 32
 
@@ -279,7 +280,7 @@ def test_each_disc_of_a_session_names_the_discs_after_it(
     label of the disc it goes on, for both sets (a set with no pack on
     a disc still gets its list)."""
     orch, _conn, _config, _packs = _orch(tmp_path, num_packs=3,
-                                         pack_size=800_000)
+                                         pack_size=tiny_pack_size(1))
     result = orch.stage()
     assert len(result.manifests) >= 2
     want: dict[str, dict[str, tuple[int, list[str]]]] = {}
@@ -635,7 +636,7 @@ def test_lists_alone_make_a_kept_volume_master_again(tmp_path: Path) -> None:
     the second volume: the first is mastered again, its lists naming
     no volume never staged."""
     orch, conn, _config, _packs = _orch(tmp_path, num_packs=3,
-                                        pack_size=800_000)
+                                        pack_size=tiny_pack_size(1))
     calls: list[str] = []
 
     def master(source_dir, output_iso, volume_label, **kwargs):
@@ -907,7 +908,7 @@ def test_an_abort_with_nothing_burned_says_nothing_of_lists(
     import logging
 
     orch, _conn, _config, _packs = _orch(tmp_path, num_packs=3,
-                                         pack_size=800_000)
+                                         pack_size=tiny_pack_size(1))
     result = orch.stage()
     with caplog.at_level(logging.WARNING, logger="lcsas"):
         orch.abort_session(result.session_id)
