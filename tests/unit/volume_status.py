@@ -24,12 +24,29 @@ def update_status(
 ) -> None:
     """Move the volume to *status* along the status graph, as
     ``lcsas.db.volumes.update_status`` did before #892: the graph is
-    checked (``ValueError``) unless *force*, DEPRECATED is refused when a
-    pack would be on no other live volume, VERIFIED stamps
-    ``verified_at``, and the "Status changed: X → Y" note is written."""
+    checked (``ValueError``), DEPRECATED is refused when a pack would be
+    on no other live volume, VERIFIED stamps ``verified_at``, and the
+    "Status changed: X → Y" note is written.
+
+    With *force*, which production has not since #1228, the change is
+    written with neither check (the note and ``verified_at`` too)."""
     from lcsas.db.lifecycle import _update_status
 
-    _update_status(conn, volume_id, status, commit=commit, force=force)
+    if not force:
+        _update_status(conn, volume_id, status, commit=commit)
+        return
+    from lcsas.db.volume_events import add_event
+    from lcsas.utils.timestamps import utc_now
+
+    (current,) = conn.execute(
+        "SELECT status FROM volumes WHERE volume_id = ?", (volume_id,),
+    ).fetchone()
+    stamp = {"verified_at": utc_now()} if status == "VERIFIED" else {}
+    force_status(conn, volume_id, status, **stamp)
+    add_event(conn, volume_id, "NOTE",
+              detail=f"Status changed: {current} → {status}", commit=False)
+    if commit:
+        conn.commit()
 
 
 def force_status(

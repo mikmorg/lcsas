@@ -1427,13 +1427,17 @@ TABLE: dict[str, list[dict[str, str]]] = {
     ],
     "disc check passes where no disc is recorded": [
         R("STAGING", "VERIFIED", "Bank ACTIVE",
-          events="VERIFY_PASS@Bank, NOTE STAGING → VERIFIED"),
+          events=("VERIFY_PASS@Bank, NOTE STAGING → BURNING, "
+                  "NOTE BURNING → VERIFIED")),
         R("STAGING, rebuilt", "VERIFIED", "Bank ACTIVE",
-          events="VERIFY_PASS@Bank, NOTE STAGING → VERIFIED"),
+          events=("VERIFY_PASS@Bank, NOTE STAGING → BURNING, "
+                  "NOTE BURNING → VERIFIED")),
         R("STAGING, burn evidence", "VERIFIED", "Bank ACTIVE",
-          events="VERIFY_PASS@Bank, NOTE STAGING → VERIFIED"),
+          events=("VERIFY_PASS@Bank, NOTE STAGING → BURNING, "
+                  "NOTE BURNING → VERIFIED")),
         R("STAGING + disc", "VERIFIED", "Bank ACTIVE; Home ACTIVE",
-          events="VERIFY_PASS@Bank, NOTE STAGING → VERIFIED"),
+          events=("VERIFY_PASS@Bank, NOTE STAGING → BURNING, "
+                  "NOTE BURNING → VERIFIED")),
         R("BURNING", "VERIFIED", "Bank ACTIVE",
           events="VERIFY_PASS@Bank, NOTE BURNING → VERIFIED"),
         R("BURNING, was BURNED", "VERIFIED", "Bank ACTIVE",

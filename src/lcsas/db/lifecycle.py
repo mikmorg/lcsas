@@ -91,60 +91,53 @@ def _update_status(
     status: str,
     *,
     commit: bool = True,
-    force: bool = False,
 ) -> None:
-    """Update the status of a volume.
+    """Update the status of a volume along the status graph.
 
-    Enforces valid state transitions unless *force* is ``True``.
+    Refuses a change the graph does not have (``InputError``).
     Automatically sets ``verified_at`` when status transitions to VERIFIED.
     """
     volume = get_volume_by_id(conn, volume_id)
     current = volume.status
 
-    if not force:
-        allowed = _TRANSITIONS.get(current, set())
-        if status not in allowed:
-            raise InputError(
-                f"Invalid status transition for {volume.label}: "
-                f"{current} → {status} (allowed: {sorted(allowed)})"
-            )
-        # Safety check: refuse DEPRECATED if packs would become unreplicated.
-        # Use a savepoint for write-lock protection (nests safely in outer transactions).
-        if status == "DEPRECATED":
-            # Outside a transaction a SAVEPOINT opens one and its RELEASE
-            # commits it, so the change would be committed at once, before
-            # the caller's commit (or rollback: 'consolidate --deprecate'
-            # of several volumes is all or nothing, #905).
-            if not conn.in_transaction:
-                conn.execute("BEGIN")
-            conn.execute("SAVEPOINT deprecate_check")
-            try:
-                at_risk = check_deprecation_safe(conn, volume_id)
-                if at_risk:
-                    conn.execute("ROLLBACK TO deprecate_check")
-                    raise InputError(_at_risk_text(volume.label, len(at_risk)))
-                conn.execute(
-                    "UPDATE volumes SET status = ? WHERE volume_id = ?",
-                    (status, volume_id),
-                )
-                conn.execute("RELEASE deprecate_check")
-                add_event(
-                    conn, volume_id, "NOTE",
-                    detail=f"Status changed: {current} → {status}",
-                    commit=False,
-                )
-                if commit:
-                    conn.commit()
-            except Exception:
-                with contextlib.suppress(Exception):
-                    conn.execute("ROLLBACK TO deprecate_check")
-                raise
-            return
-    else:
-        _logger.warning(
-            "Forced status change for volume %d → %s (bypassing transition rules)",
-            volume_id, status,
+    allowed = _TRANSITIONS.get(current, set())
+    if status not in allowed:
+        raise InputError(
+            f"Invalid status transition for {volume.label}: "
+            f"{current} → {status} (allowed: {sorted(allowed)})"
         )
+    # Safety check: refuse DEPRECATED if packs would become unreplicated.
+    # Use a savepoint for write-lock protection (nests safely in outer transactions).
+    if status == "DEPRECATED":
+        # Outside a transaction a SAVEPOINT opens one and its RELEASE
+        # commits it, so the change would be committed at once, before
+        # the caller's commit (or rollback: 'consolidate --deprecate'
+        # of several volumes is all or nothing, #905).
+        if not conn.in_transaction:
+            conn.execute("BEGIN")
+        conn.execute("SAVEPOINT deprecate_check")
+        try:
+            at_risk = check_deprecation_safe(conn, volume_id)
+            if at_risk:
+                conn.execute("ROLLBACK TO deprecate_check")
+                raise InputError(_at_risk_text(volume.label, len(at_risk)))
+            conn.execute(
+                "UPDATE volumes SET status = ? WHERE volume_id = ?",
+                (status, volume_id),
+            )
+            conn.execute("RELEASE deprecate_check")
+            add_event(
+                conn, volume_id, "NOTE",
+                detail=f"Status changed: {current} → {status}",
+                commit=False,
+            )
+            if commit:
+                conn.commit()
+        except Exception:
+            with contextlib.suppress(Exception):
+                conn.execute("ROLLBACK TO deprecate_check")
+            raise
+        return
 
     if status == "VERIFIED":
         now = utc_now()
@@ -835,14 +828,13 @@ class VolumeLifecycle:
         verified disc on a volume no later check promotes (#1216).
         Returns the volume when its status changed, else None."""
         status = get_volume_by_id(self._conn, volume_id).status
-        if status == STATUS_BURNED:
-            _update_status(self._conn, volume_id, STATUS_VERIFIED,
-                           commit=False)
-        elif disc_recorded and status in (STATUS_STAGING, STATUS_BURNING):
-            _update_status(self._conn, volume_id, STATUS_VERIFIED,
-                           force=True, commit=False)
-        else:
+        if status != STATUS_BURNED and not (
+                disc_recorded and status in (STATUS_STAGING, STATUS_BURNING)):
             return None
+        if status == STATUS_STAGING:
+            _update_status(self._conn, volume_id, STATUS_BURNING,
+                           commit=False)
+        _update_status(self._conn, volume_id, STATUS_VERIFIED, commit=False)
         return get_volume_by_id(self._conn, volume_id)
 
     # -----------------------------------------------------------------

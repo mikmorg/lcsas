@@ -1116,7 +1116,7 @@ each event does from every start state is pinned by
 | `burn_stopped`                | `lcsas burn`, stopped by an error or Ctrl-C        | `BURNING → STAGING` (#668)                      |
 | `burn_interrupted_recovered`  | the next `lcsas burn` after a burn was killed      | `BURNING → STAGING`, or `→ BURNED` when it was `BURNED` before that burn (#810) |
 | `verified_by_hand`            | `lcsas verify --mark-verified`                     | `STAGING`/`BURNED → VERIFIED` (a `STAGING` one through `BURNING`) |
-| `disc_check_passed`           | `lcsas verify --disc`, `lcsas verify --all --disc` | `BURNED → VERIFIED`; `STAGING`/`BURNING → VERIFIED` when the check recorded the disc (#678); `verify --disc` of a volume with no disc recorded needs `--location` (#906) |
+| `disc_check_passed`           | `lcsas verify --disc`, `lcsas verify --all --disc` | `BURNED → VERIFIED`; `STAGING`/`BURNING → VERIFIED` when the check recorded the disc (#678; a `STAGING` one through `BURNING`); `verify --disc` of a volume with no disc recorded needs `--location` (#906) |
 | `passing_receipt_imported`    | `catalog import-receipts`, `verify_passed=true` (#669, #670) | first disc: `STAGING`/`BURNING`/`BURNED → VERIFIED`; disc recorded |
 | `unverified_receipt_imported` | `catalog import-receipts`, `verify_passed=null` (`burn-iso --no-verify`) | `STAGING`/`BURNING → BURNED`; disc recorded |
 | `failing_receipt_imported`    | `catalog import-receipts`, `verify_passed=false`   | first disc: `BURNING →` the status before its burn (#483, #810); no disc recorded |

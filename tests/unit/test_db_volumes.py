@@ -63,6 +63,23 @@ class TestVolumesCRUD:
         with pytest.raises(ValueError, match="Invalid status transition"):
             update_status(memory_db, vol.volume_id, "VERIFIED")
 
+    @pytest.mark.parametrize("start", ["STAGING", "BURNING", "BURNED"])
+    def test_a_passed_check_of_a_new_disc_needs_no_forced_change(
+            self, memory_db, caplog, start):
+        """#1228: a passed ``verify --disc`` that recorded the first disc
+        of a STAGING volume logged "Forced status change ... bypassing
+        transition rules" at an owner who had done nothing wrong."""
+        vol = create_volume(
+            memory_db, label="VOL_FIRST", uuid=generate_uuid(),
+            media_type="BD25", capacity_bytes=25_000_000_000, status=start,
+        )
+        with caplog.at_level("INFO"):
+            done = VolumeLifecycle(memory_db).disc_check_passed(
+                vol.volume_id, disc_recorded=True)
+        assert done is not None and done.status == "VERIFIED"
+        assert done.verified_at
+        assert caplog.records == []
+
     def test_update_status_force(self, memory_db):
         """force=True bypasses transition enforcement."""
         vol = create_volume(
