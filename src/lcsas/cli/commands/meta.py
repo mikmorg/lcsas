@@ -5,25 +5,51 @@ from __future__ import annotations
 import argparse
 import shlex
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from lcsas.cli.common import _load_config_opt, _resolve_db_path
+from lcsas.cli.common import (
+    _load_config_opt,
+    _missing_catalog_hint,
+    _resolve_db_path,
+)
+from lcsas.exceptions import CatalogError
 from lcsas.log import get_logger
 
+if TYPE_CHECKING:
+    from lcsas.config.settings import LCSASConfig
+
 logger = get_logger()
+
+
+def _meta_build_catalog(
+    args: argparse.Namespace, config: LCSASConfig | None,
+) -> Path | None:
+    """The catalog whose repositories' metadata goes on the META disc.
+
+    None with no config and no ``--catalog``: the generic META disc of a
+    release.  A catalog that is named and not there is refused (#1221):
+    the build left the repositories' keys off the disc and said nothing.
+    """
+    if config is None and not args.db:
+        return None
+    db_path = _resolve_db_path(args, config)
+    if not db_path.is_file():
+        raise CatalogError(
+            f"No catalog at {db_path}. Nothing was built.",
+            recovery_hint=_missing_catalog_hint(db_path),
+        )
+    return db_path
 
 
 def cmd_meta_build(args: argparse.Namespace) -> int:
     """Build a self-contained meta disc with all the recovery tools."""
     from lcsas.meta.builder import MetaBuildError, MetaVolumeBuilder
 
-    # Load config for survivability fields (START_HERE.txt, PASSWORD_INFO.txt).
-    # A broken config downgrades those fields; it must not block the build,
-    # so this is the one caller that swallows the error.
-    config = None
-    try:
-        config = _load_config_opt(args)
-    except Exception as e:
-        logger.warning(f"Could not load config for START_HERE.txt: {e}")
+    # Config for the survivability fields (START_HERE.txt,
+    # PASSWORD_INFO.txt).  #1221: a config that is named or found and does
+    # not load stops the build, as it stops every other command: a warning
+    # scrolled past, and the disc came out with no owner text and no keys.
+    config = _load_config_opt(args)
     if config is not None:
         # #1009, #1154: START_HERE.txt prints the owner text; a meta disc
         # burned with the template's EDIT ME keeps it.  With no password
@@ -33,6 +59,7 @@ def cmd_meta_build(args: argparse.Namespace) -> int:
         # #1200: the build copies from every mirror onto the disc.
         from lcsas.config.settings import refuse_password_files_in_mirrors
         refuse_password_files_in_mirrors(config, "meta build")
+    db_path = _meta_build_catalog(args, config)
 
     output = args.output.resolve()
     # #1223: refuse what would stop the image before the build starts.
@@ -51,14 +78,6 @@ def cmd_meta_build(args: argparse.Namespace) -> int:
         tool_versions.check_tool_versions(
             SubprocessXorrisoRunner(), SubprocessDVDisasterRunner(),
             apply_ecc=True)
-
-    db_path: Path | None = None
-    try:
-        db_path = _resolve_db_path(args, config)
-        if not db_path.is_file():
-            db_path = None
-    except Exception:
-        db_path = None
 
     builder = MetaVolumeBuilder(
         output_dir=output,

@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from lcsas.cli.main import build_parser, main
 from lcsas.db.connection import get_connection
 from lcsas.db.repos import register_repo
@@ -409,6 +411,39 @@ class TestCmdMetaBuildGate:
         assert result == 0
         assert "INCOMPLETE" in caplog.text
         assert "built successfully" in caplog.text
+
+    @pytest.mark.parametrize(("case", "said"), [
+        ("malformed config", "Malformed TOML in"),
+        ("no config there", "--config path does not exist"),
+        ("config, no catalog there", "No catalog at"),
+        ("no catalog there", "No catalog at"),
+    ])
+    def test_a_config_or_catalog_that_does_not_load_stops_the_build(
+        self, tmp_path, monkeypatch, caplog, case, said,
+    ):
+        """#1221: the build went on with a warning (a config that does not
+        load) or with nothing said (a catalog that is not there), and the
+        disc had no owner text and no repository keys."""
+        monkeypatch.setenv("LCSAS_RECOVERY_CACHE", str(tmp_path / "empty-cache"))
+        cfg, gone = tmp_path / "lcsas.toml", tmp_path / "gone.db"
+        if case == "malformed config":
+            cfg.write_text("[paths\n")
+        elif case == "config, no catalog there":
+            cfg.write_text(f'[paths]\ncatalog = "{gone}"\n')
+        named = (["--catalog", str(gone)] if case == "no catalog there"
+                 else ["--config", str(cfg)])
+        out = tmp_path / "meta"
+        caplog.clear()
+        assert main([
+            *named, "meta", "build", "--output", str(out),
+            "--allow-incomplete", "--allow-no-dvdisaster-source",
+        ]) == 1
+        assert said in caplog.text
+        assert "Unexpected error" not in caplog.text
+        if said == "No catalog at":
+            assert f"No catalog at {gone}. Nothing was built." in caplog.text
+            assert "lcsas catalog rebuild" in caplog.text
+        assert not out.exists()
 
     def test_a_changed_tier1_program_is_refused(
         self, tmp_path, monkeypatch, caplog
