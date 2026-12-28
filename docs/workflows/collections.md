@@ -220,6 +220,12 @@ are, the discs at Bank_Box do not restore the newest backup. Stage them
 with 'lcsas stage --collection bank', then burn.
 ```
 
+When the oldest of those packs was recorded more than 180 days ago, the
+line is a `WARNING:` in place of `Next:` and says not to wait for more data
+(#1302, `PACK_WAIT_DAYS` in `src/lcsas/constants.py`; it is not a config
+key). For a collection with a minimum fill the command it names then has
+`--partial`.
+
 A collection with a minimum fill also gets "add --partial to stage it
 now". The packs are counted by the stage's own rule, so packs on a volume
 staged for the location that waits for its disc are not counted: `status`
@@ -354,6 +360,14 @@ anything is staged:
 ```text
 Not staging the last volume: it would hold 3 pack(s), 2,100,000,000 bytes: 9.9% of a MDISC25 volume's pack space (21,166,659,993 bytes), below the minimum fill of 90%. Its packs wait for a later stage. Until it is staged and burned, the discs at Bank_Box do not restore the newest backup. Either wait for more data and run 'lcsas stage --collection bank' again, or pass --partial to stage it now: lcsas stage --collection bank --partial
 WARNING: until those packs are staged and burned too, the discs at Bank_Box hold no backup at all of backup set 'family'.
+```
+
+When the oldest pack of the held-back volume was recorded more than 180 days
+ago, the stage does not offer to wait (#1302). It is a warning, not a
+refusal: the volume is held back all the same, and this stages it:
+
+```text
+... Until it is staged and burned, the discs at Bank_Box do not restore the newest backup. Its oldest pack was recorded 200 days ago, more than the 180 days a pack should wait for a disc: do not wait for more data. Stage it now: lcsas stage --collection bank --partial
 ```
 
 To name those backup sets, a dry run and a stage that stages nothing
@@ -702,6 +716,8 @@ Exit codes of `stage --collection`, for a script:
 
 - `[covered]` Config loading, value types, unknown keys and the
   collection checks: `tests/unit/test_collections.py::TestConfig`.
+- `[covered]` The 180 days a pack may wait (#1302):
+  `tests/unit/test_pack_wait_1302.py`.
 - `[covered]` `verify_days` (#1302): `tests/unit/test_verify_days_1302.py`.
 - `[covered]` `config check` against the catalog (unknown location,
   unregistered or retired repository, missing password file, no

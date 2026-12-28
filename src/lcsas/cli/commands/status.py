@@ -35,11 +35,12 @@ from lcsas.config.restage import (
     restage_command,
     stage_command,
 )
-from lcsas.constants import SESSION_CLEANED, SESSION_PARTIAL
+from lcsas.constants import PACK_WAIT_DAYS, SESSION_CLEANED, SESSION_PARTIAL
 from lcsas.db.disc_failures import UNKNOWN_LOCATION, ReburnNeed
 from lcsas.db.disc_failures import reburn_needs as _reburn_needs
 from lcsas.db.first_disc import staged_for_unknown_ids
 from lcsas.log import get_logger, log_to_stderr
+from lcsas.utils.timestamps import days_since_oldest
 
 if TYPE_CHECKING:
     from collections.abc import Collection
@@ -798,6 +799,21 @@ class LocationBehind(NamedTuple):
     #: The collection has a minimum fill: a stage may keep a part-full
     #: last volume for next time.
     min_fill: bool
+    #: How long the oldest was recorded ago (None unknown).
+    oldest_days: int | None = None
+
+    @property
+    def overdue(self) -> bool:
+        """#1302: the oldest waited longer than a pack should."""
+        return (self.oldest_days or 0) > PACK_WAIT_DAYS
+
+    def log(self) -> None:
+        """Print :attr:`text`: the next step, or a warning when it is
+        overdue."""
+        if self.overdue:
+            logger.warning("WARNING: %s", self.text)
+        else:
+            logger.info("Next: %s", self.text)
 
     @property
     def text(self) -> str:
@@ -806,13 +822,19 @@ class LocationBehind(NamedTuple):
         tail = (" With its minimum fill the stage may keep a part-full "
                 "last volume for next time; add --partial to stage it now."
                 if self.min_fill else "")
+        if self.overdue:
+            tail = (f" The oldest is more than {PACK_WAIT_DAYS} days old, "
+                    f"so do not wait for more data: "
+                    + ("--partial stages the last disc however full it is."
+                       if self.min_fill else "stage and burn them now."))
+        partial = " --partial" if self.overdue and self.min_fill else ""
         return (
             f"{self.location} is behind: {self.packs} pack(s) "
             f"({_size_text(self.size_bytes)}) of collection "
             f"'{self.collection}' are on no disc there{since}. Until they "
             f"are, the discs at {self.location} do not restore the newest "
             f"backup. Stage them with 'lcsas stage --collection "
-            f"{self.collection}', then burn.{tail}"
+            f"{self.collection}{partial}', then burn.{tail}"
         )
 
 
@@ -857,7 +879,8 @@ def locations_behind(
             found.append(LocationBehind(
                 name, collection.location, len(packs),
                 sum(p.size_bytes for p in packs), _oldest_pack_text(packs),
-                collection.min_fill_pct > 0))
+                collection.min_fill_pct > 0,
+                days_since_oldest(p.created_at for p in packs)))
     return found
 
 
@@ -1678,7 +1701,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
     # lists their repository lacks them).  The packs of a repository no
     # collection lists have the warning above.
     for lagging in behind:
-        logger.info("Next: %s", lagging.text)
+        lagging.log()
     if behind or (outside and to_stage):
         pass  # said above
     elif to_stage:

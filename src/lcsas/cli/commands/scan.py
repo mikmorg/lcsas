@@ -511,7 +511,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
     # packs on no disc yet (each collection that lists their repository
     # lacks them).
     for late in behind:
-        logger.info("Next: %s", late.text)
+        late.log()
     if to_stage and not behind:
         # #1009: the next step.
         logger.info(

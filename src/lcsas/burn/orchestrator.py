@@ -60,6 +60,7 @@ from lcsas.config.media import (
 from lcsas.config.restage import stage_command
 from lcsas.config.settings import LCSASConfig, RepositoryConfig
 from lcsas.config.table_join import Reads, TableJoin
+from lcsas.constants import PACK_WAIT_DAYS
 from lcsas.db.label_mark import (
     label_seq,
     next_label_seq,
@@ -159,6 +160,7 @@ from lcsas.utils.labels import (
     generate_uuid,
     generate_volume_label,
 )
+from lcsas.utils.timestamps import days_since_oldest
 
 if TYPE_CHECKING:
     from lcsas.burn.next_step import BurnPlan
@@ -405,12 +407,26 @@ def _and_names(items: list[str]) -> str:
     return ", ".join(items[:-1]) + " and " + items[-1]
 
 
-def _tail_left_out_text(location: str | None, again: str) -> str:
+def _tail_left_out_text(
+    location: str | None, again: str, days: int | None = None,
+) -> str:
     """What a stage says after naming the last volume it left out for
     its fill (#701): how to stage it.  #1312: for a stage with a
     *location*, also that the location's discs do not restore the
     newest backup until then, and both ways on; *again* is the command
-    that runs the stage again."""
+    that runs the stage again.  *days*: how long ago the oldest of its
+    packs was recorded; past :data:`~lcsas.constants.PACK_WAIT_DAYS` the
+    one way on is to stage it now (#1302)."""
+    if days is not None and days > PACK_WAIT_DAYS:
+        until = ("" if location is None else
+                 f"Until it is staged and burned, the discs at {location} "
+                 f"do not restore the newest backup. ")
+        return (
+            f"{until}Its oldest pack was recorded {days} days ago, more "
+            f"than the {PACK_WAIT_DAYS} days a pack should wait for a "
+            f"disc: do not wait for more data. Stage it now: {again} "
+            f"--partial"
+        )
     if location is None:
         return ("Its packs wait for a later stage; pass --partial to stage "
                 "it now.")
@@ -1861,13 +1877,21 @@ class BurnOrchestrator:
         # that do not restore the newest backup; said with each message
         # below, and the sets left with no backup at all named after.
         located = self._held_location
+        # #1302: the packs of the last volume left out, and how long the
+        # oldest has waited.
+        planned_ids = {p.pack_id for packs, _b in volume_plans for p in packs}
+        waited = days_since_oldest(
+            p.created_at for p in packs_to_stage
+            if p.pack_id not in planned_ids)
         if not volume_plans:
             self._password_change_preflight()  # #1003, as above
-            logger.info(
+            logger.log(
+                logging.WARNING if (waited or 0) > PACK_WAIT_DAYS
+                else logging.INFO,
                 "%sNothing staged: the only volume would hold %s. %s",
                 "[DRY RUN] " if dry_run else "",
                 underfilled.describe() if underfilled else "",
-                _tail_left_out_text(located, again),
+                _tail_left_out_text(located, again, waited),
             )
             self._warn_sets_without_backup(set(), dry_run=dry_run)
             return StageResult(
@@ -1878,7 +1902,8 @@ class BurnOrchestrator:
             logger.warning(
                 "%sNot staging the last volume: it would hold %s. %s",
                 "[DRY RUN] " if dry_run else "",
-                underfilled.describe(), _tail_left_out_text(located, again),
+                underfilled.describe(),
+                _tail_left_out_text(located, again, waited),
             )
 
         # #965: only the first max_volumes volumes are staged.  The rest
