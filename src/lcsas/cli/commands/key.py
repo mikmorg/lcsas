@@ -217,10 +217,11 @@ def _check_card_password(
             "'%s' (--no-verify-repo).", pw_file, repo,
         )
         return
+    from lcsas.utils.fs import real_key_ids
+
     keys_dir = mirror / "keys"
     try:
-        present = keys_dir.is_dir() and any(
-            p.is_file() for p in keys_dir.iterdir())
+        present = bool(real_key_ids(mirror))
     except OSError:
         present = False
     if not present:
@@ -325,6 +326,7 @@ def _verify_password_unlocks_repo(
         NoKeyUnlockedError,
         try_keys,
     )
+    from lcsas.utils.fs import real_key_ids
 
     card_skip = (" To make the card without this check, add "
                  "--no-verify-repo. No card was printed.")
@@ -341,7 +343,9 @@ def _verify_password_unlocks_repo(
             "mirror's keys/ reachable."
             + skip("splitting an unchecked password is dangerous")
         )
-    if not any(p.is_file() for p in keys_dir.iterdir()):
+    # #1220: a stray file there (Thumbs.db, an editor's backup) is no key.
+    key_ids = set(real_key_ids(keys_dir.parent))
+    if not key_ids:
         return (
             f"no key files under {keys_dir} for repository '{repo}'. "
             "Cannot verify that the password unlocks the repo."
@@ -350,7 +354,9 @@ def _verify_password_unlocks_repo(
     try:
         try_keys(keys_dir, password)
     except NoKeyUnlockedError as e:
-        damaged = "; ".join(why for _, why in e.corrupt)
+        # Nor is a stray file a damaged key file to repair.
+        corrupt = [why for kf, why in e.corrupt if kf.name in key_ids]
+        damaged = "; ".join(corrupt)
         if not e.rejected:
             # #481: no key file could even be read, so this says nothing
             # about the password.  Calling it "wrong" would send the owner
@@ -366,9 +372,9 @@ def _verify_password_unlocks_repo(
             f"'{repo}' ({len(e.rejected)} key file(s) checked under "
             f"{keys_dir}). "
         )
-        if e.corrupt:
+        if corrupt:
             msg += (
-                f"{len(e.corrupt)} more could not be read, so were not "
+                f"{len(corrupt)} more could not be read, so were not "
                 f"checked: {damaged}. "
             )
         if card is not None:
@@ -377,7 +383,7 @@ def _verify_password_unlocks_repo(
             # another password (#481).
             repair = ("Repair the mirror's keys/ first: the key file this "
                       "password opens may be one that could not be read. "
-                      if e.corrupt else "")
+                      if corrupt else "")
             return msg + (
                 f"{repair}A card of it would not open the discs. "
                 f"password_file under [repos.{repo}] in lcsas.toml must "

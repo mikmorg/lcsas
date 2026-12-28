@@ -1431,7 +1431,7 @@ class TestSplitVerifiesAtWrite:
         self, tmp_path: Path, capsys
     ) -> None:
         cfg = _config_file(tmp_path)
-        (tmp_path / "mirror" / "keys" / "0000-corrupt").write_bytes(self._BAD_KEY)
+        (tmp_path / "mirror" / "keys" / ("00" * 32)).write_bytes(self._BAD_KEY)
         out = tmp_path / "shares"
         rc = main([
             "--config", str(cfg),
@@ -1445,7 +1445,7 @@ class TestSplitVerifiesAtWrite:
         self, tmp_path: Path, capsys
     ) -> None:
         cfg = _config_file(tmp_path, keys_password=b"the-REAL-password")
-        (tmp_path / "mirror" / "keys" / "0000-corrupt").write_bytes(self._BAD_KEY)
+        (tmp_path / "mirror" / "keys" / ("00" * 32)).write_bytes(self._BAD_KEY)
         rc = main([
             "--config", str(cfg),
             "password", "split", "--repo", "alpha",
@@ -1455,7 +1455,44 @@ class TestSplitVerifiesAtWrite:
         err = capsys.readouterr().out
         assert "does NOT unlock repository 'alpha' (1 key file(s) checked" in err
         assert "1 more could not be read" in err
-        assert "0000-corrupt" in err
+        assert "00" * 32 in err
+
+    @pytest.mark.parametrize("command", ["card", "verify", "split"])
+    def test_a_stray_file_is_not_a_damaged_key_file(
+        self, tmp_path: Path, capsys, command: str,
+    ) -> None:
+        """#1220 (security-2): with a wrong password and a stray file in
+        keys/, the owner was sent to repair the mirror's keys/."""
+        cfg = _config_file(tmp_path, keys_password=b"the-REAL-password")
+        keys = tmp_path / "mirror" / "keys"
+        for stray in (".DS_Store", "Thumbs.db", KEY0 + ".bak"):
+            (keys / stray).write_bytes(b"not a key")
+        extra = {"card": [], "split": ["--output", str(tmp_path / "s")],
+                 "verify": ["--password-file", str(tmp_path / "alpha.pw")]}
+        assert main(["--config", str(cfg), "password", command, "--repo",
+                     "alpha", *extra[command]]) == 1
+        out = capsys.readouterr().out
+        assert "does NOT unlock repository 'alpha' (1 key file(s) checked" in out
+        assert "could not be read" not in out
+        assert "Repair" not in out
+        assert "Thumbs.db" not in out
+
+    def test_only_stray_files_is_no_key_file(
+        self, tmp_path: Path, capsys,
+    ) -> None:
+        cfg = _config_file(tmp_path, keys_password=None)
+        keys = tmp_path / "mirror" / "keys"
+        keys.mkdir()
+        (keys / ".DS_Store").write_bytes(b"not a key")
+        (keys / "Thumbs.db").write_bytes(b"not a key")
+        assert main(["--config", str(cfg), "password", "verify", "--repo",
+                     "alpha", "--password-file",
+                     str(tmp_path / "alpha.pw")]) == 1
+        assert f"no key files under {keys}" in capsys.readouterr().out
+        # The card is made, and says that nothing was checked.
+        assert main(["--config", str(cfg), "password", "card"]) == 0
+        said = capsys.readouterr()
+        assert f"{keys} holds no key file" in said.err
 
     def test_split_password_file_only_warns_unverified(
         self, tmp_path: Path, caplog
