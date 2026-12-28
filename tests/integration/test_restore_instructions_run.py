@@ -398,12 +398,14 @@ def _standard_tools_discs(tmp_path: Path) -> tuple[ScratchInstall, Path,
 
 def _run_standard_tools(inst: ScratchInstall, work: Path,
                         listed: list[Path], newest: Path,
-                        program: str = "restic") -> tuple[subprocess.CompletedProcess[str], str, Path]:
+                        program: str = "restic",
+                        ) -> tuple[subprocess.CompletedProcess[str], str, Path]:
     """Steps 2 and 4 of the META disc's RESTORE_STANDARD_TOOLS.txt (zero
     LCSAS code) as written, with stock restic: step 2a's loop over
     *listed*, in that order, and step 2b from *newest*.  With *program*
     "rustic", step 4's rustic lines instead, with the installed rustic
-    standing in for the disc's rustic-static.  Returns the run, the script and the folder the page's /tmp/ stands for."""
+    standing in for the disc's rustic-static.  Returns the run, the script and
+    the folder the page's /tmp/ stands for."""
     runbook = (Path(__file__).resolve().parents[2] / "recovery" / "docs"
                / "RESTORE_STANDARD_TOOLS.txt").read_text()
 
