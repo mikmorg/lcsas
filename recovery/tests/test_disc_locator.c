@@ -3451,7 +3451,7 @@ main(void)
         make_labelled_disc(parent, "DISC_A",
             "{\"label\": \"LCSAS_TEST_2026_0001\", \"type\": \"data\"}");
         for (k = 0; k < 3; k++) {
-            /* 3 x 8 MiB: the copy passes a 16 MiB progress step midway. */
+            /* 3 x 8 MiB (25.2 MB): the copy passes a 16 MiB progress step midway. */
             char tmpp[1200];
             snprintf(tmpp, sizeof tmpp, "%s/data/pack%d", disc, k);
             snprintf(p, sizeof p, "%s/data", disc);
@@ -3509,9 +3509,9 @@ main(void)
             fails++;
         } else {
             static const struct { const char *needle; int want; } c[] = {
-                { "copying disc LCSAS_TEST_2026_0001 to the cache: 24 MB.", 1 },
-                { "copying disc LCSAS_TEST_2026_0001 to the cache: 16 of 24 MB", 1 },
-                { "copied 24 of 24 MB from disc LCSAS_TEST_2026_0001 to the "
+                { "copying disc LCSAS_TEST_2026_0001 to the cache: 26 MB.", 1 },
+                { "copying disc LCSAS_TEST_2026_0001 to the cache: 16 of 26 MB", 1 },
+                { "copied 26 of 26 MB from disc LCSAS_TEST_2026_0001 to the "
                   "cache.", 1 }
             };
             size_t j;

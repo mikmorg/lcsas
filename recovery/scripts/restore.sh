@@ -261,10 +261,12 @@ ram_fstype() {
 }
 
 human_kb() {
-    # KB count -> "N.N GB" / "N MB" (GB collapses to 0.0 below 1 GB).
+    # Count of 1024 bytes -> "N.N GB" / "N MB" (rounded up), in the
+    # 1000000-byte MB of a disc's box, restore.bat and tier 1 (#1227).
     awk -v kb="$1" 'BEGIN {
-        if (kb >= 1048576) printf "%.1f GB", kb / 1048576;
-        else printf "%d MB", (kb + 1023) / 1024;
+        mb = kb * 1024 / 1000000;
+        if (mb > 999) printf "%.1f GB", mb / 1000;
+        else printf "%d MB", mb + 0.999999;
     }'
 }
 
@@ -5070,7 +5072,7 @@ used_kb_in() {
 # counts (of set ID, or of the whole archive): "none" when it counts no
 # pack, nothing when it prints no total (it could not read the catalog).
 # The total line: "Total: 4 packs, 0.2 MB. They are on 2 discs; ..." (MB
-# of 1048576 bytes).  Its output is captured: it must not reach the
+# of 1000000 bytes).  Its output is captured: it must not reach the
 # reader's terminal.  Tier 1 wants --repo and --password-file even here,
 # where it reads neither (#535); the password is not asked for yet, so
 # /dev/null.
@@ -5081,7 +5083,7 @@ pending_kb() {
         | awk '/^Total:/ {
               if ($2 + 0 <= 0) { print "none"; exit }
               for (i = 3; i < NF; i++)
-                  if ($(i+1) ~ /^MB/) { printf "%.0f\n", $i * 1024; exit }
+                  if ($(i+1) ~ /^MB/) { printf "%.0f\n", $i * 1000000 / 1024; exit }
           }' || true
 }
 

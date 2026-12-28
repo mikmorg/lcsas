@@ -439,7 +439,7 @@ lcsas_catalog_print_pending_packs(lcsas_catalog *c, const char *repo_id)
         printf("  %s: %lld pack%s (%.1f MB)\n",
                label ? (const char *)label : "(unknown)",
                n_packs, n_packs == 1 ? "" : "s",
-               (double)sqlite3_column_int64(st, 2) / (1024.0 * 1024.0));
+               (double)sqlite3_column_int64(st, 2) / 1e6);
         listed += n_packs;
         total_discs++;
     }
@@ -450,7 +450,7 @@ lcsas_catalog_print_pending_packs(lcsas_catalog *c, const char *repo_id)
     packs_s = total_packs == 1 ? "" : "s";
     discs_s = total_discs == 1 ? "" : "s";
     printf("Total: %lld pack%s, %.1f MB.", total_packs, packs_s,
-           (double)total_bytes / (1024.0 * 1024.0));
+           (double)total_bytes / 1e6);
     /* A pack listed on two discs: there are two discs or more. */
     if (listed > total_packs)
         printf(" They are on %lld discs; some hold the same packs.",

@@ -3038,8 +3038,8 @@ REM 9 digits or more (100 TB) would not fit set /a below.  Padded
 REM first: wine gives the whole value for !V:~8! of a shorter one.
 set "SP_P=000000000!SP_MIB!"
 if not "!SP_P:~-9,1!"=="0" goto :sp_huge
-REM MB of 1048576 bytes to MB of 1000000, rounded up.
-set /a "SP_REQ=SP_MIB + SP_MIB / 20 + 1"
+REM Rounded up (the digits after the point went above).
+set /a "SP_REQ=SP_MIB + 1"
 REM What each still needs.
 set "SP_USED=0"
 if defined TARGET_RESUMED call :sp_used "%TARGET%" SP_USED
@@ -3074,13 +3074,12 @@ goto :eof
 REM Too big to count (#927): up to rc10 the check was skipped without a
 REM word, where restore.sh asks.  Say so, and ask as for a short drive
 REM (SPACE_SHORT); SP_HUGE changes what is said around the question.
-REM The size in TB, from the MB with their last 6 digits dropped (MB of
-REM 1048576 bytes: 5 per cent more), when that fits set /a.
+REM The size in TB, from the MB with their last 6 digits dropped, when
+REM that is not too long a number.
 set "SP_TB_TXT=100 TB or more"
 set "SP_T=!SP_MIB:~0,-6!"
 set "SP_P=000000000!SP_T!"
 if not "!SP_P:~-10,1!"=="0" goto :sp_huge_say
-set /a "SP_T=SP_T + SP_T / 20"
 set "SP_TB_TXT=about !SP_T! TB"
 :sp_huge_say
 REM !SP_DIR!, not %TARGET%: a folder name may hold an ampersand.
@@ -3104,7 +3103,7 @@ REM lcsas-restore.exe --list-pending-packs counts; unset when it counts
 REM no pack or prints no total.  SP_N = the number of packs; unset when
 REM it prints no total (#951: it could not read the catalog).  "Total: 4
 REM packs, 0.2 MB. They are on 2 discs; some hold the same packs." -- MB
-REM of 1048576 bytes, each pack counted once.  --repo and
+REM of 1000000 bytes, each pack counted once.  --repo and
 REM --password-file must be given, but are not read.
 set "SP_MIB="
 set "SP_N="

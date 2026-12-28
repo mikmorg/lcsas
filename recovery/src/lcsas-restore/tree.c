@@ -781,15 +781,15 @@ lcsas_progress_init(lcsas_progress *p)
 static void
 emit_progress_line(const lcsas_progress *p)
 {
-    /* Bytes as whole MB (no decimal point in the number).  The totals
+    /* Bytes as whole MB of 1000000 (no decimal point in the number).  The totals
      * are the snapshot's own (#1008): see lcsas_progress in tree.h. */
-    unsigned long long mb = p->bytes_done / (1024ULL * 1024ULL);
+    unsigned long long mb = p->bytes_done / 1000000ULL;
     if (p->files_total > 0 && p->bytes_total >= 0) {
         fprintf(stderr,
                 "[lcsas-restore] progress: %llu of %lld files, "
                 "%llu of %lld MB\n",
                 p->files_done, p->files_total, mb,
-                p->bytes_total / (1024LL * 1024LL));
+                p->bytes_total / 1000000LL);
     } else {
         fprintf(stderr,
                 "[lcsas-restore] progress: %llu files, %llu MB\n",

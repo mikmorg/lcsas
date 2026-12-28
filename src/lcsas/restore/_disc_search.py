@@ -60,6 +60,8 @@ NO_SQLITE_NOTE = (
 # asked for again.  A disc is copied only when the cache's drive keeps a
 # margin free afterwards: 5% of the drive, at most 1 GiB.
 _MIB = 1024 * 1024
+#: Sizes said to a person: MB of 1000000 bytes, as tier 1 says (#1227).
+_MB = 1_000_000
 _DRAIN_MARGIN_MAX = 1024 * _MIB
 #: Progress lines while a disc is copied: one every 1/20 of the copy,
 #: but no more often than every 16 MiB and no less than every 256 MiB.
@@ -921,7 +923,7 @@ class DiscSearch:
                 self._drain_warned.add("space")
                 self._log(
                     f"WARNING: the cache at {cache} has "
-                    f"{usage[0] // _MIB} MB free, too little to copy "
+                    f"{usage[0] // _MB} MB free, too little to copy "
                     f"disc {name} ({_mb_ceil(need)} MB) and keep some to "
                     "spare; not copying discs that do not fit, so they "
                     "may be asked for again.  Set LCSAS_PACK_CACHE_DIR "
@@ -936,7 +938,7 @@ class DiscSearch:
             progress["done"] += n
             if progress["next"] <= progress["done"] < need:
                 self._log(f"copying disc {name} to the cache: "
-                          f"{progress['done'] // _MIB} of {_mb_ceil(need)} MB")
+                          f"{progress['done'] // _MB} of {_mb_ceil(need)} MB")
                 while progress["next"] <= progress["done"]:
                     progress["next"] += step
 
@@ -972,7 +974,7 @@ class DiscSearch:
         if used > _DRAIN_BIG_CACHE:
             self._drain_warned.add("big")
             self._log(f"WARNING: pack cache at {cache} is "
-                      f"{used / (1 << 30):.1f} GB; set LCSAS_PACK_CACHE_DIR= "
+                      f"{used / 1e9:.1f} GB; set LCSAS_PACK_CACHE_DIR= "
                       "(empty) to disable further copies if disk is tight.")
 
     # Sentinels returned by _lookup_volume_labels to disambiguate the
@@ -1780,5 +1782,5 @@ def _drain_fits(free: int, total: int, need: int) -> bool:
 
 
 def _mb_ceil(n: int) -> int:
-    """*n* bytes in MiB, rounded up (as tier 1 prints them)."""
-    return (n + _MIB - 1) // _MIB
+    """*n* bytes in MB, rounded up (as tier 1 prints them)."""
+    return (n + _MB - 1) // _MB

@@ -280,7 +280,7 @@ $r.copied_missing = Get-Copied ($line -f 'LCSAS_TEST_TINY_2026_0001')
 # A long drain's progress lines are not a second copy (tier 1's
 # drain_tick); a copy counted over two runs says so.
 $progress = '[lcsas-restore] copying disc LCSAS_TEST_TINY_2026_0002 to the cache: ' +
-            '16 of 24 MB' + $crlf
+            '16 of 26 MB' + $crlf
 $r.copied_progress = Get-Copied ($once + $progress + $progress)
 $p = New-Object 'System.Collections.Generic.List[string]'
 $twice1 = $once + ($line -f 'LCSAS_TEST_TINY_2026_0001')

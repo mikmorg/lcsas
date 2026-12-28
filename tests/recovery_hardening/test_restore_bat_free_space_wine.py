@@ -303,8 +303,11 @@ def test_two_drives_each_need_their_own_share(wine: _Wine, meta: Path) -> None:
 
 def test_two_drives_both_too_small(wine: _Wine, meta: Path) -> None:
     """A catalog of twice the free space: each drive is named, the
-    folder's and the cache's, and nothing runs."""
-    _catalog(meta, _free(wine) * 2)
+    folder's and the cache's, and nothing runs.  #1227: the size said is
+    the catalog's, in GB of 1000000000 bytes (rounded up by at most 1 MB;
+    it was 5 per cent more, to make up for tier 1's MB of 1048576)."""
+    size = _free(wine) * 2
+    _catalog(meta, size)
     rc, out = _run(wine, "E:\\restored")
 
     assert rc == 1, f"rc={rc}\n--- output ---\n{out}"
@@ -312,7 +315,9 @@ def test_two_drives_both_too_small(wine: _Wine, meta: Path) -> None:
     assert len(lines) == 2, out
     assert "E:\\restored" in lines[0] and "C:\\cache660" in lines[1], out
     assert SAME_DRIVE not in out, out
-    assert "GB" in lines[0], out
+    mb = int(f"{size / 1e6:.1f}".split(".")[0]) + 1
+    need = f"Need about {mb // 1000}.{mb % 1000 // 100} GB free at "
+    assert need in lines[0] and need in lines[1], out
     assert "[tier 1]" not in out, out
 
 

@@ -62,20 +62,20 @@ permitted (ignored by the parser).
 catalog.c:171   INTRACTABLE   lcsas_catalog_check (#788): sqlite3_prepare_v2 of PRAGMA quick_check fails only on malloc inside SQLite (fault-inject cannot reach)
 
 # disc_locator.c
-disc_locator.c:1478  DEFENSIVE   drain_walk path-too-long defensive continue (prefix_dir overflow)
-disc_locator.c:1480  DEFENSIVE   "
-disc_locator.c:1487  DEFENSIVE   drain_walk path-too-long defensive continue (cache_prefix overflow)
-disc_locator.c:1489  DEFENSIVE   "
-disc_locator.c:1500  DEFENSIVE   drain_walk path-too-long defensive continue (src path overflow)
-disc_locator.c:1502  DEFENSIVE   "
-disc_locator.c:1507  DEFENSIVE   drain_walk path-too-long defensive continue (dst path overflow)
-disc_locator.c:1509  DEFENSIVE   "
-disc_locator.c:1675   VOLATILE   drain_disc no-room warn (lcsas_drain_fits, #634); covered via the gated tmpfs harness (LCSAS_TEST_FULL_FS_DIR, test_restore_space_preflight.py) or on hosts whose cache fs lacks room for a test disc plus the margin [FMA-09]
-disc_locator.c:1676   VOLATILE   "
-disc_locator.c:1684   VOLATILE   "
-disc_locator.c:1685   VOLATILE   "
-disc_locator.c:1687   VOLATILE   "  (#786: the disc that did not fit is remembered)
+disc_locator.c:1481  DEFENSIVE   drain_walk path-too-long defensive continue (prefix_dir overflow)
+disc_locator.c:1483  DEFENSIVE   "
+disc_locator.c:1490  DEFENSIVE   drain_walk path-too-long defensive continue (cache_prefix overflow)
+disc_locator.c:1492  DEFENSIVE   "
+disc_locator.c:1503  DEFENSIVE   drain_walk path-too-long defensive continue (src path overflow)
+disc_locator.c:1505  DEFENSIVE   "
+disc_locator.c:1510  DEFENSIVE   drain_walk path-too-long defensive continue (dst path overflow)
+disc_locator.c:1512  DEFENSIVE   "
+disc_locator.c:1678   VOLATILE   drain_disc no-room warn (lcsas_drain_fits, #634); covered via the gated tmpfs harness (LCSAS_TEST_FULL_FS_DIR, test_restore_space_preflight.py) or on hosts whose cache fs lacks room for a test disc plus the margin [FMA-09]
+disc_locator.c:1679   VOLATILE   "
+disc_locator.c:1687   VOLATILE   "
 disc_locator.c:1688   VOLATILE   "
+disc_locator.c:1690   VOLATILE   "  (#786: the disc that did not fit is remembered)
+disc_locator.c:1691   VOLATILE   "
 
 # lcsas_io.c
 lcsas_io.c:32   INTRACTABLE   EINTR retry in lcsas_pread_exact read loop; needs racy signal injection

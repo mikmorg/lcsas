@@ -256,7 +256,7 @@ def test_a_finished_restore_ends_at_the_snapshots_totals(tmp_path: Path) -> None
         assert lines, res.stderr
         first, last = lines[0], lines[-1]
         # 8 items that are not folders: 6 files, the hardlink, the link;
-        # 7 x 400 KiB = 2.7 MiB.
+        # 7 x 400 KiB = 2.9 MB.
         assert first[:2] == ("0", "8") and first[2:] == ("0", "2"), (
             run, res.stderr)
         assert last == ("8", "8", "2", "2"), (run, res.stderr)

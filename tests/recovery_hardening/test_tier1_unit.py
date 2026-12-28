@@ -581,7 +581,7 @@ def test_list_pending_packs_repo_id_filter(tmp_path: Path) -> None:
 
     res = pending()
     assert res.returncode == 0, res.stderr
-    assert "Total: 3 packs, 21.0 MB. They are on 2 discs.\n" in res.stdout
+    assert "Total: 3 packs, 22.0 MB. They are on 2 discs.\n" in res.stdout
 
     res = pending("--repo-id", "small")
     assert res.returncode == 0, res.stderr
@@ -590,7 +590,7 @@ def test_list_pending_packs_repo_id_filter(tmp_path: Path) -> None:
     assert "vol-b" not in res.stdout
 
     res = pending("--repo-id", "big")
-    assert "Total: 2 packs, 20.0 MB. They are on 2 discs.\n" in res.stdout
+    assert "Total: 2 packs, 21.0 MB. They are on 2 discs.\n" in res.stdout
 
     res = pending("--repo-id", "absent")
     assert res.returncode == 0, res.stderr
@@ -631,9 +631,9 @@ def test_list_pending_packs_counts_a_pack_once(tmp_path: Path) -> None:
                "--catalog", str(db_path), "--list-pending-packs",
                "--repo-id", "s", timeout=5)
     assert res.returncode == 0, res.stderr
-    assert "  HOME_0001: 2 packs (2.0 MB)\n" in res.stdout
-    assert "  AWAY_0002: 2 packs (2.0 MB)\n" in res.stdout
-    assert ("Total: 2 packs, 2.0 MB. They are on 2 discs; some hold the "
+    assert "  HOME_0001: 2 packs (2.1 MB)\n" in res.stdout
+    assert "  AWAY_0002: 2 packs (2.1 MB)\n" in res.stdout
+    assert ("Total: 2 packs, 2.1 MB. They are on 2 discs; some hold the "
             "same packs.\n") in res.stdout, res.stdout
 
 

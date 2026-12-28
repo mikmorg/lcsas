@@ -1392,7 +1392,10 @@ struct drain_progress {
 };
 
 #define DRAIN_MIB             (1024ULL * 1024ULL)
-#define DRAIN_MB_CEIL(bytes)  (((bytes) + DRAIN_MIB - 1) / DRAIN_MIB)
+/* Sizes said to a person: MB of 1000000 bytes, as on a disc's box and in
+ * the scripts (#1227). */
+#define DRAIN_MB              1000000ULL
+#define DRAIN_MB_CEIL(bytes)  (((bytes) + DRAIN_MB - 1) / DRAIN_MB)
 /* A line every 1/20 of the copy, but no more often than every 16 MiB
  * (about 5 s from a CD) and no less often than every 256 MiB (about
  * 30 s from a BD). */
@@ -1407,7 +1410,7 @@ drain_tick(struct drain_progress *pg, unsigned long long bytes)
     fprintf(stderr,
             "[lcsas-restore] copying disc %s to the cache: "
             "%llu of %llu MB\n",
-            pg->name, pg->done / DRAIN_MIB, DRAIN_MB_CEIL(pg->total));
+            pg->name, pg->done / DRAIN_MB, DRAIN_MB_CEIL(pg->total));
     while (pg->next <= pg->done) pg->next += pg->step;
 }
 
@@ -1611,7 +1614,7 @@ drain_disc(lcsas_disc_locator *l, const char *root)
         }
     }
 
-    /* Soft warning at 1 GB total cache size.  Single-shot. */
+    /* Soft warning at 1 GiB total cache size.  Single-shot. */
     {
         static int big_warned = 0;
         if (!big_warned) {
@@ -1622,7 +1625,7 @@ drain_disc(lcsas_disc_locator *l, const char *root)
                         "is %.1f GB; set LCSAS_PACK_CACHE_DIR= (empty) "
                         "to disable further drains if disk is tight.\n",
                         l->cache_dir,
-                        (double)used / (double)(1ULL << 30));
+                        (double)used / 1e9);
                 big_warned = 1;
             }
         }
@@ -1680,7 +1683,7 @@ drain_disc(lcsas_disc_locator *l, const char *root)
                         "discs that do not fit, so they may be asked "
                         "for again.  Set LCSAS_PACK_CACHE_DIR to a "
                         "folder on a roomier drive.\n",
-                        l->cache_dir, free_b / DRAIN_MIB, name,
+                        l->cache_dir, free_b / DRAIN_MB, name,
                         DRAIN_MB_CEIL(pg.total));
                 warned = 1;
             }

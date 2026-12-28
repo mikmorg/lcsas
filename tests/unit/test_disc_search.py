@@ -152,6 +152,12 @@ def test_a_cache_that_cannot_be_made_is_off(tmp_path: Path) -> None:
     assert logged[0].startswith("Cannot create the pack cache")
 
 
+def test_sizes_are_in_megabytes_of_1000000_bytes(tmp_path: Path) -> None:
+    """#1227: as tier 1 says them, rounded up."""
+    assert [ds._mb_ceil(n) for n in (0, 1, 1_000_000, 1_000_001, 24 << 20)
+            ] == [0, 1, 1, 2, 26]
+
+
 # ── Catalog discovery (from test_restic_fallback.py) ─────────────
 
 

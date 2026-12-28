@@ -3407,12 +3407,12 @@ class PurePythonRestorer:
             return
 
         total = self._progress_total_files
-        mb = done_bytes / (1024 * 1024)
+        mb = done_bytes / 1e6
         # #967: of how much, and (not on the last line) the time left at
         # the rate so far.
         of = ""
         if self._progress_total_bytes > 0:
-            of = f" of {self._progress_total_bytes / (1024 * 1024):.1f} MB"
+            of = f" of {self._progress_total_bytes / 1e6:.1f} MB"
             left = self._progress_total_bytes - done_bytes
             elapsed = now - self._progress_started
             if not force and left > 0 and done_bytes > 0 and elapsed >= 1.0:
@@ -3435,7 +3435,7 @@ class PurePythonRestorer:
         if total <= 0 or _aes_ctr_fast().backend.name != "pure":
             return
         _log(
-            f"This snapshot holds {total / (1024 * 1024):.1f} MB in "
+            f"This snapshot holds {total / 1e6:.1f} MB in "
             f"{self._progress_total_files} file(s). At about 0.15 MB/s "
             "(the slow built-in AES) that takes about "
             f"{_duration_words(total / _PURE_AES_BYTES_PER_SECOND)}."
