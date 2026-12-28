@@ -10,7 +10,6 @@ from lcsas.cli.common import (
     _load_config_opt,
     _log_no_config,
     _open_catalog,
-    _size_text,
     unknown_location_message,
 )
 from lcsas.config.restage import (
@@ -20,6 +19,7 @@ from lcsas.config.restage import (
     with_collections,
 )
 from lcsas.log import get_logger
+from lcsas.utils.sizes import size_text
 
 if TYPE_CHECKING:
     from lcsas.config.settings import CollectionConfig, LCSASConfig
@@ -157,7 +157,7 @@ def cmd_consolidate(args: argparse.Namespace) -> int:
         logger.info("Consolidation Plan:")
         logger.info(f"  Source volumes: {', '.join(plan.source_labels)}")
         logger.info(f"  Active packs:  {len(plan.active_packs)}")
-        logger.info(f"  Total size:    {_size_text(plan.total_active_bytes)}")
+        logger.info(f"  Total size:    {size_text(plan.total_active_bytes)}")
         logger.info(f"  Target media:  {plan.target_media_type.name}")
         logger.info(f"  Volumes needed: {plan.volumes_needed}")
         if plan.pruned_left_behind:

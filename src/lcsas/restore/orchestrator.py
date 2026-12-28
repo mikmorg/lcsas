@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from lcsas.log import get_logger
+from lcsas.utils.sizes import size_text
 
 if TYPE_CHECKING:
     import sqlite3
@@ -249,11 +250,11 @@ def run_restore(
         pick_list.total_bytes, target_path, cache_base,
     )
     if shortfalls:
-        need_gb = pick_list.total_bytes / 1e9
         for short_path, free_bytes in shortfalls:
             logger.error(
-                "Restoring ~%.1f GB but %s has only %.1f GB free.",
-                need_gb, short_path, free_bytes / 1e9,
+                "Restoring about %s but %s has only %s free.",
+                size_text(pick_list.total_bytes), short_path,
+                size_text(free_bytes),
             )
         if not _is_tty(stdin_is_tty):
             logger.error(

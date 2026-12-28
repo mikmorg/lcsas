@@ -11,7 +11,6 @@ from lcsas.cli.common import (
     _log_no_config,
     _open_catalog,
     _resolve_repo_names_to_ids,
-    _size_text,
     _typed_globals,
     _validate_config_or_exit,
     unknown_location_message,
@@ -19,6 +18,7 @@ from lcsas.cli.common import (
 from lcsas.config.restage import ANY_LOCATION, stage_command
 from lcsas.exceptions import InputError
 from lcsas.log import get_logger
+from lcsas.utils.sizes import size_text
 
 if TYPE_CHECKING:
     from lcsas.config.settings import CollectionConfig, LCSASConfig
@@ -509,7 +509,7 @@ def cmd_stage(args: argparse.Namespace) -> int:
                 extra = len(m.extra_copies)
                 logger.info(
                     "  %s  (%s, %d packs%s) on %s",
-                    m.iso_path, _size_text(iso_size),
+                    m.iso_path, size_text(iso_size),
                     len(m.selected_packs) - extra,
                     (f" + {extra} extra cop{'y' if extra == 1 else 'ies'}"
                      if extra else ""),

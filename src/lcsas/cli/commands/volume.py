@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from lcsas.cli.commands.copy import _print_lost_volume_packs
 from lcsas.cli.common import _load_config_opt, _open_catalog
 from lcsas.log import get_logger
+from lcsas.utils.sizes import size_text
 
 if TYPE_CHECKING:
     from lcsas.db.models import Pack
@@ -234,13 +235,13 @@ def cmd_volume_impact(args: argparse.Namespace) -> int:
                 )
         if pruned_only:
             logger.warning(
-                "%d pruned pack(s) (%.2f GB) on this volume are on no other "
+                "%d pruned pack(s) (%s) on this volume are on no other "
                 "volume in service. No snapshot in the mirror needs them, "
                 "but an older snapshot kept only in older disc catalogs may: "
                 "if every disc of %s fails, it can no longer be fully "
                 "restored.",
                 len(pruned_only),
-                sum(p.size_bytes for p in pruned_only) / 1e9, vol.label,
+                size_text(sum(p.size_bytes for p in pruned_only)), vol.label,
             )
         if not at_risk:
             return 0
@@ -251,15 +252,15 @@ def cmd_volume_impact(args: argparse.Namespace) -> int:
         total = sum(p.size_bytes for p in at_risk)
         logger.warning(
             "Blast radius: if every disc of %s fails, %d pack(s) "
-            "(%.2f GB) become unrestorable:",
-            vol.label, len(at_risk), total / 1e9,
+            "(%s) become unrestorable:",
+            vol.label, len(at_risk), size_text(total),
         )
         for repo_id in sorted(by_repo, key=lambda r: repo_names.get(r, r)):
             packs = by_repo[repo_id]
             logger.warning(
-                "  repository %-15s %d pack(s) (%.2f GB)",
+                "  repository %-15s %d pack(s) (%s)",
                 repo_names.get(repo_id, repo_id), len(packs),
-                sum(p.size_bytes for p in packs) / 1e9,
+                size_text(sum(p.size_bytes for p in packs)),
             )
 
         if args.snapshots:

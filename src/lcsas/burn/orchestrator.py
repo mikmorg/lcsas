@@ -160,6 +160,7 @@ from lcsas.utils.labels import (
     generate_uuid,
     generate_volume_label,
 )
+from lcsas.utils.sizes import size_text
 from lcsas.utils.timestamps import days_since_oldest
 
 if TYPE_CHECKING:
@@ -363,14 +364,6 @@ def _can_link(src: Path, folder: Path) -> bool:
 #: #1302: a stage says how much of each disc the metadata takes when it is
 #: more than this share of the disc's space.
 _METADATA_SHARE_SAID = 0.02
-
-
-def _size_text(n: int) -> str:
-    """A byte count for the owner: GB, MB, KB or bytes (#965)."""
-    for unit, size in (("GB", 10**9), ("MB", 10**6), ("KB", 10**3)):
-        if n >= size:
-            return f"{n / size:.1f} {unit}"
-    return f"{n:,} bytes"
 
 
 def _nearest_existing(path: Path) -> Path:
@@ -1852,9 +1845,9 @@ class BurnOrchestrator:
             logger.info(
                 "%sEach disc carries %s of archive metadata, %.1f%% of its "
                 "space (catalog %s, repositories %s).",
-                "[DRY RUN] " if dry_run else "", _size_text(measured.total),
-                share * 100, _size_text(measured.catalog),
-                _size_text(measured.repositories),
+                "[DRY RUN] " if dry_run else "", size_text(measured.total),
+                share * 100, size_text(measured.catalog),
+                size_text(measured.repositories),
             )
         logger.debug(
             "%sDisc metadata: about %s bytes measured (%s); reserving "
@@ -2001,13 +1994,13 @@ class BurnOrchestrator:
                 _with_extras(volume_plans, extras), media)
             where = _nearest_existing(self._config.staging_path)
             try:
-                free = f"{_size_text(shutil.disk_usage(where).free)}"
+                free = f"{size_text(shutil.disk_usage(where).free)}"
             except OSError as exc:
                 free = f"unknown ({exc})"
             logger.info(
                 "[DRY RUN] Free space the stage needs in the staging area: "
                 "%s (%s bytes); free now: %s at %s.%s",
-                _size_text(required), f"{required:,}", free,
+                size_text(required), f"{required:,}", free,
                 self._config.staging_path,
                 " The packs count in full: they are copied, not hardlinked, "
                 "because a test link from a mirror into the staging area "
@@ -2094,11 +2087,10 @@ class BurnOrchestrator:
             _with_extras(volume_plans, extras), media)
         staging_usage = shutil.disk_usage(self._config.staging_path)
         if staging_usage.free < required_bytes:
-            avail_gb = staging_usage.free / 1e9
-            need_gb = required_bytes / 1e9
             raise OSError(
                 f"Insufficient disk space in the staging area: "
-                f"{avail_gb:.1f} GB available, ~{need_gb:.1f} GB needed "
+                f"{size_text(staging_usage.free)} available, about "
+                f"{size_text(required_bytes)} needed "
                 f"including RS03 medium padding "
                 f"(at {self._config.staging_path}). Stage a few volumes at "
                 f"a time with 'lcsas stage --max-volumes N' (burn them, "
@@ -2269,8 +2261,8 @@ class BurnOrchestrator:
                 "%sNo extra copies on the last volume: with them the stage "
                 "needs %s free in the staging area, and %s is free. Its new "
                 "packs are staged all the same.",
-                "[DRY RUN] " if dry_run else "", _size_text(need),
-                _size_text(free),
+                "[DRY RUN] " if dry_run else "", size_text(need),
+                size_text(free),
             )
         return []
 

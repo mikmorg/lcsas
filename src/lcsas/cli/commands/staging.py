@@ -7,6 +7,7 @@ from pathlib import Path
 
 from lcsas.cli.common import _confirm, _load_config_opt, _log_no_config, _open_catalog
 from lcsas.log import get_logger
+from lcsas.utils.sizes import size_text
 
 logger = get_logger()
 
@@ -25,8 +26,7 @@ def _report_unmanaged_staging(paths: list[Path]) -> None:
     )
     for p in paths:
         size = dir_size_bytes(p) if p.is_dir() else p.lstat().st_size
-        shown = f"{size / 1e9:.2f} GB" if size >= 1e9 else f"{size / 1e6:.1f} MB"
-        logger.warning(f"  {p}  ({shown})")
+        logger.warning(f"  {p}  ({size_text(size)})")
         isos = staged_iso_count(p) if is_session_dir(p) else None
         if isos is not None:
             # #1227: finished work that waits for its burn, perhaps.

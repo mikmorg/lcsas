@@ -26,7 +26,6 @@ from lcsas.cli.common import (
     _oldest_text,
     _open_catalog,
     _resolve_db_path,
-    _size_text,
     _typed_globals,
     estate_card_reminder,
 )
@@ -41,6 +40,7 @@ from lcsas.db.disc_failures import UNKNOWN_LOCATION, ReburnNeed
 from lcsas.db.disc_failures import reburn_needs as _reburn_needs
 from lcsas.db.first_disc import staged_for_unknown_ids
 from lcsas.log import get_logger, log_to_stderr
+from lcsas.utils.sizes import size_text
 from lcsas.utils.timestamps import days_since_oldest
 
 if TYPE_CHECKING:
@@ -224,7 +224,7 @@ def _print_redundancy_report(conn: sqlite3.Connection, min_copies: int) -> int:
 
     total_bytes = sum(p.size_bytes for p in under)
     logger.info(
-        f"{len(under)} pack(s) ({total_bytes / 1e9:.2f} GB) have fewer "
+        f"{len(under)} pack(s) ({size_text(total_bytes)}) have fewer "
         f"than {min_copies} live cop(ies):"
     )
     for vol_id in sorted(by_volume, key=lambda v: vol_info[v].label):
@@ -240,7 +240,7 @@ def _print_redundancy_report(conn: sqlite3.Connection, min_copies: int) -> int:
             sole_bytes = sum(p.size_bytes for p in sole)
             logger.info(
                 f"    only durable holder of {len(sole)} pack(s) "
-                f"({sole_bytes / 1e9:.2f} GB) — lose every disc of this "
+                f"({size_text(sole_bytes)}) — lose every disc of this "
                 f"volume and they are gone"
             )
         if len(packs) > len(sole):
@@ -250,10 +250,10 @@ def _print_redundancy_report(conn: sqlite3.Connection, min_copies: int) -> int:
             )
     if on_no_disc:
         logger.warning(
-            "WARNING: %d pack(s) (%.2f GB) are on NO disc at all — see "
+            "WARNING: %d pack(s) (%s) are on NO disc at all — see "
             "the unarchived/staged buckets in 'lcsas status'.",
             len(on_no_disc),
-            sum(p.size_bytes for p in on_no_disc) / 1e9,
+            size_text(sum(p.size_bytes for p in on_no_disc)),
         )
     logger.info("")
     logger.info("Per-volume blast radius: lcsas volume impact <LABEL>")
@@ -839,7 +839,7 @@ class LocationBehind(NamedTuple):
         partial = " --partial" if self.overdue and self.min_fill else ""
         return (
             f"{self.location} is behind: {self.packs} pack(s) "
-            f"({_size_text(self.size_bytes)}) of collection "
+            f"({size_text(self.size_bytes)}) of collection "
             f"'{self.collection}' are on no disc there{since}. Until they "
             f"are, the discs at {self.location} do not restore the newest "
             f"backup. Stage them with 'lcsas stage --collection "
@@ -1647,7 +1647,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
             "collection has its own volumes, %s 'lcsas status --redundancy' "
             "lists them by volume.%s",
             single.packs,
-            _size_text(single.size_bytes),
+            size_text(single.size_bytes),
             how, single_tail,
         )
     elif single.packs and single_disc_burn:
@@ -1660,7 +1660,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
             "'%s' and burn them. 'lcsas "
             "status --redundancy' lists them by volume.%s",
             single.packs,
-            _size_text(single.size_bytes),
+            size_text(single.size_bytes),
             stage_command(ANY_LOCATION),
             single_tail,
         )
@@ -1674,7 +1674,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
             "staged before a password split, so do not burn them again. "
             "'lcsas status --redundancy' lists them by volume.%s",
             single.packs,
-            _size_text(single.size_bytes),
+            size_text(single.size_bytes),
             stage_command(ANY_LOCATION),
             single_tail,
         )
@@ -1687,7 +1687,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
             "'lcsas location list' shows which location lacks packs; the "
             "second place gets them from a stage for it, then a burn.",
             len(one_location),
-            _size_text(sum(p.size_bytes for p in one_location)),
+            size_text(sum(p.size_bytes for p in one_location)),
         )
     if stale_count > 0:
         logger.warning(

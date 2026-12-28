@@ -785,7 +785,7 @@ class TestRestoreExecSpacePreflight:
         all_msgs = " ".join(r.message for r in caplog.records)
         # The message must name required vs available sizes.
         assert "10.0 GB" in all_msgs        # required: 2 × 5 GB
-        assert "0.0 GB free" in all_msgs    # available: 10 bytes
+        assert "10 bytes free" in all_msgs    # available: 10 bytes
         assert str(tmp_path / "restored") in all_msgs
         # Refusal must come before ANY executor work (no disc prompt,
         # no cache preparation).

@@ -675,18 +675,6 @@ def _typed_globals(
     return globals_
 
 
-def _size_text(n: int) -> str:
-    """A size for owner output (#1009): GB from 0.1 GB up, else MB (or
-    KB, or bytes), so a small volume does not read "0.0 GB"."""
-    if n >= 10**8:
-        return f"{n / 1e9:.1f} GB"
-    if n >= 10**5:
-        return f"{n / 1e6:.1f} MB"
-    if n >= 1000:
-        return f"{n / 1e3:.1f} KB"
-    return f"{n:,} bytes"
-
-
 def _no_drive_message(device: str) -> str:
     """What to say when the optical drive path does not exist (#1009).
 
