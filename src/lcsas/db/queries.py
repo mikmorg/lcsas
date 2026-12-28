@@ -17,7 +17,9 @@ from lcsas.db.pack_copies import (
     PACKS_AT,
     STAYING_SQL,
     VOLUMES_AT,
+    copies_sql,
     holds_its_packs_sql,
+    live_volume_ids,
 )
 from lcsas.db.packs import _row_to_pack
 from lcsas.db.volumes import _row_to_volume
@@ -597,24 +599,10 @@ def get_redundancy_report(
     discs).
     """
     rows = conn.execute(
-        f"""SELECT p.*, COALESCE(SUM(
-               CASE
-                   WHEN v.volume_id IS NULL THEN 0
-                   WHEN NOT EXISTS (SELECT 1 FROM volume_copies vc
-                                    WHERE vc.volume_id = v.volume_id)
-                       THEN 1
-                   ELSE (SELECT COUNT(*) FROM volume_copies vc
-                         WHERE vc.volume_id = v.volume_id
-                           AND vc.status = 'ACTIVE')
-               END), 0) as copy_count
-           FROM packs p
-           LEFT JOIN volume_packs vp ON p.pack_id = vp.pack_id
-           LEFT JOIN volumes v ON vp.volume_id = v.volume_id
-               AND v.status IN {DURABLE_SQL}
-           WHERE p.is_pruned = 0
-           GROUP BY p.pack_id
-           HAVING copy_count < ?
-           ORDER BY copy_count, p.sha256""",
+        f"""SELECT p.* FROM packs p
+           LEFT JOIN ({copies_sql()}) c ON c.pack_id = p.pack_id
+           WHERE p.is_pruned = 0 AND COALESCE(c.copies, 0) < ?
+           ORDER BY COALESCE(c.copies, 0), p.sha256""",
         (min_copies,),
     ).fetchall()
     return [_row_to_pack(r) for r in rows]
@@ -655,32 +643,29 @@ def get_live_volumes_for_packs(
 
     Live replica truth matches :func:`get_redundancy_report`: the volume
     is durable (BURNED/VERIFIED/CONSOLIDATING, #679) and has >=1 ACTIVE
-    ``volume_copies`` row (or zero ``volume_copies`` rows at all — legacy).  Companion to the
-    redundancy report: groups its under-replicated packs by the volume(s)
-    actually holding them.
+    ``volume_copies`` row (or zero ``volume_copies`` rows at all — legacy).
+    Companion to the redundancy report: groups its under-replicated packs
+    by the volume(s) actually holding them.  Each list is by label; two
+    packs on one volume share its ``Volume``.
     """
+    ids = live_volume_ids(conn)
+    live = {v.volume_id: v for v in (
+        _row_to_volume(r) for r in conn.execute("SELECT * FROM volumes"))
+        if v.volume_id in ids}
     result: dict[int, list[Volume]] = {}
     for batch_start in range(0, len(pack_ids), _SQLITE_BATCH):
         batch = pack_ids[batch_start : batch_start + _SQLITE_BATCH]
         placeholders = ",".join("?" for _ in batch)
-        rows = conn.execute(
-            f"""SELECT vp.pack_id AS vp_pack_id, v.*
-                FROM volume_packs vp
-                JOIN volumes v ON v.volume_id = vp.volume_id
-                WHERE vp.pack_id IN ({placeholders})
-                  AND v.status IN {DURABLE_SQL}
-                  AND (
-                      EXISTS (SELECT 1 FROM volume_copies vc
-                              WHERE vc.volume_id = v.volume_id
-                                AND vc.status = 'ACTIVE')
-                      OR NOT EXISTS (SELECT 1 FROM volume_copies vc2
-                                     WHERE vc2.volume_id = v.volume_id)
-                  )
-                ORDER BY v.label""",
+        for pack_id, volume_id in conn.execute(
+            f"SELECT pack_id, volume_id FROM volume_packs "
+            f"WHERE pack_id IN ({placeholders})",
             batch,
-        ).fetchall()
-        for r in rows:
-            result.setdefault(int(r["vp_pack_id"]), []).append(_row_to_volume(r))
+        ):
+            volume = live.get(int(volume_id))
+            if volume is not None:
+                result.setdefault(int(pack_id), []).append(volume)
+    for holders in result.values():
+        holders.sort(key=lambda v: v.label)
     return result
 
 
@@ -846,44 +831,24 @@ def get_archive_status_summary(
       these up, the same rule as :func:`get_unarchived_packs`.  A lost
       volume's packs land here, not in ``staged`` (Q33).
     """
-    row = conn.execute(
-        f"""SELECT
-               COUNT(*) as total,
-               SUM(CASE WHEN is_pruned = 1 THEN 1 ELSE 0 END) as pruned,
-               SUM(CASE WHEN is_pruned = 0 AND EXISTS (
-                   SELECT 1 FROM volume_packs vp
-                   JOIN volumes v ON v.volume_id = vp.volume_id
-                   WHERE vp.pack_id = packs.pack_id
-                     AND v.status IN {DURABLE_SQL}
-               ) THEN 1 ELSE 0 END) as archived,
-               SUM(CASE WHEN is_pruned = 0 AND EXISTS (
-                   SELECT 1 FROM volume_packs vp
-                   JOIN volumes v ON v.volume_id = vp.volume_id
-                   WHERE vp.pack_id = packs.pack_id
-                     AND v.status IN ('STAGING', 'BURNING')
-               ) AND NOT EXISTS (
-                   SELECT 1 FROM volume_packs vp
-                   JOIN volumes v ON v.volume_id = vp.volume_id
-                   WHERE vp.pack_id = packs.pack_id
-                     AND v.status IN {DURABLE_SQL}
-               ) THEN 1 ELSE 0 END) as staged,
-               SUM(CASE WHEN is_pruned = 0 AND NOT EXISTS (
-                   SELECT 1 FROM volume_packs vp
-                   JOIN volumes v ON v.volume_id = vp.volume_id
-                   WHERE vp.pack_id = packs.pack_id
-                     AND v.status NOT IN ('DEPRECATED', 'DESTROYED')
-               ) THEN 1 ELSE 0 END) as unarchived
-           FROM packs"""
-    ).fetchone()
-    if row is None:
-        raise RuntimeError("get_archive_status_summary: aggregate query returned no row")
-    return {
-        "total": int(row[0]),
-        "pruned": int(row[1] or 0),
-        "archived": int(row[2] or 0),
-        "staged": int(row[3] or 0),
-        "unarchived": int(row[4] or 0),
-    }
+    summary = dict.fromkeys(
+        ("total", "pruned", "archived", "staged", "unarchived"), 0)
+    for pruned, bucket, packs in conn.execute(
+        f"""SELECT p.is_pruned,
+                  CASE WHEN {ON_DURABLE_VOLUME} THEN 'archived'
+                       WHEN p.pack_id IN (
+                           SELECT vp.pack_id FROM volume_packs vp
+                           WHERE vp.volume_id IN (
+                               SELECT v.volume_id FROM volumes v
+                               WHERE v.status IN ('STAGING', 'BURNING')))
+                       THEN 'staged'
+                       ELSE 'unarchived' END AS bucket,
+                  COUNT(*)
+           FROM packs p GROUP BY p.is_pruned, bucket"""
+    ):
+        summary["total"] += int(packs)
+        summary["pruned" if pruned else str(bucket)] += int(packs)
+    return summary
 
 
 def get_unarchived_or_missing_at_location(

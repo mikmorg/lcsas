@@ -143,6 +143,75 @@ def _discs_sql(location: str | None, *more: str) -> tuple[str, list[str]]:
                   WHERE vc.volume_id = hv.volume_id)""", []
 
 
+def copies_sql() -> str:
+    """A SELECT of ``(pack_id, copies, holder)``, one row for each pack a
+    disc in service holds: how many such discs, at any location, and one
+    of the volumes (the only one, when ``copies`` is 1).  A disc belongs
+    to a volume, so the discs are counted for each volume, not for each
+    pack (#1225)."""
+    discs, _params = _discs_sql(None)
+    return f"""SELECT vp.pack_id AS pack_id, SUM(h.discs) AS copies,
+                      MIN(h.volume_id) AS holder
+               FROM ({discs}) h
+               CROSS JOIN volume_packs vp ON vp.volume_id = h.volume_id
+               GROUP BY vp.pack_id"""
+
+
+def live_volume_ids(conn: sqlite3.Connection) -> set[int]:
+    """The volumes that hold their packs on a disc in service, or are
+    durable with no disc record at all."""
+    discs, _params = _discs_sql(None)
+    return {int(r[0]) for r in conn.execute(
+        f"SELECT volume_id FROM ({discs})")}
+
+
+@dataclass(frozen=True)
+class SingleDiscPacks:
+    """The packs (not pruned) that exactly one disc in service holds."""
+
+    packs: int
+    size_bytes: int
+    #: Those of them of a retired repository.
+    retired: int
+    #: When the oldest of them was registered, as the catalog has it;
+    #: None when no date of them can be read.
+    oldest: str | None
+    #: The volumes that hold them, by label.
+    labels: frozenset[str]
+
+
+def single_disc_packs(conn: sqlite3.Connection) -> SingleDiscPacks:
+    """The packs on only one disc, added up in the catalog: ``status``
+    needs no list of them, which on a one-copy archive is every pack
+    (#1225)."""
+    count = size = retired = 0
+    oldest: tuple[float, str] | None = None
+    labels: set[str] = set()
+    for row in conn.execute(
+        f"""SELECT v.label, COUNT(*) AS packs, SUM(p.size_bytes) AS bytes,
+                   SUM(EXISTS (SELECT 1 FROM repositories r
+                               WHERE r.repo_id = p.repo_id
+                                 AND r.status = 'retired')) AS retired,
+                   MIN(julianday(p.created_at)) AS day, p.created_at
+            FROM ({copies_sql()}) c
+            JOIN packs p ON p.pack_id = c.pack_id
+            JOIN volumes v ON v.volume_id = c.holder
+            WHERE c.copies = 1 AND p.is_pruned = 0
+            GROUP BY c.holder"""
+    ):
+        # SQLite gives a bare column of the row that has the MIN.
+        count += int(row["packs"])
+        size += int(row["bytes"])
+        retired += int(row["retired"])
+        labels.add(str(row["label"]))
+        if row["day"] is not None:
+            first = (float(row["day"]), str(row["created_at"]))
+            oldest = first if oldest is None else min(oldest, first)
+    return SingleDiscPacks(count, size, retired,
+                           None if oldest is None else oldest[1],
+                           frozenset(labels))
+
+
 @dataclass(frozen=True)
 class PackCopies:
     """One pack in the mirror and its copies at one location."""

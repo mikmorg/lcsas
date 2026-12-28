@@ -20,12 +20,16 @@ from hypothesis import strategies as st
 
 import lcsas
 from lcsas.db.connection import get_memory_connection
+from lcsas.db.pack_copies import single_disc_packs
 from lcsas.db.queries import (
     archived_pack_labels,
+    get_archive_status_summary,
     get_archived_pack_ids,
+    get_live_volumes_for_packs,
     get_location_summary,
     get_packs_at_location,
     get_packs_missing_at_location,
+    get_redundancy_report,
     get_unarchived_or_missing_at_location,
     get_unarchived_packs,
     retired_packs_missing,
@@ -199,6 +203,85 @@ def test_a_location_stage_takes_what_it_took(rnd: random.Random) -> None:
         conn.close()
 
 
+_OLD_COPIES = f"""SELECT p.pack_id, p.sha256, COALESCE(SUM(
+        CASE WHEN v.volume_id IS NULL THEN 0
+             WHEN NOT EXISTS (SELECT 1 FROM volume_copies vc
+                              WHERE vc.volume_id = v.volume_id) THEN 1
+             ELSE (SELECT COUNT(*) FROM volume_copies vc
+                   WHERE vc.volume_id = v.volume_id
+                     AND vc.status = 'ACTIVE') END), 0) AS copies
+    FROM packs p
+    LEFT JOIN volume_packs vp ON p.pack_id = vp.pack_id
+    LEFT JOIN volumes v ON vp.volume_id = v.volume_id
+        AND v.status IN {_DURABLE}
+    WHERE p.is_pruned = 0
+    GROUP BY p.pack_id"""
+
+
+def _old_summary(conn: sqlite3.Connection) -> dict[str, int]:
+    def on(statuses: str) -> str:
+        return ("EXISTS (SELECT 1 FROM volume_packs vp JOIN volumes v "
+                "USING (volume_id) WHERE vp.pack_id = p.pack_id "
+                f"AND v.status {statuses})")
+
+    never = "IN ('STAGING', 'BURNING')"
+    gone = "NOT IN ('DEPRECATED', 'DESTROYED')"
+    return {
+        "total": len(_ids(conn, "1")),
+        "pruned": len(_ids(conn, "p.is_pruned = 1")),
+        "archived": len(_ids(
+            conn, f"p.is_pruned = 0 AND {on('IN ' + _DURABLE)}")),
+        "staged": len(_ids(
+            conn, f"p.is_pruned = 0 AND {on(never)} "
+            f"AND NOT {on('IN ' + _DURABLE)}")),
+        "unarchived": len(_ids(conn, f"p.is_pruned = 0 AND NOT {on(gone)}")),
+    }
+
+
+@examples(100)
+@given(st.randoms(use_true_random=False))
+def test_the_figures_of_status_as_before(rnd: random.Random) -> None:
+    conn = _catalog(rnd)
+    try:
+        assert get_archive_status_summary(conn) == _old_summary(conn)
+        copies = {int(r[0]): (int(r[2]), str(r[1]))
+                  for r in conn.execute(_OLD_COPIES)}
+        for at_least in (0, 1, 2, 3):
+            assert [p.pack_id for p in
+                    get_redundancy_report(conn, at_least)] == sorted(
+                (p for p, (n, _sha) in copies.items() if n < at_least),
+                key=copies.__getitem__)
+        every = _ids(conn, "1")
+        holders: dict[int, list[str]] = {}
+        for pack_id, label in conn.execute(
+            f"""SELECT vp.pack_id, v.label FROM volume_packs vp
+                JOIN volumes v ON v.volume_id = vp.volume_id
+                WHERE v.status IN {_DURABLE} AND (
+                    EXISTS (SELECT 1 FROM volume_copies vc
+                            WHERE vc.volume_id = v.volume_id
+                              AND vc.status = 'ACTIVE')
+                    OR NOT EXISTS (SELECT 1 FROM volume_copies vc
+                                   WHERE vc.volume_id = v.volume_id))
+                ORDER BY v.label"""):
+            holders.setdefault(int(pack_id), []).append(str(label))
+        assert {p: [v.label for v in found] for p, found in
+                get_live_volumes_for_packs(conn, every).items()} == holders
+        # What status adds up of the packs on one disc.
+        one = [p for p in get_redundancy_report(conn, 2)
+               if holders.get(p.pack_id)]
+        retired = {r[0] for r in conn.execute(
+            "SELECT repo_id FROM repositories WHERE status = 'retired'")}
+        found = single_disc_packs(conn)
+        assert (found.packs, found.size_bytes, found.retired) == (
+            len(one), sum(p.size_bytes for p in one),
+            sum(1 for p in one if p.repo_id in retired))
+        assert found.oldest == min((p.created_at for p in one), default=None)
+        assert found.labels == {
+            label for p in one for label in holders[p.pack_id]}
+    finally:
+        conn.close()
+
+
 # --- the cost --------------------------------------------------------------
 
 
@@ -254,6 +337,9 @@ _ASKED: dict[str, Callable[[sqlite3.Connection], object]] = {
     "missing": lambda c: get_packs_missing_at_location(c, "Attic"),
     "stage --for-location":
         lambda c: get_unarchived_or_missing_at_location(c, "Attic"),
+    "status: on one disc": single_disc_packs,
+    "holders": lambda c: get_live_volumes_for_packs(
+        c, [int(r[0]) for r in c.execute("SELECT pack_id FROM packs")]),
 }
 
 
