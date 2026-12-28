@@ -101,7 +101,7 @@ def _python(stub_dir: Path, body: str) -> Path:
 
 
 def _run(recovery: Path, tmp_path: Path, stdin: str = "pw\n",
-         **extra: str) -> subprocess.CompletedProcess[str]:
+         args: tuple[str, ...] = (), **extra: str) -> subprocess.CompletedProcess[str]:
     stub_dir = tmp_path / "stubbin"
     stub_dir.mkdir(exist_ok=True)
     reader = tmp_path / "python_reader.py"
@@ -124,7 +124,7 @@ def _run(recovery: Path, tmp_path: Path, stdin: str = "pw\n",
     env = {k: v for k, v in env.items() if v != "<unset>"}
     return subprocess.run(
         ["sh", str(RESTORE_SH), "--restore-folder", str(tmp_path / "restored"),
-         str(recovery)],
+         *args, str(recovery)],
         input=stdin, capture_output=True, text=True, env=env, timeout=60,
     )
 
@@ -432,6 +432,32 @@ def test_tier3_wrong_password_exits_77(tmp_path: Path) -> None:
     assert "[tier 3] FAILED" not in res.stderr, res.stderr
 
 
+@pytest.mark.parametrize(("said", "words"), [
+    ("snapshot not found: abcdef12",
+     "No snapshot of alpha starts with abcdef12.  List them with"),
+    ("snapshot not found: abcdef12 (2 snapshots start with it)",
+     "More than one snapshot of alpha starts with abcdef12.  List them with"),
+])
+@pytest.mark.parametrize("tier", ["1", "3"])
+def test_a_snapshot_id_that_names_none_leaves_no_resume(
+        tmp_path: Path, tier: str, said: str, words: str) -> None:
+    """#966, #1219: an argument error is said as one, whichever reader
+    found it, and leaves no resume.sh, which would carry the same id."""
+    recovery = _fixture(tmp_path)
+    body = f"echo 'ERROR: {said}' >&2\nexit 1\n"
+    if tier == "1":
+        _tier1(recovery, body)
+    else:
+        _python(tmp_path / "stubbin", body)
+
+    res = _run(recovery, tmp_path, args=("--snapshot", "abcdef12"))
+
+    assert res.returncode == 1, res.stderr
+    assert words in res.stderr, res.stderr
+    assert "resume.sh" not in res.stderr, res.stderr
+    assert not (_tools(tmp_path) / "resume.sh").exists()
+
+
 @pytest.mark.parametrize("tier", ["2", "2b", "3"])
 def test_wrong_password_is_asked_again(tmp_path: Path, tier: str) -> None:
     """On a terminal (LCSAS_INTERACTIVE=on) a wrong password is asked for
@@ -640,11 +666,15 @@ def test_tier_words_restore_sh_reads_are_still_printed() -> None:
     lines are no longer pinned here.)"""
     locator_c = (TIER1_C / "disc_locator.c").read_text()
     tree_c = (TIER1_C / "tree.c").read_text()
+    main_c = (TIER1_C / "main.c").read_text()
     fallback = FALLBACK.read_text()
     # #1008: the closing count of files (lcsas_disc_locator_report_skips).
     assert '"[lcsas-restore] finished with errors: ' in locator_c
     for src in (tree_c, fallback):
         assert "item(s) were NOT restored." in src
+        assert " snapshots start with it)" in (
+            main_c if src is tree_c else src)
+        assert "snapshot not found: " in (main_c if src is tree_c else src)
         assert '"LCSAS restore: items that were NOT restored."' in src
         assert '"path\\treason\\tblob_id"' in src
         # (tier 1 splits the C literal across lines)

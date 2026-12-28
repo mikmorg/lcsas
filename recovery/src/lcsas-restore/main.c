@@ -661,8 +661,22 @@ main(int argc, char **argv)
         sidx = lcsas_snapshot_find(&snaps, snapshot_arg);
     }
     if (sidx < 0) {
-        fprintf(stderr, "ERROR: snapshot not found: %s\n",
+        /* #1219: the start of more than one id: say how many (the
+         * Python reader's words too; restore.sh reads both parts). */
+        size_t starts = 0, k;
+        if (snapshot_arg && snapshot_arg[0]) {
+            for (k = 0; k < snaps.count; k++) {
+                if (strncmp(snaps.items[k].file_name, snapshot_arg,
+                            strlen(snapshot_arg)) == 0)
+                    starts++;
+            }
+        }
+        fprintf(stderr, "ERROR: snapshot not found: %s",
                 snapshot_arg ? snapshot_arg : "(none -- empty repository)");
+        if (starts > 1)
+            fprintf(stderr, " (%lu snapshots start with it)",
+                    (unsigned long)starts);
+        fprintf(stderr, "\n");
         goto out;
     }
 

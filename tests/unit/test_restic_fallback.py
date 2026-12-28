@@ -41,6 +41,7 @@ from lcsas.restore.restic_fallback import (
     PurePythonRestorer,
     Repository,
     RestoreAbortedError,
+    SnapshotNotFoundError,
     _ascii_lower,
     _clamp_r,
     _clear_read_only,
@@ -2020,7 +2021,8 @@ class TestSnapshotLookupErrorPaths:
         assert found.tags == ["older"]
 
     def test_find_snapshot_ambiguous_prefix_raises(self, tmp_path):
-        """A prefix that two snapshot ids share raises ValueError."""
+        """A prefix that two snapshot ids share names none of them, in
+        tier 1's words (#1219)."""
         from .tier3_repo_builder import build_repo
 
         repo = build_repo(tmp_path, {"f": b"x"}, snapshots=[
@@ -2035,8 +2037,13 @@ class TestSnapshotLookupErrorPaths:
         second.rename(snap_dir / ("aabbcc" + "0" * 57 + "1"))
         restorer = PurePythonRestorer(repo, password=PASSWORD)
         assert len(restorer.list_snapshots()) == 2
-        with pytest.raises(ValueError, match="Ambiguous snapshot prefix"):
+        with pytest.raises(SnapshotNotFoundError) as err:
             restorer.restore(tmp_path / "out", snapshot_id="aabbcc")
+        assert str(err.value) == (
+            "snapshot not found: aabbcc (2 snapshots start with it)")
+        with pytest.raises(SnapshotNotFoundError) as err:
+            restorer.restore(tmp_path / "out", snapshot_id="ff")
+        assert str(err.value) == "snapshot not found: ff"
 
 
 # ── Pack search / _read_blob Error Paths ─────────────────────────

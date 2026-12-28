@@ -6458,12 +6458,17 @@ tier_ended() {
     [ "$_te_rc" -ne 0 ] || restore_succeeded "$1"
     case "$2" in
         lcsas|python)
-            # --snapshot named no snapshot of the set (#966): an argument
-            # error, so no resume.sh (it would carry the same id).
+            # --snapshot named no snapshot of the set (#966), or more
+            # than one (#1219): an argument error, so no resume.sh (it
+            # would carry the same id).
             if [ "$SNAP" != latest ] && tier_said "snapshot not found"; then
                 write_session_log "$1" "failed-$_te_rc"
                 if [ -n "$TOOLS" ]; then rm -f "$TOOLS/resume.sh"; fi
-                printf 'No snapshot of %s starts with %s.  List them with\n' "$SET_NAME" "$SNAP" >&2
+                if tier_said "snapshots start with it)"; then
+                    printf 'More than one snapshot of %s starts with %s.  List them with\n' "$SET_NAME" "$SNAP" >&2
+                else
+                    printf 'No snapshot of %s starts with %s.  List them with\n' "$SET_NAME" "$SNAP" >&2
+                fi
                 printf '    sh restore.sh --list-snapshots\n' >&2
                 printf 'and give one with --snapshot ID (or leave --snapshot out: the latest).\n' >&2
                 exit 1

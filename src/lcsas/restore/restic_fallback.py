@@ -383,6 +383,12 @@ class SnapshotChoiceError(ValueError):
     not be read (the message is tier 1's)."""
 
 
+class SnapshotNotFoundError(ValueError):
+    """#1219: ``--snapshot`` is the id, or the start of the id, of no
+    snapshot, or of more than one.  The message is tier 1's, which
+    restore.sh reads ("snapshot not found")."""
+
+
 class KeyFileCorruptError(IntegrityError):
     """A key file could not be read or parsed (#481).
 
@@ -2186,6 +2192,8 @@ class PurePythonRestorer:
             RestoreAbortedError: the reader typed ``q`` at the disc
                 prompt, its input ended there, or the target filesystem
                 is full (#658).  Its ``exit_code`` says which.
+            SnapshotNotFoundError: *snapshot_id* names no snapshot, or
+                more than one.
 
         Note:
             Under the default tolerant mode (``strict=False``), a
@@ -2588,7 +2596,8 @@ class PurePythonRestorer:
         return self._snapshots[-1]
 
     def _find_snapshot(self, snapshot_id: str) -> SnapshotMeta:
-        """Find a snapshot by exact or prefix ID match."""
+        """The snapshot whose ID is *snapshot_id*, or the only one whose
+        ID starts with it; else SnapshotNotFoundError."""
         assert self._snapshots is not None
         # Try exact match first
         for snap in self._snapshots:
@@ -2601,15 +2610,11 @@ class PurePythonRestorer:
         ]
         if len(matches) == 1:
             return matches[0]
-        if len(matches) > 1 and not snapshot_id:
-            # #967: an empty id names no snapshot.  Tier 1's words.
-            raise ValueError("snapshot not found: ''")
-        if len(matches) > 1:
-            raise ValueError(
-                f"Ambiguous snapshot prefix '{snapshot_id}' — "
-                f"matches {len(matches)} snapshots"
-            )
-        raise ValueError(f"Snapshot not found: '{snapshot_id}'")
+        # #967: an empty id starts every id, but names no snapshot.
+        many = (f" ({len(matches)} snapshots start with it)"
+                if matches and snapshot_id else "")
+        raise SnapshotNotFoundError(
+            f"snapshot not found: {snapshot_id}{many}")
 
     # ── Blob Reading ─────────────────────────────────────────────
 

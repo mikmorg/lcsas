@@ -239,6 +239,9 @@ class Faults:
     #: first.  A ``catalog`` then puts those packs on its volumes.
     copies: tuple[tuple[str, Literal["good", "damaged", "unreadable"]],
                   ...] = ()
+    #: #1219: every snapshot file's id is made to start with this (its
+    #: last characters are kept).
+    snapshot_ids_start: str = ""
     #: #1219: what a file manager leaves in ``keys/``, ``index/`` and
     #: ``snapshots/``: a ``.DS_Store``, and a ``._<id>`` beside each file.
     stray_files: bool = False
@@ -789,8 +792,32 @@ CASES: list[Case] = [
         tree=_MISSING_PACK_TREE,
         faults=Faults(snapshot=""),
         expect=Outcome(exit=ReaderExit.FAILED, restored={},
-                       summary=r"(?m)snapshot not found: ('')?$"),
+                       summary=r"(?m)^ERROR: snapshot not found: $"),
         replaces="new (#967)",
+    ),
+    # #1219: tier 3 said "restore could not start: ValueError: Snapshot
+    # not found: 'ff'" and "Check the --repo path"; restore.sh reads
+    # tier 1's words.
+    Case(
+        name="--snapshot of no snapshot",
+        before=_MISSING_PACK_BEFORE,
+        tree=_MISSING_PACK_TREE,
+        faults=Faults(snapshot="ffff", snapshot_ids_start="ab12"),
+        expect=Outcome(exit=ReaderExit.FAILED, restored={},
+                       summary=r"(?m)^ERROR: snapshot not found: ffff$",
+                       never_says=(r"ValueError", r"--repo")),
+        replaces="new (#1219)",
+    ),
+    Case(
+        name="--snapshot with the start of two ids",
+        before=_MISSING_PACK_BEFORE,
+        tree=_MISSING_PACK_TREE,
+        faults=Faults(snapshot="ab", snapshot_ids_start="ab12"),
+        expect=Outcome(exit=ReaderExit.FAILED, restored={},
+                       summary=r"(?m)^ERROR: snapshot not found: ab "
+                               r"\(2 snapshots start with it\)$",
+                       never_says=(r"ValueError", r"--repo")),
+        replaces="new (#1219)",
     ),
     Case(
         name="target full",
@@ -1705,6 +1732,10 @@ def run_reader(reader: str, case: Case, built: Built, work: Path) -> Outcome:
     shutil.copytree(built.repo, repo, symlinks=True)
     pwfile = work / "pw"
     pwfile.write_bytes(case.faults.password_file)
+    if case.faults.snapshot_ids_start:
+        start = case.faults.snapshot_ids_start
+        for f in list((repo / "snapshots").rglob("*")):
+            f.rename(f.with_name(start + f.name[len(start):]))
     if case.faults.stray_files:
         for sub in ("keys", "index", "snapshots"):
             for f in list((repo / sub).iterdir()):
