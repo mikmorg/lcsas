@@ -185,3 +185,17 @@ def test_a_copy_off_a_disc_is_compared_with_no_git(
     (parity.BIN / "x86_64-pc-windows-gnu" / "lcsas-ecc.exe").write_bytes(b"?")
     assert parity.main([]) == 1
     assert "STALE   x86_64-windows/lcsas-ecc.exe" in capsys.readouterr().out
+
+
+def test_ci_installs_the_pinned_zig_by_hash() -> None:
+    """#1223 (g-meta-supply-chain-8): CI took zig by its version alone, so
+    a wheel put up again under that version would have built the bins."""
+    root = Path(__file__).resolve().parents[2]
+    pin = (root / "recovery" / "TOOLCHAIN").read_text(encoding="utf-8").strip()
+    wanted = (root / ".github" / "requirements" / "ziglang.txt").read_text(
+        encoding="utf-8")
+    assert f"\n{pin} \\\n" in wanted
+    for name in ("bin-parity.yml", "test.yml"):
+        text = (root / ".github" / "workflows" / name).read_text(encoding="utf-8")
+        assert "--require-hashes -r .github/requirements/ziglang.txt" in text, name
+        assert "cat recovery/TOOLCHAIN" not in text, name

@@ -434,7 +434,7 @@ jobs:
         # The stub .exe of the script contract still uses mingw: it is
         # tried first, and the ziglang module puts no `zig` on PATH.
         run: |
-          pip install "$(cat recovery/TOOLCHAIN)"
+          pip install --no-deps --only-binary :all: --require-hashes -r .github/requirements/ziglang.txt
           python3 -m ziglang version
 
       - name: Fetch the shipped tier-2 rustic (musl + windows-gnu, pinned)

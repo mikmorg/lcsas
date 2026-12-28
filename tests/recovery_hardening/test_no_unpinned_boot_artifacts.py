@@ -84,12 +84,11 @@ def _collect_unpinned(tree: Path) -> list[str]:
             # themselves use paths relative to recovery/).
             if rel[len("recovery/"):] in pinned:
                 continue
-        elif not boot_named:
-            # Outside recovery/ only the documented exemptions pass —
-            # and never for boot-artifact names, which must always be
-            # manifest-pinned (the BOOT-07 lesson).
-            if rel in _AUTHORED_SCRIPTS:
-                continue
+        # Outside recovery/ only the documented exemptions pass — and
+        # never for boot-artifact names, which must always be
+        # manifest-pinned (the BOOT-07 lesson).
+        elif not boot_named and rel in _AUTHORED_SCRIPTS:
+            continue
         offenders.append(rel)
     return offenders
 
