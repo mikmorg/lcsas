@@ -498,7 +498,7 @@ Exit codes, for scripts and cron jobs (`lcsas --help` ends with the list):
   option or label, and a value out of range.
 - `lcsas verify LABEL --all` is refused: give one of the two. It used to
   check every disc and ignore the label.
-- `lcsas session list --status` takes only `STAGED`, `PARTIAL`, `COMPLETE`
+- The `--status` option of `lcsas session list` takes only `STAGED`, `PARTIAL`, `COMPLETE`
   and `CLEANED`, in capitals or not. Any other word found nothing.
 - `lcsas meta build` stops when its config does not load or its catalog is
   not there.

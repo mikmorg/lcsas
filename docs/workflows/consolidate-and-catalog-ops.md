@@ -202,7 +202,7 @@ post-verification step.
    `ConsolidationPlan` is built first (`cmd_consolidate`).
 2. `--dry-run`, `--execute` and `--deprecate` are mutually exclusive;
    argparse rejects two of them (`build_parser()`). `--dry-run` shows the
-   plan, which is what none of the three does too (#1222).
+   plan and changes nothing, the same as with none of the three (#1222).
 3. Confirm config is loaded; abort otherwise (`cmd_consolidate`).
 4. Refuse, before the prompt, any source that is not `VERIFIED`, with
    its status and what to do: a `BURNED` source needs

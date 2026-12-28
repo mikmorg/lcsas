@@ -44,8 +44,8 @@ def _log_effective_redundancy(padded_size: int, iso_size: int) -> None:
     if effective_pct < MIN_EFFECTIVE_REDUNDANCY_PCT:
         _logger.warning(
             "RS03 ECC: image padded to %s bytes but only %d of every 255 "
-            "sectors are error correction, ~%.1f%% effective "
-            "redundancy (below the %.0f%% floor) -- this disc has thin "
+            "sectors are error correction, ~%.1f%% of the size of the "
+            "data (below the %.0f%% floor) -- this disc has thin "
             "bit-rot protection. Pack fewer packs per volume to leave "
             "headroom below the medium size, or use a larger medium.",
             f"{padded_size:,}", rs03_roots(iso_size), effective_pct,
@@ -54,7 +54,7 @@ def _log_effective_redundancy(padded_size: int, iso_size: int) -> None:
     else:
         _logger.info(
             "RS03 ECC: image padded to %s bytes: %d of every 255 sectors are "
-            "error correction (~%.0f%% effective redundancy)",
+            "error correction (~%.0f%% of the size of the data)",
             f"{padded_size:,}", rs03_roots(iso_size), effective_pct,
         )
 

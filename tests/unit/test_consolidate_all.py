@@ -28,6 +28,9 @@ from tests.unit.unverified_stage import ALLOW
 from tests.unit.volume_status import force_status
 
 
+_USAGE = namedtuple("_USAGE", "total used free")
+
+
 def _run(cfg: str, *argv: str, answer: str = "yes") -> int:
     with (
         patch("builtins.input", MagicMock(return_value=answer)),
@@ -95,7 +98,10 @@ def test_dry_run_is_the_default_said_aloud(archive, caplog):  # noqa: F811
     said = []
     for flag in ([], ["--dry-run"], ["-n"]):
         caplog.clear()
-        assert _run(cfg, "--all", "--media-type", "TEST_TINY", *flag) == 0
+        # A free space that does not move between the runs.
+        with patch("lcsas.burn.orchestrator.shutil.disk_usage",
+                   return_value=_USAGE(10**12, 10**11, 9 * 10**11)):
+            assert _run(cfg, "--all", "--media-type", "TEST_TINY", *flag) == 0
         said.append([r.getMessage() for r in caplog.records])
     assert said[0] and said[0] == said[1] == said[2]
     assert set(_statuses(db).values()) == {"VERIFIED"}
@@ -166,7 +172,7 @@ def test_staging_space_refusal_names_the_consolidate_way(archive, caplog):  # no
     """The stage's own advice ('stage --max-volumes') does not apply to
     consolidate, which stages its whole plan: say what does."""
     cfg, db = archive
-    usage = namedtuple("usage", "total used free")(10**12, 10**12, 1)
+    usage = _USAGE(10**12, 10**12, 1)
     with patch("lcsas.burn.orchestrator.shutil.disk_usage",
                return_value=usage):
         rc = _run(cfg, "--all", "--media-type", "TEST_TINY", "--execute")

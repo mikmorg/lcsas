@@ -431,10 +431,11 @@ class TestStageCollection:
         finally:
             conn.close()
         capsys.readouterr()
-        assert _stage(cfg, "--collection", "bank") == 0
-        out = capsys.readouterr().out
-        assert "No packs need staging." in out
-        assert "is not up to date" not in out
+        for preview in ([], ["--dry-run"]):
+            assert _stage(cfg, "--collection", "bank", *preview) == 0
+            out = capsys.readouterr().out
+            assert "No packs need staging." in out
+            assert "is not up to date" not in out
 
     @pytest.mark.parametrize("flag", [
         ["--repo", "work"], ["--for-location", "Bank_Box"], ["--media-type", "BD25"],
