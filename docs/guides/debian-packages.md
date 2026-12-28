@@ -59,7 +59,8 @@ ls dist/deb
 ```
 
 It downloads rustic, checks it against the hash that LCSAS pins, and writes
-three files to `dist/deb`. Copy them to the other computers that need them.
+three files to `dist/deb`, in place of those of an earlier build. Copy them to
+the other computers that need them, each time to an empty folder.
 They hold no config, no password and nothing of your archive.
 
 A release from before the packages has no `packaging` folder: then use one of
@@ -121,6 +122,7 @@ one, the server, with `ssh`, and the server needs `rsync` too.
    made. Write full paths, without `~`.
 
    ```bash
+   mkdir -p ~/.config
    cp /usr/share/lcsas/examples/lcsas-burner.conf ~/.config/lcsas-burner.conf
    nano ~/.config/lcsas-burner.conf
    ```
@@ -147,6 +149,14 @@ the server, beside the `lcsas` wrapper. The receipts folder must be inside
 SERVER_IMPORT="LCSAS_CMD=\$HOME/bin/lcsas \$HOME/bin/lcsas-receipts --from '$SERVER_RECEIPTS'"
 ```
 
+A command over `ssh` does not read your `~/.profile` either. If you set
+`LCSAS_ROOT`, `LCSAS_CONFIG` or `LCSAS_IMAGE` for the wrapper there, put the
+same values in this line too, before `LCSAS_CMD`:
+
+```bash
+SERVER_IMPORT="LCSAS_ROOT=/path/to/lcsas LCSAS_CMD=\$HOME/bin/lcsas \$HOME/bin/lcsas-receipts --from '$SERVER_RECEIPTS'"
+```
+
 ## Use it
 
 The cycle is that of [two-media-routine.md](two-media-routine.md). With
@@ -169,9 +179,14 @@ records the discs. Write the label and the location it prints on each disc.
 - If the server could not be reached, the receipts wait here. Send them later
   with `lcsas-send-receipts`.
 - `lcsas-fetch clean` offers to delete each ISO image whose disc the server
-  has recorded.
-- Keep the folder `receipts-kept`: it records your discs if the server is
-  lost.
+  has recorded. Free the space this way, not by deleting the whole burn
+  folder: your receipts are in it.
+- `lcsas-fetch LABEL` copies one ISO image again after that, for one more disc
+  of it, as long as the server still has it.
+- Keep the folder `receipts-kept` in your burn folder
+  (`~/burn/receipts-kept` with the example settings): it records your discs if
+  the server is lost. Where [two-media-routine.md](two-media-routine.md) says
+  `~/receipts-kept`, as in its yearly read-back, use this folder.
 
 Each command explains itself with `--help`.
 
@@ -196,8 +211,10 @@ META disc with the installed `lcsas` as that step says.
 ## Upgrade and remove
 
 To upgrade, build the packages of the new release and install them the same
-way, on every computer: `apt` keeps the packages of one computer at one
-release, but only you can keep the computers alike. Read
+way, on every computer. Delete the old `.deb` files from the folder you copy
+them to first, or `apt` is given two versions at once. `apt` keeps the
+packages of one computer at one release, but only you can keep the computers
+alike. Read
 [what changed in each release](docker-install.md#what-changed-in-each-release)
 first.
 
