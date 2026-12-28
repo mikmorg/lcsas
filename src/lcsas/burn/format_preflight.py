@@ -275,13 +275,15 @@ def unlocking_key_file(keys_dir: Path, password: bytes) -> str | None:
     """The name of the first key file in *keys_dir* that *password* opens.
 
     Tried in the order :func:`try_keys` tries them; None when none opens
-    (or *keys_dir* cannot be read).  ``password split`` records it (#956).
+    (or *keys_dir* cannot be read, or there is no room for the private
+    copy that is tried).  ``password split`` records it (#956).
     """
     try:
         key_files = sorted(p for p in keys_dir.iterdir() if p.is_file())
+        return next(
+            (kf.name for kf in key_files if _opens(kf, [password])), None)
     except OSError:
         return None
-    return next((kf.name for kf in key_files if _opens(kf, [password])), None)
 
 
 def _passwords_in(password_file: Path | None) -> list[bytes]:

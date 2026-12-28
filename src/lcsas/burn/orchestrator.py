@@ -1355,7 +1355,7 @@ class BurnOrchestrator:
         known mirror or password_file is passed over; it never stops a
         stage."""
         from lcsas.burn.format_preflight import other_keys_note
-        from lcsas.config.mirrors import mirror_path
+        from lcsas.config.mirrors import MirrorPathError, mirror_path
         from lcsas.config.settings import weak_password_warning
         from lcsas.db.repos import get_repo
         from lcsas.restore.restic_fallback import read_password_file
@@ -1365,12 +1365,14 @@ class BurnOrchestrator:
             repo = get_repo(self._conn, repo_id)
             repo_cfg = join.table(repo_id)
             password_file = repo_cfg.password_file if repo_cfg else None
-            mirror = mirror_path(join, repo)
-            if password_file is None or mirror is None:
+            if password_file is None:
                 continue
             try:
+                mirror = mirror_path(join, repo)
                 password = read_password_file(password_file)
-            except OSError:
+            except (MirrorPathError, OSError):
+                continue
+            if mirror is None:
                 continue
             weak = weak_password_warning(password)
             if weak is not None:

@@ -587,6 +587,19 @@ def test_no_room_for_the_key_check_does_not_stop_a_stage(
     assert "could not be checked: " in said
     assert "No space left on device" in said
     assert "could not be read" not in said and "key remove" not in said
+    # password split's own look for the key file raises nothing either.
+    assert format_preflight.unlocking_key_file(
+        tmp_path / "mirror" / "family" / "keys", PASSWORD) is None
+
+
+def test_a_mirror_that_moved_does_not_stop_the_warnings(tmp_path, caplog):
+    orch, _xorriso = _stage_env(tmp_path)
+    orch._config.repositories["family"] = RepositoryConfig(
+        name="family", mirror_path=tmp_path / "gone",
+        password_file=_password_file(tmp_path))
+    with caplog.at_level(logging.WARNING):
+        orch._warn_of_passwords()
+    assert not [m for m in _said(caplog) if "key files" in m]
 
 
 def test_stage_names_its_packs_last_registered_first(tmp_path, monkeypatch):
