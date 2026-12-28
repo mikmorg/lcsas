@@ -1044,8 +1044,8 @@ _RETIRED_SETS_HEADER = """\
 #   id|label|date|name
 # id     the set's folder name under metadata/ on its discs
 # label  the last disc that holds its files: to restore the set, use
-#        that disc as the "newest data disc" ("-": none of its files is
-#        on a disc)
+#        that disc as the "newest data disc" ("-": no disc in service
+#        holds its files)
 # date   the date that disc was prepared, YYYY-MM-DD ("-": none)
 # name   the set's name: the rest of the line
 # Lines that start with "#" are comments.  With no line after them, no

@@ -249,8 +249,10 @@ to start it from, and `repo retire` prints the same sentence:
     LCSAS_BD25_2026_0010.  To restore it, use that disc as the "newest
     data disc".
 
-The disc is the highest-numbered burned volume holding a pack of the set
-(`retired_backup_sets` in `src/lcsas/db/repos.py`); the catalog records
+The disc is the highest-numbered volume in service holding a pack of the
+set (`retired_backup_sets` in `src/lcsas/db/repos.py`); a lost or
+deprecated volume is never named, and when no other holds a pack the
+sentence is "None of its discs is in service." (#1217). The catalog records
 no retirement date, so the date is that disc's and the sentence says
 "after". Reprint the estate card after retiring a set.
 
