@@ -6309,9 +6309,18 @@ restore_succeeded() {
 
 # say_restored: the end of a restore that worked says where the files
 # are and how many (#966).  (The backup's date is the reader's to print.)
+#
+# #1303: it counts what the restore program's own lines count, every item
+# that is not a folder (a link is one), and not the list of items the
+# program itself wrote.  The dot: the folder named may be a link to one.
 say_restored() {
-    _sr_n="$(find "$TARGET_ABS" -type f ! -name .lcsas-restore-marker 2>/dev/null \
+    _sr_n="$(find "$TARGET_ABS/." ! -type d ! -name .lcsas-restore-marker 2>/dev/null \
              | wc -l | tr -d ' ')"
+    _sr_line=""
+    if [ -f "$TARGET_ABS/RESTORE_FAILURES.txt" ]; then
+        IFS= read -r _sr_line < "$TARGET_ABS/RESTORE_FAILURES.txt" 2>/dev/null || true
+    fi
+    case "$_sr_line" in "LCSAS "*) _sr_n=$((_sr_n - 1)) ;; esac
     _sr_f=files
     [ "$_sr_n" != 1 ] || _sr_f="file"
     printf '\n============================================================\n' >&2

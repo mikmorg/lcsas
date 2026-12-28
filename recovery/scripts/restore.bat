@@ -2547,10 +2547,14 @@ REM row says "pack not found": see :restore_discs_missing.
 :restore_done
 set "PARTIAL="
 del /f /q "%PWFILE%" >nul 2>nul
-REM Where the files are and how many (#966); the marker is not one.
+REM Where the files are and how many (#966); the marker is not one, nor
+REM is the list of items the restore program itself wrote (#1303).
 set "RC_N=0"
 for /f "delims=" %%F in ('dir /s /b /a-d "%TARGET%" 2^>nul ^<nul') do set /a RC_N+=1
 if exist "%MARKER%" set /a RC_N-=1
+set "RC_LINE="
+if exist "%TARGET%\RESTORE_FAILURES.txt" set /p "RC_LINE=" <"%TARGET%\RESTORE_FAILURES.txt"
+if "!RC_LINE:~0,6!"=="LCSAS " set /a RC_N-=1
 set "RC_F=files"
 if "%RC_N%"=="1" set "RC_F=file"
 echo.
