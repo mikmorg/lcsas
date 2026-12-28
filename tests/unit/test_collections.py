@@ -224,6 +224,12 @@ class TestConfig:
         pytest.param('location = "X"\nrepos = ["fam"]\nmax_volumes = "2"\n',
                      "max_volumes must be a whole number",
                      id="max-volumes-quoted"),
+        pytest.param('location = "X"\nrepos = ["fam"]\nverify_days = 0\n',
+                     "verify_days must be from 1 to 36500",
+                     id="verify-days-0"),
+        pytest.param('location = "X"\nrepos = ["fam"]\nverify_days = true\n',
+                     "verify_days must be a whole number",
+                     id="verify-days-bool"),
         pytest.param('location = "X"\nrepos = ["fam"]\nmedia_type = "BD26"\n',
                      "media_type 'BD26' is unknown", id="bad-media"),
     ])
@@ -625,6 +631,27 @@ class TestStatusJson:
         assert doc["packs"]["total"] == 3
         [vol] = doc["volumes"]
         assert vol["label"] == label and vol["staged_for"] == "Bank_Box"
+
+    def test_the_fields_of_the_document(self, tmp_path, capsys):
+        """#1227: every field, by name.  A script reads them: a field may
+        be added here, never renamed or removed without a new format."""
+        cfg, _db = _setup(tmp_path)
+        capsys.readouterr()
+        assert main(["--config", str(cfg), "status", "--json"]) == 0
+        doc = json.loads(capsys.readouterr().out)
+        assert sorted(doc) == [
+            "burn_unknown", "burned_unrecorded", "estate_card_out_of_date",
+            "format", "ghosts", "incomplete", "locations", "lost_discs",
+            "meta_discs", "needs_reburn", "packs", "packs_to_stage",
+            "partial_sessions", "password_changed",
+            "retired_packs_on_no_disc", "single_disc_packs",
+            "split_drift", "stage_running", "staged_before_split",
+            "staged_for_unknown", "stale_discs", "unchecked_tables",
+            "unregistered_tables", "volumes", "waiting",
+        ]
+        # What the text says: "Next: 3 pack(s) are on no disc ...".
+        assert doc["packs_to_stage"] == 3
+        assert doc["estate_card_out_of_date"] is None  # nothing burned yet
 
     def test_stdout_is_only_json_even_with_warnings(self, tmp_path, capsys):
         cfg, _db = _setup(tmp_path, extra="tpyo = 1\n")

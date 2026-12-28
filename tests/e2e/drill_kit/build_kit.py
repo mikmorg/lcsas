@@ -34,7 +34,7 @@ bring it back.
 It drives the real CLI (``python3 -m lcsas`` from ``--project-root``) the
 way an owner would: rustic init/backup, ``init``, ``repo add``,
 ``password split``, ``password card``, ``scan``, ``stage --media CD700``;
-``meta build`` + ``meta verify --strict`` and xorriso for the META ISO;
+``meta build --iso`` (with its strict check) for the META ISO;
 then a second rustic backup, ``scan`` and ``stage``; ``estate card``; and
 the third rustic backup.
 
@@ -43,7 +43,9 @@ after the first burn session: one backup, staged on ``--media`` and NOT
 recorded as burned, for ``lcsas burn`` to write to a real disc; no META
 disc, no second or third backup, and manifest.json from that one backup.
 Not yet run against a real writer: unvalidated until the next physical
-drill.
+drill.  ``--fill PERCENT`` (with ``--real-media`` only) adds files until
+the backup takes that much of the disc's room for packs, so the drill
+burns, reads and damages a full disc.
 
 Everything lands in ``--workdir``, which must be OUTSIDE this checkout: it
 holds passwords and share cards, and the repo is public (HANDOFF rule 1).
@@ -130,6 +132,39 @@ def use_small_corpus() -> None:
     corpus.ADDED = tuple((repo, 1, corpus.MiB) for repo, _n, _s in corpus.ADDED)
 
 
+#: --fill at most: rustic adds a little to the files' own bytes, and all
+#: the packs must go on one disc.
+MAX_FILL = 98
+
+
+def pack_room(usable_bytes: int, reserve_bytes: int) -> int:
+    """The bytes of packs one disc takes: what the media type leaves for
+    data after the ECC, less the metadata reserve."""
+    return usable_bytes - reserve_bytes
+
+
+def fill_bytes(percent: float, room: int, have: int) -> int:
+    """How many bytes to add to a corpus of *have* bytes so that it takes
+    *percent* of *room*.  ValueError when it already takes more."""
+    want = int(room * percent / 100)
+    if want < have:
+        raise ValueError(
+            f"the corpus alone is {have:,} bytes, more than {percent:g}% of "
+            f"the {room:,} bytes one disc takes")
+    return want - have
+
+
+def media_pack_room(root: Path, media: str) -> int:
+    """``pack_room`` of *media* with the default metadata reserve (the
+    drill config sets no other), from the code under *root*."""
+    sys.path.insert(0, str(root / "src"))
+    from lcsas.config.media import MediaType
+    from lcsas.config.settings import LCSASConfig
+
+    reserve = LCSASConfig.__dataclass_fields__["metadata_reserve_bytes"].default
+    return pack_room(MediaType[media].usable_bytes, reserve)
+
+
 def write_config(work: Path) -> Path:
     cfg = work / "drill.toml"
     repos = []
@@ -194,10 +229,20 @@ def main() -> int:
                          "as burned, for `lcsas burn` to write to a real "
                          "disc. No META disc, no second or third backup. "
                          "Unvalidated until the next physical drill.")
+    ap.add_argument("--fill", type=float, metavar="PERCENT",
+                    help="With --real-media only: add test files until the "
+                         "backup takes PERCENT of the room for packs on one "
+                         f"disc of --media (at most {MAX_FILL}), so the "
+                         "drill uses a full disc.")
     ap.add_argument("--small", action="store_true",
                     help="Few small bulk files (the big file stays): a quick "
                          "local check of the kit, not a drill kit.")
     args = ap.parse_args()
+    if args.fill is not None:
+        if not args.real_media:
+            ap.error("--fill needs --real-media")
+        if not 0 < args.fill <= MAX_FILL:
+            ap.error(f"--fill must be more than 0 and at most {MAX_FILL}")
 
     work = args.workdir.resolve()
     root = args.project_root.resolve()
@@ -254,6 +299,15 @@ def main() -> int:
         use_small_corpus()
     src = work / "corpus"
     corpus.build_corpus(src, args.seed, args.profile)
+    if args.fill is not None:
+        room = media_pack_room(root, args.media)
+        try:
+            extra = fill_bytes(args.fill, room, corpus.corpus_bytes(src))
+        except ValueError as exc:
+            sys.exit(f"--fill {args.fill:g}: {exc}")
+        log(f"   filling to {args.fill:g}% of {room:,} bytes of packs: "
+            f"{extra:,} bytes more")
+        corpus.write_fill(src, args.seed, extra)
     first = corpus.scan_sets(src)
     log(f"   {sum(len(v) for v in first.values())} items")
 
@@ -278,6 +332,9 @@ def main() -> int:
 
     log(f"4. first burn session: stage the data discs ({args.media})")
     first_isos = stage(mark_burned=not args.real_media)
+    if args.fill is not None and len(first_isos) != 1:
+        sys.exit(f"--fill {args.fill:g}: the backup went on "
+                 f"{len(first_isos)} discs, not one; use a lower percentage")
     if args.real_media:
         return real_media_done(work, cfg, src, first, args, first_isos)
 
@@ -287,12 +344,9 @@ def main() -> int:
     # data discs burned after it.
     log("5. META disc (from the drill config and catalog), "
         "older than the newest data disc")
-    meta = work / "meta-tree"
-    lcsas("meta", "build", "--project-root", str(root), "--output", str(meta))
-    lcsas("meta", "verify", "--strict", str(meta))
-    run(["xorriso", "-as", "mkisofs", "-r", "-J", "-joliet-long",
-         "-iso-level", "3", "-V", "LCSAS_META",
-         "-o", str(work / "iso" / "LCSAS_META.iso"), str(meta)])
+    lcsas("meta", "build", "--project-root", str(root),
+          "--output", str(work / "meta-tree"),
+          "--iso", str(work / "iso" / "LCSAS_META.iso"))
 
     log("6. change the corpus, second backup, second burn session")
     corpus.change_corpus(src, args.seed)

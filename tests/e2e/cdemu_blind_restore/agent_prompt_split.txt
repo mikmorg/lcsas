@@ -19,7 +19,7 @@ QUICK REFERENCE — complete command sequence (do exactly this)
     Use the bundled combiner (a small standalone program — no Python
     needed):
 
-    /mnt/recovery/bin/x86_64/lcsas-shares ~/alpha-share-1.txt ~/alpha-share-2.txt > ~/alpha.pw
+    /mnt/recovery/bin/x86_64-unknown-linux-musl/lcsas-shares ~/alpha-share-1.txt ~/alpha-share-2.txt > ~/alpha.pw
 
     This writes the recovered password to ~/alpha.pw (raw bytes,
     no trailing newline).  lcsas-shares is a program you RUN — do

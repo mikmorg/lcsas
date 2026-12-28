@@ -288,6 +288,14 @@ can, and use it") instead of "use that disc" (#1029 item 6).
 To give that location a disc of it, `repo activate` it, stage, burn, and
 retire it again.
 
+A backup made into a retired repository's mirror is therefore on no disc,
+and stays so. `lcsas status` and `lcsas scan` warn of it: how many packs of
+which retired repository are on no disc in service, and the same steps to
+burn them (#1217, `retired_packs_on_no_disc` in `src/lcsas/db/queries.py`;
+the catalog alone is read, never the retired mirror). `status` then does
+not say "Nothing waits to be staged or burned", and `lcsas stage` does not
+promise that a later stage takes those snapshots.
+
 **Also remove its `[repos.<name>]` block from the config.** Retirement is
 a *catalog* fact, but mirror-existence validation is a *config* one:
 `validate_config` (`src/lcsas/config/settings.py`) treats a missing

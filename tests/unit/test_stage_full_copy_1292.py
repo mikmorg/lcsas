@@ -264,6 +264,46 @@ def test_a_set_the_stage_does_not_stage_keeps_discs_anywhere(
     assert result.snapshots_left_out_at == {"Family": BANK}
 
 
+def test_a_stage_names_the_left_out_sets_that_are_retired(
+    tmp_path, monkeypatch,
+):
+    """#1217: a backup went into a retired set.  The stage of the other
+    set walks its mirror too, and leaves its new snapshots out."""
+    from lcsas.db.repos import set_repo_status
+
+    orch, conn, _order, _home = _env(tmp_path, monkeypatch, sets=2)
+    set_repo_status(conn, "personal", "retired")
+    result = orch.stage(for_location=BANK, repo_ids=["family"],
+                        max_volumes=1)
+    assert set(result.snapshots_left_out) == {"Family", "Personal"}
+    assert result.snapshots_left_out_retired == {"Personal"}
+
+
+def test_the_left_out_warning_promises_nothing_for_a_retired_set(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """#1217: "a later 'lcsas stage' stages them" was said of a retired
+    repository too, and no stage ever takes its packs."""
+    from lcsas.cli.commands.stage import _report_snapshot_coverage
+    from lcsas.packs.snapshot_coverage import LeftOutSnapshot
+
+    class _Result:
+        snapshots_left_out = {
+            "Old": [LeftOutSnapshot(LAST, "2026-12-20T00:00:00Z", 2)]}
+        snapshots_left_out_retired = frozenset({"Old"})
+        snapshots_unchecked: dict[str, str] = {}
+        snapshot_source_gaps: dict[str, object] = {}
+
+    with caplog.at_level(logging.WARNING, logger="lcsas"):
+        _report_snapshot_coverage(_Result())
+    assert [r.getMessage() for r in caplog.records][-1] == (
+        "  'Old' is retired: no stage takes its packs, so no later disc "
+        "carries these snapshots either. To burn them, run 'lcsas repo "
+        "activate Old', stage and burn, then run 'lcsas repo retire Old' "
+        "again.")
+    assert "a later 'lcsas stage'" not in caplog.text
+
+
 def test_the_left_out_warning_names_the_location(
     caplog: pytest.LogCaptureFixture,
 ) -> None:

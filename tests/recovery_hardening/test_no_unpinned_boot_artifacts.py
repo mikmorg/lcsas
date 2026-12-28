@@ -22,7 +22,6 @@ from __future__ import annotations
 
 import os
 import re
-import shutil
 from pathlib import Path
 
 import pytest
@@ -48,12 +47,6 @@ _AUTHORED_SCRIPTS = {
     "combine_shares.py",
     "python_reader.py",
 }
-
-# The borrowed-tools bundle: binaries + python stdlib copied from the
-# *operator's own machine* at build time (never fetched), plus the
-# helper scripts staged next to them.  A separate mechanism from the
-# pinned recovery/ toolchain; exempt as a documented design decision.
-_BORROWED_TOOLS_PREFIX = "tools/"
 
 
 def _pinned_paths(tree: Path) -> set[str]:
@@ -91,14 +84,11 @@ def _collect_unpinned(tree: Path) -> list[str]:
             # themselves use paths relative to recovery/).
             if rel[len("recovery/"):] in pinned:
                 continue
-        elif not boot_named:
-            # Outside recovery/ only the documented exemptions pass —
-            # and never for boot-artifact names, which must always be
-            # manifest-pinned (the BOOT-07 lesson).
-            if rel.startswith(_BORROWED_TOOLS_PREFIX):
-                continue
-            if rel in _AUTHORED_SCRIPTS:
-                continue
+        # Outside recovery/ only the documented exemptions pass — and
+        # never for boot-artifact names, which must always be
+        # manifest-pinned (the BOOT-07 lesson).
+        elif not boot_named and rel in _AUTHORED_SCRIPTS:
+            continue
         offenders.append(rel)
     return offenders
 
@@ -106,8 +96,6 @@ def _collect_unpinned(tree: Path) -> list[str]:
 @pytest.fixture(scope="module")
 def meta_tree(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """A full meta-volume tree built via the standard builder path."""
-    if shutil.which("rustic") is None or shutil.which("xorriso") is None:
-        pytest.skip("meta build requires rustic and xorriso on PATH")
     from lcsas.meta.builder import MetaVolumeBuilder
 
     out = tmp_path_factory.mktemp("boot07") / "meta_stage"

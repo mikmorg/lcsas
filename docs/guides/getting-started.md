@@ -253,7 +253,7 @@ The other keys a config may hold, none of which you need now:
 |---|---|
 | `[defaults] split`, `split_threshold`, `split_shares` | The same three keys as under `[repos.family]`, for every repository at once. |
 | `[repos.NAME]` | One table for each repository, with the keys shown above. |
-| `[collections.NAME] location`, `repos`, `media_type` or `media_types`, `min_fill_pct`, `max_volumes`, `fill_last_volume` | A named plan for `lcsas stage --collection NAME`: which repositories go to which location, on which media type, whether a last disc that is not full enough waits for more data (by default it is staged however full), and how many discs to stage at once. `media_types` is a list of the disc sizes you have blanks for, such as `["MDISC100", "MDISC25"]`: the last disc of a stage then goes on the smallest that holds it. |
+| `[collections.NAME] location`, `repos`, `media_type` or `media_types`, `min_fill_pct`, `max_volumes`, `fill_last_volume`, `verify_days` | A named plan for `lcsas stage --collection NAME`: which repositories go to which location, on which media type, whether a last disc that is not full enough waits for more data (by default it is staged however full), and how many discs to stage at once. `media_types` is a list of the disc sizes you have blanks for, such as `["MDISC100", "MDISC25"]`: the last disc of a stage then goes on the smallest that holds it. `verify_days` is how many days a disc there may go unread before `lcsas status` says so: 365 when left out, `1095` for discs offsite that you read every three years. |
 | `[defaults] fill_last_volume` | `true` when left out: the room left on the last disc of a stage is filled with extra copies of packs already on other discs at that location, so that one bad disc costs less. `false` leaves it blank. The same key in a `[collections.NAME]` table decides for that collection. |
 | `[defaults] ecc_redundancy_pct` | Ignored. Old configs had it. |
 | `[paths] mirror_base` | Not read once there is a `[repos.NAME]` table. Old configs had it. |
@@ -546,29 +546,26 @@ pinned tools that go on the disc (about 600 MB, once):
 ```bash
 cd ~/lcsas-src
 make fetch-recovery
-lcsas meta build --output ~/lcsas/meta
-lcsas meta verify --strict ~/lcsas/meta
+lcsas meta build --output ~/lcsas/meta --iso ~/lcsas/meta.iso
 ```
 
 `meta build` stops and lists what is missing if the disc would be
-incomplete. `meta verify --strict` must end with a line that says
-`Meta disc verify PASSED`.
+incomplete. Then it checks the folder, which must say
+`Meta disc verify PASSED`, and makes the ISO image, with the label
+`LCSAS_META` that the cards and the discs tell an heir to look for, and
+with error correction like the data discs. It ends with the image's
+SHA-256.
 
-Make the ISO image. The label must be `LCSAS_META`: the cards and the discs
-tell an heir to look for that name.
-
-```bash
-xorriso -as mkisofs -r -J -joliet-long -iso-level 3 -V LCSAS_META -o ~/lcsas/meta.iso ~/lcsas/meta
-```
-
-Burn it, once for each location. The META disc holds a little under 1 GB,
-so use the same kind of blank disc as for the data. Put one in and run:
+Burn it, once for each location. The image is about 4.7 GB: the tools are a
+little under 1 GB, and the rest is error correction, which can repair the
+disc if it decays. Use the same kind of blank disc as for the data. Put one
+in and run:
 
 ```bash
 lcsas burn-iso ~/lcsas/meta.iso
 ```
 
-It burns the disc and reads it back. Write `LCSAS_META` and the date on
+It burns the disc and reads it back, and says what to do next. Write `LCSAS_META` and the date on
 each disc, and keep one with the discs at each location. Record each one
 in the catalog with the location it goes to, so `lcsas status` can tell
 you where your META discs are:

@@ -159,6 +159,33 @@ def _write_random(path: Path, seed: str, size: int) -> None:
     os.chmod(path, FILE_MODE)
 
 
+#: The size of a ``write_fill`` file (the last one is what is left).
+FILL_FILE_BYTES = 256 * MiB
+
+
+def corpus_bytes(root: Path) -> int:
+    """The bytes of the files under *root*, a hardlinked file once."""
+    sizes = {}
+    for folder, _dirs, files in os.walk(os.fsencode(root)):
+        for name in files:
+            st = os.lstat(os.path.join(folder, name))
+            if stat.S_ISREG(st.st_mode):
+                sizes[st.st_dev, st.st_ino] = st.st_size
+    return sum(sizes.values())
+
+
+def write_fill(root: Path, seed: str, total: int) -> None:
+    """Add *total* bytes of incompressible files to the first set, so that
+    the data disc is as full as ``build_kit.py --fill`` asks."""
+    folder = root / CORPUS[0][0] / "filler (test data)"
+    i = 0
+    while total > 0:
+        i += 1
+        size = min(total, FILL_FILE_BYTES)
+        _write_random(folder / f"filler {i:04d}.bin", f"{seed}:fill:{i}", size)
+        total -= size
+
+
 def _long_path_parts(profile: str, repo: str) -> list[str]:
     """Folders + file name of the long path, relative to the set's root."""
     if profile == "posix":

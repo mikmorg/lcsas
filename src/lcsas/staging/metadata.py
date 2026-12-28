@@ -132,7 +132,7 @@ def mirror_metadata_problem(mirror: Path) -> str | None:
     return None
 
 
-def _keyshare_files() -> list[Path]:
+def keyshare_files() -> list[Path]:
     """The files of the ``keyshare`` package, without bytecode."""
     return sorted(
         p for p in _KEYSHARE_SOURCE.iterdir()
@@ -146,7 +146,7 @@ def share_combiner_iso_bytes() -> int:
         iso_file_bytes(_COMBINER_SOURCE.stat().st_size)
         + iso_file_bytes(_SHARE_FORMAT_SOURCE.stat().st_size)
         + ISO_DIR_BYTES  # keyshare/
-        + sum(iso_file_bytes(p.stat().st_size) for p in _keyshare_files())
+        + sum(iso_file_bytes(p.stat().st_size) for p in keyshare_files())
     )
 
 # --- Measuring the disc metadata before bin-packing (#811) -----------------
@@ -540,6 +540,18 @@ def _split_repo_list(view: SplitView, indent: str) -> list[str]:
 #: path of the estate card's start command (#966, #1001).
 META_MOUNT = "/media/$USER/LCSAS_META"
 
+#: The META disc's folders of programs (recovery/bin/<machine>/) and the
+#: computers each is for: one for every target of
+#: ``lcsas.meta.required_contents.APPROVED_TARGETS``.
+MACHINE_FOLDERS = (
+    ("x86_64-unknown-linux-musl", "most PCs, with Linux"),
+    ("aarch64-unknown-linux-musl", "64-bit ARM, with Linux"),
+    ("armv7-unknown-linux-gnueabihf", "32-bit ARM, with Linux"),
+    ("aarch64-apple-darwin", "an Apple Silicon Mac"),
+    ("x86_64-apple-darwin", "an Intel Mac"),
+    ("x86_64-pc-windows-gnu", "Windows (lcsas-shares.exe)"),
+)
+
 
 def _split_intro(
     view: SplitView, *, start_here: bool,
@@ -654,6 +666,7 @@ def _share_card_section(view: SplitView, *, disc: str = META_MOUNT) -> list[str]
     (:func:`share_card_pointer`).
     """
     heading, intro = _split_intro(view, start_here=False)
+    label = disc.rsplit("/", 1)[-1]
     if view.uniform is not None:
         k, _n = view.uniform
         gather = [
@@ -685,11 +698,12 @@ def _share_card_section(view: SplitView, *, disc: str = META_MOUNT) -> list[str]
         f"  Give {which_cards}, each by its full path, e.g.",
         "  ~/card1.txt (or pipe the share words in).  <machine> is the",
         "  folder under recovery/bin/ that names your computer:",
-        "  x86_64-unknown-linux-musl for most PCs,",
-        "  aarch64-unknown-linux-musl for 64-bit ARM, aarch64-apple-darwin",
-        "  for an Apple Silicon Mac (on Windows: x86_64-pc-windows-gnu,",
-        "  and the program is lcsas-shares.exe).",
+        *(f"      {target:<30} {who}" for target, who in MACHINE_FOLDERS),
         "",
+        f"  {disc} is the disc's folder on most",
+        f"  Linux computers.  On some it is /run/media/$USER/{label}, on",
+        f"  a Mac /Volumes/{label}, and on Windows the drive's letter",
+        "  (E:\\ for example): use that in its place.",
         "  If the META disc does not open by itself, type",
         "      sudo mount /dev/sr0 /mnt",
         f"  and then use /mnt in place of {disc}",
@@ -1887,7 +1901,7 @@ class HolographicInjector:
         copy_file(_COMBINER_SOURCE, self._root / "combine_shares.py")
         copy_file(_SHARE_FORMAT_SOURCE, self._root / "SHARE_FORMAT.md")
         ensure_dir(self._root / "keyshare")
-        for src in _keyshare_files():
+        for src in keyshare_files():
             copy_file(src, self._root / "keyshare" / src.name)
 
     def write_restore_instructions(self) -> None:
@@ -1937,6 +1951,7 @@ interactive restore script.  On Linux:
 
     sh /media/$USER/LCSAS_META/restore.sh
 
+(On some Linux computers the disc is in /run/media/$USER/ instead.)
 If the disc does not open by itself, mount it and run the script
 from there:
 

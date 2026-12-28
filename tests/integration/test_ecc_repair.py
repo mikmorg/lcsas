@@ -363,7 +363,7 @@ def test_lcsas_ecc_repairs_dvdisaster_augmented_image(tmp_path: Path) -> None:
 
     ecc_bin = _resolve_lcsas_ecc()
     if ecc_bin is None:
-        pytest.skip("no runnable lcsas-ecc (build: make -C recovery ecc-arches)")
+        pytest.skip("no runnable lcsas-ecc (build one: make -C recovery build/lcsas-ecc)")
 
     dvd = SubprocessDVDisasterRunner()
     ecc = LcsasEccRunner(ecc_binary=ecc_bin)
@@ -434,7 +434,7 @@ def test_dvdisaster_repairs_lcsas_ecc_augmented_image(tmp_path: Path) -> None:
     """
     ecc_bin = _resolve_lcsas_ecc()
     if ecc_bin is None:
-        pytest.skip("no runnable lcsas-ecc (build: make -C recovery ecc-arches)")
+        pytest.skip("no runnable lcsas-ecc (build one: make -C recovery build/lcsas-ecc)")
 
     dvd = SubprocessDVDisasterRunner()
 
@@ -496,7 +496,7 @@ def test_lcsas_ecc_repairs_crc_layer_damage(tmp_path: Path) -> None:
 
     ecc_bin = _resolve_lcsas_ecc()
     if ecc_bin is None:
-        pytest.skip("no runnable lcsas-ecc (build: make -C recovery ecc-arches)")
+        pytest.skip("no runnable lcsas-ecc (build one: make -C recovery build/lcsas-ecc)")
 
     dvd = SubprocessDVDisasterRunner()
     ecc = LcsasEccRunner(ecc_binary=ecc_bin)
@@ -584,7 +584,7 @@ def test_lcsas_ecc_rebuilds_damaged_dvdisaster_header(
     reads dvdisaster's CrcBlocks as dvdisaster writes them."""
     ecc_bin = _resolve_lcsas_ecc()
     if ecc_bin is None:
-        pytest.skip("no runnable lcsas-ecc (build: make -C recovery ecc-arches)")
+        pytest.skip("no runnable lcsas-ecc (build one: make -C recovery build/lcsas-ecc)")
 
     iso, original = _augmented_fixture(tmp_path, RNG_SEED + 17)
     hdr = _header_sector(original)
@@ -652,7 +652,7 @@ def test_lcsas_ecc_map_repairs_past_crc_only_capacity(tmp_path: Path) -> None:
     zeros needs no map since #1189: the next test.)"""
     ecc_bin = _resolve_lcsas_ecc()
     if ecc_bin is None:
-        pytest.skip("no runnable lcsas-ecc (build: make -C recovery ecc-arches)")
+        pytest.skip("no runnable lcsas-ecc (build one: make -C recovery build/lcsas-ecc)")
 
     iso, original = _augmented_fixture(tmp_path, RNG_SEED + 19)
     hdr = _header_sector(original) * SECTOR
@@ -719,7 +719,7 @@ def test_lcsas_ecc_zero_filled_parity_needs_no_map(tmp_path: Path) -> None:
     fix failed."""
     ecc_bin = _resolve_lcsas_ecc()
     if ecc_bin is None:
-        pytest.skip("no runnable lcsas-ecc (build: make -C recovery ecc-arches)")
+        pytest.skip("no runnable lcsas-ecc (build one: make -C recovery build/lcsas-ecc)")
 
     iso, original = _augmented_fixture(tmp_path, RNG_SEED + 29)
     ndata, nroots, spl = _geometry(original)
@@ -764,7 +764,7 @@ def test_lcsas_ecc_partial_repair_keeps_every_proven_sector(
 
     ecc_bin = _resolve_lcsas_ecc()
     if ecc_bin is None:
-        pytest.skip("no runnable lcsas-ecc (build: make -C recovery ecc-arches)")
+        pytest.skip("no runnable lcsas-ecc (build one: make -C recovery build/lcsas-ecc)")
 
     iso, original = _augmented_fixture(tmp_path, RNG_SEED + 31)
     ndata, nroots, spl = _geometry(original)
@@ -842,7 +842,7 @@ def test_lcsas_ecc_computes_layout_without_header_or_crcblocks(
     layers takes seconds where 170 would take many minutes."""
     ecc_bin = _resolve_lcsas_ecc()
     if ecc_bin is None:
-        pytest.skip("no runnable lcsas-ecc (build: make -C recovery ecc-arches)")
+        pytest.skip("no runnable lcsas-ecc (build one: make -C recovery build/lcsas-ecc)")
 
     src, _ = _padded_fixture(tmp_path, RNG_SEED + 23)
     iso = tmp_path / "vol.iso"

@@ -212,6 +212,8 @@ def test_heir_text_names_no_retired_name() -> None:
     problems = []
     for name, code, lines in _heir_text():
         for n, line in lines:
+            # The source folder keeps its name (renames.py).
+            line = line.replace("src/lcsas-keyshare/", "")
             if re.search(r"\b(?:renamed|removed)\b", line):
                 continue  # the message that refuses a retired name
             for old, pat in patterns:

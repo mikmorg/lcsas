@@ -9,12 +9,10 @@ ONCE at startup.  When a pack was missing and the binary prompted
 the new mount point was never in its search list.  The user could
 keep hitting ENTER forever.
 
-``recovery/docs/MULTI_DISC_DESIGN.txt`` (lines 63-64) spells out the
-intended behaviour:
-
-    Otherwise, re-scan all known search paths plus the standard
-    mount-point parents (so a newly-inserted disc auto-mounted by
-    the OS is found).
+``recovery/docs/MULTI_DISC_DESIGN.txt`` ("FINDING A PACK, AND ASKING FOR
+A DISC") says what it must do: look again each time in every search
+folder and under every mount parent, so a disc that the computer opens
+later is found.
 
 This test verifies three things end-to-end against the production
 binary:
@@ -75,7 +73,7 @@ def _require_binary() -> None:
         pytest.skip(f"LCSAS_RESTORE_BIN={_override!r} not executable")
     if not BINARY.exists():
         pytest.skip(
-            f"{BINARY} not built; run `lcsas recovery build --arch host` first",
+            f"{BINARY} not built; run `lcsas recovery build` first",
         )
 
 

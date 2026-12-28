@@ -10,7 +10,7 @@ The words in this file follow `CONTEXT.md`, the project glossary.
 
 | | **Lab** (vm-desk1) | **Field** (you) |
 |---|---|---|
-| Does | code changes, CI follow-up, heavy gates: blind-restore runs, cross-builds and bin-parity, `make audit-gate`, `make meta-gate`, CDEmu drills | release drills on real hardware, the burn of the full-size rehearsal (#1303), and after final the real burns, the owner's meta discs and the yearly reads; findings |
+| Does | code changes, CI follow-up, heavy gates: blind-restore runs, cross-builds and bin-parity, `make audit-gate`, the release's gates (`scripts/release_gate.sh`), CDEmu drills | release drills on real hardware, the burn of the full-size rehearsal (#1303), and after final the real burns, the owner's meta discs and the yearly reads; findings |
 | Doesn't | burn real media (it has no writer) | run heavy gates; land restore-path code |
 
 ## Where things stand
@@ -127,12 +127,12 @@ kits.
   every step. They were rewritten for #1223 and have not been run against a
   real writer yet: note where the file and the screen disagree.
   - It takes you from making the disc as an owner does
-    (`build_kit.py --real-media --media <type>`, `lcsas burn`, two more copies
+    (`build_kit.py --real-media --media <type> --fill 92`, `lcsas burn`, two more copies
     to damage, the META disc), through the heir's restore from the real drive
     and the disc swap without ENTER (#455), to damage below and above the ECC
     threshold and the repair with the META disc's own tools.
-  - Its discs are to be filled past 90% (owner, 2026-12-21, on #1303). If the
-    kit in the rc has no option for that yet, ask the lab before you burn.
+  - Its discs are filled past 90% (owner, 2026-12-21, on #1303): that is what
+    `--fill 92` does.
   - Steps 3 and 4 pass only when `verify_restore.py` exits 0. Step 5
     passes when neither `--check-disc` nor the restore exits 0 and
     `verify_restore.py` shows no DIFFERS line.
@@ -247,9 +247,9 @@ no set names, no owner text (owner, 2026-12-21; this replaces the 2026-11-02
 plan to build it on your machine from the owner's config). Everything about the
 real archive is on its data discs. You build nothing:
 
-1. The lab builds it from a clean worktree of the tag, runs
-   `lcsas meta verify --strict`, masters it with the volume label `LCSAS_META`
-   (#588), and gives you `LCSAS_META.iso` with its SHA-256.
+1. The lab builds it from a clean worktree of the tag with
+   `lcsas meta build --iso`, which runs the strict check, sets the volume
+   label `LCSAS_META` (#588) and adds the error correction, and gives you `LCSAS_META.iso` with its SHA-256.
 2. Check the hash, then burn it **once for each location**:
    `lcsas burn-iso LCSAS_META.iso`. Mount each disc and run
    `lcsas meta verify <mount>`.

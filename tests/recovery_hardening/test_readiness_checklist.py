@@ -171,3 +171,17 @@ def test_readiness_checklist_has_journey_drill_log():
         "blind-restore drills run on haiku only; the log must say so so a "
         "future reader can trust the recorded score (UX-08)."
     )
+
+
+def test_readiness_checklist_counts_discs_with_a_line_that_is_printed():
+    """The count item told the owner to compare "volumes: N burned", which
+    no command prints, and to look for discs "marked DESTROYED"; a disc is
+    recorded with 'lcsas disc destroy'."""
+    item = _TEXT.split("[ ] DISC COUNT CHECK", 1)[1].split("\n[ ] ", 1)[0]
+    assert "lcsas location discs <location>" in item
+    assert '"Discs kept at <location>: N in service"' in item
+    source = (REPO_ROOT / "src" / "lcsas" / "cli" / "commands"
+              / "location.py").read_text(encoding="utf-8")
+    assert 'f"Discs kept at {name}: {in_service} in service, ' in source
+    assert "lcsas disc destroy" in item
+    assert "volumes: N burned" not in _TEXT

@@ -234,3 +234,109 @@ class TestMuslLoaderExtraction:
             f"musl/{t}/alpine-minirootfs-3.24.4-{a}.tar.gz"
             for t, a in MUSL_LOADER_ARCH.items()
         ), musl_rows
+
+
+_RUSTIC = "https://github.com/rustic-rs/rustic/releases/download/v0.11.2/"
+_RESTIC = "https://github.com/restic/restic/releases/download/v0.19.0/"
+_PYTHON = ("https://github.com/astral-sh/python-build-standalone/releases/"
+           "download/20260510/")
+_ALPINE = "https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/"
+
+#: The URL of every pinned file.  A new release changes its row in
+#: UPSTREAM.sha256 and its line here, and nothing in the script (#1223).
+_URLS = [
+    f"{_RUSTIC}rustic-v0.11.2-x86_64-unknown-linux-musl.tar.gz",
+    f"{_RUSTIC}rustic-v0.11.2-aarch64-unknown-linux-musl.tar.gz",
+    f"{_RUSTIC}rustic-v0.11.2-armv7-unknown-linux-gnueabihf.tar.gz",
+    f"{_RUSTIC}rustic-v0.11.2-aarch64-apple-darwin.tar.gz",
+    f"{_RUSTIC}rustic-v0.11.2-x86_64-apple-darwin.tar.gz",
+    f"{_RUSTIC}rustic-v0.11.2-x86_64-pc-windows-gnu.tar.gz",
+    f"{_RESTIC}restic_0.19.0_linux_amd64.bz2",
+    f"{_RESTIC}restic_0.19.0_linux_arm64.bz2",
+    f"{_RESTIC}restic_0.19.0_linux_arm.bz2",
+    f"{_RESTIC}restic_0.19.0_darwin_arm64.bz2",
+    f"{_RESTIC}restic_0.19.0_darwin_amd64.bz2",
+    f"{_RESTIC}restic_0.19.0_windows_amd64.zip",
+    *(f"{_PYTHON}cpython-3.12.13+20260510-{target}-"
+      "install_only_stripped.tar.gz"
+      for target in (
+          "x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl",
+          "armv7-unknown-linux-gnueabihf", "aarch64-apple-darwin",
+          "x86_64-apple-darwin", "x86_64-pc-windows-msvc")),
+    "https://codeload.github.com/speed47/dvdisaster/tar.gz/refs/tags/"
+    "v0.79.10-pl6",
+    f"{_ALPINE}x86_64/alpine-minirootfs-3.24.4-x86_64.tar.gz",
+    f"{_ALPINE}aarch64/alpine-minirootfs-3.24.4-aarch64.tar.gz",
+]
+
+
+def _fetch_urls(tmp_path: Path, manifest: Path) -> list[str]:
+    """The URLs the script asks for, with a curl that only notes them."""
+    stub = tmp_path / "bin"
+    stub.mkdir()
+    log = tmp_path / "urls"
+    (stub / "curl").write_text(
+        "#!/bin/sh\n"
+        f"for last do :; done\nprintf '%s\\n' \"$last\" >> '{log}'\nexit 22\n")
+    (stub / "curl").chmod(0o755)
+    result = subprocess.run(
+        ["sh", str(FETCH_SCRIPT), "--no-extract", "--manifest", str(manifest),
+         "--cache", str(tmp_path / "cache")],
+        capture_output=True, text=True,
+        env={"PATH": f"{stub}:/usr/bin:/bin", "HOME": str(tmp_path)},
+    )
+    assert result.returncode == 1, result.stderr  # nothing was downloaded
+    return log.read_text().splitlines()
+
+
+class TestSourceUrls:
+    def test_every_pin_has_its_url(self, tmp_path):
+        manifest = REPO_ROOT / "recovery" / "UPSTREAM.sha256"
+        assert _fetch_urls(tmp_path, manifest) == _URLS
+
+    def test_the_version_comes_from_the_pinned_name(self, tmp_path):
+        """#1223: the versions stood in the script too, so an edited row
+        asked for the new file in the old release."""
+        manifest = tmp_path / "UPSTREAM.sha256"
+        manifest.write_text("".join(f"{'0' * 64}  {rel}\n" for rel in (
+            "rustic/t/rustic-v9.8.7-x86_64-unknown-linux-musl.tar.gz",
+            "restic/t/restic_9.8.7_linux_amd64.bz2",
+            "python/t/cpython-9.8.7+20991231-t-install_only_stripped.tar.gz",
+            "musl/t/alpine-minirootfs-9.8.7-x86_64.tar.gz",
+        )))
+        folders = [url.rsplit("/", 1)[0].split("/", 3)[3]
+                   for url in _fetch_urls(tmp_path, manifest)]
+        assert folders == [
+            "rustic-rs/rustic/releases/download/v9.8.7",
+            "restic/restic/releases/download/v9.8.7",
+            "astral-sh/python-build-standalone/releases/download/20991231",
+            "alpine/v9.8/releases/x86_64",
+        ]
+
+
+_REL = "rustic/x86_64-unknown-linux-musl/synth.tar.gz"
+
+
+@pytest.mark.parametrize("row", [
+    f"{'0' * 64} {_REL}",              # one space
+    f"{'0' * 63}  {_REL}",             # a digit short
+    f"{'0' * 64}  rustic/synth.tar.gz",  # no target
+    f"{'0' * 64}  a/b/c/d",
+    "onlyonefield",
+])
+def test_a_malformed_row_fails_both_readers(synthetic_cache, row):
+    """#1223: fetch_upstream.sh printed [skip] and could still exit 0, and
+    the builder ignored the row, as if nothing had been pinned."""
+    from lcsas.meta.upstream import UpstreamError, read_upstream_pins
+
+    cache, manifest, _ = synthetic_cache
+    assert len(read_upstream_pins(manifest)) == 1
+    with manifest.open("a") as f:
+        f.write(row)  # and no newline at the end
+    result = _run("--verify-only", "--cache", str(cache),
+                  "--manifest", str(manifest))
+    assert result.returncode == 1, result.stderr
+    assert f"malformed manifest line: {row}" in result.stderr
+    assert "1 of 2 artifacts failed" in result.stderr
+    with pytest.raises(UpstreamError, match="line 2 is not a pin"):
+        read_upstream_pins(manifest)

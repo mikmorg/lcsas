@@ -434,7 +434,10 @@ META disc's fate (`meta_discs`).
      older snapshot that still needs it can no longer be fully restored.
 
    It then suggests `lcsas stage --for-location <location>` to bring that
-   location back up to date.  For packs on a volume staged for that
+   location back up to date.  With a collection kept there, it counts and
+   stages the sets that collection lists and those the volume held; a set
+   the location never had is left out (`to_catch_up` in
+   `src/lcsas/config/restage.py`, #1302).  For packs on a volume staged for that
    location and not burned yet, it names that volume's own step (burn it,
    import its receipt, or abort it) instead, whether or not the volume
    that lost the disc still has another one.

@@ -89,16 +89,17 @@ fi
 
 # ── Upstream source URLs ──────────────────────────────────────────
 #
-# These are derived from the artifact filename and the category prefix
-# in the UPSTREAM.sha256 manifest.  Updating the manifest version
-# headers also requires updating these URL bases.
+# The version in each URL is read from the pinned file's name (#1223), so
+# a row of UPSTREAM.sha256 is the only place a version stands.  To take a
+# new release: download the file, run sha256sum on it, edit its row, and
+# run this script.
 
-RUSTIC_BASE="https://github.com/rustic-rs/rustic/releases/download/v0.11.2"
+RUSTIC_RELEASES="https://github.com/rustic-rs/rustic/releases/download"
 # Stock upstream restic (the audited Go original) -- bundled so the
 # "restore with standard tools" tier (recovery/docs/RESTORE_STANDARD_TOOLS.txt)
 # is fully offline.  restic ships one compressed binary per platform.
-RESTIC_BASE="https://github.com/restic/restic/releases/download/v0.19.0"
-PYTHON_BASE="https://github.com/astral-sh/python-build-standalone/releases/download/20260510"
+RESTIC_RELEASES="https://github.com/restic/restic/releases/download"
+PYTHON_RELEASES="https://github.com/astral-sh/python-build-standalone/releases/download"
 # dvdisaster has no source-tarball release asset; GitHub serves a stable
 # per-tag source archive from codeload.  The manifest filename embeds the
 # tag, so we strip the leading "dvdisaster-" and trailing ".tar.gz" to
@@ -107,7 +108,7 @@ DVDISASTER_CODELOAD="https://codeload.github.com/speed47/dvdisaster/tar.gz/refs/
 # musl's dynamic loader for the Linux musl CPython (#714), taken from the
 # minirootfs of a fixed Alpine point release.  The arch is the last
 # "-" field of the filename (alpine-minirootfs-3.24.4-x86_64.tar.gz).
-MUSL_ALPINE_BASE="https://dl-cdn.alpinelinux.org/alpine/v3.24/releases"
+ALPINE_CDN="https://dl-cdn.alpinelinux.org/alpine"
 
 # minirootfs_arch FILENAME: the Alpine arch a minirootfs filename names.
 minirootfs_arch() {
@@ -119,15 +120,28 @@ resolve_url() {
     # $1: category (rustic | restic | python | dvdisaster | musl)
     # $2: filename (basename of the artifact)
     case "$1" in
-        rustic) printf '%s/%s\n' "$RUSTIC_BASE" "$2" ;;
-        restic) printf '%s/%s\n' "$RESTIC_BASE" "$2" ;;
-        python) printf '%s/%s\n' "$PYTHON_BASE" "$2" ;;
+        rustic)
+            # rustic-v0.11.2-<target>.tar.gz
+            tag="${2#rustic-}"
+            printf '%s/%s/%s\n' "$RUSTIC_RELEASES" "${tag%%-*}" "$2" ;;
+        restic)
+            # restic_0.19.0_linux_amd64.bz2
+            tag="${2#restic_}"
+            printf '%s/v%s/%s\n' "$RESTIC_RELEASES" "${tag%%_*}" "$2" ;;
+        python)
+            # cpython-3.12.13+20260510-<target>-install_only_stripped.tar.gz
+            tag="${2#*+}"
+            printf '%s/%s/%s\n' "$PYTHON_RELEASES" "${tag%%-*}" "$2" ;;
         dvdisaster)
             tag="${2#dvdisaster-}"
             tag="v${tag%.tar.gz}"
             printf '%s/%s\n' "$DVDISASTER_CODELOAD" "$tag" ;;
         musl)
-            printf '%s/%s/%s\n' "$MUSL_ALPINE_BASE" "$(minirootfs_arch "$2")" "$2" ;;
+            # alpine-minirootfs-3.24.4-<arch>.tar.gz is in branch v3.24
+            tag="${2#alpine-minirootfs-}"
+            tag="${tag%%-*}"
+            printf '%s/v%s/releases/%s/%s\n' "$ALPINE_CDN" "${tag%.*}" \
+                "$(minirootfs_arch "$2")" "$2" ;;
         *) printf 'unknown category: %s\n' "$1" >&2; return 1 ;;
     esac
 }
@@ -264,20 +278,27 @@ process_line() {
 
 # ── Walk the manifest ─────────────────────────────────────────────
 
-while IFS= read -r line; do
+# A pin's row: 64 hex digits, two spaces, <category>/<target>/<file>.
+# src/lcsas/meta/upstream.py has the same rule.
+is_pin_row() {
+    printf '%s\n' "$1" \
+        | LC_ALL=C grep -Eq '^[0-9a-f]{64}  [^/ ]+/[^/ ]+/[^/ ]+$'
+}
+
+# `|| [ -n "$line" ]`: a last line with no newline is a row too.
+while IFS= read -r line || [ -n "$line" ]; do
     # Skip blanks and comments.
     case "$line" in
         ""|"#"*) continue ;;
     esac
-    # Parse "<hash><space><space><path>" — matches sha256sum format.
-    sha="${line%% *}"
-    path="${line#*  }"
-    # Defensive: if there were no two spaces, the line is malformed.
-    if [ "$sha" = "$line" ] || [ "$path" = "$line" ]; then
-        printf '[skip]   malformed manifest line: %s\n' "$line" >&2
+    # #1223: a mistyped row was skipped and the run could still exit 0.
+    if ! is_pin_row "$line"; then
+        printf '[error]  malformed manifest line: %s\n' "$line" >&2
+        total=$((total + 1))
+        failures=$((failures + 1))
         continue
     fi
-    process_line "$sha" "$path"
+    process_line "${line%% *}" "${line#*  }"
 done < "$MANIFEST"
 
 printf '\n' >&2

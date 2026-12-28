@@ -60,13 +60,13 @@ If you want a hard guarantee that the restore never touches Python:
 restore.sh will refuse to try tier 3 even if python3 and
 python_reader.py are both present.
 
-RUSTIC AND RESTIC ON LCSAS DISCS (rc16, #1231)
+RUSTIC AND RESTIC ON LCSAS DISCS
 
 rustic and restic (tiers 2 and 2b) read a backup set from ONE folder
 holding config, keys/, index/, snapshots/ and data/ with every pack
-the snapshot needs; a pack missing from data/ makes rustic panic
-(exit 134).  On LCSAS discs the packs of a set are spread over the
-data discs.  Since rc16 every data disc carries, for each set,
+the snapshot needs; a pack missing from data/ makes rustic panic (exit
+134).  On LCSAS discs the packs of a set are spread over the data
+discs.  Every data disc carries, for each set,
 metadata/<id>/LCSAS_PACKS.txt: every pack of the set on a disc, its
 size and the labels of the discs that hold it (FORMAT.txt, "PACK
 LIST").  restore.sh uses it to put the set together before tier 2:
@@ -113,28 +113,28 @@ LIST").  restore.sh uses it to put the set together before tier 2:
      pack cache that tiers 1 and 3 trust.
   4. rustic, then restic, restore from <tools>/tier2-repo/<id>/, with
      --no-cache.
-  5. (rc17, #1321)  Packs read in place are not checked first.  When
-     rustic or restic then fails, the SHA-256 of each is checked; a
-     damaged or unreadable copy is left out for a copy on another disc
-     in a drive, and when every pack has a good one the program runs
-     once more.
+  5. Packs read in place are not checked first.  When rustic or restic
+     then fails, the SHA-256 of each is checked; a damaged or
+     unreadable copy is left out for a copy on another disc in a
+     drive, and when every pack has a good one the program runs once
+     more.
 
-WHERE RUSTIC AND RESTIC WRITE (rc17, #1321)
+WHERE RUSTIC AND RESTIC WRITE
 
 On a damaged pack restic exits 1, but leaves the files it could not
 finish at their names, with holes, and with the right size and date.
-Tiers 1 and 3 keep a file with the right size and date unread, so up
-to rc16 a later tier, or a later run, took such a file for a finished
-one and the restore ended 0 with wrong files.  So restore.sh has
-rustic and restic write into LCSAS_NOT_FINISHED/files in the restore
-folder, and moves the files into place (a rename, no copy) only when
-the program exits 0.  When it fails or is stopped, that folder is
-removed and the next tier restores the files; a run that was killed
-leaves it, and the next run removes it.  When no other program can run
-here it is kept, and named on the screen.  Files that were in the
-restore folder before are not touched by a run that failed.  In a
-folder that already holds part of the restore, rustic and restic
-restore every file again, so they need room for the whole set.
+Tiers 1 and 3 keep a file with the right size and date unread, so a
+later tier or run would take such a file for a finished one.  So
+restore.sh has rustic and restic write into LCSAS_NOT_FINISHED/files
+in the restore folder, and moves the files into place (a rename, no
+copy) only when the program exits 0.  When it fails or is stopped,
+that folder is removed and the next tier restores the files; a run
+that was killed leaves it, and the next run removes it.  When no other
+program can run here it is kept, and named on the screen.  Files that
+were in the restore folder before are not touched by a run that
+failed.  In a folder that already holds part of the restore, rustic
+and restic restore every file again, so they need room for the whole
+set.
 
 The free-space check counts the copies only.  When the restore
 folder is on the same disk, the restored files need room too: at
@@ -152,18 +152,16 @@ the discs file by file and reports what it cannot find.
 Tiers 2 and 2b are skipped, with the reason on the screen, when there
 is no list they may use: "complete=no" (the set's password was not at
 hand when the disc was made), a list that names no pack, a list of
-another format, or data discs written before rc16 ("written before
-rc16").  The restore then goes on with tier 3.  A set whose folder
-holds its own data/ (a repository copied whole) is read where it is,
-as before.
+another format, or data discs with no list.  The restore then goes on
+with tier 3.  A set whose folder holds its own data/ (a repository
+copied whole) is read where it is.
 
 Fall-through: with tier 1 here, a failed tier 1 goes on to tier 2 only
-with LCSAS_TIER_FALLBACK=1, as before.  With no tier 1 (missing, or it
-cannot run on this computer), tiers 2 and 2b are the first tiers: a
-failed tier 2 goes on to tier 2b, and a failed tier 2b to tier 3,
-without LCSAS_TIER_FALLBACK.  A wrong password (77), q (75), a full
-disk (74) and a restore that finished without some items (4)
-still end the run.
+with LCSAS_TIER_FALLBACK=1.  With no tier 1 (missing, or it cannot run
+on this computer), tiers 2 and 2b are the first tiers: a failed tier 2
+goes on to tier 2b, and a failed tier 2b to tier 3, without
+LCSAS_TIER_FALLBACK.  A wrong password (77), q (75), a full disk (74)
+and a restore that finished without some items (4) still end the run.
 
 The no-recovery-binary check (exit 64) counts tiers 2 and 2b only when
 their program runs here AND they can read the set (its folder holds
@@ -178,9 +176,8 @@ reader is a manual step (RESTORE_WINDOWS.txt, "MANUAL PYTHON
 RESTORE").  It has no LCSAS_TIER_FALLBACK knob.
 
 Tier 2 reads a backup set whose folder holds its own data\ where it
-is, as before.  For a set read from the discs it does the small part
-of the above, and only that (owner, #1231): it never copies a pack
-and never asks for a disc.
+is.  For a set read from the discs it does a small part of the above:
+it never copies a pack and never asks for a disc.
   1. The list as in step 1 above: the set's folder, else a data disc
      in a drive; only "# lcsas-pack-list 1 complete=yes" with at
      least one pack, and, from a data disc, only when that disc's
@@ -201,7 +198,7 @@ and never asks for a disc.
      to), at the start of every run, and before the tools folder
      goes.  While a tier2-repo is still there, in the tools folder or
      in its in-place\ folder, the tools folder is not deleted.
-  5. (rc17, #1321)  rustic-static.exe writes straight into the restore
+  5. rustic-static.exe writes straight into the restore
      folder.  LCSAS_NOT_FINISHED.txt is in that folder from before it
      starts until it exits 0.  restore.bat and restore.sh refuse a
      folder that holds it (exit 65): files in it may be incomplete
@@ -217,29 +214,26 @@ tests/recovery_hardening/test_restore_bat_tier2_junction_wine.py.
 
   * tier 1 exits 0: done.
   * tier 1 exits 77 (wrong password), 75 (q at the disc prompt), 74
-    (disk full) or 4 (finished without some items), or is stopped
-    with Ctrl-C (-1073741510, restore.sh's 130): as before, never
-    tier 2.
+    (disk full) or 4 (finished without some items), or is stopped with
+    Ctrl-C (-1073741510, restore.sh's 130): never tier 2.
   * any other exit, or a crash, for a set read from the discs: tier 2
     when one place holds the whole set (above).  Otherwise, or when
-    tier 2 fails too, stop as before: keep the tools folder and say
-    how to carry on, with tier 1's code (#615; a crash points to the
-    Python reader, #1069).
+    tier 2 fails too, stop: keep the tools folder and say how to carry
+    on, with tier 1's code (a crash points to the Python reader).
   * any other exit, for a set with its own data\: try tier 2.
   * no lcsas-restore.exe at all (antivirus quarantined it, say), or
-    one that does not start (restore.bat runs it with --help first), for
-    a set read from the discs: tier 2 when one place holds the whole
-    set (not for --list-snapshots: only lcsas-restore.exe lists
+    one that does not start (restore.bat runs it with --help first),
+    for a set read from the discs: tier 2 when one place holds the
+    whole set (not for --list-snapshots: only lcsas-restore.exe lists
     them).  Otherwise stop at once, before the folder and the
     password, with exit 64 and a message that the program is missing
     (or does not start) and may have been removed or blocked by
-    antivirus (#631).  Restore the .exe
-    (RESTORE_WINDOWS.txt, "SMARTSCREEN WARNING") and start again from
-    the META disc, or use the Python reader.  When tier 2 runs and
-    does not restore the set, or the set cannot be put together for
-    it, the same stop and exit 64, saying rustic-static.exe was tried,
-    or could not be run and why.
-    For a set with its own data\: try tier 2.
+    antivirus.  Restore the .exe (RESTORE_WINDOWS.txt, "SMARTSCREEN
+    WARNING") and start again from the META disc, or use the Python
+    reader.  When tier 2 runs and does not restore the set, or the set
+    cannot be put together for it, the same stop and exit 64, saying
+    rustic-static.exe was tried, or could not be run and why.  For a
+    set with its own data\: try tier 2.
   * tier 2 says the password is wrong: stop with 77, as tier 1.
 
 TIER 2b: STOCK RESTIC / RUSTIC (INDEPENDENT AUDITED READER)
@@ -263,9 +257,6 @@ deterministically by
 tests/recovery_hardening/test_restore_sh_tier2_assembly.py, and the
 older path (no pack list -> tier 2 skipped -> tier 3 completes) by
 tests/recovery_hardening/test_restore_sh_tier1_missing_multidisc.py.
-The tier-3 path passed live blind restores: promoted out of the XFAIL
-ledger (tests/e2e/cdemu_blind_restore/XFAIL.list) on 2026-06-15 after
-scoring a full 16/16 on two consecutive blind runs (issue #227).
 
 TIER BINARY PRE-FLIGHT
 
@@ -275,7 +266,7 @@ a size check plus a ``--help`` dry-run (see ``bin_preflight_ok`` in
 fails pre-flight and is skipped with the diagnostic:
     [tier N] ... is present but failed pre-flight ... skipping
 The cascade then advances to the next available tier.  A binary
-killed by a signal on ``--help`` (exit 128 and up: a crash, #1069)
+killed by a signal on ``--help`` (exit 128 and up: a crash)
 fails the pre-flight too.  This guard
 exists because POSIX ``sh`` execs an empty file as a no-op script
 that exits 0 -- without the pre-flight, a bit-rotted tier-1 binary
@@ -300,16 +291,15 @@ guards applied before/within any tier:
     NOTHING installed (no dvdisaster, no ddrescue).  The heir-facing
     entry point is ``restore.sh --check-disc <image>`` (``restore.bat
     --check-disc`` on Windows): it runs ``lcsas-ecc verify`` and, on
-    damage, offers ``lcsas-ecc fix``.
-    An image with no ECC data ``lcsas-ecc`` can use (its exit 2:
-    none in the image, or ECC data it found but refused, such as a
-    damaged header no parity confirms or a grown or cut image, #1139)
-    ends the check with the script's exit 5: 2 is the scripts' usage
-    error (#887).  The image is left as it was; the scripts send the
-    reader to another disc with the same label, or to a restore from
-    this disc that lists what it cannot read.
-    The parity format is dvdisaster's RS03, unchanged, so the newest
-    META disc's ``lcsas-ecc`` repairs every disc already burned.
+    damage, offers ``lcsas-ecc fix``.  An image with no ECC data
+    ``lcsas-ecc`` can use (its exit 2: none in the image, or ECC data
+    it found but refused, such as a damaged header no parity confirms
+    or a grown or cut image) ends the check with the script's exit 5:
+    2 is the scripts' usage error.  The image is left as it was; the
+    scripts send the reader to another disc with the same label, or to
+    a restore from this disc that lists what it cannot read.  The
+    parity format is dvdisaster's RS03, unchanged, so the newest META
+    disc's ``lcsas-ecc`` repairs every disc already burned.
   * The tier-1 binary then authenticates every blob (Poly1305 MAC +
     SHA-256 content hash) and REFUSES corrupt data rather than
     propagating it -- so disc corruption is either repaired by ECC or
@@ -337,21 +327,21 @@ drive, with physically induced damage) is hardware-gated and specified
 in ``recovery/docs/PHYSICAL_DISC_VALIDATION.txt``.
 
 CONFIDENTIALITY (what a STOLEN disc gives an adversary): the integrity
-guards above keep the bytes intact and authentic; they do NOT keep them
-SECRET.  Every data disc carries its full disc catalog in plaintext
-(since v1.0.0-rc9 without snapshot source folders, tags and
-descriptions, which stay inside the encrypted snapshot files, #733),
-and every disc carries every repository's password-locked key files, so
-the password is the only thing protecting your data against unlimited
-offline guessing.  The stolen-disc threat model, the entropy guidance,
-and the no-rotation reality are documented in
+guards above keep the bytes intact and authentic; they do NOT keep
+them SECRET.  Every data disc carries its full disc catalog in
+plaintext (without snapshot source folders, tags and descriptions,
+which stay inside the encrypted snapshot files; an early test disc may
+have them), and every disc carries every repository's password-locked
+key files, so the password is the only thing protecting your data
+against unlimited offline guessing.  The stolen-disc threat model, the
+entropy guidance, and the no-rotation reality are documented in
 ``source/docs/DISC_CONFIDENTIALITY.md`` (bundled on every META disc).
 
 TIER 3: WHICH PYTHON
 
-restore.sh tries, in this order, and takes the first one that
-actually STARTS and is Python 3.10 or newer, the oldest Python the
-reader runs on (#804):
+restore.sh tries, in this order, and takes the first one that actually
+STARTS and is Python 3.10 or newer, the oldest Python the reader runs
+on:
 
   1. the CPython bundled for this computer, bin/<arch>/python/, on
      its own;
@@ -362,18 +352,18 @@ reader runs on (#804):
 
   3. python3, then python, on PATH.
 
-Step 2 exists because the bundled Linux builds are linked against
-musl and need its loader (/lib/ld-musl-<arch>.so.1), which stock
-Debian, Ubuntu and Fedora do not have.  There the bundled python3
-fails with "not found" on its own.  musl's loader runs the program
-named after it, so the disc's copy runs the bundled Python with no
-root and nothing installed (#714).  restore.sh says in one line which
-one it used and why.  If none runs, tier 3 says so, with the reason for
-the bundled one: not executable here (no run permission, or a folder
-mounted noexec), a loader or library it needs is missing (the musl
-loader, on the musl builds), a program for another kind of computer,
-older than Python 3.10, or a processor too old for it (an illegal
-instruction).  A python3 on PATH that is older than 3.10 is named too.
+Step 2 exists because the bundled Linux builds are linked against musl
+and need its loader (/lib/ld-musl-<arch>.so.1), which stock Debian,
+Ubuntu and Fedora do not have.  There the bundled python3 fails with
+"not found" on its own.  musl's loader runs the program named after
+it, so the disc's copy runs the bundled Python with no root and
+nothing installed.  restore.sh says in one line which one it used and
+why.  If none runs, tier 3 says so, with the reason for the bundled
+one: not executable here (no run permission, or a folder mounted
+noexec), a loader or library it needs is missing (the musl loader, on
+the musl builds), a program for another kind of computer, older than
+Python 3.10, or a processor too old for it (an illegal instruction).
+A python3 on PATH that is older than 3.10 is named too.
 
 ARMV6 (RASPBERRY PI 1 AND ZERO)
 
@@ -381,12 +371,12 @@ The 32-bit ARM programs on the disc (bin/armv7-*: lcsas-restore,
 rustic-static, lcsas-shares, lcsas-ecc and the bundled Python) are
 built for ARMv7.  On an ARMv6 processor (uname -m says armv6l: a
 Raspberry Pi 1 or Zero, not a Zero 2) each one stops at once with an
-illegal instruction (checked under qemu-arm -cpu arm1176, #803).
-restore.sh says so and does not run them.  What still works there:
-a python3 of 3.10 or newer installed on the computer (tier 3; slow on
-such a small computer), and the stock restic (tier 2b, built for ARMv6
-too) for a backup set that is in one folder on a disk.  Or restore on
-a newer computer (a Raspberry Pi 2 or newer is ARMv7 or later).
+illegal instruction (checked under qemu-arm -cpu arm1176).  restore.sh
+says so and does not run them.  What still works there: a python3 of
+3.10 or newer installed on the computer (tier 3; slow on such a small
+computer), and the stock restic (tier 2b, built for ARMv6 too) for a
+backup set that is in one folder on a disk.  Or restore on a newer
+computer (a Raspberry Pi 2 or newer is ARMv7 or later).
 
 The loader comes from a fixed Alpine Linux release (musl 1.2.6),
 pinned by SHA-256 in recovery/UPSTREAM.sha256 like the other
@@ -455,94 +445,81 @@ whole run on the first bad byte.  All-or-nothing is the wrong default
 on the last-resort tier -- one bad blob must not cost the heir 99.9%
 of an otherwise-intact family archive.
 
-Since rc11 (#909) tier 1 does the same: a file whose pack is not
-found (with no disc prompt), damaged (cut short, a MAC that fails, a
-bad zstd frame, a wrong hash) or unreadable, or whose blob the index
-does not hold, and a folder whose listing cannot be read, is listed
-and the walk goes on, with exit 4.  Both tiers write the same reason
-in RESTORE_FAILURES.txt: "pack not found: <pack id>", "pack damaged:
+Tier 1 does the same: a file whose pack is not found (with no disc
+prompt), damaged (cut short, a MAC that fails, a bad zstd frame, a
+wrong hash) or unreadable, or whose blob the index does not hold, and
+a folder whose listing cannot be read, is listed and the walk goes on,
+with exit 4.  Both tiers write the same reason in
+RESTORE_FAILURES.txt: "pack not found: <pack id>", "pack damaged:
 <pack id>", "pack unreadable: <pack id>" or "blob not in index: <blob
 id>".  Tier 1 also writes each file to a partial file first (as
 below).  q at the disc prompt (75) and a full disk (74) still stop
 either tier.
 
-Since rc15 (#1072) a copy of a pack whose blob fails (a MAC, a zstd
-frame, a hash, a pack cut short) is set aside for that blob, and both
-tiers look for another copy: the --repo folder, the other folders and
-discs in a drive, then, at the disc prompt, the other discs the
-catalog lists for the pack (not the disc whose copy failed, nor a
-skipped one; with none, no prompt).  Each says "the copy at <path> is
-damaged; looking for another copy." and, when another copy serves,
-"read from another copy at <path>.".  The copy is set aside for one
-blob only: damage spoils some blobs of a pack, and the same copy may
-serve the next.  When no copy serves, the row is "pack damaged" as
-before.  A copy that cannot be opened or read is passed over too, the
-first one found included (#1134: tier 1 stopped there), and the row is
-"pack unreadable" when no copy serves and none was damaged.  Its disc
-is still asked for, since reseating may cure a read error, and ENTER
-at the prompt reads it again; a disc whose copy failed authentication
-is never asked for again for that blob.
+A copy of a pack whose blob fails (a MAC, a zstd frame, a hash, a pack
+cut short) is set aside for that blob, and both tiers look for another
+copy: the --repo folder, the other folders and discs in a drive, then,
+at the disc prompt, the other discs the catalog lists for the pack
+(not the disc whose copy failed, nor a skipped one; with none, no
+prompt).  Each says "the copy at <path> is damaged; looking for
+another copy." and, when another copy serves, "read from another copy
+at <path>.".  The copy is set aside for one blob only: damage spoils
+some blobs of a pack, and the same copy may serve the next.  When no
+copy serves, the row is "pack damaged".  A copy that cannot be opened
+or read is passed over too, the first one found included, and the row
+is "pack unreadable" when no copy serves and none was damaged.  Its
+disc is still asked for, since reseating may cure a read error, and
+ENTER at the prompt reads it again; a disc whose copy failed
+authentication is never asked for again for that blob.
 
-Since rc15 (#1127, #1133) both tiers also list, with "badly stored in
-the backup: <tree blob id>", a folder or an item whose record passes
-its MAC but is not in the form a tree has (a writer bug, not disc
-damage), and go on with exit 4.  A folder is listed when its tree is
-not JSON, not an object, or has "nodes" that is not a list of objects
-("nodes" absent or null is an empty folder).  An item is listed, and
-nothing made at its path, when it is a file whose content is not a
-list of blob ids, or has none ([], null or absent) although its size
-is above 0 (a zero-size file with none is an empty file), or a folder
-whose subtree is not a string.  A subtree id that is not 64
-characters is listed as "blob not in index".  Tier 1 used to stop the
-walk, skip the record without a row, or fill a file that had no usable
-content with zeros up to its size, with exit 0.
+Both tiers also list, with "badly stored in the backup: <tree blob
+id>", a folder or an item whose record passes its MAC but is not in
+the form a tree has (a writer bug, not disc damage), and go on with
+exit 4.  A folder is listed when its tree is not JSON, not an object,
+or has "nodes" that is not a list of objects ("nodes" absent or null
+is an empty folder).  An item is listed, and nothing made at its path,
+when it is a file whose content is not a list of blob ids, or has none
+([], null or absent) although its size is above 0 (a zero-size file
+with none is an empty file), or a folder whose subtree is not a
+string.  A subtree id that is not 64 characters is listed as "blob not
+in index".
 
   * Files are written to a partial file in the same folder and only
     renamed onto the final path after the last blob -- so a truncated
     file is NEVER left at a final restore path, and re-running is
-    idempotent.  Its name (rc15, #1058) is ``.lcsas-`` + the first 16
-    hex digits of the SHA-256 of the file's name + ``.partial``, 31
-    bytes, in both tiers: ``<name>.lcsas-partial`` passed the 255-byte
-    name limit for a name of 242 bytes or more.  A file left under that
-    old name is removed.
-  * Re-running carries on (rc10, #729): a file already in the target
-    with the size and modification time it has in the snapshot (within
-    2 seconds, as FAT keeps times in 2-second steps) is kept and its
-    data is not read again, as tier 1 and rustic do.  Tiers 1 and 3
-    take the size from the file's content (#1219): a file that changed
-    while it was backed up has another number in the "size" field of
-    its snapshot, and is restored as its content is.  A file a stopped
-    run left only as its partial file, or one with another size or
-    time, is restored again.  ``--no-resume`` restores every file.
-    Tier 1 on Windows set no file or folder times before rc15, so its
-    resume compared sizes only; since rc15 (#1079) it sets them
-    (SetFileTime) and compares both, as on Linux and macOS.  A file an
-    older release restored there is restored again once.
+    idempotent.  Its name is ``.lcsas-`` + the first 16 hex digits of
+    the SHA-256 of the file's name + ``.partial``, 31 bytes, in both
+    tiers, so it is never too long.  A file ``<name>.lcsas-partial``
+    that an older reader left is removed.
+  * Re-running carries on: a file already in the target with the size
+    and modification time it has in the snapshot (within 2 seconds, as
+    FAT keeps times in 2-second steps) is kept and its data is not
+    read again, as tier 1 and rustic do.  Tiers 1 and 3 take the size
+    from the file's content: a file that changed while it was backed
+    up has another number in the "size" field of its snapshot, and is
+    restored as its content is.  A file a stopped run left only as its
+    partial file, or one with another size or time, is restored again.
+    ``--no-resume`` restores every file.  Tier 1 on Windows sets the
+    times too (SetFileTime) and compares both, as on Linux and macOS.
   * With LCSAS_PACK_CACHE_DIR set (restore.sh sets it), each data disc
     is copied into the pack cache when first found, so each disc is
-    asked for about once (rc10, #602; see ENV_VARS.txt).
+    asked for about once (see ENV_VARS.txt).
   * Like tier 1, tier 3 finds a data disc mounted one folder below a
     mount folder (/media/<user>/<LABEL>, /run/media/<user>/<LABEL>,
     /Volumes/<LABEL>), and while the META disc is mounted it reads
-    nothing from it (rc10).
+    nothing from it.
   * After traversal, ``RESTORE_FAILURES.txt`` is written under the
     target listing each item not restored (path, reason, blob id), and
     plain-English summary lines are printed (see "ITEMS NOT RESTORED"
     below).
   * Exit code 4 means "finished, but K entries could not be restored"
     (distinct from exit 1, a setup-level failure like a missing
-    repository).  Before rc10 tier 3 used exit 2 for this, which is
-    also its usage error (#875).  The generated script prints a plain-English
-    message, never a raw Python traceback, for any outcome.
+    repository).  The generated script prints a plain-English message,
+    never a raw Python traceback, for any outcome.
 
-NOTE for ALREADY-BURNED data discs: python_reader.py is
-generated from the LCSAS source, so newer META discs carry this
-behaviour automatically, but data discs burned BEFORE this change ship
-the older abort-on-first-error script forever.  The remedy is to run
-tier 3 from the NEWEST META disc against those old data discs -- the
-packs come from the data discs, the script comes from the META disc.
-An heir always starts from the newest META disc: every generation of
-META disc reads every disc.
+The Python reader on a data disc is as old as that disc.  So a restore
+always starts from the newest META disc: its reader has the rules on
+this page, and every META disc can read every data disc.
 
 LINKS, SPECIAL FILES AND ITEMS NOT RESTORED (TIERS 1 AND 3)
 
@@ -581,48 +558,41 @@ Every other item that is not restored is an error: a name that cannot
 be decoded or that this system cannot hold, a link target that cannot
 be used (empty, holding a NUL byte, longer than 4095 bytes, or badly
 stored), an item type the reader does not know, a folder in the way,
-or (tier 3) a file whose data could not be read.  Tier 1 then ends with
-"finished with errors" and exit code 4 (rc10, #872); tier 3 also with
-exit code 4 (rc10, #875; before rc10 it was 2).
+or (tier 3) a file whose data could not be read.  Tier 1 then ends
+with "finished with errors" and exit code 4; tier 3 also with exit
+code 4.
 
-An item the target file system cannot hold is one of these errors
-(rc15, #1059, #1060), with the same reason in both tiers: "the name is
+An item the target file system cannot hold is one of these errors, with
+the same reason in both tiers: "the name is
 too long for the target file system" (ENAMETOOLONG), "the target file
 system cannot hold this name" (EINVAL or EILSEQ: : ? * < > | or a
 double quote on FAT32 and exFAT) and "the file is too big for the
 target file system" (EFBIG, or EINVAL while the data is written: a
 file over 4 GiB on FAT32).  A folder is listed once and nothing in it
 is tried.  So is an item whose path is over 4095 bytes ("the path is
-too long (over 4095 bytes)", #1219; tier 1 stopped the walk there; tier
-3 on Windows takes a longer path).  Before rc15 tier 1 stopped the walk with exit 1 and tier 3
-gave an "OSError" reason; and tier 1 did not check the ftruncate that sets the size of a
-file ending in a run of zeros, so on FAT32 such a file came back short
-with exit 0.  A full disk (ENOSPC, EDQUOT) still stops either tier
+too long (over 4095 bytes)"; tier 3 on Windows takes a longer path).
+A full disk (ENOSPC, EDQUOT) still stops either tier
 with exit 74.
 
-Any other error the target gives for one item is listed too (#1187):
-"the file could not be written" or "the folder could not be made",
-then a colon and the reason in the system's words, which can differ
-from one system (C library) to another, for the same error: tier 1's
-static musl build says "I/O error" where glibc says "Input/output
-error" (EACCES from a folder
-this user may not write to or from a network share, EIO, a file an
-antivirus holds while Windows moves it into place).  The walk goes on
-and ends with exit 4; a folder is listed once and nothing in it is
-tried.  Before, tier 1 stopped the walk at the first such file with
-exit 1 ("tree restore failed"), so a cause that stays (a file Defender
-blocks) stopped every rerun at the same file.  Tier 3 already listed
-it, with the error's Python class and message as the reason; it now
-gives the same words as tier 1.  A folder or other item at the path
-where a file is written before it is complete (.lcsas-<16 hex>.partial)
-lists the file with the reason and that name, in both tiers.
+Any other error the target gives for one item is listed too: "the file
+could not be written" or "the folder could not be made", then a colon
+and the reason in the system's words, which can differ from one system
+(C library) to another, for the same error: tier 1's static musl build
+says "I/O error" where glibc says "Input/output error" (EACCES from a
+folder this user may not write to or from a network share, EIO, a file
+an antivirus holds while Windows moves it into place).  The walk goes
+on and ends with exit 4; a folder is listed once and nothing in it is
+tried.  Tier 3 gives the same words as tier 1.  A folder or other item
+at the path where a file is written before it is complete (.lcsas-<16
+hex>.partial) lists the file with the reason and that name, in both
+tiers.
 
 A blob the index lists in more than one pack (after a prune that
 repacked, or a backup that wrote the blob again) is read from any of
-them (#1241).  Both tiers try its packs in pack id order, each once,
-and go on to the next when one is not found, damaged or unreadable.
-At a terminal every pack is first looked for in the drives, and a disc
-is asked for only when none is there: for each pack the disc catalog
+them.  Both tiers try its packs in pack id order, each once, and go on
+to the next when one is not found, damaged or unreadable.  At a
+terminal every pack is first looked for in the drives, and a disc is
+asked for only when none is there: for each pack the disc catalog
 places on a disc, by its discs (for a pack whose copy was damaged or
 unreadable, another copy, as for a blob in one pack; the damaged copy
 is not reported twice); a pack it places on no disc (a pack a prune
@@ -633,31 +603,23 @@ Last, the packs not asked for are looked for once more in the drives
 with the worst failure (damaged, then unreadable, then not found; of
 packs not found, the one asked for) and that pack.  At most 16 packs
 of a blob are tried, and a line says so when the index lists more.
-Before, each tier read one pack (tier 1 the one
-its unstable sort left first, tier 3 the last index file's), and
-listed the file as "pack not found" when that pack was not on the
-discs, even when another one was.
 
-Names that differ only in case (rc15, #1068).  Windows and macOS (as
-they come) treat README and readme as one name; before rc15 the second
-was written over the first, or kept as "already restored", with no row
-and exit 0.  Each folder now keeps the names made in it (or kept by a
-resume).  Before an item is made, an earlier name equal to its own
-apart from A-Z case is a clash when the item's path is already there
-and is that earlier item: on Windows any item there, elsewhere the same
-device and inode, so Linux (or a resume there) restores both.  The
-item is listed ("same name as another item in this folder apart from
-upper/lower case or trailing dots and spaces; this computer treats them
-as one"; a folder once,
-with its contents) and the restore ends with exit 4.  Both tiers fold
-A-Z only: names that differ in the case of another letter, or in
-Unicode normalisation (macOS), are not caught.  #1129: names are also
-compared without their trailing dots and spaces, which FAT32 and exFAT
-drop on Linux ("dot." opened "dot" and replaced its bytes, with no
-row); the same inode check decides, and the row is the same.  On
-Windows both tiers also clear the read-only attribute of a file before
-a new copy replaces it (MoveFileExW and os.replace refused, and tier 1
-stopped on every rerun).
+Names that differ only in case.  Windows and macOS (as they come)
+treat README and readme as one name.  Each folder keeps the names made
+in it (or kept by a resume).  Before an item is made, an earlier name
+equal to its own apart from A-Z case is a clash when the item's path
+is already there and is that earlier item: on Windows any item there,
+elsewhere the same device and inode, so Linux (or a resume there)
+restores both.  The item is listed ("same name as another item in this
+folder apart from upper/lower case or trailing dots and spaces; this
+computer treats them as one"; a folder once, with its contents) and
+the restore ends with exit 4.  Both tiers fold A-Z only: names that
+differ in the case of another letter, or in Unicode normalisation
+(macOS), are not caught.  Names are also compared without their
+trailing dots and spaces, which FAT32 and exFAT drop on Linux; the
+same inode check decides, and the row is the same.  On Windows both
+tiers also clear the read-only attribute of a file before a new copy
+replaces it.
 
 Both tiers name each item in a line "NOT RESTORED: <path> (<reason>)",
 write the list to RESTORE_FAILURES.txt in the restore folder (one row
@@ -678,17 +640,11 @@ As root, both tiers set each item's owner before its mode (a change of
 owner clears the setuid and setgid bits) and its times last, as rustic
 does.
 
-NOTE for ALREADY-BURNED data discs: the tier-3 script on a data disc
-is the one that disc was burned with; an older one skipped absolute
-links and links pointing out of the restore folder.  Restore from the
-newest META disc to get these rules.
-
 WHICH DISCS THE PROMPT NAMES (TIERS 1 AND 3)
 
 When a pack is on no disc in the drive, the disc prompt looks the pack
 up in the disc catalog and names, under "It is on any disc labelled:",
-the discs of the volumes that hold it.  Both tiers use one rule (#896,
-owner decision 2026-11-19):
+the discs of the volumes that hold it.  Both tiers use one rule:
 
   * Every volume holding the pack is named unless its status is
     DESTROYED.  A DEPRECATED volume IS named: one deprecated after a
@@ -701,56 +657,47 @@ owner decision 2026-11-19):
   * The pack is in the catalog but every volume holding it is
     DESTROYED (or none holds it): "(catalog has the pack, but lists no
     disc for it)".  Both tiers then also name the newest disc in the
-    catalog that is not DESTROYED, under "It is on a disc newer than:",
-    and say "Insert your newest data disc: its catalog names it." (tier
-    1 since rc12, #957); never a DESTROYED disc there.
+    catalog that is not DESTROYED, under "It is on a disc newer
+    than:", and say "Insert your newest data disc: its catalog names
+    it."; never a DESTROYED disc there.
   * The pack is not in the catalog at all: "(catalog has no record of
     this pack ID)", and how to pick an older snapshot.
 
 Tier 1 reads one catalog (lcsas_catalog_volumes_for_pack in
 recovery/src/lcsas-restore/catalog.c): the best of those in reach, the
 one the scripts pass (--catalog) and each disc's, judged by what is in
-them, not by file time (#950).  A catalog is used only when it can be
-read through and knows the backup set being restored (it has a pack
-whose repo_id is the --repo folder's name, metadata/<id>).  When the
-folder is named otherwise (#993), a catalog is judged by the packs of
-the backup set being restored, from its index: when the ones it records all
-belong to one backup set, it is used, and that set's id is the one
-used from then on; when they belong to two sets, or it records none,
-it is another archive's.  A catalog of another archive is never used,
-and with the pack cache on its disc is not copied either (one line
-says it belongs to another archive).  A disc of this archive burned
-before the backup set was added does not know the set either, and is
-not used or copied the same way; when it shares a burned pack (same
-SHA-256, same backup set) with a catalog in the run that knows the set,
-the line says it is an older disc of this archive instead (#1043: the
-catalog has no archive id, and the row of a burned pack is never
-deleted, so a catalog of another archive shares none).  Of
-the usable ones, the one with the highest label mark (the highest
-label number it has issued, PRAGMA user_version) wins, then the one
-listing more volumes, then the newer file.  An empty file is called
-empty.  Tier 3 reads every catalog it has seen in the run (#635) that
-knows the backup set, and names the volumes any of them lists by the
-same rule; a volume that any of them records as DESTROYED is not named,
-since a destroyed volume never comes back.
-
-NOTE for ALREADY-BURNED discs: before rc11, tier 1 listed the discs
-oldest volume first; tier 3 also named DESTROYED volumes and listed the
-discs in label order.  Use the tools on the newest META disc.
+them, not by file time.  A catalog is used only when it can be read
+through and knows the backup set being restored (it has a pack whose
+repo_id is the --repo folder's name, metadata/<id>).  When the folder
+is named otherwise, a catalog is judged by the packs of the backup set
+being restored, from its index: when the ones it records all belong to
+one backup set, it is used, and that set's id is the one used from
+then on; when they belong to two sets, or it records none, it is
+another archive's.  A catalog of another archive is never used, and
+with the pack cache on its disc is not copied either (one line says it
+belongs to another archive).  A disc of this archive burned before the
+backup set was added does not know the set either, and is not used or
+copied the same way; when it shares a burned pack (same SHA-256, same
+backup set) with a catalog in the run that knows the set, the line
+says it is an older disc of this archive instead (the catalog has no
+archive id, and the row of a burned pack is never deleted, so a
+catalog of another archive shares none).  Of the usable ones, the one
+with the highest label mark (the highest label number it has issued,
+PRAGMA user_version) wins, then the one listing more volumes, then the
+newer file.  An empty file is called empty.  Tier 3 reads every
+catalog it has seen in the run that knows the backup set, and names
+the volumes any of them lists by the same rule; a volume that any of
+them records as DESTROYED is not named, since a destroyed volume never
+comes back.
 
 TIER 3: ZSTD DECOMPRESSION (rustic v2 default)
 
 rustic v2 repositories are zstd-compressed by default, so tier 3 MUST
 be able to decompress zstd to be useful.  Two backends, fast-path first:
 
-  * Native ``zstandard`` C extension, when present.  ~100x faster, but
-    arch- and CPython-minor-specific: the meta builder bundles only the
-    BUILD HOST's copy (tools/lib/pythonX.Y/zstandard), so it helps only
-    a restore host that matches that arch + CPython minor.  restore.sh
-    puts that package alone on PYTHONPATH, and only when it loads; never
-    tools/lib/pythonX.Y itself, which is the build host's whole standard
-    library and stopped a Python of another minor version at its first
-    ``import re`` (#1130).
+  * The ``zstandard`` package, when it is installed for the python3 that
+    runs the reader.  ~100x faster.  No LCSAS disc carries it: a copy
+    works only with one kind of processor and one Python version.
   * Pure-Python decoder (lcsas.restore._zstd_pure), the fallback.  It is
     stdlib-only and ships in the LCSAS source on every META disc AND
     inlined into the per-disc python_reader.py, so it works under
@@ -758,43 +705,31 @@ be able to decompress zstd to be useful.  Two backends, fast-path first:
     targets) and on any future CPython -- slower, but always available.
     The reader prints one line when it uses the slow decoder.
 
-The build records native-zstd capability per META disc in
-volume_info.json ("zstd_support"); ``lcsas meta build`` fails loud if
-the build host has no native zstandard (pass --allow-no-zstd to accept
-the pure-Python-only fast-path gap).
-
-NOTE for ALREADY-BURNED META discs: a META disc burned before this
-change carries native-zstd-only tier-3 (host-arch only).  The remedy is
-the same as above -- burn a NEW META disc; its inlined pure-Python
-decoder reads the same (already-burned) zstd-compressed data discs on
-any architecture.
-
 TIER FALLBACK ON RUNTIME FAILURES
 
 The default cascade runs the first available tier as a subprocess (not
 ``exec``, so restore.sh's EXIT trap can still shred the temporary
-password file -- issue #363) and exits with that tier's own status,
-except a tier's 2 (its usage error), which restore.sh and restore.bat
-report as 1: their own 2 means the script was called wrongly (#887).
-A tier-1 crash mid-restore therefore aborts the run with no automatic
-fall-through.  This matches the bare-minimum restore story: tier 1 IS
-the restore, and it has to work.
+password file) and exits with that tier's own status, except a tier's
+2 (its usage error), which restore.sh and restore.bat report as 1:
+their own 2 means the script was called wrongly.  A tier-1 crash
+mid-restore therefore aborts the run with no automatic fall-through.
+This matches the bare-minimum restore story: tier 1 IS the restore,
+and it has to work.
 
 To make restore.sh walk the cascade on a tier-1 runtime failure
 (non-zero exit), set ``LCSAS_TIER_FALLBACK=1``.  Tiers 1 and 2 then
 fall through to the next tier on a non-zero exit code.  With no tier 1
 here (missing, or it cannot run), tiers 2 and 2b fall through without
-it (rc16, #1231: "RUSTIC AND RESTIC ON LCSAS DISCS").  Tier 3 is
-always run as a subprocess too (its stderr is captured and replayed
-on failure -- issue #240); it is the last resort, so there is nothing
-to fall back to.  See ``RESTORE.txt`` ENVIRONMENT VARIABLES.
+it ("RUSTIC AND RESTIC ON LCSAS DISCS").  Tier 3 is always run as a
+subprocess too (its stderr is captured and replayed on failure); it is
+the last resort, so there is nothing to fall back to.  See
+``RESTORE.txt`` ENVIRONMENT VARIABLES.
 
-EXCEPTION -- wrong password is TERMINAL (issue #384): when tier 1
-runs and exits 77, restore.sh and restore.bat STOP with a clear
-message even under LCSAS_TIER_FALLBACK=1.  Every tier reads the same
-keys with the same password, so a later tier could only fail the same
-way -- and some (rustic) write a partial tree before rejecting the
-password.
+EXCEPTION -- wrong password is TERMINAL: when tier 1 runs and exits
+77, restore.sh and restore.bat STOP with a clear message even under
+LCSAS_TIER_FALLBACK=1.  Every tier reads the same keys with the same
+password, so a later tier could only fail the same way -- and some
+(rustic) write a partial tree before rejecting the password.
 
 Tier 1 exits 77 when a key file CONCLUSIVELY rejected the password
 with a Poly1305 MAC mismatch and none decrypted.  A softer failure --
@@ -809,38 +744,39 @@ would fall through and let tier 2 leave a partial tree, the exact harm
 this guards against.  The case this trades away -- a hand-rolled
 restic MULTI-KEY repository where the key matching the password is the
 one tier-1 cannot parse -- is not produced by LCSAS (one key file per
-repository) and is a documented limitation on issue #399.
+repository) and is a known limitation.
 
-Tiers 2, 2b and 3 (rc10, #805): when one of them restores instead, a
-wrong password ends the run with exit 77 too.  Tier 3 exits 77 itself
-(a key file rejected the password, before anything is written).
-rustic (exit 1, "No suitable key found") and restic (exit 12, "wrong
-password or no key found") say it in their own words, so after a
-failure restore.sh asks them again by listing the snapshots.  On a
-terminal the password is asked for again, as for tier 1: restore.sh
-checks it with tier 2 or 2b (listing the snapshots) before the
-restore, and asks again when tier 3 exits 77.  restore.bat stops with
-77 when rustic-static says so.  A tier that writes files before it
-checks the password could still leave a partial tree (issue #399).
+Tiers 2, 2b and 3: when one of them restores instead, a wrong password
+ends the run with exit 77 too.  Tier 3 exits 77 itself (a key file
+rejected the password, before anything is written).  rustic (exit 1,
+"No suitable key found") and restic (exit 12, "wrong password or no
+key found") say it in their own words, so after a failure restore.sh
+asks them again by listing the snapshots.  On a terminal the password
+is asked for again, as for tier 1: restore.sh checks it with tier 2 or
+2b (listing the snapshots) before the restore, and asks again when
+tier 3 exits 77.  restore.bat stops with 77 when rustic-static says
+so.  A tier that writes files before it checks the password could
+still leave a partial tree.
 
-EXIT 4 -- FINISHED, NOT EVERY ITEM RESTORED (rc10, #799): when tier 1
-(#872) or tier 3 (#875) exits 4, the restore FINISHED: every other item
-is restored.  The items not restored are in RESTORE_FAILURES.txt
-(restore.sh and restore.bat remove one an earlier run left before a
-tier starts).  Tier 3 on a disc made before rc10 says the same with
-exit 2, which is also its usage error; restore.sh takes that exit 2
-as "finished" only when tier 3 also said so in its own words and this
-run wrote RESTORE_FAILURES.txt.  restore.sh and restore.bat say "The restore finished, but some entries could not be
-restored" (an entry can be a whole folder), name the file, and exit 4.  That is the end of that backup
-set, as for a restore that succeeded: no resume.sh advice (a resume
-would skip the same items again), the tools folder goes, "Restore
-another backup set?" is asked, and the next tier is not tried, even
-with LCSAS_TIER_FALLBACK=1 (it would restore the whole set again).
-Tier 1's exit 1 (a walk that stopped early) stays a failure, with the resume
-advice, even when RESTORE_FAILURES.txt is there: tier 1 has its own
-code for "finished", so neither script has to guess from the file.
-One exception (#887): when a row says "pack not found" (a disc that
-was not in a drive, with no disc prompt; #909), running the same
+EXIT 4 -- FINISHED, NOT EVERY ITEM RESTORED: when tier 1 or tier 3
+exits 4, the restore FINISHED: every other item is restored.  The
+items not restored are in RESTORE_FAILURES.txt (restore.sh and
+restore.bat remove one an earlier run left before a tier starts).  The
+Python reader of an early test disc says the same with exit 2, which
+is also its usage error; restore.sh takes that exit 2 as "finished"
+only when tier 3 also said so in its own words and this run wrote
+RESTORE_FAILURES.txt.  restore.sh and restore.bat say "The restore
+finished, but some entries could not be restored" (an entry can be a
+whole folder), name the file, and exit 4.  That is the end of that
+backup set, as for a restore that succeeded: no resume.sh advice (a
+resume would skip the same items again), the tools folder goes,
+"Restore another backup set?" is asked, and the next tier is not
+tried, even with LCSAS_TIER_FALLBACK=1 (it would restore the whole set
+again).  Tier 1's exit 1 (a walk that stopped early) stays a failure,
+with the resume advice, even when RESTORE_FAILURES.txt is there: tier
+1 has its own code for "finished", so neither script has to guess from
+the file.  One exception: when a row says "pack not found" (a disc
+that was not in a drive, with no disc prompt), running the same
 restore again with that disc in restores those items.  Then both
 scripts still exit 4, but keep the tools folder and resume.sh (or
 "Resume LCSAS restore.bat"), say to insert the disc and run the same
@@ -852,26 +788,24 @@ tools folder, give the resume advice and exit 74, with or without
 LCSAS_TIER_FALLBACK: another tier would only fill the disk again.
 restore_auto.sh stops its loop on 74.
 
-EXIT 75 -- STOPPED AT THE DISC PROMPT (rc6): tier 1 exits 75 when the
-reader types q at its disc-swap prompt (or the prompt's input ends).
-Nothing is wrong: the reader paused.  The files restored so far stay,
-and running the same command again carries on (finished files are
-skipped).  A driver script should keep its tools folder and say how
-to resume, and must NOT try the next tier: the reader asked to stop.
+EXIT 75 -- STOPPED AT THE DISC PROMPT: tier 1 exits 75 when the reader
+types q at its disc-swap prompt (or the prompt's input ends).  Nothing
+is wrong: the reader paused.  The files restored so far stay, and
+running the same command again carries on (finished files are
+skipped).  A driver script should keep its tools folder and say how to
+resume, and must NOT try the next tier: the reader asked to stop.
 restore.sh and restore.bat both do so, with or without
 LCSAS_TIER_FALLBACK, and exit 75 themselves.  Tier 3 uses the same
-code for the same stop (rc8); restore.sh treats it the same way:
-no "FAILED" report, the tools folder stays, and it exits 75.  So does
-q at the disc prompt restore.sh shows while it puts the set together
-for tiers 2 and 2b (rc16, #1231): the packs copied so far stay in the
-pack cache for resume.sh.
-restore.bat runs no tier 3, so it has no such case.
+code for the same stop; restore.sh treats it the same way: no "FAILED"
+report, the tools folder stays, and it exits 75.  So does q at the
+disc prompt restore.sh shows while it puts the set together for tiers
+2 and 2b: the packs copied so far stay in the pack cache for
+resume.sh.  restore.bat runs no tier 3, so it has no such case.
 
 restore.sh's own exit codes are listed in RESTORE.txt, "EXIT CODES".
-Since rc16 (#1231) its 64 also covers rustic or restic here that
-cannot read the chosen set (no pack list they may use) with no tier 3,
-and its 75 also covers q at the disc prompt it shows for tiers 2
-and 2b.
+Its 64 also covers rustic or restic here that cannot read the chosen
+set (no pack list they may use) with no tier 3, and its 75 also covers
+q at the disc prompt it shows for tiers 2 and 2b.
 
 Tier 1 exit status, in full:
   0   restored (or, with --list-snapshots, listed); special files or
@@ -880,8 +814,7 @@ Tier 1 exit status, in full:
   1   failed (setup, a file it cannot write, a tree it cannot parse)
   2   usage error
   4   finished with errors: every other item was restored, and the
-      items not restored are listed in RESTORE_FAILURES.txt (rc10,
-      #872; before rc10 this was exit 1).  Since rc11 (#909) this
+      items not restored are listed in RESTORE_FAILURES.txt.  This
       includes data it cannot read: a pack on no disc it can see
       (with no disc prompt), a damaged or unreadable pack
   74  stopped because the disk restored to is full; free some space
@@ -897,11 +830,10 @@ Tier 3 (python_reader.py) exit status:
   2   usage error (wrong arguments)
   4   finished with errors: every other item was restored, and the
       items not restored are listed in RESTORE_FAILURES.txt (see
-      "TIER 3: SKIP-AND-CONTINUE" and "ITEMS NOT RESTORED"; rc10,
-      #875; before rc10 this was exit 2)
+      "TIER 3: SKIP-AND-CONTINUE" and "ITEMS NOT RESTORED")
   74  stopped because the disk restored to is full (as tier 1)
   75  stopped at the disc prompt (q, or the input ended)
-  77  wrong password: a key file rejected it (rc10, #805)
+  77  wrong password: a key file rejected it
   130 stopped with Ctrl-C
 
 WHY PYTHON IS NOT ON THE BARE PATH
@@ -956,30 +888,17 @@ party":
     upstream's CI did.  Runtime dependencies are explicit fallbacks
     (tiers 2 and 3); the bare path stays clean of them.
 
-The intent: an heir with nothing but a working CPU, a kernel,
-a libc, and the lcsas-restore binary off the META disc should be
-able to restore.  No `pip install`, no package manager, no upstream
-release matrix that still needs to exist in 2076.  That's why
-tier 1 deserves the cross-compile work even though Phase 21 shipped
-the tier-2 cross-bundle as a shortcut -- see
-source/docs/history/CROSS_PLATFORM_META_RFC.md §6 Q6.
+The intent: an heir with nothing but a working CPU, a kernel, a libc,
+and the lcsas-restore binary off the META disc should be able to
+restore.  No `pip install`, no package manager, no upstream release
+matrix that still needs to exist in 2076.  That's why tier 1 is built
+for all six kinds of computer.
 
-WHY THE REBUILD-FROM-SOURCE TIERS WERE REMOVED
+NO TIER BUILDS FROM SOURCE
 
-Earlier revisions of this cascade included two extra tiers between
-the prebuilt binaries and the Python fallback:
-
-  * Rebuild lcsas-restore from C source with whatever compiler is on
-    PATH (cc/gcc/clang/tcc/pcc) plus POSIX make.
-  * Rebuild rustic from vendored Rust source via cargo.
-
-Both required an heir who has a working toolchain (C or Rust)
-but does NOT have the prebuilt static binaries shipped on the same
-disc AND refuses to fall back to Python.  That intersection is
-effectively empty: anyone with a C compiler can run a static
-binary, and anyone with Python can run the Python reader.
-Removing the rebuild tiers shrinks the cascade from 5 layers to 3
-without sacrificing any reachable restore scenario.
+The disc carries the source of tier 1 (BUILD.txt says how to build
+it), but the cascade does not build it: a computer with a C compiler
+can run one of the prebuilt static programs, or the Python reader.
 
 DEPENDENCY CHAIN AT A GLANCE
 
@@ -1008,7 +927,7 @@ INVOCATION
   LCSAS_PASSWORD='secret' sh /mnt/restore.sh --restore-folder ~/restored /mnt/recovery
   LCSAS_PASSWORD_FILE=/path/pw    sh /mnt/restore.sh --restore-folder ~/restored /mnt/recovery
 
-  Run off the META disc, restore.sh copies the tools to the tools folder
-  and runs that copy, so the disc can come out.  A recovery root on the
-  META disc is not handed to the copy: it uses the tools folder's own
-  copy of it (#1061), as when the root is auto-discovered.
+  Run off the META disc, restore.sh copies the tools to the tools
+  folder and runs that copy, so the disc can come out.  A recovery
+  root on the META disc is not handed to the copy: it uses the tools
+  folder's own copy of it, as when the root is auto-discovered.

@@ -19,6 +19,7 @@ Tests are intentionally static (Path.read_text assertions only) — they add
 zero runtime cost and survive in environments with no optical hardware.
 """
 
+import re
 from pathlib import Path
 
 import pytest
@@ -94,3 +95,21 @@ def test_ux_concerns_id005_is_closed():
         "300 characters of its block. This concern was resolved by the "
         "MULTI-DISC RESTORE section in RESTORE.txt."
     )
+
+
+def test_ux_concerns_summary_matches_each_status():
+    """The list at the end of UX_CONCERNS.txt names every item under the
+    status its own block gives.  Item 003 (no GUI launcher) stood as
+    long-term work after it was decided against."""
+    body, summary = _UX_CONCERNS_TEXT.split("\nPRIORITISATION\n", 1)
+    status = {
+        number: word for number, word in re.findall(
+            r"\nID (\d{3}) -- [^\n]*\n[^\n]*\nSTATUS: ([A-Z]+)", body)
+    }
+    assert len(status) == body.count("\nID 0") > 10, status
+    listed: dict[str, str] = {}
+    for word, rest in re.findall(
+            r"^  ([A-Z]\w+)[^:\n]*:(.*(?:\n {10,}.*)*)", summary, re.MULTILINE):
+        for number in re.findall(r"\b(0\d\d)\b", re.sub(r"#\d+", "", rest)):
+            listed[number] = word
+    assert listed == status

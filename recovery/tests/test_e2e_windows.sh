@@ -15,7 +15,7 @@ if [ ! -x "$EXE" ]; then
     EXE="$RECOVERY/build/x86_64-windows/lcsas-restore.exe"
 fi
 if [ ! -f "$EXE" ]; then
-    printf 'SKIP: Windows .exe not built (run: make windows)\n' >&2
+    printf 'SKIP: Windows .exe not built (run: make tier1-bins ONLY=x86_64-windows)\n' >&2
     exit 0
 fi
 if ! command -v wine >/dev/null 2>&1; then

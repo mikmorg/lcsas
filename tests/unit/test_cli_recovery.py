@@ -35,17 +35,6 @@ class _FakeRecoveryBuilder:
             lcsas_restore=self.recovery_dir / "build" / "lcsas-restore",
         )
 
-    def cross_build(self, arch: str, cc=None, verbose: bool = False):
-        from lcsas.recovery.build import RecoveryArtifacts
-
-        type(self).calls.append(
-            ("cross_build", (arch,), {"cc": cc, "verbose": verbose})
-        )
-        return RecoveryArtifacts(
-            arch=arch,
-            lcsas_restore=self.recovery_dir / "bin" / arch / "lcsas-restore",
-        )
-
     def run_tests(self, verbose: bool = False) -> bool:
         type(self).calls.append(("run_tests", (), {"verbose": verbose}))
         return True
@@ -82,27 +71,21 @@ def _patch_recovery_builder(monkeypatch):
 
 
 class TestCmdRecovery:
-    def test_recovery_build_invokes_builder(self, monkeypatch, capsys):
-        """`recovery build --arch x86_64` dispatches to ``cross_build``.
-
-        (``--arch host`` would route to ``build_host`` instead; the
-        issue's illustrative ``build_target`` name maps onto the real
-        builder's ``cross_build`` for non-host architectures.)
-        """
+    def test_the_cross_build_flags_are_refused(self, monkeypatch, capsys):
+        """#1223: only bin_parity.py builds the shipped binaries, so a
+        script that still passes --arch must not get a host build that
+        looks like the one it asked for."""
         fake = _patch_recovery_builder(monkeypatch)
 
-        result = main(["recovery", "build", "--arch", "x86_64"])
-        assert result == 0
-
-        method_calls = [c for c in fake.calls if c[0] != "__init__"]
-        assert len(method_calls) == 1
-        name, args, kwargs = method_calls[0]
-        assert name == "cross_build"
-        assert args == ("x86_64",)
-        assert kwargs == {"cc": None, "verbose": False}
+        for argv in (["--arch", "x86_64"], ["--arch=host"], ["--cc", "gcc"]):
+            assert main(["recovery", "build", *argv]) == 2
+            flag = argv[0].split("=")[0]
+            err = capsys.readouterr().err
+            assert f"lcsas recovery build {flag} was removed: " in err
+        assert fake.calls == []
 
     def test_recovery_build_host_invokes_build_host(self, monkeypatch, capsys):
-        """`recovery build` (default ``--arch host``) calls ``build_host``."""
+        """`recovery build` calls ``build_host``."""
         fake = _patch_recovery_builder(monkeypatch)
 
         result = main(["recovery", "build"])

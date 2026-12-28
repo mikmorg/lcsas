@@ -116,6 +116,20 @@ def test_lost_mirror_names_the_folder_of_the_only_repository(tmp_path: Path) -> 
     assert "metadata/abc123/LCSAS_BACKUP_SET.txt:name=family" in _sh(script)
 
 
+def test_a_new_meta_image_does_not_stop_at_the_last_one() -> None:
+    """#1223: the page says the last meta.iso may be kept, and ``meta build
+    --iso`` refuses a file that is there; the next block would then burn the
+    old image as the new disc."""
+    text = TASKS_GUIDE.read_text(encoding="utf-8")
+    assert "Keep `meta.iso`" in text
+    lines = next(b for b in _blocks(text)
+                 if "lcsas meta build" in b).splitlines()
+    build = next(i for i, line in enumerate(lines)
+                 if line.startswith("lcsas meta build"))
+    iso = lines[build].split("--iso ")[1]
+    assert f"rm -f {iso}" in lines[:build]
+
+
 def _lost_mirror() -> str:
     return _section(
         TASKS_GUIDE,

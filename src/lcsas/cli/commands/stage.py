@@ -78,6 +78,19 @@ def _sync_mirrors_before_stage(
     return True
 
 
+def named_collection(config: LCSASConfig, name: str) -> CollectionConfig:
+    """The ``[collections.<name>]`` table *name*; raises InputError when
+    there is none."""
+    collection = config.collections.get(name)
+    if collection is None:
+        known = ", ".join(sorted(config.collections)) or "none"
+        raise InputError(
+            f"Unknown collection '{name}': the config has no "
+            f"[collections.{name}] table (its collections: {known})."
+        )
+    return collection
+
+
 def _stage_collection_and_fill(
     args: argparse.Namespace, config: LCSASConfig,
 ) -> tuple[CollectionConfig | None, float]:
@@ -105,13 +118,7 @@ def _stage_collection_and_fill(
                 f"--collection {name} sets the repositories, the location "
                 f"and the media type; do not also pass {', '.join(clash)}."
             )
-        collection = config.collections.get(name)
-        if collection is None:
-            known = ", ".join(sorted(config.collections)) or "none"
-            raise InputError(
-                f"Unknown collection '{name}': the config has no "
-                f"[collections.{name}] table (its collections: {known})."
-            )
+        collection = named_collection(config, name)
         problems = collection_password_errors(config, [name])
         if problems:
             raise InputError("; ".join(problems))
@@ -263,15 +270,24 @@ def _for_location_check(conn: sqlite3.Connection, location: str) -> str | None:
     return None
 
 
-def _warn_no_collection(config: LCSASConfig, for_location: str | None) -> None:
+def _warn_no_collection(
+    config: LCSASConfig, for_location: str | None,
+    repos: list[str] | None = None,
+) -> None:
     """#1299: a stage without ``--collection`` while the config has
     collections leaves out what the collection sets; say so, with the
     command that applies it.  A location no collection keeps discs at
-    says nothing."""
+    says nothing, nor (#1302) does a stage of *repos* (``--repo``) that
+    none of that location's collections lists: theirs never takes them."""
     where = for_location or config.default_location
     owned = sorted(c.name for c in config.collections.values()
                    if c.location == where)
     if not config.collections or (for_location is not None and not owned):
+        return
+    if (for_location is not None and repos
+            and all(word in config.repositories for word in repos)
+            and not any(set(repos) & set(config.collections[name].repos)
+                        for name in owned)):
         return
     logger.warning(
         "WARNING: this stage uses no collection, so the media type, the "
@@ -399,7 +415,7 @@ def cmd_stage(args: argparse.Namespace) -> int:
                 if location_problem is not None:
                     logger.error("%s", location_problem)
                     return 1
-            _warn_no_collection(config, for_location)
+            _warn_no_collection(config, for_location, args.repo)
             try:
                 repo_ids = _resolve_repo_names_to_ids(
                     conn, args.repo, config,
@@ -554,10 +570,12 @@ def _report_snapshot_coverage(result: Any) -> None:
     because its packs wait on another session's volumes, is refused
     before this point (#946); what is left here are packs this stage did
     not take (``--min-fill``, ``--max-volumes``, ``--repo``), which a
-    later ``lcsas stage``
-    stages.
+    later ``lcsas stage`` stages, and packs of a retired repository,
+    which none does (#1217).
     """
     left_out_at = getattr(result, "snapshots_left_out_at", {})
+    retired: frozenset[str] = getattr(
+        result, "snapshots_left_out_retired", frozenset())
     for repo_name, snaps in sorted(result.snapshots_left_out.items()):
         at = left_out_at.get(repo_name)
         if at is not None:
@@ -574,6 +592,14 @@ def _report_snapshot_coverage(result: Any) -> None:
                 "  %s  %s  (%d pack(s) not on a disc)",
                 snap.snapshot_id[:8], snap.time, snap.missing_packs,
             )
+        if repo_name in retired:
+            logger.warning(
+                "  '%s' is retired: no stage takes its packs, so no later "
+                "disc carries these snapshots either. To burn them, run "
+                "'lcsas repo activate %s', stage and burn, then run 'lcsas "
+                "repo retire %s' again.", repo_name, repo_name, repo_name,
+            )
+            continue
         logger.warning(
             "  Their packs are not staged yet (held back by --min-fill or "
             "--max-volumes, or not selected by --repo); a later 'lcsas "

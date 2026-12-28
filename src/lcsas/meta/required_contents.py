@@ -41,6 +41,11 @@ Two levels (issue #367):
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
 # The six approved rust triples — single source of truth.  Mirrored into
 # `_bundle_tier1_binaries.tier1_map` (which also carries the short-arch
 # directory + exe name) and the recovery-hardening test.
@@ -55,6 +60,14 @@ APPROVED_TARGETS: tuple[str, ...] = (
 
 # Windows targets carry .exe suffixes; everything else is bare.
 _WINDOWS_TARGETS = frozenset({"x86_64-pc-windows-gnu"})
+
+# The package combine_shares.py imports, beside it at the disc root (#1224).
+KEYSHARE_PATHS: tuple[str, ...] = tuple(
+    f"keyshare/{name}" for name in (
+        "__init__.py", "cards.py", "codec.py", "slip39.py", "wordlist.py",
+        "wordlist.txt",
+    )
+)
 
 # Root-level artifacts every complete meta disc must carry.  These live
 # outside recovery/ (so the recovery/ manifest never covers them; the
@@ -76,8 +89,15 @@ _ROOT_ARTIFACTS: tuple[str, ...] = (
     "restore.sh",
     "recovery/scripts/restore.sh",
     "restore.bat",
-    "tools",
+    *KEYSHARE_PATHS,
 )
+
+
+def has_older_keyshare(disc_root: Path) -> bool:
+    """Is this a disc from before #1224, whose combine_shares.py finds
+    ``keyshare`` under ``tools/lib/python3.X/``?  Such a disc restores,
+    so ``meta verify`` does not ask it for ``keyshare/`` at the root."""
+    return any(disc_root.glob("tools/lib/python*/keyshare/wordlist.txt"))
 
 
 def _tier1_exe(target: str) -> str:

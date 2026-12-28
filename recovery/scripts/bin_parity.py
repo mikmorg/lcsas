@@ -16,14 +16,25 @@ with the current toolchain -- those targets are listed in
 to prove they compile+link, but not byte-compared.  The exemption is printed
 loudly so it can never rot silently.
 
+TARGETS below is the one table of the shipped programs and how each is built
+(#1223): nothing else builds a file under ``recovery/bin/``.
+
 Pure stdlib; the heavy lifting is `make` invocations.
 
 Usage:
-    python3 recovery/scripts/bin_parity.py
-    make -C recovery bin-parity
+    python3 scripts/bin_parity.py                 rebuild and compare all
+    python3 scripts/bin_parity.py --only ARCH     only bin/ARCH/
+    python3 scripts/bin_parity.py --write         rebuild, and replace the
+                                                  files under bin/
+    make -C recovery bin-parity                   the CI gate
+    make -C recovery tier1-bins [ONLY=ARCH]       the same as --write
+
+It also works on a copy of a META disc's recovery/ folder, where bin/'s
+folders have the long platform names (TRIPLES) and there is no git.
 """
 from __future__ import annotations
 
+import argparse
 import filecmp
 import os
 import re
@@ -51,6 +62,18 @@ VENDOR_CFLAGS = (
 )
 
 
+# bin/'s folder names: ours, and the platform name `lcsas meta build` gives
+# the same folder on a META disc (tier1_map in src/lcsas/meta/builder.py).
+TRIPLES: dict[str, str] = {
+    "x86_64": "x86_64-unknown-linux-musl",
+    "aarch64": "aarch64-unknown-linux-musl",
+    "armv7": "armv7-unknown-linux-gnueabihf",
+    "x86_64-macos": "x86_64-apple-darwin",
+    "aarch64-macos": "aarch64-apple-darwin",
+    "x86_64-windows": "x86_64-pc-windows-gnu",
+}
+
+
 @dataclass(frozen=True)
 class Target:
     """One committed binary: how to rebuild it and where it lives in bin/."""
@@ -64,7 +87,11 @@ class Target:
 
     @property
     def committed(self) -> Path:
-        return BIN / self.arch / self.exe
+        short = BIN / self.arch / self.exe
+        on_disc = BIN / TRIPLES[self.arch] / self.exe
+        if not short.is_file() and on_disc.is_file():
+            return on_disc
+        return short
 
     @property
     def build_dir(self) -> Path:
@@ -75,8 +102,7 @@ class Target:
         return self.build_dir / self.exe
 
 
-# The committed-artifact matrix.  Mirrors the cross-build recipes in the
-# Makefile (bin/<arch>/lcsas-restore, keyshare-arches, macos, windows).
+# Every shipped program: what it is built for, and how.
 TARGETS: list[Target] = [
     # ── Linux musl (byte-reproducible) ──
     Target("x86_64", "lcsas-restore", "x86_64-linux-musl", static=True),
@@ -88,14 +114,14 @@ TARGETS: list[Target] = [
     Target("armv7", "lcsas-restore", "arm-linux-musleabihf", static=True),
     Target("armv7", "lcsas-shares", "arm-linux-musleabihf", static=True),
     Target("armv7", "lcsas-ecc", "arm-linux-musleabihf", static=True),
-    # ── macOS Mach-O (exempt; see BIN_PARITY_EXEMPT) ──
+    # ── macOS Mach-O (compared since #320) ──
     Target("x86_64-macos", "lcsas-restore", "x86_64-macos", static=False),
     Target("x86_64-macos", "lcsas-shares", "x86_64-macos", static=False),
     Target("x86_64-macos", "lcsas-ecc", "x86_64-macos", static=False),
     Target("aarch64-macos", "lcsas-restore", "aarch64-macos", static=False),
     Target("aarch64-macos", "lcsas-shares", "aarch64-macos", static=False),
     Target("aarch64-macos", "lcsas-ecc", "aarch64-macos", static=False),
-    # ── Windows PE (exempt; see BIN_PARITY_EXEMPT) ──
+    # ── Windows PE (compared since #320) ──
     Target(
         "x86_64-windows", "lcsas-restore.exe", "x86_64-windows-gnu",
         static=False, bin_ext=".exe",
@@ -151,7 +177,6 @@ def rebuild(t: Target) -> None:
         # Link-time strip removes musl's DWARF too (compile -g0 would not)
         # and makes output byte-identical across checkout path, ziglang
         # install path, and cache state (all three proven empirically).
-        # Keep in sync with the Makefile cross recipes + recovery/build.py.
         args.append("LDFLAGS=-static -Wl,--strip-debug")
     elif "windows" in t.zig_target:
         # PE (#320 promotion): zig's per-run debug-directory checksum lived
@@ -183,7 +208,60 @@ class Result:
     missing: list[str] = field(default_factory=list)
 
 
-def main() -> int:
+def uncommitted_changes(paths: list[str]) -> str | None:
+    """git's list of uncommitted changes under *paths* (relative to
+    recovery/), "" when there are none.  None when git cannot say: it is
+    not installed, or it tracks nothing there (a copy taken off a META
+    disc, even one inside some other checkout)."""
+    def git(*args: str) -> str | None:
+        try:
+            proc = subprocess.run(
+                ["git", "-C", str(RECOVERY), *args, "--", *paths],
+                capture_output=True, text=True, check=False,
+            )
+        except OSError:
+            return None
+        return proc.stdout.strip() if proc.returncode == 0 else None
+
+    if not git("ls-files"):
+        return None
+    return git("status", "--porcelain")
+
+
+def write(targets: list[Target]) -> int:
+    """Rebuild *targets* and put them in bin/, in place of what is there."""
+    changed = 0
+    for t in targets:
+        rel = f"{t.arch}/{t.exe}"
+        print(f"[bin-parity] rebuild {rel} (-target {t.zig_target})")
+        rebuild(t)
+        dest = t.committed
+        if dest.is_file() and filecmp.cmp(t.rebuilt, dest, shallow=False):
+            print(f"[bin-parity] same    {rel}")
+            continue
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(t.rebuilt, dest)
+        changed += 1
+        print(f"[bin-parity] WROTE   {rel}")
+    print(f"[bin-parity] {changed} of {len(targets)} file(s) under bin/ "
+          "changed; commit them with the source change")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Rebuild the shipped tier-1 programs and compare them "
+                    "with the files under recovery/bin/.")
+    parser.add_argument(
+        "--only", metavar="ARCH", choices=sorted(TRIPLES),
+        help="only this target: " + ", ".join(sorted(TRIPLES)))
+    parser.add_argument(
+        "--write", action="store_true",
+        help="replace the files under bin/ with the rebuilt ones")
+    args = parser.parse_args(argv)
+    targets = [t for t in TARGETS if args.only in (None, t.arch)]
+    if args.write:
+        return write(targets)
     exempt = load_exempt()
     result = Result()
 
@@ -197,7 +275,7 @@ def main() -> int:
                 f"committed target. Known: {sorted(known)}"
             )
 
-    for t in TARGETS:
+    for t in targets:
         rel = f"{t.arch}/{t.exe}"
         if not t.committed.is_file():
             result.missing.append(rel)
@@ -219,18 +297,16 @@ def main() -> int:
             result.mismatches.append(rel)
             print(
                 f"[bin-parity] STALE   {rel}  committed binary != clean "
-                f"rebuild -- regenerate it (see the Makefile cross-build "
-                f"recipe for {t.arch})"
+                f"rebuild -- take it from this run's artifact, or rebuild "
+                f"it with `make -C recovery tier1-bins ONLY={t.arch}`"
             )
 
     # Catch locally-rebuilt-but-uncommitted drift in the tracked bins.
-    git_dirty = subprocess.run(
-        ["git", "status", "--porcelain", "recovery/bin"],
-        cwd=RECOVERY.parent,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
+    git_dirty = uncommitted_changes(
+        ["bin"] if args.only is None else [f"bin/{args.only}"])
+    if git_dirty is None:
+        print("[bin-parity] not a git checkout: uncommitted changes were "
+              "not looked for")
 
     print("")
     if result.exempt_seen:
@@ -258,9 +334,10 @@ def main() -> int:
 
     if failed:
         return 1
-    n_gated = len(TARGETS) - len(result.exempt_seen)
+    n_gated = len(targets) - len(result.exempt_seen)
+    tree = "" if git_dirty is None else ", working tree clean"
     print(f"[bin-parity] PASS: {n_gated} target(s) byte-identical to source, "
-          f"{len(result.exempt_seen)} exempt, working tree clean")
+          f"{len(result.exempt_seen)} exempt{tree}")
     return 0
 
 

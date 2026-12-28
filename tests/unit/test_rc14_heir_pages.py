@@ -3,8 +3,9 @@
 - #1029 item 3: they say "META disc", as the scripts and the cards do
   (CONTEXT.md), not "meta disc".
 - #969: ``ENV_VARS.txt`` marks the variables a restore never needs (test
-  only, developer only, internal), and the quick reference of knobs you
-  may set leaves them out; ``restore_auto.sh`` says that it serves an
+  only, internal), and the quick reference of knobs you may set leaves
+  them out; #1226: a variable only a developer sets is described in
+  tests/recovery_hardening/README.md, not on the disc; ``restore_auto.sh`` says that it serves an
   archive whose backup sets share one password.
 """
 
@@ -51,10 +52,12 @@ NOT_FOR_A_RESTORE = {
     "LCSAS_INTERACTIVE": "tests",
     "LCSAS_NO_RELOCATE": "tests",
     "LCSAS_ALLOW_NO_PACK_SEARCH": "tests",
-    "LCSAS_BLIND_ACK_COST": "developers",
-    "LCSAS_RECOVERY_CACHE": "developers",
-    "LCSAS_OPTIONAL_ARCHES": "developers",
 }
+#: No restore program reads these (#1226): described for developers in
+#: the hardening tests' README, and nowhere on the META disc.
+DEVELOPER_ONLY = ("LCSAS_BLIND_ACK_COST", "LCSAS_RECOVERY_CACHE",
+                  "LCSAS_OPTIONAL_ARCHES")
+DEVELOPER_PAGE = REPO_ROOT / "tests" / "recovery_hardening" / "README.md"
 INTERNAL = ("LCSAS_RELOCATED", "LCSAS_RESUME", "LCSAS_ANOTHER_PASS",
             "LCSAS_META_IMAGE",
             "LCSAS_PROC_MOUNTS", "LCSAS_SHELL_TRACE")
@@ -84,7 +87,7 @@ def test_env_vars_marks_what_a_restore_never_needs() -> None:
         assert re.search(rf"^{name}\n", internal, re.MULTILINE), name
         assert "do not set manually" in " ".join(_entry(internal, name).split()), name
     # The list near the top names every one of them.
-    top = _section(text, "TEST-ONLY, DEVELOPER AND INTERNAL VARIABLES")
+    top = _section(text, "TEST-ONLY AND INTERNAL VARIABLES")
     for name in (*NOT_FOR_A_RESTORE, *INTERNAL):
         assert name in top, name
 
@@ -92,10 +95,28 @@ def test_env_vars_marks_what_a_restore_never_needs() -> None:
 def test_env_vars_quick_reference_of_knobs_leaves_them_out() -> None:
     text = ENV_VARS.read_text(encoding="utf-8")
     knobs = _section(text, "QUICK REFERENCE (knobs you may set)")
-    rest = _section(text, "QUICK REFERENCE (test-only and developer variables")
+    rest = _section(text, "QUICK REFERENCE (test-only variables")
     for name in NOT_FOR_A_RESTORE:
         assert not re.search(rf"^{name}\s", knobs, re.MULTILINE), name
         assert re.search(rf"^{name}\s", rest, re.MULTILINE), name
+
+
+def test_developer_variables_are_described_off_the_disc() -> None:
+    """#1226: the heir's page spent two sections on them, and called the
+    list in LCSAS_OPTIONAL_ARCHES space-separated; the test that reads it
+    splits on commas."""
+    heir = ENV_VARS.read_text(encoding="utf-8")
+    page = DEVELOPER_PAGE.read_text(encoding="utf-8")
+    rows = {m.group(1): m.group(0) for m in re.finditer(
+        r"^\| `(LCSAS_\w+)` \|.*$", page, re.MULTILINE)}
+    for name in DEVELOPER_ONLY:
+        assert name not in heir, name
+        assert name in rows, name
+    assert "tests/recovery_hardening/README.md" in heir
+    assert "comma-separated" in rows["LCSAS_OPTIONAL_ARCHES"]
+    reader = (REPO_ROOT / "tests" / "recovery_hardening"
+              / "test_meta_bundling_completeness.py").read_text(encoding="utf-8")
+    assert 'os.environ.get("LCSAS_OPTIONAL_ARCHES", "").split(",")' in reader
 
 
 def test_restore_auto_says_it_serves_one_password_archives() -> None:

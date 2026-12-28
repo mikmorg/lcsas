@@ -93,6 +93,10 @@ _STAGE_FORCE = ("lcsas: lcsas stage --force was removed: to abort a session "
                 "abort ID (lcsas session list shows the IDs); add --dry-run "
                 "to see what it would do first")
 
+_NO_ZSTD = ("lcsas: lcsas meta build --allow-no-zstd was removed: the META "
+            "disc no longer carries the zstandard package, so nothing about "
+            "it can be missing; leave the option out")
+
 
 @pytest.mark.parametrize(
     ("argv", "line"),
@@ -109,6 +113,7 @@ _STAGE_FORCE = ("lcsas: lcsas stage --force was removed: to abort a session "
         (["stage", "--clean", "--force"], _STAGE_FORCE),
         (["stage", "--clean", "--session", "S", "--force"], _STAGE_FORCE),
         (["stage", "--force"], _STAGE_FORCE),
+        (["meta", "build", "--output", "/x", "--allow-no-zstd"], _NO_ZSTD),
     ],
 )
 def test_a_removed_flag_exits_2_saying_what_to_do(

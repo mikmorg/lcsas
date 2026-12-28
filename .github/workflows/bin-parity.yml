@@ -40,6 +40,7 @@ on:
       - 'recovery/bin/**'
       - 'recovery/Makefile'
       - 'recovery/TOOLCHAIN'
+      - '.github/requirements/ziglang.txt'
       - 'recovery/BIN_PARITY_EXEMPT'
       - 'recovery/scripts/bin_parity.py'
       - '.github/workflows/bin-parity.yml'
@@ -72,6 +73,7 @@ jobs:
           recovery/bin/**
           recovery/Makefile
           recovery/TOOLCHAIN
+          .github/requirements/ziglang.txt
           recovery/BIN_PARITY_EXEMPT
           recovery/scripts/bin_parity.py
           .github/workflows/bin-parity.yml
@@ -114,9 +116,10 @@ jobs:
           python-version: "3.11"
 
       - name: Install the pinned zig toolchain
-        # Install exactly the version pinned in recovery/TOOLCHAIN
-        # (e.g. "ziglang==0.16.0"), so byte-identity is meaningful.
-        run: pip install "$(cat recovery/TOOLCHAIN)"
+        # The version in recovery/TOOLCHAIN, by hash, so byte-identity is
+        # meaningful.
+        run: |
+          pip install --no-deps --only-binary :all: --require-hashes -r .github/requirements/ziglang.txt
 
       - name: Rebuild-and-diff committed binaries
         run: make -C recovery bin-parity

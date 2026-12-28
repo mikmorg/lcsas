@@ -138,8 +138,9 @@ class EccMissingError(StagingError):
     """The ISO does not carry the RS03 error correction just added (#1098)."""
 
 
-def check_rs03_augmented(path: Path, data_bytes: int, label: str) -> None:
-    """Refuse an ISO that RS03 augmentation did not really augment.
+def rs03_problem(path: Path, data_bytes: int) -> str | None:
+    """Why the ISO at *path* does not carry the RS03 error correction just
+    added to it, or None when it does.
 
     *data_bytes* is the ISO's size just before ``augment_iso``.  An
     augmented image is exactly :func:`smallest_fitting_medium_bytes` of
@@ -156,13 +157,20 @@ def check_rs03_augmented(path: Path, data_bytes: int, label: str) -> None:
         with open(path, "rb") as f:
             f.seek(sectors * RS03_SECTOR_BYTES)
             header = f.read(len(RS03_HEADER_MAGIC))
-    if size == expected and header == RS03_HEADER_MAGIC:
+    if size != expected:
+        return (f"it is {size:,} bytes, not the {expected:,} RS03 makes of a "
+                f"{data_bytes:,}-byte image")
+    if header != RS03_HEADER_MAGIC:
+        return "it has no RS03 header after the ISO data"
+    return None
+
+
+def check_rs03_augmented(path: Path, data_bytes: int, label: str) -> None:
+    """Refuse a staged ISO that RS03 augmentation did not really augment
+    (:func:`rs03_problem`)."""
+    problem = rs03_problem(path, data_bytes)
+    if problem is None:
         return
-    problem = (
-        f"it is {size:,} bytes, not the {expected:,} RS03 makes of a "
-        f"{data_bytes:,}-byte image" if size != expected
-        else "it has no RS03 header after the ISO data"
-    )
     raise EccMissingError(
         f"Volume {label}: error correction was added to its ISO, but {problem}. "
         f"The disc would have no protection against bit-rot. The volume "

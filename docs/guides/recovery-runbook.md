@@ -67,9 +67,8 @@ that's the recovery toolchain.  If you have more than one
 with these data discs; if its tools fail, use the one
 burned closest in date to your data discs.
 
-> The META disc is the smallest one in your stack (~50–200 MB).
-> Don't confuse it with the data discs (each one ~25 GB on BD25
-> production media).
+> Tell the discs apart by their labels: the META disc's is
+> `LCSAS_META`.  It can be the same kind of disc as the data discs.
 
 ---
 
@@ -432,7 +431,7 @@ ships fallback paths:
   failure only fails that set (#801).  The legacy Bash drivers
   (`restore_legacy.sh`, `restore-auto.sh`) were retired in #689.
 - **Direct invocation of the upstream rustic binary** at
-  `tools/bin/rustic-static`.  Requires you to manually assemble
+  `recovery/bin/<arch>/rustic-static`.  Requires you to manually assemble
   the pack tree (see [troubleshooting.md](../TROUBLESHOOTING.md#manual-pack-assembly-last-resort-tier-3-fallback)).
 - **Tier 3, the Python reader (`python_reader.py`)** (slowest:
   about 8 MB/s for photos and 1 MB/s for text with an OpenSSL on the
@@ -448,7 +447,7 @@ ships fallback paths:
   system without links, are listed there too but do not change the
   exit code (see `recovery/docs/RESTORE.txt`, "ITEMS NOT RESTORED").
 
-All four are documented in `recovery/docs/` on the META disc.
+All three are documented in `recovery/docs/` on the META disc.
 
 ---
 

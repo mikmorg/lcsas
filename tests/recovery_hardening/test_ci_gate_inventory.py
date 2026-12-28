@@ -140,8 +140,8 @@ GATES: dict[tuple[str, str], Where] = {
         "test.yml", "recovery-hardening",
         r"fetch_upstream\.sh --manifest[\s\S]*LCSAS_RECOVERY_CACHE=\$RUNNER_TEMP/"),
     ("env:LCSAS_META_BUILT_DIR", "recovery_hardening"): HandOnly(
-        "set by `make meta-gate` (fetch-recovery + build-recovery: network "
-        "and the zig/qemu toolchains), run by hand on the lab VM"),
+        "set by `scripts/release_gate.sh meta`, run by hand before a release "
+        "(it needs every pinned upstream file, about 600 MB)"),
     ("env:LCSAS_KEYSHARE_EXE", "recovery_hardening"): NotAGate(
         "points the wine test at another lcsas-shares.exe; the committed one "
         "is the default, and wine is the gate"),
@@ -161,10 +161,6 @@ GATES: dict[tuple[str, str], Where] = {
     ("module:shamir_mnemonic", "recovery_hardening"): Runs(
         "test.yml", "recovery-hardening",
         r"--require-hashes[\s\\]*-r \.github/requirements/shamir-mnemonic\.txt"),
-    ("module:ziglang", "integration"): HandOnly(
-        "the test job does not install the ziglang module; bin-parity.yml "
-        "cross-builds the six targets with the pinned zig instead.  Run "
-        "test_recovery_orchestration.py by hand after `pip install ziglang`"),
     ("module:pty", "integration"): NotAGate("standard library (POSIX)"),
     ("module:sqlite3", "recovery_hardening"): NotAGate("standard library"),
     ("module:test_e2e", "recovery_hardening"): NotAGate(
@@ -233,9 +229,9 @@ GATES: dict[tuple[str, str], Where] = {
         "runners have a non-root user with passwordless sudo"),
     ("tool:setfacl", "recovery_hardening"): OnRunner(),
     ("tool:tmux", "recovery_hardening"): OnRunner(),
+    ("tool:unzip", "recovery_hardening"): OnRunner(),
     ("tool:mkfs.vfat", "recovery_hardening"): OnRunner(),
     ("tool:docker", "recovery_hardening"): OnRunner(),
-    ("tool:python3", "integration"): OnRunner(),
     ("tool:openssl", "unit"): OnRunner(),
     ("tool:openssl", "integration"): OnRunner(),
     ("tool:pwsh", "integration"): OnRunner(),

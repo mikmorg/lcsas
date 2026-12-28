@@ -140,7 +140,10 @@ class TestBurnIsoReadBack:
         assert not out.exists() or not list(out.iterdir())
         text = " ".join(capsys.readouterr().out.split())
         assert "did not show the disc it has just burned" in text
-        assert "Short read" in text
+        # #1303: no tray step was made, so no word of a truncated burn.
+        assert (f"just burned: it shows only {32 * _SECTOR:,} bytes of it"
+                ) in text
+        assert "truncated" not in text
         assert "That does not say the disc is bad" in text
         assert ("Open and close the tray, wait until the drive is quiet, "
                 "then run the same command again with --verify-only added"
@@ -322,6 +325,7 @@ class TestVerifyOnly:
         assert receipt["device_sha256"] is None
         text = " ".join(capsys.readouterr().out.split())
         assert "Verify: FAIL" in text
+        assert "(truncated burn?)" in text  # #1303: a real failure
         assert "did not show the disc" not in text
 
     def test_a_drive_that_shows_no_disc_has_checked_nothing(
@@ -472,6 +476,44 @@ class TestTrayCycle:
         assert "Reading the disc once more ..." in text
         assert "Verify: PASS" in text
         assert "did not show the disc it has just burned" not in text
+
+    def test_the_tray_step_does_not_call_the_disc_truncated(
+        self, tmp_path, iso, tray, monkeypatch, capsys,
+    ):
+        """#1303: the drive still shows the blank's size, so the first
+        read ends early.  The normal tray step says that, not "truncated
+        burn?"; a disc that ends early after the step still gets it."""
+        from lcsas.cli.commands import burn as burn_cmd
+
+        done, _state = tray
+        device = tmp_path / "drive.img"
+        device.write_bytes(iso.read_bytes()[: 32 * _SECTOR])
+
+        def loaded(dev: str) -> bool:
+            done.append(f"close {dev}")
+            device.write_bytes(iso.read_bytes())
+            return True
+
+        monkeypatch.setattr("lcsas.burn.operator.close_tray", loaded)
+        with _drive():
+            assert _run(iso, device, tmp_path / "receipts") == 0
+        text = " ".join(capsys.readouterr().out.split())
+        assert (f"does not show the new disc yet (it shows only "
+                f"{32 * _SECTOR:,} bytes of it)") in text
+        assert "some drives need the tray opened and closed first" in text
+        assert "truncated" not in text
+        assert "Verify: PASS" in text
+
+        # Still short after the tray step: the full words.
+        monkeypatch.setattr("lcsas.burn.operator.close_tray", lambda _d: True)
+        monkeypatch.setattr(burn_cmd, "_RELOAD_WAIT_S", 0.0)
+        device.write_bytes(iso.read_bytes()[: 32 * _SECTOR])
+        with _drive():
+            assert _run(iso, device, tmp_path / "again") == 1
+        text = " ".join(capsys.readouterr().out.split())
+        assert "(truncated burn?)" in text.split("Reading the disc once more")[1]
+        assert "(truncated burn?)" not in text.split(
+            "Reading the disc once more")[0]
 
     def test_it_waits_until_the_drive_shows_the_disc(self, tmp_path, iso, tray):
         """After the tray cycle the drive shows nothing for the first two

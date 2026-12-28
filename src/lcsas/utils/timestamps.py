@@ -24,6 +24,7 @@ sorts before ``T``, and offsets differ), so:
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 
 
@@ -53,6 +54,17 @@ def parse_utc(value: object) -> datetime | None:
 #: A date this far ahead of the clock was not made by a clock that was
 #: right; less may be the difference between two computers.
 AHEAD_SLACK = timedelta(days=1)
+
+
+def days_since_oldest(
+    values: Iterable[object], now: datetime | None = None,
+) -> int | None:
+    """Whole days since the oldest of *values*, 0 for a future one; None
+    when none of them can be read."""
+    dates = [d for v in values if (d := parse_utc(v)) is not None]
+    if not dates:
+        return None
+    return max(0, ((now or datetime.now(UTC)) - min(dates)).days)
 
 
 def is_ahead(value: object, now: datetime | None = None) -> bool:

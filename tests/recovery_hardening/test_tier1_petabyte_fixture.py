@@ -89,7 +89,7 @@ def test_repo_with_300_key_files_does_not_crash(tmp_path: Path) -> None:
     """
     bin_path = _find_bin()
     if bin_path is None:
-        pytest.skip("no lcsas-restore binary; run `lcsas recovery build --arch host`")
+        pytest.skip("no lcsas-restore binary; run `lcsas recovery build`")
 
     repo = tmp_path / "repo"
     keys_dir = repo / "keys"
@@ -140,7 +140,7 @@ def test_repo_with_3000_index_files_does_not_crash(tmp_path: Path) -> None:
     """
     bin_path = _find_bin()
     if bin_path is None:
-        pytest.skip("no lcsas-restore binary; run `lcsas recovery build --arch host`")
+        pytest.skip("no lcsas-restore binary; run `lcsas recovery build`")
 
     repo = tmp_path / "repo"
     keys_dir = repo / "keys"

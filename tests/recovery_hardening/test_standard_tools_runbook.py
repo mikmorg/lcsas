@@ -45,6 +45,22 @@ def test_runbook_restic_restore_command_matches_verified_form() -> None:
     assert "--target" in _TEXT
 
 
+def test_runbook_gives_rustic_its_own_command() -> None:
+    """#1224 (meta-heir-docs-8): the page said rustic "accepts the exact
+    same commands" as restic.  It has no --target and no --no-lock, does
+    not read RESTIC_PASSWORD, and is called rustic-static on the disc.
+    The form here is the one restore_with_tier2 (_diff_helpers.py) and
+    test_restore_instructions_run.py run."""
+    assert "exact same commands" not in _TEXT
+    assert "take the same commands" not in _TEXT
+    part = _TEXT.split("OR WITH RUSTIC", 1)[1].split("If restic or rustic", 1)[0]
+    command = " ".join(ln.strip().rstrip("\\").strip() for ln in part.splitlines()
+                       if ln.startswith("    "))
+    assert command == (
+        'recovery/bin/<your-machine>/rustic-static -r "$REPO" '
+        "--password-file /tmp/repo.pw restore latest /tmp/restored")
+
+
 def test_runbook_reassembly_matches_on_disc_layout() -> None:
     """Step 2 must reference the real on-disc layout: a data/ pack tree plus
     per-repo metadata/<id>/{index,snapshots,keys,config}."""

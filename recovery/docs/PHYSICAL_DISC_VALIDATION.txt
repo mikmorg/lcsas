@@ -46,11 +46,19 @@ PREREQUISITES (the human running this needs)
   - Free space for the staged image and for the disc images of steps
     4 and 5: each is as big as the disc, and a repair needs room for
     one more copy (RESTORE.txt, "REPAIRING A DAMAGED DISC").
+  - Free space for the restores, in the home folder.  With --fill 92
+    (STEP 1) the photos set fills the disc: each restore of it takes
+    nearly the disc's size, and its pack cache as much again while it
+    runs.  Steps 3 to 5 keep four restores of photos: about five times
+    the disc's size.  About twice is enough when you delete each
+    restore folder once its verify_restore.py has passed (in STEP 5,
+    once its result is in the run log).
   - Optional: GNU ddrescue, for the second image in step 4.
   - For STEP 4W: a Windows 10 or 11 computer that reads the disc
     (the same drive will do), with a disc-imaging program (ImgBurn
     is one: free, not open-source), Python 3, and free space of
-    twice the disc's size on one drive.
+    three times the disc's size on drive C: (the image, the restored
+    files and the pack cache).
 
 PROCEDURE
 
@@ -74,9 +82,13 @@ PROCEDURE
   STEP 1 -- BUILD A REAL VOLUME WITH THE DRILL KIT
     From <checkout>, with <kit> an empty folder outside it:
 
-      python3 tests/e2e/drill_kit/build_kit.py --real-media --media BD25 --workdir <kit>
+      python3 tests/e2e/drill_kit/build_kit.py --real-media --media BD25 --fill 92 --workdir <kit>
 
-    Give the media type of your blank discs to --media.  --real-media
+    Give the media type of your blank discs to --media.  --fill 92 adds
+    test files until the data takes 92% of the disc's room for it, so
+    the outer part of the disc, where burns fail first, is tested too.
+    <kit> then needs free space of about four times the disc's size.
+    --real-media
     backs up the corpus once and stages one burn session on that
     media, with its RS03 ECC, and does not record it as burned.  It
     writes <kit>/manifest.json, the ground truth every restore below
@@ -105,9 +117,7 @@ PROCEDURE
     repository, not on this disc).  It is made after the burn, so it
     holds this backup's snapshot:
 
-      lcsas --config <kit>/drill.toml meta build --project-root <checkout> --output <kit>/meta-tree
-      lcsas --config <kit>/drill.toml meta verify --strict <kit>/meta-tree
-      xorriso -as mkisofs -r -J -joliet-long -iso-level 3 -V LCSAS_META -o <kit>/LCSAS_META.iso <kit>/meta-tree
+      lcsas --config <kit>/drill.toml meta build --project-root <checkout> --output <kit>/meta-tree --iso <kit>/LCSAS_META.iso
       lcsas --config <kit>/drill.toml burn-iso <kit>/LCSAS_META.iso
 
   STEP 3 -- RESTORE FROM THE PHYSICAL DISC, AS AN HEIR
@@ -168,16 +178,15 @@ PROCEDURE
 
   WHERE TO DAMAGE A DISC (STEPS 4 AND 5)
     A disc is written from the centre outward, and only as far as the
-    image goes: first the data, then the RS03 parity after it.  The
-    image of a --real-media kit is far smaller than the disc (with
-    the default corpus about 500 MB of data, padded with parity to
-    about 0.7 GB; ls -l the ISO the kit staged under <kit>/staging/).
-    On a BD25 it fills a ring only about 2 mm wide, starting about
-    24 mm from the centre, just outside the clear hub; the rest of the
-    disc is blank.  On the data side the written ring is usually a
-    slightly different shade from the blank disc beyond it.  Damage that ring, its inner part
-    most of all: that is the data, the outer part of the ring is
-    parity.  Damage beyond the ring hits blank disc: the disc reads
+    image goes: first the data, then the RS03 parity after it.  With
+    --fill 92 that is almost the whole disc: the written ring starts
+    about 24 mm from the centre, just outside the clear hub, and ends
+    near the edge.  The outer part of it is parity.  Without --fill
+    the default corpus is about 500 MB of data (0.7 GB with parity; ls
+    -l the ISO the kit staged under <kit>/staging/), which on a BD25 is
+    a ring only about 2 mm wide.  On the data side the written ring is
+    usually a slightly different shade from the blank disc beyond it.
+    Damage that ring, its inner part most of all.  Damage beyond the ring hits blank disc: the disc reads
     as before, --check-disc finds no damage, and the step has tested
     nothing.  Note in the run log where the damage is (how far from
     the centre) and how much of the ring it covers.

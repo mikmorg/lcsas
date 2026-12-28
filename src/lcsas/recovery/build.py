@@ -3,9 +3,12 @@
 Wraps ``recovery/Makefile`` so the Python orchestrator can:
 
 * Build the host-arch lcsas-restore binary on demand.
-* Cross-compile for additional architectures when toolchains exist.
+* Run its test suite.
 * Verify reproducibility.
 * Compute a MANIFEST.sha256 over the produced artifacts.
+
+The binaries the meta disc ships are not built here: their one table of
+targets and flags is ``recovery/scripts/bin_parity.py`` (#1223).
 
 The recovery toolchain is otherwise self-contained: it has no Python
 imports.  This module is the *only* bridge from the orchestrator into
@@ -16,7 +19,6 @@ from __future__ import annotations
 
 import hashlib
 import os
-import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -39,30 +41,6 @@ class RecoveryBuilder:
         Root of the standalone ``recovery/`` tree (containing the
         Makefile, src/, vendored/, etc.).
     """
-
-    # The six approved tier-1 targets (APPROVED_TARGETS in
-    # lcsas.meta.required_contents); nothing else is built.
-    SUPPORTED_ARCHES = (
-        "x86_64", "aarch64", "armv7",
-        "x86_64-windows",
-        "x86_64-macos", "aarch64-macos",
-    )
-
-    # Arches that target Windows -- binaries get .exe suffix, build via zig cc.
-    _WINDOWS_ARCHES = ("x86_64-windows",)
-    # Arches that target macOS -- build via `zig cc -target <arch>-macos`,
-    # produce Mach-O executables, no -static (macOS forbids it).
-    _MACOS_ARCHES = ("x86_64-macos", "aarch64-macos")
-
-    # Per-arch default cross-compiler.  Most musl-cross-make
-    # toolchains follow the <arch>-linux-musl-gcc pattern, but
-    # armv7 uses the hardfloat EABI variant (musleabihf) so the
-    # naming differs.  The owner can always override with --cc.
-    _DEFAULT_CC = {
-        "x86_64":  "x86_64-linux-musl-gcc",
-        "aarch64": "aarch64-linux-musl-gcc",
-        "armv7":   "armv7-linux-musleabihf-gcc",
-    }
 
     def __init__(self, recovery_dir: Path) -> None:
         self._dir = recovery_dir.resolve()
@@ -98,109 +76,6 @@ class RecoveryBuilder:
         return RecoveryArtifacts(
             arch=arch,
             lcsas_restore=build / "lcsas-restore",
-        )
-
-    def cross_build(self, arch: str, cc: str | None = None,
-                    verbose: bool = False) -> RecoveryArtifacts:
-        """Cross-compile lcsas-restore for ``arch``.
-
-        For Linux arches (x86_64, aarch64, armv7), ``cc``
-        defaults to the canonical musl-cross-make prefix for that
-        target (``x86_64-linux-musl-gcc`` for most; armv7 uses the
-        hardfloat variant ``armv7-linux-musleabihf-gcc``).  The
-        binary is statically linked.  Override with ``--cc`` if
-        your toolchain ships a different prefix or you want to use
-        ``zig cc`` (e.g. ``--cc "zig cc -target armv7-linux-musleabihf"``).
-
-        For Windows (x86_64-windows), the Makefile's dedicated
-        ``bin/x86_64-windows/lcsas-restore.exe`` rule is invoked (which
-        shells out to ``zig cc -target x86_64-windows-gnu``); the
-        binary has a ``.exe`` suffix.
-
-        For macOS arches (x86_64-macos, aarch64-macos), Phase 21.12
-        uses ``zig cc -target <arch>-macos`` (no Apple SDK required —
-        zig bundles enough libSystem definitions to link Mach-O
-        executables for both Apple Silicon and Intel).  Binary has
-        no extension.
-        """
-        if arch not in self.SUPPORTED_ARCHES:
-            raise ValueError(f"unsupported arch: {arch}")
-
-        is_windows = arch in self._WINDOWS_ARCHES
-        is_macos = arch in self._MACOS_ARCHES
-
-        env = os.environ.copy()
-        env.setdefault("SOURCE_DATE_EPOCH", "1735689600")
-
-        if is_windows or is_macos:
-            # Both Windows and macOS use a dedicated Makefile target
-            # that encodes the zig cc invocation.  Windows binaries
-            # get .exe; macOS binaries don't.  Linker flags differ
-            # (macOS can't use -static); the Makefile target handles
-            # that internally.
-            exe_name = "lcsas-restore.exe" if is_windows else "lcsas-restore"
-            target = f"bin/{arch}/{exe_name}"
-            out = subprocess.run(
-                ["make", "-C", str(self._dir), target],
-                env=env, capture_output=not verbose, text=True, check=False,
-            )
-            if out.returncode != 0:
-                raise RuntimeError(
-                    f"cross-build {arch} failed (rc={out.returncode}):\n"
-                    f"{out.stderr if not verbose else ''}"
-                )
-            bin_dir = self._dir / "bin" / arch
-            exe = bin_dir / exe_name
-            if not exe.is_file():
-                raise RuntimeError(f"expected {exe} not produced")
-            return RecoveryArtifacts(
-                arch=arch,
-                lcsas_restore=exe,
-            )
-
-        # ── Linux cross-compile path ─────────────────────────────────
-        cc = cc or self._DEFAULT_CC.get(arch, f"{arch}-linux-musl-gcc")
-        # Honor multi-token CCs (e.g. "zig cc -target armv7-linux-musleabihf");
-        # only the first token is the binary to probe for.
-        cc_binary = cc.split()[0]
-        if shutil.which(cc_binary) is None:
-            raise FileNotFoundError(f"cross compiler not on PATH: {cc_binary}")
-
-        out = subprocess.run(
-            ["make", "-C", str(self._dir), "clean"],
-            env=env, check=False, capture_output=True, text=True,
-        )
-        out = subprocess.run(
-            [
-                "make", "-C", str(self._dir), "all",
-                f"CC={cc}",
-                f"BUILD=build/{arch}",
-                # --strip-debug (#408): keep release cross-builds free of
-                # machine paths (zig's musl DWARF embeds the ziglang install
-                # dir + comp dirs) so output is byte-reproducible anywhere.
-                # Keep in sync with recovery/Makefile + bin_parity.py.
-                "LDFLAGS=-static -Wl,--strip-debug",
-            ],
-            env=env, capture_output=not verbose, text=True, check=False,
-        )
-        if out.returncode != 0:
-            raise RuntimeError(
-                f"cross-build {arch} failed (rc={out.returncode}):\n"
-                f"{out.stderr if not verbose else ''}"
-            )
-
-        # Copy into bin/<arch>/.
-        bin_dir = self._dir / "bin" / arch
-        bin_dir.mkdir(parents=True, exist_ok=True)
-        build = self._dir / "build" / arch
-        src = build / "lcsas-restore"
-        if src.exists():
-            shutil.copy2(str(src), str(bin_dir / "lcsas-restore"))
-            os.chmod(str(bin_dir / "lcsas-restore"), 0o755)
-
-        return RecoveryArtifacts(
-            arch=arch,
-            lcsas_restore=bin_dir / "lcsas-restore",
         )
 
     def run_tests(self, verbose: bool = False) -> bool:

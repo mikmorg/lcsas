@@ -1,4 +1,4 @@
-.PHONY: dev lint typecheck test-unit test-integration test-e2e test-recovery-hardening test-tier3-qemu test-all gate coverage coverage-floor clean blind-restore blind-restore-x5 blind-restore-variants blind-restore-single-key blind-restore-split-2of5 blind-restore-split-docs blind-restore-mixed-split blind-restore-split-alike blind-restore-two-copies blind-restore-windows blind-restore-teardown fetch-recovery verify-recovery build-recovery gen-catalogue audit-gate shell-coverage verify-burn-e2e meta-gate shellcheck
+.PHONY: dev lint typecheck test-unit test-integration test-e2e test-recovery-hardening test-tier3-qemu test-all gate coverage coverage-floor clean blind-restore blind-restore-single-key blind-restore-split-2of5 blind-restore-split-docs blind-restore-mixed-split blind-restore-split-alike blind-restore-two-copies blind-restore-windows blind-restore-teardown fetch-recovery verify-recovery gen-catalogue audit-gate shell-coverage verify-burn-e2e shellcheck
 
 # Default target: lint + typecheck + every test level ending with the
 # recovery-hardening gate.  `make` with no args runs the full build
@@ -11,12 +11,13 @@ dev:
 lint:
 	ruff check src/ tests/ scripts/
 
-# shellcheck lint for the recovery scripts an heir runs (#484).  The meta
-# disc's only restore driver is recovery/scripts/restore.sh since #689.  A
-# ratchet: fails on any finding not in scripts/shellcheck_baseline.txt, and
-# on a baseline entry that no longer matches (lower it when you fix one).
+# shellcheck lint for the recovery scripts an heir runs (#484), and for the
+# release gates, which no CI job runs (#1223).  The meta disc's only restore
+# driver is recovery/scripts/restore.sh since #689.  A ratchet: fails on any
+# finding not in scripts/shellcheck_baseline.txt, and on a baseline entry
+# that no longer matches (lower it when you fix one).
 shellcheck:
-	python3 scripts/shellcheck_gate.py recovery/scripts/*.sh
+	python3 scripts/shellcheck_gate.py recovery/scripts/*.sh scripts/release_gate.sh
 
 lint-fix:
 	ruff check --fix src/ tests/ scripts/
@@ -130,8 +131,6 @@ blind-restore:
 		echo "       on every commit.  To proceed, re-invoke with:" >&2; \
 		echo "" >&2; \
 		echo "         LCSAS_BLIND_ACK_COST=1 make blind-restore" >&2; \
-		echo "" >&2; \
-		echo "       For repeated stress-testing, see make blind-restore-x5." >&2; \
 		exit 1; \
 	fi
 	sudo tests/e2e/cdemu_blind_restore/setup.py
@@ -152,25 +151,6 @@ blind-restore:
 		fi; \
 		exit $$rc
 
-# Stress / flakiness gate.  Runs the blind agent N times in
-# sequence; fails if any run fails.  Use before declaring a
-# product-UX change "shipped".  Cost: ~5× normal blind-restore.
-blind-restore-x5:
-	@if [ "$$LCSAS_BLIND_ACK_COST" != "1" ]; then \
-		echo "ERROR: blind-restore-x5 runs 5 blind agents (about USD 1-4 in all)." >&2; \
-		echo "       Re-invoke with LCSAS_BLIND_ACK_COST=1 to proceed." >&2; \
-		exit 1; \
-	fi
-	@for i in 1 2 3 4 5; do \
-		echo "=== blind-restore-x5 attempt $$i/5 ==="; \
-		$(MAKE) blind-restore || { \
-			echo "FAIL on attempt $$i" >&2; exit 1; \
-		}; \
-		$(MAKE) blind-restore-teardown; \
-		[ "$$i" -lt 5 ] && { echo "=== throttle: sleeping 300s before next attempt ==="; sleep 300; } || true; \
-	done
-	@echo "blind-restore-x5: 5/5 PASS"
-
 blind-restore-teardown:
 	sudo tests/e2e/cdemu_blind_restore/teardown.sh
 
@@ -185,54 +165,15 @@ BLIND_ENV_VARS := LCSAS_BLIND_TMPDIR LCSAS_BLIND_KEEP_RUN LCSAS_BLIND_KEEP_DAYS 
 	LCSAS_VARIANT_XFAIL BLIND_MODEL MAX_TURNS CDEMU_USER
 BLIND_SUDO = sudo env $(foreach v,$(BLIND_ENV_VARS),$(if $(filter environment command,$(origin $(v))),'$(v)=$(subst ','\'',$(value $(v)))'))
 
-# Adversarial blind-restore variants (issue #214).  Loops the blind
-# test through fixtures that force each recovery-cascade fallback
-# path or stress an unusual repository topology.  Currently shipping 5
-# variants:
-#
-#   tier1-missing        — meta lacks lcsas-restore; since rc16 restore.sh
-#                          restores with tier 2, putting the set together
-#                          from the discs by their pack list (#1231; up to
-#                          rc15 it fell to tier 3: promoted out of XFAIL
-#                          2026-06-15, issue #227).
-#   tier1-tier2-missing  — meta lacks tier-1, tier-2 and the bundled restic,
-#                          and the agent's PATH has no restic or rustic;
-#                          tier 3 takes over (promoted cycle 9, 2026-05-28).
-#   single-tenant        — only the alpha repository exists; exercises the
-#                          no-prompt fast path (promoted cycle 8).
-#   5-tenant             — alpha + bravo + charlie + delta + echo;
-#                          stress-tests the repository-selection prompt
-#                          (promoted cycle 7).
-#   no-catalog           — every data disc lacks catalog.db; forces
-#                          the hash-only swap-prompt path (promoted
-#                          cycle 7).
-#
-# XFAIL set lives in the ledger tests/e2e/cdemu_blind_restore/XFAIL.list
-# (GATE-06); run_variant.sh reads it.  Each variant is one blind run
-# (real API spend: USD 0.12-0.54 a variant in the rc9 sweep, logged in
-# docs/development/recovery/READINESS_CHECKLIST.txt); remove a variant's
-# line from the ledger once a full score (15/15 today) has been recorded
-# (a full score while still listed is a strict XPASS — run_variant.sh
-# exits 1 to force the cleanup).
-#
-# Cost: five blind runs per full sweep.  The default run measured
-# USD 0.2-0.7 on haiku (2026-10).
-blind-restore-variants:
-	@if [ "$$LCSAS_BLIND_ACK_COST" != "1" ]; then \
-		echo "ERROR: blind-restore-variants spawns 5 real Claude sub-agents (real API spend)." >&2; \
-		echo "       Re-invoke with LCSAS_BLIND_ACK_COST=1 to proceed." >&2; \
-		exit 1; \
-	fi
-	@for v in tier1-missing tier1-tier2-missing single-tenant 5-tenant no-catalog; do \
-		echo "=== variant: $$v ==="; \
-		$(BLIND_SUDO) bash tests/e2e/cdemu_blind_restore/run_variant.sh $$v \
-		    || { echo "FAIL: variant $$v" >&2; exit 1; }; \
-		$(MAKE) blind-restore-teardown; \
-	done
-	@echo "blind-restore-variants: all variants PASS"
+# The blind variants are described in run_variant.sh.  Before a release all
+# of them run, with `scripts/release_gate.sh sweep`; the targets below run
+# one each.  The variants expected to fail are in
+# tests/e2e/cdemu_blind_restore/XFAIL.list (GATE-06), which run_variant.sh
+# reads; a full score while still listed there fails too, so that the
+# line is removed.
 
 # Password-split (key-escrow plan) Phase 3 blind variants.  Each is one
-# blind run (same cost guard as blind-restore-variants).
+# blind run (same cost guard as blind-restore).
 #
 #   blind-restore-single-key  — K3.1: explicit unsplit-password baseline
 #                               (alias of default; plaintext password).
@@ -360,39 +301,3 @@ THRESHOLD ?= 88
 # touches the tier-1 C binary.  See recovery/docs/AUDIT.md.
 audit-gate:
 	$(MAKE) -C recovery audit-gate THRESHOLD=$(THRESHOLD)
-
-# Cross-build the tier-1 lcsas-restore binary for every approved target
-# (host, Linux x86_64/aarch64/armv7, Windows x86_64, macOS x86_64/arm64)
-# via `RecoveryBuilder.cross_build` (`zig cc` or `<arch>-linux-musl-gcc`).
-# Requires zig or musl-cross toolchains on PATH.  Skip targets you
-# can't build by overriding LCSAS_RECOVERY_ARCHES.
-build-recovery:
-	@arches="$${LCSAS_RECOVERY_ARCHES:-host x86_64 aarch64 armv7 x86_64-windows x86_64-macos aarch64-macos}"; \
-	for a in $$arches; do \
-		echo "==> lcsas recovery build --arch $$a"; \
-		lcsas recovery build --arch "$$a" || exit 1; \
-	done
-	@# Also (re)build the lcsas-shares SLIP-0039 combiner for all 6
-	@# approved tier-1 targets, so rebuilding a split password stays
-	@# python-free everywhere and the bins don't drift from source.
-	@echo "==> make -C recovery keyshare-arches"
-	$(MAKE) -C recovery keyshare-arches
-
-# RST-05 release-prep gate: provision the full per-target binary set
-# (upstream rustic/python + tier-1 lcsas-restore + keyshare), build a
-# meta disc, and prove it satisfies the required-contents contract via
-# both the build gate (no --allow-incomplete, so complete is required)
-# and `meta verify`.
-# Fails if any required artifact is absent.  Requires the zig/qemu
-# toolchains + network for fetch-recovery.  CI wiring (tags/scheduled) is
-# owned by the GATE plans; this target is the reusable entry point.
-META_GATE_DIR ?= $(shell mktemp -d /var/tmp/lcsas-meta-gate.XXXXXX)
-meta-gate: fetch-recovery build-recovery
-	@echo "==> lcsas meta build --output $(META_GATE_DIR)"
-	lcsas meta build --output "$(META_GATE_DIR)"
-	@echo "==> lcsas meta verify --strict $(META_GATE_DIR)"
-	lcsas meta verify --strict "$(META_GATE_DIR)"
-	@echo "==> built meta disc satisfies required-contents contract"
-	LCSAS_META_BUILT_DIR="$(META_GATE_DIR)" pytest \
-		tests/recovery_hardening/test_meta_bundling_completeness.py::test_built_meta_volume_satisfies_required_contents -v
-	@echo "meta-gate PASSED"

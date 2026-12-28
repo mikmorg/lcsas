@@ -20,9 +20,10 @@ A snapshot that needs a pack held back by the minimum fill or
 location carries the pack, even when another collection's discs hold
 it. For a repository the collection does not hold (its discs carry
 every repository's metadata), a disc at any location still counts, as
-before: those discs could not restore it alone anyway. Consolidation
-(`lcsas consolidate --execute`) does not apply this rule: the discs it
-makes may name snapshots, and pack-list labels, that need another
+before: those discs could not restore it alone anyway. `lcsas
+consolidate --collection NAME --execute` follows the rule too (#1302).
+`lcsas consolidate --execute` without `--collection` does not: the discs
+it makes may name snapshots, and pack-list labels, that need another
 location's discs, even when its `--location` is a collection's.
 
 A collection chooses which repositories' **packs** go to a location. It
@@ -88,6 +89,7 @@ repos        = ["family"]
 | `min_fill_pct` | no | 0 to 100. A last volume filled less than this is not staged; its packs wait. Default: 0 (no minimum: the last volume is staged however full). |
 | `max_volumes` | no | 1 or more. Stage at most this many volumes per run; the rest of the packs wait for the next run ([stage-and-burn.md](stage-and-burn.md#staging-space-and---max-volumes)). `--max-volumes` overrides it. Default: no limit. |
 | `fill_last_volume` | no | `true` or `false`. Fill the space left on the last volume with extra copies of packs the location already has ([below](#extra-copies-on-the-last-disc)). `--fill` and `--no-fill` override it. Default: `[defaults] fill_last_volume`, which is `true` when it is not set. |
+| `verify_days` | no | 1 to 36500. `lcsas status` warns of a disc kept at the location that was not read for this many days. Default: 365. For discs offsite, `1095` is the three years of the [owner schedule](verify-and-audit.md#when-the-server-has-no-drive). Of two collections at one location the shorter time counts, and one without the key counts as 365. |
 
 The location's name is printed on the estate card and on the discs, so
 register an offsite location under a neutral name (`offsite`, not the
@@ -105,8 +107,9 @@ collection has no location or no repositories, names a repository with
 no `[repos.<name>]` table, has an unknown media type, both `media_type`
 and `media_types`, a `media_types` list that is empty, names a type
 twice or names a test type (`TEST_TINY`, `TEST_SMALL`) beside real
-ones, a minimum fill outside 0 to 100, a `max_volumes` below 1, or a `fill_last_volume` that is not `true` or
-`false`. The error names the collection and the key.
+ones, a minimum fill outside 0 to 100, a `max_volumes` below 1, a
+`verify_days` outside 1 to 36500, or a `fill_last_volume` that is not
+`true` or `false`. The error names the collection and the key.
 
 **Source refs:** `load_config`, `_load_collections`,
 `_collection_media_types`, `CollectionConfig`
@@ -218,6 +221,12 @@ are, the discs at Bank_Box do not restore the newest backup. Stage them
 with 'lcsas stage --collection bank', then burn.
 ```
 
+When the oldest of those packs was recorded more than 180 days ago, the
+line is a `WARNING:` in place of `Next:` and says not to wait for more data
+(#1302, `PACK_WAIT_DAYS` in `src/lcsas/constants.py`; it is not a config
+key). For a collection with a minimum fill the command it names then has
+`--partial`.
+
 A collection with a minimum fill also gets "add --partial to stage it
 now". The packs are counted by the stage's own rule, so packs on a volume
 staged for the location that waits for its disc are not counted: `status`
@@ -226,6 +235,18 @@ everything; "Nothing waits to be staged or burned" is not printed then.
 The warning for packs on only one disc does not say to burn the same
 volumes at the other location when the config has collections: each
 collection has its own volumes, media type and backup sets.
+
+`lcsas burn --location` does not refuse a disc of another collection's
+volumes: a volume may have discs anywhere. It warns once, before the first
+blank and in `--dry-run`, when a collection is kept at that location and
+the volumes were staged for the location of another one, and names the
+stage of the location's own volumes. `lcsas catalog import-receipts` says
+the same of a disc it recorded there. Neither warns for a location no
+collection keeps, or for a volume that has or had another disc recorded
+there, in service or not (#1302, `other_collection_text` in
+`src/lcsas/burn/next_step.py`). With collections, a good burn does not end
+with the command that burns the same session for another location: it names
+the stage of the other collections.
 
 A pack can also have two discs at one location and none at the other: the
 extra copies on a stage's last disc do that. `status` warns of those apart
@@ -280,7 +301,9 @@ anything, when:
 A stage without `--collection` while the config has collections uses the
 `[defaults]` media type, every repository and no minimum fill; it says so
 and names the command that applies the collection (#1299). A stage with
-`--for-location` for a location no collection names says nothing.
+`--for-location` for a location no collection names says nothing, and
+neither does one whose `--repo` names only repositories that location's
+collection does not list.
 
 The same holds after a disc fails, is lost or is destroyed: `lcsas
 status`, `lcsas disc`, `lcsas burn` and `lcsas catalog import-receipts`
@@ -290,6 +313,21 @@ collection with a minimum fill the command they name ends in `--partial`:
 a replacement is often below that fill, and without the flag the stage
 would stage nothing. It also stages new packs that were waiting for a
 fuller disc.
+
+A disc at `Bank_Box` may hold a repository that no collection of that
+location lists: it was staged without `--collection`, or the `repos` list
+was made shorter since. The collection's stage never takes that
+repository's packs, so these commands name the collection only for the
+repositories it lists (#1302, `src/lcsas/config/restage.py`). For the
+others they name
+
+```bash
+lcsas stage --for-location Bank_Box --repo work --media <media type>
+```
+
+with the media type for you to fill in. When a disc held both kinds, both
+commands are named, one after the other. If that repository is no longer
+meant to be at `Bank_Box`, leave its stage out.
 
 Then burn the session for the same location:
 
@@ -352,6 +390,14 @@ anything is staged:
 ```text
 Not staging the last volume: it would hold 3 pack(s), 2,100,000,000 bytes: 9.9% of a MDISC25 volume's pack space (21,166,659,993 bytes), below the minimum fill of 90%. Its packs wait for a later stage. Until it is staged and burned, the discs at Bank_Box do not restore the newest backup. Either wait for more data and run 'lcsas stage --collection bank' again, or pass --partial to stage it now: lcsas stage --collection bank --partial
 WARNING: until those packs are staged and burned too, the discs at Bank_Box hold no backup at all of backup set 'family'.
+```
+
+When the oldest pack of the held-back volume was recorded more than 180 days
+ago, the stage does not offer to wait (#1302). It is a warning, not a
+refusal: the volume is held back all the same, and this stages it:
+
+```text
+... Until it is staged and burned, the discs at Bank_Box do not restore the newest backup. Its oldest pack was recorded 200 days ago, more than the 180 days a pack should wait for a disc: do not wait for more data. Stage it now: lcsas stage --collection bank --partial
 ```
 
 To name those backup sets, a dry run and a stage that stages nothing
@@ -496,7 +542,7 @@ output of plain `lcsas status` is unchanged.
   "partial_sessions": [],
   "needs_reburn": [],
   "single_disc_packs": 0,
-  "stale_discs": {"count": 0, "older_than_days": 365},
+  "stale_discs": {"count": 0, "older_than_days": 365, "older_than_days_at": {"Bank_Box": 1095, "Home_Shelf": 365}},
   "stage_running": null,
   "password_changed": [],
   "lost_discs": [],
@@ -504,7 +550,10 @@ output of plain `lcsas status` is unchanged.
   "staged_before_split": [],
   "split_drift": [],
   "unregistered_tables": [],
-  "unchecked_tables": []
+  "unchecked_tables": [],
+  "packs_to_stage": 6,
+  "retired_packs_on_no_disc": [],
+  "estate_card_out_of_date": null
 }
 ```
 
@@ -624,6 +673,24 @@ output of plain `lcsas status` is unchanged.
   and the text output says "(for a location not known)". Name the
   location when you burn it:
   `lcsas burn --session ID --location <location>`.
+- `stale_discs` counts the discs that were not read for too long:
+  `older_than_days` days, or for a location in `older_than_days_at` the
+  days given there: the `verify_days` of its collection, else 365
+  (#1302). With `--older-than-days N` that number holds for every
+  location and `older_than_days_at` is empty.
+- `packs_to_stage` is how many packs are on no disc and on no staged
+  volume, less those of a retired repository, which no stage takes
+  (#1227). The text output's last lines name the stage for them.
+- `retired_packs_on_no_disc` lists each retired repository with packs on
+  no disc in service and on no staged volume, as `{"repository": NAME,
+  "packs": N, "bytes": N}` (#1217): a backup was made after `lcsas repo
+  retire`, or every disc with those packs is gone. No stage takes them;
+  the text output's warning says how to burn them.
+- `estate_card_out_of_date` is null, or the sentence the text output
+  prints when the printed estate card no longer matches the archive, or
+  when none was printed since the first burn (#1044). Print the card
+  again with `lcsas estate card`. It is null too when `status` reads no
+  config: half of the card comes from it.
 - `format` is 1. It changes only when a field changes meaning or is
   removed. New fields can appear without a change.
 
@@ -679,6 +746,9 @@ Exit codes of `stage --collection`, for a script:
 
 - `[covered]` Config loading, value types, unknown keys and the
   collection checks: `tests/unit/test_collections.py::TestConfig`.
+- `[covered]` The 180 days a pack may wait (#1302):
+  `tests/unit/test_pack_wait_1302.py`.
+- `[covered]` `verify_days` (#1302): `tests/unit/test_verify_days_1302.py`.
 - `[covered]` `config check` against the catalog (unknown location,
   unregistered or retired repository, missing password file, no
   catalog): `::TestConfigCheckCatalog`.

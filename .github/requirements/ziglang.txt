@@ -1,0 +1,15 @@
+# The zig compiler that builds recovery/bin, pinned for CI by hash (#1223).
+#
+# bin-parity.yml and the recovery-hardening job (test.yml) install it with
+#   pip install --no-deps --only-binary :all: --require-hashes -r <this file>
+# The version is the one in recovery/TOOLCHAIN: change both together
+# (tests/unit/test_bin_parity_1223.py compares them).  The hashes are the
+# wheels' sha256 on PyPI (https://pypi.org/pypi/ziglang/0.16.0/json), in
+# this order: Linux x86_64 and aarch64, macOS arm64 and x86_64, Windows
+# x86_64.
+ziglang==0.16.0 \
+    --hash=sha256:9fcda73f62b851dd72a54b710ad40a209896db14cfb13649e62191243556342b \
+    --hash=sha256:e27d409812b11e0fb89ed0200cf2e55b6464d43f9461553104e4a4f9a94a1fd5 \
+    --hash=sha256:b61e5413c49508d9d62e5dcea543e3af491594154d74a00ff52f84ed508260cc \
+    --hash=sha256:18e14f6b25678d7b7c65708c82501ee6090fe39ed5c783477d56267af1fa5629 \
+    --hash=sha256:089a16a4eb5a2f45151993342f8fabad24ff1a0723dc146642895c29208a3939

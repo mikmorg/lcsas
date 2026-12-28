@@ -18,7 +18,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import NamedTuple
 
@@ -732,6 +732,7 @@ def find_stale_copies(
     conn: sqlite3.Connection,
     older_than_days: int = 365,
     *,
+    days_at: Mapping[str, int] | None = None,
     now: datetime | None = None,
 ) -> list[tuple[str, str, str | None]]:
     """ACTIVE discs whose ``last_verified_at`` is NULL or too old.
@@ -740,6 +741,8 @@ def find_stale_copies(
     ``(label, location, last_verified_at)`` tuples, never-verified
     (NULL) first, then oldest first.  Discs of DEPRECATED/DESTROYED
     volumes are excluded — those discs are already out of service.
+    *days_at* gives a location its own number of days in place of
+    *older_than_days* (#1302: offsite discs are read less often).
 
     A date in the future counts as too old (#1216): one of the clocks was
     wrong, so nobody can tell from it when the disc was read.  Reading
@@ -751,20 +754,27 @@ def find_stale_copies(
     """
     if now is None:
         now = datetime.now(UTC)
-    cutoff = (now - timedelta(days=older_than_days)).isoformat()
+
+    def cutoff(days: int) -> str:
+        return (now - timedelta(days=days)).isoformat()
+
+    own = sorted((days_at or {}).items())
+    since = (f"CASE vc.location {'WHEN ? THEN ? ' * len(own)}ELSE ? END"
+             if own else "?")
     ahead = (now + AHEAD_SLACK).isoformat()
     rows = conn.execute(
-        """SELECT v.label, vc.location, vc.last_verified_at
+        f"""SELECT v.label, vc.location, vc.last_verified_at
            FROM volume_copies vc JOIN volumes v USING (volume_id)
            WHERE vc.status = 'ACTIVE'
              AND v.status NOT IN ('DEPRECATED', 'DESTROYED')
              AND (julianday(vc.last_verified_at) IS NULL
-                  OR julianday(vc.last_verified_at) < julianday(?)
+                  OR julianday(vc.last_verified_at) < julianday({since})
                   OR julianday(vc.last_verified_at) > julianday(?))
            ORDER BY vc.last_verified_at IS NOT NULL,
                     julianday(vc.last_verified_at), v.label, vc.location,
                     vc.id""",
-        (cutoff, ahead),
+        (*(x for place, days in own for x in (place, cutoff(days))),
+         cutoff(older_than_days), ahead),
     ).fetchall()
     return [
         (r["label"], r["location"], r["last_verified_at"]) for r in rows

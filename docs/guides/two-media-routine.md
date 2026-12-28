@@ -104,8 +104,8 @@ What the stages print:
 - **When to answer that with `--partial`.** Let it wait when nothing
   presses: a part-empty 100 GB disc is the price. Stage it now with
   `--partial` when you are about to visit `offsite` anyway; when the
-  `offsite is behind` line of `lcsas status` shows an oldest pack older
-  than the limit you set yourself (six months is a fair one); after a
+  `offsite is behind` line of `lcsas status` is a `WARNING` (its oldest
+  pack has waited more than 180 days; the stage says so too); after a
   password change; and when it replaces a disc that failed or is lost.
   After a `--partial` stage of `offsite`, stage `home` again too if it has
   anything new, so that it stays the last one staged.
@@ -376,6 +376,14 @@ How often is in the
 [owner schedule](../workflows/verify-and-audit.md#when-the-server-has-no-drive):
 every disc at home once a year, the offsite discs on each visit and at least
 every three years. That page also says how long a disc takes.
+
+`lcsas status` warns of a disc that was not read for 365 days. So that it
+does not name the offsite discs each year, add one line to the offsite
+collection's table in `lcsas.toml`, on the server:
+
+```toml
+verify_days = 1095
+```
 
 1. On the server, list the discs, the ones never read or read longest ago
    first:

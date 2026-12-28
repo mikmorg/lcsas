@@ -120,6 +120,19 @@ _REMOVED_FLAGS: dict[tuple[str, ...], dict[str, str]] = {
         "--repo": "a burn session burns every volume it was staged "
                   "with; choose the repositories with lcsas stage --repo",
     },
+    # #1224: the META disc carries no zstandard package any more.
+    ("meta", "build"): {
+        "--allow-no-zstd": "the META disc no longer carries the zstandard "
+                           "package, so nothing about it can be missing; "
+                           "leave the option out",
+    },
+    # #1223: bin_parity.py is the one builder of the shipped binaries.
+    ("recovery", "build"): {
+        "--arch": "it builds for this computer only; the META disc's "
+                  "binaries are the committed ones in recovery/bin/, "
+                  "rebuilt with make -C recovery tier1-bins",
+        "--cc": "for another compiler, use make -C recovery CC=...",
+    },
     ("restore", "from-disc"): {
         "--skip-verify": "the Python reader checks every blob it reads; "
                          "there is no check to skip",
@@ -371,9 +384,11 @@ def build_parser() -> argparse.ArgumentParser:
                           action="store_true", default=False,
                           help="List discs never verified or not "
                                "verified within the threshold.")
-    status_p.add_argument("--older-than-days", type=int, default=365,
+    status_p.add_argument("--older-than-days", type=int, default=None,
                           help="Staleness threshold in days for --stale-discs "
-                               "and the summary warning (default: 365).")
+                               "and the summary warning, for every location "
+                               "(default: the verify_days of the location's "
+                               "collection, else 365).")
     status_mode.add_argument("--media-batch", type=str, default=None,
                           metavar="NAME",
                           help="List every disc from this media batch, "
@@ -392,6 +407,11 @@ def build_parser() -> argparse.ArgumentParser:
                                "volumes waiting to be burned per location. "
                                "For scripts; see docs/workflows/"
                                "collections.md.")
+    status_p.add_argument("--volumes", action="store_true", default=False,
+                          help="List every volume. Without it an archive of "
+                               "more than 30 volumes shows counts and only "
+                               "the volumes that need something. --json "
+                               "always lists every volume.")
 
     # --- burn ---
     burn_p = subparsers.add_parser("burn", help="Burn staged ISOs to disc.")
@@ -1045,6 +1065,15 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Media type for the consolidated volumes "
                              "(default: media_type in [defaults] of "
                              "lcsas.toml; MDISC100 with no config).")
+    cons_p.add_argument("--collection", type=str, default=None,
+                        metavar="NAME",
+                        help="Consolidate for the collection NAME: its "
+                             "location and its media type (the largest of a "
+                             "media_types list). With --all: only the "
+                             "VERIFIED volumes whose discs in service are "
+                             "all at that location; the others that have a "
+                             "disc there are named. Not with --location or "
+                             "--media-type.")
     cons_p.add_argument("--execute", action="store_true", default=False,
                         help="Stage the active packs on new volumes (without "
                              "deprecating the source volumes); burn them "
@@ -1257,22 +1286,22 @@ def build_parser() -> argparse.ArgumentParser:
         help="Output directory for the meta disc.",
     )
     meta_build.add_argument(
+        "--iso", type=Path, default=None, metavar="FILE",
+        help=(
+            "Also make the ISO image to burn. Once the build is complete "
+            "and has passed the checks of 'lcsas meta verify --strict', "
+            "write it to FILE with the label LCSAS_META and with RS03 error "
+            "correction, and print its SHA-256. Needs xorriso and "
+            "dvdisaster, and about 5 GB free beside FILE."
+        ),
+    )
+    meta_build.add_argument(
         "--project-root", type=Path, default=None,
         help=(
             "LCSAS source checkout to build from (default: the checkout "
             "of the running LCSAS code). It must be that checkout, or the "
             "disc would mix two source trees: run PYTHONPATH=DIR/src "
             "python3 -m lcsas meta build --project-root DIR."
-        ),
-    )
-    meta_build.add_argument(
-        "--allow-no-zstd", action="store_true",
-        help=(
-            "Build even if the native 'zstandard' package is missing on "
-            "this host. The bundled pure-Python zstd decoder still enables "
-            "tier-3 restore of compressed repositories (slower); without this flag "
-            "the build fails loud so the missing fast path is not a "
-            "surprise."
         ),
     )
     meta_build.add_argument(
@@ -1290,9 +1319,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--allow-incomplete", action="store_true",
         help=(
             "Permit a meta disc missing per-target binaries or root "
-            "restore artifacts (single-arch developer builds). By default "
-            "the build fails loud and lists every missing artifact so an "
-            "incomplete meta disc never ships unnoticed."
+            "restore artifacts, or built from recovery/bin/ programs that "
+            "differ from the last commit (developer builds). By default "
+            "the build stops and names every such file, so a disc like "
+            "that never ships unnoticed."
         ),
     )
     meta_build.add_argument(
@@ -1371,27 +1401,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     rb = recovery_sub.add_parser(
         "build",
-        help="Build the recovery binaries for host or cross-target arch.",
-    )
-    rb.add_argument(
-        "--arch",
-        choices=(
-            "host",
-            # Linux musl targets (Phase 21.10.b + 21.11).
-            "x86_64", "aarch64", "armv7",
-            # Windows-gnu target via `zig cc` (Phase 21.10.b).
-            "x86_64-windows",
-            # macOS targets via `zig cc -target X-macos` (Phase 21.12).
-            "x86_64-macos", "aarch64-macos",
+        help="Build the recovery binaries for this computer.",
+        description=(
+            "Build the recovery binaries for this computer into "
+            "recovery/build/. The binaries a META disc carries are the "
+            "ones in recovery/bin/, which only "
+            "recovery/scripts/bin_parity.py writes."
         ),
-        default="host",
-        help="Target architecture (default: host).  Must be one of "
-             "`RecoveryBuilder.SUPPORTED_ARCHES`.",
-    )
-    rb.add_argument(
-        "--cc", type=str, default=None,
-        help="Override C compiler (default: cc for host, "
-             "<arch>-linux-musl-gcc for cross).",
     )
     # #1096: SUPPRESS, so the sub-flag does not overwrite the top-level
     # `lcsas -v recovery build` with False when it is not given here.

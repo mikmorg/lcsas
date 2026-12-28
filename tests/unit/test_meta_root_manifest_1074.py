@@ -273,8 +273,7 @@ def test_a_truncated_or_foreign_file_is_named(tmp_path: Path) -> None:
 
 @pytest.fixture(scope="module")
 def built(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """A real build(), less the ~200 MB tool bundling (one small file
-    stands in for tools/) and with an empty upstream cache."""
+    """A real build() with an empty upstream cache."""
     if not (REPO_ROOT / "recovery" / "scripts" / "restore.sh").is_file():
         pytest.skip("no recovery/ tree in this checkout")
     tmp = tmp_path_factory.mktemp("meta-1074")
@@ -283,15 +282,7 @@ def built(tmp_path_factory: pytest.TempPathFactory) -> Path:
         cache = tmp / "empty-cache"
         cache.mkdir()
         mp.setenv("LCSAS_RECOVERY_CACHE", str(cache))
-        builder = MetaVolumeBuilder(out, allow_no_dvdisaster_source=True)
-
-        def _no_tools() -> None:
-            (out / "tools" / "bin").mkdir(parents=True, exist_ok=True)
-            (out / "tools" / "lib").mkdir(parents=True, exist_ok=True)
-            (out / "tools" / "bin" / "rustic").write_bytes(b"stand-in\n")
-
-        mp.setattr(builder, "_bundle_tools", _no_tools)
-        builder.build()
+        MetaVolumeBuilder(out, allow_no_dvdisaster_source=True).build()
     return out
 
 
@@ -304,7 +295,7 @@ def test_the_root_manifest_lists_every_file_outside_recovery(
     listed = {r.removeprefix("./") for r in rows}
     for rel in ("restore.sh", "restore.bat", "python_reader.py",
                 "combine_shares.py", "START_HERE.txt", "VOLUME_INFO.txt",
-                "volume_info.json", "DISC_CARE.txt", "tools/bin/rustic",
+                "volume_info.json", "DISC_CARE.txt", "keyshare/wordlist.txt",
                 "source/README.md"):
         assert rel in listed, rel
     assert ROOT_MANIFEST not in listed
@@ -396,11 +387,11 @@ def test_strict_catches_missing_and_extra_root_files(
 ) -> None:
     out = _copy(built, tmp_path)
     (out / "combine_shares.py").unlink()
-    (out / "tools" / "stowaway").write_text("x")
+    (out / "keyshare" / "stowaway").write_text("x")
     assert _verify(out) == 1
     assert "MISSING  combine_shares.py  (MANIFEST.sha256 at the disc root)" in (
         caplog.text)
-    assert "EXTRA    tools/stowaway  (MANIFEST.sha256 at the disc root)" in (
+    assert "EXTRA    keyshare/stowaway  (MANIFEST.sha256 at the disc root)" in (
         caplog.text)
 
 

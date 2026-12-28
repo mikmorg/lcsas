@@ -140,13 +140,13 @@ ONGOING MAINTENANCE  (monthly, or after each burn session)
     rot, bad burns, or catalog drift before you need the data.
     HOW OFTEN: monthly.
 
-[ ] VOLUME COUNT CHECK — confirm the volume count in the catalog
-    matches physical disc inventory.  Run:
-      lcsas status
-    Compare "volumes: N burned" against the physical discs on the
-    shelf.  Investigate any gap.
-    Why: discs can be lost, mislabelled, or destroyed without being
-    marked DESTROYED in the catalog.  A silent gap discovered during
+[ ] DISC COUNT CHECK — confirm that the discs in the catalog are the
+    discs on the shelf.  For each location, run:
+      lcsas location discs <location>
+    Compare "Discs kept at <location>: N in service" and the labels
+    under it with the discs there.  Investigate any gap.
+    Why: a disc can be lost, mislabelled or destroyed without being
+    recorded with 'lcsas disc destroy'.  A silent gap discovered during
     an emergency restore costs time you don't have.
     HOW OFTEN: monthly, or after each burn session.
 
@@ -164,7 +164,7 @@ ONGOING MAINTENANCE  (monthly, or after each burn session)
     Why: a disc that is the only durable holder of packs is a single
     point of failure for every memory in them; without this review
     the first time you learn a disc mattered is after it has failed.
-    HOW OFTEN: monthly, alongside the volume count check above.
+    HOW OFTEN: monthly, alongside the disc count check above.
 
 [ ] DISC READABILITY SCAN — insert each disc in a SATA or USB BD
     drive and re-verify it against the catalog.
@@ -467,8 +467,8 @@ Windows double-click drill      Once per meta disc build / .bat change
 Password redundancy             At creation; re-confirm annually
 Full test-restore               At creation; see monthly cadence
 Monthly test-restore            Monthly
-Volume count check              Monthly / after a burn session
-Blast-radius review             Monthly, with the volume count check
+Disc count check                Monthly / after a burn session
+Blast-radius review             Monthly, with the disc count check
 Disc readability scan           Monthly, a twelfth of the discs
 Offsite copy check              After each burn session; monthly log
 Annual blind restore drill      Annually / after major change

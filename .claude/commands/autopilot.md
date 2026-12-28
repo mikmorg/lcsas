@@ -39,8 +39,8 @@ run to *landed* or *escalated*, never to half-done.
   tag waits for the green re-run.  If the lead is in doubt whether a
   red is the harness or the product, the owner decides.
 - **Committed binaries:** any `recovery/src/**` C change regenerates the
-  affected committed bins via the bin_parity recipe (drive
-  `bin_parity.rebuild` + copy, then `bin_parity.py` must PASS).
+  affected committed bins: `make -C recovery tier1-bins`, or the
+  bin-parity run's artifact; then `bin_parity.py` must PASS.
 - **Remotes:** after every master change, push `github` AND `origin`;
   delete the merged branch from both.
 - **Pace** (owner, 2026-11-20, for rc11 and later rcs):
@@ -52,8 +52,9 @@ run to *landed* or *escalated*, never to half-done.
     run (CDEmu, root, a real-binary spot check of the changed flow); CI's
     recovery-hardening, windows-e2e and audit-gate carry the rest.
   - Before a tag, skip the local `make gate` when CI is green on master's
-    merge commit. Keep the blind sweep (split-key-docs twice),
-    `verify-burn-e2e` and the meta disc build.
+    merge commit. Keep the steps of `scripts/release_gate.sh`: the
+    blind sweep (split-key-docs twice), the CDEmu tests, the META disc,
+    the kits and the image.
   - Memory and the home2 sync happen once per landed PR; tracker comments
     wait for the tag.
 - **Non-viable (escalate on sight, never attempt):** needs physical
