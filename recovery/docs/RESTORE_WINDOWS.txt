@@ -895,8 +895,9 @@ that is, is refused: its sets are not listed.  If every
 data disc you have is refused so, it is the META disc that is another
 archive's: use the one that was kept with these discs.  A disc
 whose sets were all retired (the META disc's
-metadata\RETIRED_SETS.txt names them) is this archive's: it is used,
-and the script says which disc each retired set is restored from.
+metadata\RETIRED_SETS.txt, or a newer data disc's, names them) is this
+archive's: it is used, and the script says which disc each retired
+set is restored from.
 See RESTORE.txt, "A WRONG OR MIXED-UP DISC".
 
 ────────────────────────────────────────────────────────────────────

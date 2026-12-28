@@ -1817,6 +1817,36 @@ def test_restore_bat_s_after_the_disc_came_out_reads_the_drives_again():
     assert code[w - 1] == "if not defined NEWEST_LABEL goto :eof"
 
 
+def test_restore_bat_keeps_the_retired_sets_a_newer_disc_names():
+    """#1218: a set retired after the META disc was built is still offered
+    from its copy, and the META disc's list cannot say it was retired.
+    The newest data disc's list is kept in a file of its own and read
+    after the META disc's.  A run that does not relocate reads it only
+    when it wrote it: in-place\\ may hold another run's.  Rows: "a set
+    retired since the META disc was built"."""
+    content = RESTORE_BAT.read_text()
+    code = _code(content)
+    i = code.index("call :merge_newest")
+    assert code[i - 1:i + 3] == [
+        "call :take_retired", "call :merge_newest",
+        "if defined OC_QUIT goto :newest_quit", "call :take_retired"]
+    take = _label_body(content, ":take_retired")
+    assert take[1:4] == ["if not defined NEWEST_ROOT goto :eof",
+                         'call :df_retires "!NEWEST_ROOT!"',
+                         "if not defined DR_OURS goto :eof"]
+    assert take[-2:] == ['set "RT_DISC=1"', "goto :eof"]
+    read = _label_body(content, ":retired_line")
+    first = read.index("call :retired_file")
+    kept = read.index('if defined RT_DISC if exist "%TOOLS%\\retired-from-disc.txt" '
+                      'set "RT_FILE=%TOOLS%\\retired-from-disc.txt"')
+    assert first < kept
+    assert read[kept - 1] == 'if defined LCSAS_RELOCATED set "RT_DISC=1"'
+    # A fresh tools folder has none, nor does the caller's environment.
+    fresh = code[code.index(":tools_cleared"):code.index('call :claim_tools "%TOOLS%"')]
+    assert any(ln.startswith("del ") and "retired-from-disc.txt" in ln for ln in fresh)
+    assert any(" RT_DISC)" in ln for ln in code)
+
+
 def test_restore_bat_no_disc_at_the_older_disc_question_gives_up_aloud():
     """D2-4: the third empty answer with no disc in went on silently
     (sharing the same-disc counter).  No-disc answers now count on their

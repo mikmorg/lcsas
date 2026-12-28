@@ -1233,9 +1233,9 @@ data disc in reach.  Three things can go wrong, and the script says so:
     told apart by their label's first word when the owner gave each
     archive its own label prefix.
     A disc whose backup sets were all retired later (the META disc's
-    metadata/RETIRED_SETS.txt names them) is this archive's: it is
-    used, and the script says which disc each retired set is
-    restored from:
+    metadata/RETIRED_SETS.txt, or a newer data disc's, names them)
+    is this archive's: it is used, and the script says which disc
+    each retired set is restored from:
         photos: retired after 2026-03-02.  Its backups are on the discs
         up to LCSAS_BD25_2026_0010.  To restore it,
         use LCSAS_BD25_2026_0010 as the newest data disc, or, if you do not

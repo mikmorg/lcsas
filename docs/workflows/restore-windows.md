@@ -367,6 +367,10 @@ layout) or several.
      it was. A set only on the META disc keeps its META copy. Never a
      union of `index\` or `snapshots\`. The disc's label goes into
      `merged-from.txt`; a later run never merges an older disc over it.
+   - `:take_retired` (#1218): when that disc's `RETIRED_SETS.txt` names a
+     set the META disc holds, the set was retired after the META disc was
+     built. The list is kept as `retired-from-disc.txt` beside the META
+     disc's, and `:retired_line` reads both.
 7. **The backup set** (section "Find the restic repository",
    `:choose_set`, #606). Candidates are folders with `keys\` and
    `index\`: legacy layouts first, then the merged copy, then this

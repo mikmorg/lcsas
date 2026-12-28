@@ -64,7 +64,7 @@ REM instead.  With this set, cmd does not look in the current folder.
 REM In this script's own scope only: every program started here gets it.
 set "NoDefaultCurrentDirectoryInExePath=1"
 REM The script's own state, never taken from the caller's environment.
-for %%V in (CACHE_SET_HERE ANOTHER_PASS STAYING_ON_DISC METADATA_SET_HERE PW_NOTE_SAID NEWEST_ROOT LIST_SNAPSHOTS OLDER_LABEL T1_HERE T1_BAD PW_ON_SCREEN) do set "%%V="
+for %%V in (CACHE_SET_HERE ANOTHER_PASS STAYING_ON_DISC METADATA_SET_HERE PW_NOTE_SAID NEWEST_ROOT LIST_SNAPSHOTS OLDER_LABEL T1_HERE T1_BAD PW_ON_SCREEN RT_DISC) do set "%%V="
 REM The ids of the backup sets restored in this run, and how many (#966).
 set "RESTORED_LIST= "
 set "RESTORED_N=0"
@@ -409,7 +409,7 @@ call :t2_clear "%TOOLS%\in-place"
 if exist "%TOOLS%\recovery\" rmdir /s /q "%TOOLS%\recovery" 2>nul
 if exist "%TOOLS%\metadata\" rmdir /s /q "%TOOLS%\metadata" 2>nul
 if exist "%TOOLS%\metadata-new\" rmdir /s /q "%TOOLS%\metadata-new" 2>nul
-del /f /q "%TOOLS%\catalog.db" "%TOOLS%\resume.cfg" "%TOOLS%\Resume LCSAS restore.bat" "%TOOLS%\merged-from.txt" "%TOOLS%\archive.txt" >nul 2>nul
+del /f /q "%TOOLS%\catalog.db" "%TOOLS%\resume.cfg" "%TOOLS%\Resume LCSAS restore.bat" "%TOOLS%\merged-from.txt" "%TOOLS%\retired-from-disc.txt" "%TOOLS%\archive.txt" >nul 2>nul
 
 REM .lcsas-tools first: the folder is the restore's own from now on.
 call :claim_tools "%TOOLS%"
@@ -890,8 +890,11 @@ echo  ^(Q then ENTER^) and start again with that disc in, unless the estate
 echo  card or this restore told you to start with another location's disc.
 :newest_said
 set "OC_QUIT="
+call :take_retired
 call :merge_newest
 if defined OC_QUIT goto :newest_quit
+REM Another disc may have been put in at the older-disc question.
+call :take_retired
 :newest_done
 
 REM ----- Find the restic repository ---------------------------------
@@ -3370,17 +3373,24 @@ if defined DF_RET if not defined DF_LIVE set "DF_ALLRET=1"
 if defined DF_OURS goto :eof
 if defined DF_ANY set "DF_FOREIGN=1"
 if not defined DF_FOREIGN goto :eof
-if not exist "%~1metadata\RETIRED_SETS.txt" goto :eof
-for /f "delims=" %%T in ('dir /ad /b "%DISC_ROOT_S%metadata" 2^>nul ^<nul') do if exist "%DISC_ROOT_S%metadata\%%T\keys\" call :df_retires "%~1" "%%T"
-if defined METADATA_SET_HERE for /f "delims=" %%T in ('dir /ad /b "%TOOLS%\metadata" 2^>nul ^<nul') do if exist "%TOOLS%\metadata\%%T\keys\" call :df_retires "%~1" "%%T"
+call :df_retires "%~1"
+if defined DR_OURS set "DF_FOREIGN="
 goto :eof
 :df_retires
-REM %~1 = a disc root, %~2 = the id of one of this archive's sets: not
-REM foreign when a line of the disc's list starts with that id.  Read as
+REM %~1 = a disc root.  DR_OURS = 1 when its retired-set list names a set
+REM that the META disc, or its copy in the tools folder, holds.
+set "DR_OURS="
+if not exist "%~1metadata\RETIRED_SETS.txt" goto :eof
+for /f "delims=" %%T in ('dir /ad /b "%DISC_ROOT_S%metadata" 2^>nul ^<nul') do if exist "%DISC_ROOT_S%metadata\%%T\keys\" call :df_retires_one "%~1" "%%T"
+if defined METADATA_SET_HERE for /f "delims=" %%T in ('dir /ad /b "%TOOLS%\metadata" 2^>nul ^<nul') do if exist "%TOOLS%\metadata\%%T\keys\" call :df_retires_one "%~1" "%%T"
+goto :eof
+:df_retires_one
+REM %~1 = a disc root, %~2 = the id of one of this archive's sets:
+REM DR_OURS when a line of the disc's list starts with that id.  Read as
 REM :retired_line reads this archive's own list.
 for /f "tokens=1 delims=|" %%A in ('findstr /c:"%~2|" "%~1metadata\RETIRED_SETS.txt" 2^>nul ^<nul') do (
     set "DF_A=%%A"
-    if "!DF_A!"=="%~2" set "DF_FOREIGN="
+    if "!DF_A!"=="%~2" set "DR_OURS=1"
 )
 goto :eof
 :df_one
@@ -3399,7 +3409,8 @@ goto :eof
 REM RT_FILE = this archive's retired-set list, metadata\RETIRED_SETS.txt
 REM (#992): the META disc's (or its copy in the tools folder), else the
 REM newest data disc's, merged into the tools folder; nothing when there
-REM is none (discs made before the list existed).
+REM is none (discs made before the list existed).  What a newer data
+REM disc's list adds to it is in retired-from-disc.txt (:take_retired).
 set "RT_FILE="
 if exist "%DISC_ROOT_S%metadata\RETIRED_SETS.txt" set "RT_FILE=%DISC_ROOT_S%metadata\RETIRED_SETS.txt"
 if defined RT_FILE goto :eof
@@ -3418,14 +3429,26 @@ set "RT_HIT="
 set "RT_LABEL="
 set "RT_DATE="
 call :retired_file
-if not defined RT_FILE goto :eof
+if defined RT_FILE call :retired_find "%~1"
+if defined RT_HIT goto :retired_found
+REM Not in it: the list a newer data disc gave (:take_retired), in this
+REM run or, relocated, in the stopped run this one carries on.
+set "RT_FILE="
+if defined LCSAS_RELOCATED set "RT_DISC=1"
+if defined RT_DISC if exist "%TOOLS%\retired-from-disc.txt" set "RT_FILE=%TOOLS%\retired-from-disc.txt"
+if defined RT_FILE call :retired_find "%~1"
+if defined RT_HIT goto :retired_found
+goto :eof
+:retired_find
+REM %~1 = the id looked for in RT_FILE.
 for /f "tokens=1-3 delims=|" %%A in ('findstr /c:"%~1|" "%RT_FILE%" 2^>nul ^<nul') do (
     set "RT_A=%%A"
     set "RT_B=%%B"
     set "RT_C=%%C"
     if not defined RT_HIT call :retired_one "%~1"
 )
-if not defined RT_HIT goto :eof
+goto :eof
+:retired_found
 REM The label is text from a file on a disc: kept only as :label_ok
 REM keeps a disc's label ("-", none, is dropped too).  The date: digits
 REM and "-" only.
@@ -3454,6 +3477,22 @@ if not exist "%META_SRC%\RETIRED_SETS.txt" goto :eof
 mkdir "%TOOLS%\metadata" 2>nul
 copy /Y "%META_SRC%\RETIRED_SETS.txt" "%TOOLS%\metadata\RETIRED_SETS.txt" >nul 2>nul <nul
 attrib -r "%TOOLS%\metadata\RETIRED_SETS.txt" >nul 2>nul <nul
+goto :eof
+
+:take_retired
+REM When the retired-set list of the newest data disc, NEWEST_ROOT, names
+REM a set the META disc holds, that set was retired after the META disc
+REM was built (#1218).  The META disc's list cannot say so: this disc's
+REM list is kept in the tools folder beside it, and :retired_line reads
+REM both.
+if not defined NEWEST_ROOT goto :eof
+call :df_retires "!NEWEST_ROOT!"
+if not defined DR_OURS goto :eof
+call :use_tools
+del /f /q "%TOOLS%\retired-from-disc.txt" >nul 2>nul
+copy /Y "!NEWEST_ROOT!metadata\RETIRED_SETS.txt" "!TOOLS!\retired-from-disc.txt" >nul 2>nul <nul
+attrib -r "!TOOLS!\retired-from-disc.txt" >nul 2>nul <nul
+set "RT_DISC=1"
 goto :eof
 
 :say_retired_disc

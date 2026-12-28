@@ -2458,6 +2458,22 @@ JOURNEYS: tuple[Journey, ...] = (
                       never_says=(r"different\s+LCSAS\s+archive",)),
         differs={"bat": Differs(because=("menu by number",))},
     ),
+    # #1218: the retired set itself, from that META disc's copy.  Its
+    # list cannot say that the set was retired, nor that its newest
+    # backups may be on a later disc than its copy knows; the data
+    # disc's list can, so #959's sentence is printed.
+    Journey(
+        name="a set retired since the META disc was built",
+        archive=OLD_META,
+        typed=(NEWEST, Pick(RETIRED), Password(RETIRED), "n"),
+        expect=Expect(exit=ScriptExit.OK,
+                      asked=("newest data disc", "which set", "folder",
+                             "password", "another set"),
+                      restored=RETIRED, tools_folder="removed",
+                      says=(_RETIRED_SENTENCE,),
+                      never_says=(r"different\s+LCSAS\s+archive",)),
+        differs={"bat": Differs(because=("menu by number",))},
+    ),
     # #1160 R1: the set-id rule, held with no restore program.  Whether
     # a disc is a disc of this archive (CONTEXT.md) is decided by each
     # script from the files on the disc alone: metadata/<id>/keys
