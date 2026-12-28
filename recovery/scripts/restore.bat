@@ -3061,10 +3061,15 @@ REM %SP_MIB%, not !SP_MIB!: wine's for /f does not expand !VAR! there.
 for /f "delims=." %%M in ("%SP_MIB%") do set "SP_MIB=%%M"
 call :sp_digits SP_MIB
 if not defined SP_MIB goto :eof
-REM 9 digits or more (100 TB) would not fit set /a below.  Padded
-REM first: wine gives the whole value for !V:~8! of a shorter one.
+REM 9 digits or more (100 TB) would not fit set /a below: anything but
+REM zeros before the last 8 digits.  (Not the ninth digit alone: that is
+REM 0 in 4000000000, 4000 TB.)  Padded first: wine gives the whole value
+REM for !V:~0,-8! of a shorter one; %SP_P%, as %SP_MIB% above.
 set "SP_P=000000000!SP_MIB!"
-if not "!SP_P:~-9,1!"=="0" goto :sp_huge
+set "SP_P=!SP_P:~0,-8!"
+set "SP_BIG="
+for /f "delims=0" %%M in ("%SP_P%") do set "SP_BIG=1"
+if defined SP_BIG goto :sp_huge
 REM Rounded up (the digits after the point went above).
 set /a "SP_REQ=SP_MIB + 1"
 REM What each still needs.

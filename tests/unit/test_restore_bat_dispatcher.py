@@ -2106,9 +2106,10 @@ def test_restore_bat_never_deletes_through_the_tier2_junction():
     # this run is (an earlier run of the other kind may have left one).
     done = _label_body(content, ":restore_done")
     clear_at = done.index('call :t2_clear "%TOOLS_TOP%"')
-    assert done[clear_at + 1:clear_at + 5] == [
+    assert done[clear_at + 1:clear_at + 6] == [
         'call :t2_clear "%TOOLS_TOP%\\in-place"',
         'set "T2_LEFT="',
+        'set "CLOSE_ELSE="',
         'if exist "%TOOLS_TOP%\\tier2-repo\\" set "T2_LEFT=1"',
         'if exist "%TOOLS_TOP%\\in-place\\tier2-repo\\" set "T2_LEFT=1"'], done[clear_at:]
     write = done.index('(2>nul > "%TOOLS%\\.done" echo.) 2>nul')
@@ -2143,11 +2144,16 @@ def test_restore_bat_two_locations_and_a_disc_that_lists_no_backup_1313():
         "echo  RESTORE_WINDOWS.txt.",
     ], say
     assert code.count("call :say_two_locations") == 2
+    # Both forms of the box (a META disc in the drive, or a copy of it in
+    # a folder) go on to the sentence.
     box = code.index("echo  label is printed on the disc.")
-    assert code[box + 1] == "call :say_two_locations"
+    assert code[box + 1:box + 3] == ["goto :newest_box_said", ":newest_box_copy"]
+    said = code.index(":newest_box_said")
+    assert code[said - 1] == "echo  disc." and said > box
+    assert code[said + 1] == "call :say_two_locations"
     newest_in = code.index(":newest_in")
     asked = code.index(":newest_in_ask")
-    assert newest_in < code.index("call :say_two_locations", box + 2) < asked
+    assert newest_in < code.index("call :say_two_locations", said + 2) < asked
     assert "With discs from two locations, the other location's highest-numbered" in restore_sh
 
     # The older-disc note.
