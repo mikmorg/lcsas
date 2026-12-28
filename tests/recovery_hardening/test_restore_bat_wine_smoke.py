@@ -264,12 +264,13 @@ def test_happy_path_discovers_repo_and_invokes_tier1(tmp_path: Path) -> None:
     res = _run_bat(env, "e", stdin_data=stdin_data)
 
     out = res.stdout + res.stderr
-    # Coarse outcome: discovery succeeded far enough to print the recovery
-    # root + repo banner and reach the tier-1 binary invocation.
-    assert "Repo:" in out or "[tier 1]" in out, (
-        "restore.bat did not reach repo discovery / tier-1 under wine; "
-        f"rc={res.returncode}\n--- output ---\n{out}"
-    )
+    # Coarse outcome: discovery succeeded (the banner names the backup
+    # set) and the tier-1 program was started.
+    for said in ("Backup set:", "[tier 1] running"):
+        assert said in out, (
+            f"restore.bat did not get as far as {said!r} under wine; "
+            f"rc={res.returncode}\n--- output ---\n{out}"
+        )
 
 
 def test_wrong_password_is_terminal_no_tier2_fallthrough(
