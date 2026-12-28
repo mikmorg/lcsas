@@ -18,6 +18,8 @@
 #include <errno.h>
 #include <stdlib.h>
 
+int lcsas_verbose = 0;
+
 int
 lcsas_pread_exact(int fd, void *buf, size_t len, long long off)
 {

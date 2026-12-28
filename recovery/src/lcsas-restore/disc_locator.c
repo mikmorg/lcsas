@@ -1924,6 +1924,24 @@ folder_of_a_disc(const lcsas_disc_locator *l, const char *path)
     return 0;
 }
 
+/* #1227: 1 when a disc in a drive has the pack asked for, but its copy
+ * could not be read (the set-aside list is this blob's, so this
+ * pack's; a copy in the cache or the repository is on no disc). */
+static int
+disc_copy_unreadable(const lcsas_disc_locator *l)
+{
+    size_t i, k;
+    size_t n = l->n_paths + l->n_discovered;
+    for (i = 0; i < l->n_rejected; i++) {
+        for (k = 0; k < n && l->rejected_unreadable[i]; k++) {
+            const char *root = k < l->n_paths
+                ? l->search_paths[k] : l->discovered_paths[k - l->n_paths];
+            if (inside_root(l->rejected[i], root)) return 1;
+        }
+    }
+    return 0;
+}
+
 static void
 print_prompt(lcsas_disc_locator *l, const char *hex, int names_discs)
 {
@@ -1937,6 +1955,12 @@ print_prompt(lcsas_disc_locator *l, const char *hex, int names_discs)
     /* #1008: no pack id on the heir's screen.  "is required for the
      * next file" is what the test harnesses look for. */
     fputs("| A disc is required for the next file.                    |\n", o);
+    /* The Python reader's words (_print_swap_prompt). */
+    if (disc_copy_unreadable(l)) {
+        fputs("| A disc in the drive has it, but it could not be read.    |\n", o);
+        fputs("| Take it out, clean it, put it back and press ENTER, or   |\n", o);
+        fputs("| insert another disc that has it.                         |\n", o);
+    }
 
     if (cat) {
         lcsas_catalog_pack pk;

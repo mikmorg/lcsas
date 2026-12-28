@@ -432,7 +432,7 @@ main(int argc, char **argv)
             list_pending_packs = 1; matched = 1;
         } else if (strcmp(argv[i], "--verbose") == 0
                 || strcmp(argv[i], "-v") == 0) {
-            verbose = 1; matched = 1;
+            verbose = lcsas_verbose = 1; matched = 1;
         } else if (strcmp(argv[i], "--help") == 0
                 || strcmp(argv[i], "-h") == 0) {
             usage(argv[0]);
@@ -835,14 +835,14 @@ main(int argc, char **argv)
         int saved_errno = errno;
         if (saved_errno == ENOSPC || saved_errno == EDQUOT) {
             fprintf(stderr,
-                    "ERROR: target directory out of space "
-                    "(path=%s, errno=%d)\n",
-                    target, saved_errno);
+                    "ERROR: target directory out of space: "
+                    "%s (%s)\n",
+                    target, strerror(saved_errno));
             rc = EXIT_DISK_FULL;
         } else {
             fprintf(stderr,
-                    "ERROR: cannot create target dir %s (errno=%d)\n",
-                    target, saved_errno);
+                    "ERROR: cannot create target dir %s (%s)\n",
+                    target, strerror(saved_errno));
         }
         goto out;
     }

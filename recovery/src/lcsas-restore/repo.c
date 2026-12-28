@@ -1448,14 +1448,14 @@ say_too_big(unsigned long long size)
 
 /*
  * #1072: read, decrypt and authenticate the blob `loc` from the copy of
- * its pack at `path` (`hex`: the pack id), for lcsas_repo_read_blob,
+ * its pack at `path`, for lcsas_repo_read_blob,
  * with its return codes.
  *
  * FD LIFETIME: all file handles opened in this function are closed
  * before it returns.  Do not hold fds across a disc unmount.
  */
 static int
-read_blob_at(const char *path, const char *hex,
+read_blob_at(const char *path,
              const lcsas_master_key *mk, const lcsas_blob_loc *loc,
              unsigned char **out, size_t *out_len)
 {
@@ -1481,9 +1481,8 @@ read_blob_at(const char *path, const char *hex,
                 || saved_errno == ENXIO || saved_errno == EBADF
                 || saved_errno == EACCES) {
             fprintf(stderr,
-                    "ERROR: source disc read failed "
-                    "(pack=%s, path=%s, errno=%d)\n",
-                    hex, path, saved_errno);
+                    "ERROR: source disc read failed: %s (%s)\n",
+                    path, strerror(saved_errno));
         }
         return LCSAS_REPO_ERR_UNREADABLE;
     }
@@ -1523,12 +1522,11 @@ read_blob_at(const char *path, const char *hex,
         if (saved_errno == EIO || saved_errno == ENXIO
                 || saved_errno == EBADF || saved_errno == ENOENT) {
             fprintf(stderr,
-                    "ERROR: source disc read failed mid-pack "
-                    "(pack=%s, path=%s, off=%lld, len=%llu, errno=%d)\n",
-                    hex, path,
-                    (long long)loc->offset,
-                    (unsigned long long)loc->length,
-                    saved_errno);
+                    "ERROR: source disc read failed mid-pack: %s (%s)\n",
+                    path, strerror(saved_errno));
+            if (lcsas_verbose)
+                fprintf(stderr, "       at offset %lld, %lld bytes\n",
+                        (long long)loc->offset, (long long)loc->length);
         } else {
             fprintf(stderr,
                     "ERROR: pack read failed (short read or I/O error): %s "
@@ -1706,7 +1704,7 @@ lcsas_repo_read_blob(const char *repo_path,
             break;
         }
 
-        rc = read_blob_at(path, hex, mk, loc, out, out_len);
+        rc = read_blob_at(path, mk, loc, out, out_len);
         if (rc == 0 && damaged) {
             /* The Python reader prints the same (_disc_search.py). */
             fprintf(stderr, "[lcsas-restore] read from another copy at "

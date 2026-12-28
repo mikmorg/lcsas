@@ -1331,9 +1331,21 @@ CASES: list[Case] = [
         tree=_MISSING_PACK_TREE,
         faults=Faults(unreadable=(b"b",), copies=((_T1, "unreadable"),),
                       catalog=(Vol(_T1),), answers=b"q\n"),
+        # #1227: the box says what to do about the disc in the drive.
         expect=Outcome(exit=ReaderExit.READER_QUIT, restored=ANY,
+                       says=(re.escape(
+                           "| A disc is required for the next file.         "
+                           "           |\n"
+                           "| A disc in the drive has it, but it could not "
+                           "be read.    |\n"
+                           "| Take it out, clean it, put it back and press "
+                           "ENTER, or   |\n"
+                           "| insert another disc that has it.             "
+                           "            |\n"
+                           "| It is on any disc labelled:                  "
+                           "            |\n"),),
                        discs=(_T1,)),
-        replaces="new (#1134)",
+        replaces="new (#1134, #1227)",
     ),
     Case(
         name="a damaged copy, then one that cannot be opened: the prompt",

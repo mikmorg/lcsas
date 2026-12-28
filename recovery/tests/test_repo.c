@@ -218,6 +218,8 @@ copy_valid_indexes(const char *fixture_repo, const char *dst_repo)
 
 #define L1072_A "LCSAS_TEST_TINY_2026_0001"
 #define L1072_B "LCSAS_TEST_TINY_2026_0002"
+/* #1227: the box for a disc whose copy could not be read. */
+#define SAID_1227 "| A disc in the drive has it, but it could not be read.    |"
 
 /* Write <dir>/data/<xx>/<hex> holding `pack` (`n` bytes) with the byte
  * at `flip` flipped (-1: none), and, with a `label`, the disc's
@@ -1361,6 +1363,7 @@ test_copy_retry_1072(void)
         if (!cat || rc != LCSAS_REPO_ERR_DAMAGED || !l.reader_quit
                 || lines_with_1072(log, "is required for the next file") != 1
                 || lines_with_1072(log, "|   " L1072_B) != 1
+                || lines_with_1072(log, SAID_1227) != 1
                 || lines_with_1072(log, "|   " L1072_A) != 0) {
             fprintf(stderr, "FAIL: 1134 (15) prompt names the shut disc: "
                             "rc %d\n", rc);
@@ -1401,6 +1404,8 @@ test_copy_retry_1072(void)
                 || lines_with_1072(log, "is required for the next file") != 2
                 || lines_with_1072(log, "|   " L1072_B) != 2
                 || lines_with_1072(log, "|   " L1072_A) != 2
+                || lines_with_1072(log, SAID_1227) != 2
+                || lines_with_1072(log, "errno") != 0
                 || lines_with_1072(log, "pack not found") != 0) {
             fprintf(stderr, "FAIL: 1134 (16) ENTER reads it again: rc %d\n",
                     rc);

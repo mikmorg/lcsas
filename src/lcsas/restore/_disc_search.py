@@ -526,6 +526,9 @@ class DiscSearch:
         # may read, a damaged disc): never chosen again this run, so the
         # search goes on to another copy or to the disc prompt.
         self._unreadable: set[str] = set()
+        # #1227: the copies this user may not read (looked at again each
+        # time), for the disc box.
+        self._no_access: set[str] = set()
         # #909: the packs with such a copy, so a pack that is then not
         # found is listed as unreadable (as tier 1 lists it), not missing.
         self._unreadable_packs: set[str] = set()
@@ -733,7 +736,9 @@ class DiscSearch:
                         continue
                     if not self._fs.readable(candidate):
                         # #909: listed as unreadable if no copy is read.
+                        self._no_access.add(str(candidate))
                         self._unreadable_packs.add(pack_id)
+                        self._copy_roots[str(candidate)] = root
                         continue
                     if self._pack_cache is not None:
                         self._drain_disc(data_dir)
@@ -1403,6 +1408,16 @@ class DiscSearch:
             text = "..." + text[-51:]
         return f"|   {text:<54s} |"
 
+    def _disc_copy_unreadable(self, pack_id: str) -> bool:
+        """#1227: Does a disc in a drive have *pack_id*, with a copy that
+        could not be read?  (A copy in the cache or in the repository is
+        on no disc.)  Tier 1: disc_copy_unreadable."""
+        return any(
+            Path(path).name == pack_id
+            and self._copy_roots.get(path, self._repo_data) != self._repo_data
+            for path in self._unreadable | self._no_access
+        )
+
     def _say_found_catalog(self) -> None:
         """Name the catalog found since the last box, once (#253)."""
         if self._found_catalog is not None:
@@ -1436,6 +1451,13 @@ class DiscSearch:
             # the next file" is what the test harnesses look for.
             "| A disc is required for the next file.                    |",
         ]
+        if self._disc_copy_unreadable(pack_id):
+            # #1227: tier 1's words (print_prompt).
+            lines.extend([
+                "| A disc in the drive has it, but it could not be read.    |",
+                "| Take it out, clean it, put it back and press ENTER, or   |",
+                "| insert another disc that has it.                         |",
+            ])
 
         names_discs = cat_result is not None and bool(cat_result[0])
         if cat_result is None:
@@ -1613,6 +1635,7 @@ class DiscSearch:
             # #1134: a copy that could not be read is read again: the
             # disc may have been reseated (tier 1: forget_unreadable).
             self._unreadable.clear()
+            self._no_access.clear()
             # #602: copy whatever disc is in now, asked for or not.
             self._drain_visible_discs()
             hit = self._scan_pack_search_paths(pack_id)

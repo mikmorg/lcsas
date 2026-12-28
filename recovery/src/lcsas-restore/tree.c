@@ -1313,9 +1313,9 @@ restore_file_node(const char *repo_path,
         int saved_errno = errno;
         if (saved_errno == ENOSPC || saved_errno == EDQUOT) {
             fprintf(stderr,
-                    "ERROR: target directory out of space "
-                    "(path=%s, errno=%d)\n",
-                    target_path, saved_errno);
+                    "ERROR: target directory out of space: "
+                    "%s (%s)\n",
+                    target_path, strerror(saved_errno));
             errno = saved_errno;
             return LCSAS_TREE_DISK_FULL;
         }
@@ -1397,12 +1397,12 @@ restore_file_node(const char *repo_path,
                     if (saved_errno == ENOSPC || saved_errno == EDQUOT) {
                         off_t cur = lseek(fd, 0, SEEK_CUR);
                         fprintf(stderr,
-                                "ERROR: target directory out of space "
-                                "(path=%s, bytes_written=%lld, "
-                                "errno=%d)\n",
+                                "ERROR: target directory out of space: "
+                                "%s (%s; "
+                                "%lld bytes of it written)\n",
                                 target_path,
-                                (long long)(cur >= 0 ? (long long)cur : -1),
-                                saved_errno);
+                                strerror(saved_errno),
+                                (long long)(cur >= 0 ? (long long)cur : -1));
                         errno = saved_errno;
                         free(blob); rc = LCSAS_TREE_DISK_FULL; break;
                     }
@@ -1448,9 +1448,9 @@ restore_file_node(const char *repo_path,
             int saved_errno = errno;
             if (saved_errno == ENOSPC || saved_errno == EDQUOT) {
                 fprintf(stderr,
-                        "ERROR: target directory out of space "
-                        "(path=%s, errno=%d)\n",
-                        target_path, saved_errno);
+                        "ERROR: target directory out of space: "
+                        "%s (%s)\n",
+                        target_path, strerror(saved_errno));
                 errno = saved_errno;
                 rc = LCSAS_TREE_DISK_FULL;
             } else {
@@ -2088,9 +2088,9 @@ tree_restore_recurse(const char *repo_path,
                     if (saved_errno == ENOSPC
                             || saved_errno == EDQUOT) {
                         fprintf(stderr,
-                                "ERROR: target directory out of space "
-                                "(mkdir path=%s, errno=%d)\n",
-                                node_path, saved_errno);
+                                "ERROR: target directory out of space: "
+                                "%s (%s)\n",
+                                node_path, strerror(saved_errno));
                         rc = LCSAS_TREE_DISK_FULL;
                         goto out;
                     }
@@ -2193,9 +2193,9 @@ tree_restore_recurse(const char *repo_path,
                             || saved_errno == EDQUOT) {
                         /* Issue #221 — out-of-space classifier. */
                         fprintf(stderr,
-                                "ERROR: target directory out of space "
-                                "(symlink path=%s, errno=%d)\n",
-                                node_path, saved_errno);
+                                "ERROR: target directory out of space: "
+                                "%s (%s)\n",
+                                node_path, strerror(saved_errno));
                         rc = LCSAS_TREE_DISK_FULL;
                         goto out;
                     } else if (saved_errno == EPERM

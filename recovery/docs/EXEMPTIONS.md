@@ -78,10 +78,10 @@ disc_locator.c:1687   VOLATILE   "  (#786: the disc that did not fit is remember
 disc_locator.c:1688   VOLATILE   "
 
 # lcsas_io.c
-lcsas_io.c:30   INTRACTABLE   EINTR retry in lcsas_pread_exact read loop; needs racy signal injection
-lcsas_io.c:31   INTRACTABLE   "
-lcsas_io.c:38   INTRACTABLE   lcsas_pread_exact unexpected-EOF EIO branch (#222 disc-disconnect classifier); needs a source that returns 0 mid-read - integration-only
-lcsas_io.c:39   INTRACTABLE   "
+lcsas_io.c:32   INTRACTABLE   EINTR retry in lcsas_pread_exact read loop; needs racy signal injection
+lcsas_io.c:33   INTRACTABLE   "
+lcsas_io.c:40   INTRACTABLE   lcsas_pread_exact unexpected-EOF EIO branch (#222 disc-disconnect classifier); needs a source that returns 0 mid-read - integration-only
+lcsas_io.c:41   INTRACTABLE   "
 
 # main.c
 main.c:837   INTRACTABLE   main lcsas_mkdir_p ENOSPC/EDQUOT classifier on the --restore-folder path; needs filesystem-full tmpfs (integration-only)
@@ -117,15 +117,16 @@ repo.c:1031   VOLATILE   snapshot_source malloc fail (#1191): only the fault-inj
 repo.c:1215   VOLATILE   lcsas_repo_load_snapshots out of memory for a snapshot's source or the list (#1191); same fault-inject dependence as 1023
 repo.c:1216   VOLATILE   "
 repo.c:1217   VOLATILE   "
-repo.c:1522   INTRACTABLE   read_blob pread() disc-disconnect EIO/ENXIO classifier; the fstat guard passed, so pread fails only on a real media error / shrink race - hardware/race only
+repo.c:1521   INTRACTABLE   read_blob pread() disc-disconnect EIO/ENXIO classifier; the fstat guard passed, so pread fails only on a real media error / shrink race - hardware/race only
+repo.c:1522   INTRACTABLE   "
 repo.c:1523   INTRACTABLE   "
 repo.c:1524   INTRACTABLE   "
-repo.c:1525   INTRACTABLE   "
+repo.c:1527   INTRACTABLE   "  (with --verbose, by hand only)
+repo.c:1528   INTRACTABLE   "
 repo.c:1529   INTRACTABLE   "
-repo.c:1530   INTRACTABLE   "
-repo.c:1533   INTRACTABLE   read_blob pread generic-errno else-branch + shared exit; needs a non-classified errno from pread (hardware/race)
-repo.c:1536   INTRACTABLE   "
-repo.c:1538   INTRACTABLE   "  (#909: the exit now returns LCSAS_REPO_ERR_UNREADABLE)
+repo.c:1531   INTRACTABLE   read_blob pread generic-errno else-branch + shared exit; needs a non-classified errno from pread (hardware/race)
+repo.c:1534   INTRACTABLE   "
+repo.c:1536   INTRACTABLE   "  (#909: the exit now returns LCSAS_REPO_ERR_UNREADABLE)
 
 # tree.c
 tree.c:275   VOLATILE   nr_report_item row malloc fail (#783): only the fault-inject sweep (coverage-c step 3c) can fail this allocation, and whether its N lands here depends on the allocation count of the test binaries
