@@ -898,8 +898,7 @@ def test_the_cleared_window_says_again_that_the_disc_must_stay_in(
     script stays on the META disc and says not to eject it; there is no
     pack cache folder either.  The clear after the typed password wiped
     both warnings just before the first disc was asked for.  The tools
-    folder cannot be written to, and the pack cache is to go on a drive
-    that is not there."""
+    folder cannot be written to, and the pack cache is to go in it."""
     wine = fresh
     docs = _docs()
     _build_set(tmp_path, docs)
@@ -918,7 +917,7 @@ def test_the_cleared_window_says_again_that_the_disc_must_stay_in(
         _map_drive(wine.prefix, "e", disc_b)
         run = _Run(wine, "D:\\restore.bat",
                    {"LCSAS_TOOLS_DIR": "C:\\lcsas-stuck",
-                    "LCSAS_PACK_CACHE_DIR": "Q:\\pack-cache",
+                    "LCSAS_PACK_CACHE_DIR": "C:\\lcsas-stuck\\pack-cache",
                     "LCSAS_NEWEST_DISC_PROMPT": "0"})
         try:
             run.answer("Restore to which folder?", "C:\\docs-stuck")
@@ -929,7 +928,10 @@ def test_the_cleared_window_says_again_that_the_disc_must_stay_in(
         finally:
             rc = run.finish()
         out = run.text
-        _assert_clean(out)
+        # Not _assert_clean: wine 10 says "Access denied" for a file it
+        # cannot write, 2>nul or not (wine 9, on CI, does not).
+        for bad in NOT_RUN:
+            assert bad not in out, f"{bad!r} in the output:\n{out}"
         assert rc == 0, f"rc={rc}\n{out}"
         assert "cannot create the pack cache folder" in before, out
         assert "C:\\lcsas-stuck -- staying on disc." in after, out
