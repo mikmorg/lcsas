@@ -15,6 +15,7 @@ def _report_unmanaged_staging(paths: list[Path]) -> None:
     """List staging-area entries ``staging clean`` won't touch (#486)."""
     if not paths:
         return
+    from lcsas.staging.cleanup import is_session_dir, staged_iso_count
     from lcsas.utils.fs import dir_size_bytes
 
     logger.warning(
@@ -26,6 +27,17 @@ def _report_unmanaged_staging(paths: list[Path]) -> None:
         size = dir_size_bytes(p) if p.is_dir() else p.lstat().st_size
         shown = f"{size / 1e9:.2f} GB" if size >= 1e9 else f"{size / 1e6:.1f} MB"
         logger.warning(f"  {p}  ({shown})")
+        isos = staged_iso_count(p) if is_session_dir(p) else None
+        if isos is not None:
+            # #1227: finished work that waits for its burn, perhaps.
+            holds = (f"{isos} finished ISO image{'' if isos == 1 else 's'} of "
+                     if isos else "")
+            logger.warning(
+                f"    {holds}a burn session this catalog does not know: "
+                "staged for another archive that uses this staging area, "
+                "or after the backup this catalog came from. "
+                "Its discs may not be burned yet."
+            )
 
 
 def cmd_staging_clean(args: argparse.Namespace) -> int:

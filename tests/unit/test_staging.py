@@ -1036,6 +1036,48 @@ class TestOrphanedStagingCleanup:
             "LCSAS-TINY-0003.iso.ecc.tmp",
         }
 
+    @pytest.mark.parametrize("held", [
+        "session.json", "LCSAS_BD25_2026_0007.iso", None,
+        # Work of a killed stage: no finished ISO, nothing to burn.
+        "LCSAS_BD25_2026_0007.unfinished",
+    ])
+    @pytest.mark.parametrize("row", [None, "CLEANED", "CLEANED, no path"])
+    def test_a_session_the_catalog_does_not_know(self, tmp_path, held, row):
+        """#1227: its staged work may wait for a burn, so it is listed and
+        never removed.  A folder with none of it, and what a CLEANED
+        session left behind, may be removed."""
+        from lcsas.config.settings import LCSASConfig
+        from lcsas.staging.cleanup import (
+            detect_orphaned_staging,
+            detect_unmanaged_staging,
+        )
+
+        session_id = "2025-01-01T00:00:00.000000+00:00-deadbeef"
+        staging = tmp_path / "staging"
+        folder = staging / session_id.replace(":", "-")
+        (folder / "LCSAS_BD25_2026_0007").mkdir(parents=True)
+        if held:
+            (folder / held).write_bytes(b"x")
+        cfg = LCSASConfig(
+            mirror_base_path=tmp_path, staging_path=staging,
+            db_path=tmp_path / "db",
+        )
+        conn = _mem_conn()
+        if row:
+            # #958: a catalog rebuilt from discs has no staging_dir.
+            conn.execute(
+                "INSERT INTO burn_sessions "
+                "(session_id, media_type, status, staging_dir) "
+                "VALUES (?, 'BD25', 'CLEANED', ?)",
+                (session_id, "" if "no path" in row else str(folder)),
+            )
+            conn.commit()
+
+        kept = row is None and held in (
+            "session.json", "LCSAS_BD25_2026_0007.iso")
+        assert detect_orphaned_staging(cfg, conn) == ([] if kept else [folder])
+        assert detect_unmanaged_staging(cfg, conn) == ([folder] if kept else [])
+
     def test_clean_orphaned(self, tmp_path):
         from lcsas.staging.cleanup import clean_orphaned_staging
 

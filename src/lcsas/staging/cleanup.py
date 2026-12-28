@@ -14,27 +14,81 @@ from lcsas.utils.fs import safe_remove_tree
 _SESSION_DIR_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}")
 
 
-def _active_session_dirs(
-    conn: sqlite3.Connection, staging_root: Path,
+def is_session_dir(path: Path) -> bool:
+    """Whether *path* is a folder named as ``stage`` names a session's."""
+    return path.is_dir() and _SESSION_DIR_RE.match(path.name) is not None
+
+
+def _session_dirs(
+    conn: sqlite3.Connection, staging_root: Path, *, cleaned: bool = False,
 ) -> set[Path]:
-    """The staging folders of every burn session not CLEANED, resolved.
+    """The staging folders of every burn session not CLEANED, or with
+    *cleaned* of every CLEANED one, resolved.
 
     A catalog rebuilt from discs has blank ``staging_dir`` values (a disc
     copy carries no paths, #958).  Such a session's folder, if it is
     still here, is the one ``stage`` names after the session id; it is
     not an orphan.  A blank value is never ``Path('')``, the cwd.
     """
-    active: set[Path] = set()
+    folders: set[Path] = set()
     for session_id, staging_dir in conn.execute(
         "SELECT session_id, staging_dir FROM burn_sessions "
-        "WHERE status != 'CLEANED'"
+        f"WHERE status {'=' if cleaned else '!='} 'CLEANED'"
     ):
         if staging_dir:
-            active.add(Path(staging_dir).resolve())
+            folders.add(Path(staging_dir).resolve())
         else:
-            active.add(
+            folders.add(
                 (staging_root / str(session_id).replace(":", "-")).resolve())
-    return active
+    return folders
+
+
+def staged_iso_count(folder: Path) -> int | None:
+    """How many finished ISO images *folder*, named like a burn session,
+    holds at its top; None when it holds no staged work at all: no ISO
+    image and no ``session.json``, which marks a finished stage.
+
+    An ISO image still being made is named ``.unfinished``, not ``.iso``.
+    A folder that cannot be read counts as staged work.
+    """
+    from lcsas.burn.orchestrator import SESSION_MANIFEST
+
+    try:
+        names = [p.name for p in folder.iterdir()]
+    except OSError:
+        return 0
+    isos = sum(name.endswith(".iso") for name in names)
+    return isos if isos or SESSION_MANIFEST in names else None
+
+
+def _split_session_dirs(
+    config: LCSASConfig, conn: sqlite3.Connection,
+) -> tuple[list[Path], list[Path]]:
+    """The folders named like a burn session that no session not CLEANED
+    owns: those that may be removed, and those that hold staged work of a
+    session this catalog does not know (#1227).
+
+    Such work is another archive's that uses the same staging area, or was
+    staged after the backup this catalog was copied back from; its ISO
+    images may be waiting for their burn.  What a CLEANED session left
+    behind may be removed, whatever it holds.
+    """
+    staging_root = config.staging_path
+    active = _session_dirs(conn, staging_root)
+    cleaned = _session_dirs(conn, staging_root, cleaned=True)
+    removable: list[Path] = []
+    unknown: list[Path] = []
+    for child in sorted(staging_root.iterdir()):
+        if not is_session_dir(child):
+            continue
+        resolved = child.resolve()
+        if resolved in active:
+            continue
+        if resolved not in cleaned and staged_iso_count(child) is not None:
+            unknown.append(child)
+        else:
+            removable.append(child)
+    return removable, unknown
 
 
 def detect_orphaned_staging(
@@ -44,27 +98,14 @@ def detect_orphaned_staging(
     """Return staging directories that exist on disk but have no active burn session.
 
     A directory is considered orphaned if it is present under
-    ``config.staging_path`` but is not referenced by any ``burn_sessions``
-    row whose status is not ``'CLEANED'``.
+    ``config.staging_path``, is named like a burn session and is not
+    referenced by any ``burn_sessions`` row whose status is not
+    ``'CLEANED'``.  One that holds staged work of a session the catalog
+    does not know at all is not: :func:`detect_unmanaged_staging` lists it.
     """
-    staging_root = config.staging_path
-    if not staging_root.is_dir():
+    if not config.staging_path.is_dir():
         return []
-
-    # Collect known active burn-session staging dirs from the catalog
-    active_dirs = _active_session_dirs(conn, staging_root)
-
-    orphans: list[Path] = []
-    for child in sorted(staging_root.iterdir()):
-        if not child.is_dir():
-            continue
-        # Only flag directories matching LCSAS burn-session naming convention
-        if not _SESSION_DIR_RE.match(child.name):
-            continue
-        if child.resolve() not in active_dirs:
-            orphans.append(child)
-
-    return orphans
+    return _split_session_dirs(config, conn)[0]
 
 
 def detect_unmanaged_staging(
@@ -78,7 +119,9 @@ def detect_unmanaged_staging(
     single-volume ``prepare()``/``execute()`` path of older releases
     (``<staging>/<label>/`` and ``<staging>/<label>.iso``; removed in
     #699) or belong to something that isn't LCSAS at all,
-    so only the owner can tell whether they're stale.
+    so only the owner can tell whether they're stale.  So may a burn
+    session's folder with an ISO image or a ``session.json`` that this
+    catalog does not know (#1227, :func:`staged_iso_count`).
 
     Orphaned burn-session directories (see :func:`detect_orphaned_staging`)
     and directories of tracked burn sessions are not listed here.
@@ -87,7 +130,8 @@ def detect_unmanaged_staging(
     if not staging_root.is_dir():
         return []
 
-    active_dirs = _active_session_dirs(conn, staging_root)
+    active_dirs = _session_dirs(conn, staging_root)
+    unknown = _split_session_dirs(config, conn)[1]
     catalog = config.db_path.resolve()
 
     unmanaged: list[Path] = []
@@ -97,7 +141,7 @@ def detect_unmanaged_staging(
             continue  # the catalog itself (or its directory) lives here
         if resolved in active_dirs:
             continue
-        if child.is_dir() and _SESSION_DIR_RE.match(child.name):
+        if is_session_dir(child) and child not in unknown:
             continue  # an orphaned burn-session dir: detect_orphaned_staging's job
         unmanaged.append(child)
     return unmanaged

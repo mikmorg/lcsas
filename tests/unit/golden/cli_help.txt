@@ -350,8 +350,10 @@ positional arguments:
   {clean}
     clean     Delete folders in the staging area that no burn session in the
               catalog owns (left by a crash, or by a catalog rebuilt from
-              discs). A session's own ISO images: 'lcsas stage --clean' after
-              its burn, 'lcsas session abort' if it was never burned.
+              discs). One that holds ISO images of a session the catalog does
+              not know is listed, not deleted. A session's own ISO images:
+              'lcsas stage --clean' after its burn, 'lcsas session abort' if
+              it was never burned.
 
 options:
   -h, --help  show this help message and exit
