@@ -105,25 +105,30 @@ def get_lost_volume_ids(conn: sqlite3.Connection) -> frozenset[int]:
 def lost_volumes_to_replace(
     conn: sqlite3.Connection, lost_ids: Collection[int],
 ) -> frozenset[int]:
-    """Those of the lost volumes *lost_ids* whose packs are not all on
-    another disc yet (#1225): one with a pack that no other volume holds
-    on a disc in service.  Not for a pack pruned from the mirror or of a
-    retired repository: no stage burns those again, so nothing the owner
-    does would end it."""
+    """Those of the lost volumes *lost_ids* that still want a replacement
+    (#1225): a location that kept a disc of it lacks a pack of it, on
+    whatever disc elsewhere, as in ``status``'s line on lost discs.  Not
+    for a pack pruned from the mirror or of a retired repository: no
+    stage burns those again, so nothing the owner does would end it."""
     if not lost_ids:
         return frozenset()
     lost = ",".join(str(n) for n in sorted(lost_ids))
-    live = ",".join(str(n) for n in sorted(live_volume_ids(conn)))
-    rows = conn.execute(
-        f"""SELECT DISTINCT vp.volume_id FROM volume_packs vp
-           JOIN packs p ON p.pack_id = vp.pack_id
-           WHERE vp.volume_id IN ({lost}) AND p.is_pruned = 0
-             AND p.repo_id NOT IN (SELECT repo_id FROM repositories
-                                   WHERE status = 'retired')
-             AND p.pack_id NOT IN (SELECT hvp.pack_id FROM volume_packs hvp
-                                   WHERE hvp.volume_id IN ({live}))"""
-    ).fetchall()
-    return frozenset(int(r[0]) for r in rows)
+    found: set[int] = set()
+    for (location,) in conn.execute(
+        f"""SELECT DISTINCT location FROM volume_copies
+           WHERE volume_id IN ({lost})"""
+    ).fetchall():
+        found.update(int(r[0]) for r in conn.execute(
+            f"""SELECT DISTINCT vp.volume_id FROM volume_packs vp
+               JOIN packs p ON p.pack_id = vp.pack_id
+               WHERE vp.volume_id IN (SELECT volume_id FROM volume_copies
+                                      WHERE location = ?
+                                        AND volume_id IN ({lost}))
+                 AND p.is_pruned = 0
+                 AND p.repo_id NOT IN (SELECT repo_id FROM repositories
+                                       WHERE status = 'retired')
+                 AND NOT {HELD_AT_LOCATION}""", (location, location)))
+    return frozenset(found)
 
 
 def volume_display_status(volume: Volume, lost_ids: Collection[int]) -> str:

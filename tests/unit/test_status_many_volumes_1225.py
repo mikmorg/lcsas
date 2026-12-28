@@ -121,6 +121,9 @@ def test_a_lost_volume_is_listed_until_its_packs_are_burned_again(
     pack = register_pack(conn, sha256="a" * 64, size_bytes=64, repo_id="fam")
     lost = _volume(conn, "LOST_ONE", "VERIFIED", "Bank_Box")
     bulk_link_packs(conn, lost, [pack.pack_id])
+    # A disc of another volume at another place is no replacement.
+    home = _volume(conn, "AT_HOME", "VERIFIED", "Home_Shelf")
+    bulk_link_packs(conn, home, [pack.pack_id])
     assert deprecate_copy(conn, lost, "Bank_Box")
     conn.commit()
 
