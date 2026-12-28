@@ -199,13 +199,17 @@ disc — no LCSAS install, no rustic, no network.
    Layout expected by `PurePythonRestorer`:
 
    ```
-   /tmp/cache/
+   /tmp/cache/<id>/
      config
      keys/
      index/
      snapshots/
      data/<pack files>
    ```
+
+   `<id>` is the backup set's id, the name of its folder under
+   `metadata/`. Keep it as the folder's name: the reader takes the id
+   from it, and without it does not use the disc catalog.
 
    The restorer's pack search accepts both the standard
    two-level `data/<prefix>/<hash>` layout and a flat `data/<hash>`
@@ -223,7 +227,7 @@ disc — no LCSAS install, no rustic, no network.
 
    ```
    python3 DISC/python_reader.py \
-       --repo /tmp/cache \
+       --repo /tmp/cache/<id> \
        --password-file /path/to/password.txt \
        --restore-folder /path/to/output
    ```
@@ -237,7 +241,7 @@ disc — no LCSAS install, no rustic, no network.
    `PurePythonRestorer.list_snapshots()`):
 
    ```
-   python3 DISC/python_reader.py --repo /tmp/cache \
+   python3 DISC/python_reader.py --repo /tmp/cache/<id> \
        --password-file /path/to/password.txt --restore-folder /tmp/out \
        --list-snapshots
    ```

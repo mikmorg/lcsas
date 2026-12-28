@@ -1373,9 +1373,9 @@ make tier 3 work here.  When rustic or restic could read the set but
 tiers 2 and 2b are skipped once the run is under way (a disc not in a
 drive with no one to put it in, s at the disc prompt, too little free
 space) and no tier 3 runs, restore.sh exits 1, not 64.
-This is most likely on a corrupted META disc (all binaries lost to
-bit-rot) or a wrong-arch host (e.g. an aarch64 META disc used on
-an x86_64 machine when LCSAS_PLATFORM was not overridden).
+This is most likely a damaged META disc, a computer of a kind the disc
+has no programs for (recovery/bin/ has a folder for each kind it
+serves), or a wrong LCSAS_PLATFORM.
 The diagnostic that precedes the exit names each missing tier with
 its expected path; cross-reference those paths against the META
 disc contents to confirm which is the case.

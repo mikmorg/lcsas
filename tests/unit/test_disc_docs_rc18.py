@@ -9,6 +9,9 @@ from pathlib import Path
 
 import pytest
 
+from lcsas.meta.required_contents import APPROVED_TARGETS
+from lcsas.staging.metadata import MACHINE_FOLDERS, HolographicInjector
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 RECOVERY_DOCS = REPO_ROOT / "recovery" / "docs"
 
@@ -46,3 +49,36 @@ def test_restore_txt_says_what_becomes_of_a_file_with_the_lists_name() -> None:
     assert ("A file of your own with that name, at the top of the restore "
             "folder, is replaced by the list.") in section
     assert "a restore with nothing to list brings it back" in section
+
+
+def test_share_card_steps_name_every_machine_folder_and_mount_place() -> None:
+    """#1224 (meta-heir-docs-13): the split-password section of
+    PASSWORD_INFO.txt listed four of the META disc's six folders, and
+    only the Linux path of the disc for all of them."""
+    assert {target for target, _who in MACHINE_FOLDERS} == set(APPROVED_TARGETS)
+    golden = REPO_ROOT / "tests" / "unit" / "golden" / "password_state"
+    text = (golden / "uniform_PASSWORD_INFO.txt").read_text(encoding="utf-8")
+    for target in APPROVED_TARGETS:
+        assert f"        {target} " in text, target
+    for place in ("/run/media/$USER/LCSAS_META", "/Volumes/LCSAS_META", "E:\\ "):
+        assert place in text, place
+
+
+def test_linux_start_steps_name_the_other_mount_folder(tmp_path: Path) -> None:
+    """#1224 (meta-heir-docs-13): restore.sh looks in /run/media/$USER too,
+    where some Linux computers open a disc; the steps gave only /media."""
+    HolographicInjector(tmp_path).write_restore_instructions()
+    steps = (tmp_path / "RESTORE_INSTRUCTIONS.txt").read_text(encoding="utf-8")
+    part = steps.split("HOW TO RESTORE (with the META disc)", 1)[1]
+    assert "/run/media/$USER/" in part.split("sudo mount", 1)[0]
+    golden = REPO_ROOT / "tests" / "unit" / "golden" / "owner_text"
+    page = (golden / "unset_meta_START_HERE.txt").read_text(encoding="utf-8")
+    linux = page.split(">>> Linux <<<", 1)[1].split(">>> ", 1)[0]
+    assert "/run/media/$USER/" in linux
+
+
+def test_exit_64_is_not_explained_by_a_disc_for_one_machine() -> None:
+    """#1224 (meta-heir-docs-13): every META disc has the programs of all
+    six machines; "an aarch64 META disc" does not exist."""
+    text = (RECOVERY_DOCS / "RESTORE.txt").read_text(encoding="utf-8")
+    assert "aarch64 META disc" not in text
