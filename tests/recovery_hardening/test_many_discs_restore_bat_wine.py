@@ -15,6 +15,9 @@ byte for byte, by tier 1; every disc is asked for, none twice.
 Wine cannot run the relaunch from the tools folder, so the run starts in
 the tools folder, as the relaunch line starts it (LCSAS_RELOCATED); see
 test_restore_bat_journey_wine.py.
+
+Not named ``test_restore_*.py``: ``make shell-coverage`` runs that glob
+again, and this long run adds no trace of restore.sh.
 """
 
 from __future__ import annotations
