@@ -426,8 +426,24 @@ WORKAROUND: do not read the over-large file through the mounted
 disc.  Instead copy the entire .iso image to a local disk and
 extract it with 7-Zip (https://www.7-zip.org), which reassembles
 multi-extent files correctly.  Right-click the .iso in 7-Zip File
-Manager -> Extract, then run restore.bat against the extracted
-folder instead of the mounted drive.
+Manager -> Extract, into a folder of its own, C:\discs\disc1 for one.
+That folder then holds the disc's own folders, data and metadata among
+them.
+
+restore.bat looks for discs in drives, not in folders, so give the
+folder a free drive letter.  In a Command Prompt opened as usual (not
+"as administrator": a letter made there does not show elsewhere) type:
+
+    subst X: C:\discs\disc1
+
+Do this for each disc you extracted, each with a letter of its own,
+before you start restore.bat.  Take the disc itself out of its drive
+(or unmount its .iso), so that the restore reads the folder.  Then run
+restore.bat from the META disc as usual: X: counts as a drive with that
+disc in it.  When the restore has finished, this removes the letter
+again and leaves the folder as it is:
+
+    subst X: /d
 
 ────────────────────────────────────────────────────────────────────
 CHECK THE BINARY BEFORE RUNNING IT (optional, for the cautious)

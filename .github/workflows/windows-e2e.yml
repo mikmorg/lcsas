@@ -650,6 +650,18 @@ jobs:
           Invoke-SplitCardsLeg -Fixture (Join-Path $PWD 'fixture') `
             -BatRel 'restore.bat' -TargetName 'restored-split-cards'
 
+      # ---- #1227: data discs extracted into folders -------------------------
+      # RESTORE_WINDOWS.txt, "FILES LARGER THAN 4 GiB": each folder gets a
+      # drive letter with `subst`, as restore.bat looks at drives only.  It
+      # mounts every ISO itself, then dismounts the data ISOs.
+      - name: Subst leg — data discs in folders, each with a drive letter
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          $ErrorActionPreference = "Stop"
+          . (Join-Path $env:GITHUB_WORKSPACE 'repo/tests/e2e/windows_e2e_lib.ps1')
+          Invoke-SubstLeg -Fixture (Join-Path $PWD 'fixture')
+
       # ---- #1231/#1253: tier 2 through a junction, on real Windows --------
       # Since rc16 restore.bat runs rustic-static.exe (tier 2) for a set
       # read from the discs when ONE place holds every pack of its pack

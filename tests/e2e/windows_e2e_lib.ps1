@@ -729,6 +729,92 @@ function Invoke-ArgumentLeg {
     Write-Host "$Name leg passed: exit $rc."
 }
 
+# #1227 (restore-bat-10): RESTORE_WINDOWS.txt, "FILES LARGER THAN 4 GiB":
+# a disc extracted into a folder is given a drive letter with `subst`,
+# and restore.bat, which looks at drive letters only, takes it for the
+# disc.  Every data disc's files are copied to a folder of their own, the
+# data ISOs dismounted, each folder given a letter, and restore.bat run
+# from the META disc: exit 0 and the tree byte-exact.  The letters are
+# taken away again.  Leaves only the META ISO mounted.
+function Invoke-SubstLeg {
+    param(
+        [string]$Fixture,
+        [string]$TargetName = 'restored-subst'
+    )
+    $ErrorActionPreference = 'Stop'
+    $PSNativeCommandUseErrorActionPreference = $false
+    foreach ($v in @('LCSAS_NO_RELOCATE', 'LCSAS_RELOCATED', 'LCSAS_BACKUP_SET')) {
+        Remove-Item "Env:$v" -ErrorAction SilentlyContinue
+    }
+    $sets = Get-FixtureSets -Fixture $Fixture
+    $meta = Mount-FixtureIsos -Fixture $Fixture
+    $discs = @(Get-DataDiscs)
+    if ($discs.Count -lt 2) { throw "only $($discs.Count) data disc(s) mounted" }
+    $top = Join-Path $env:RUNNER_TEMP 'extracted-discs'
+    if (Test-Path -LiteralPath $top) { Remove-Item -LiteralPath $top -Recurse -Force }
+    $folders = @()
+    foreach ($d in $discs) {
+        $folder = Join-Path $top "disc$($folders.Count + 1)"
+        New-Item -ItemType Directory -Force -Path $folder | Out-Null
+        Copy-Item -Path "$($d.Drive)\*" -Destination $folder -Recurse -Force
+        $folders += $folder
+    }
+    foreach ($iso in @(Get-ChildItem -Path $Fixture -Filter '*.iso')) {
+        $l = [string](Get-DiskImage -ImagePath $iso.FullName | Get-Volume).DriveLetter
+        if ($l -ne $meta) { Dismount-DiskImage -ImagePath $iso.FullName | Out-Null }
+    }
+    if (@(Get-DataDiscs).Count -ne 0) { throw 'a data ISO is still mounted: the leg would prove nothing' }
+
+    Clear-ToolsDir
+    $target = Join-Path $env:RUNNER_TEMP $TargetName
+    if (Test-Path -LiteralPath $target) { Remove-Item -Recurse -Force -LiteralPath $target }
+    New-Item -ItemType Directory -Force -Path $target | Out-Null
+    $pw = (Get-Content (Join-Path $Fixture 'repo.pw') -Raw -Encoding utf8).Trim()
+    $answers = Join-Path $env:RUNNER_TEMP "answers-$TargetName.txt"
+    # ENTER first: a data disc is in (rc14 Q10).
+    @('', $target, $pw, '', '', '', '', '', '') | Set-Content -Path $answers -Encoding ascii
+    $outFile = Join-Path $env:RUNNER_TEMP "out-$TargetName.txt"
+    $made = @()
+    $env:LCSAS_BACKUP_SET = $sets.restore.id
+    Push-Location -LiteralPath "${meta}:\"
+    try {
+        $free = @('X', 'W', 'V', 'U', 'T', 'S', 'R', 'Q', 'P', 'O', 'N', 'M', 'L', 'K') |
+                Where-Object { -not (Test-Path -LiteralPath "${_}:\") }
+        if (@($free).Count -lt $folders.Count) { throw "too few free drive letters for $($folders.Count) folders" }
+        for ($i = 0; $i -lt $folders.Count; $i++) {
+            $l = @($free)[$i]
+            cmd /c "subst ${l}: `"$($folders[$i])`""
+            if ($LASTEXITCODE -ne 0) { throw "subst ${l}: failed (exit $LASTEXITCODE)" }
+            $made += $l
+        }
+        Write-Host "Data discs at $($made -join ', ') (subst); running ${meta}:\restore.bat"
+        cmd /c "`"${meta}:\restore.bat`" < `"$answers`" > `"$outFile`" 2>&1"
+        $rc = $LASTEXITCODE
+    } finally {
+        Pop-Location
+        foreach ($l in $made) { cmd /c "subst ${l}: /d" }
+        Remove-Item Env:LCSAS_BACKUP_SET -ErrorAction SilentlyContinue
+    }
+    $out = Get-Content -LiteralPath $outFile -Raw
+    Write-Host $out
+    Write-Host "restore.bat exit code: $rc"
+    $problems = New-Object 'System.Collections.Generic.List[string]'
+    if ($rc -ne 0) { $problems.Add("restore.bat exit code $rc (want 0)") }
+    if ($out -cnotmatch 'Restore complete') { $problems.Add("'Restore complete' banner missing") }
+    if ($out -cnotmatch 'The disc in the drive is LCSAS_\w+\.') {
+        $problems.Add('a folder with a drive letter was not taken for a data disc')
+    }
+    Test-TreeAgainstManifest -Fixture $Fixture -Target $target -Problems $problems
+    foreach ($f in $folders) {
+        if (-not (Test-Path -LiteralPath (Join-Path $f 'metadata'))) { $problems.Add("subst /d took the folder $f") }
+    }
+    Assert-ToolsDirGone -Problems $problems
+    if ($problems.Count -gt 0) {
+        throw ("subst leg failed:`n  - " + ($problems -join "`n  - "))
+    }
+    Write-Host "Subst leg passed: $($folders.Count) data discs read from folders with a drive letter."
+}
+
 # ---------------------------------------------------------------------
 # Leg: relocate, then EJECT the meta disc (Dismount-DiskImage) before the
 # restore proper starts, and require the restore to finish anyway.

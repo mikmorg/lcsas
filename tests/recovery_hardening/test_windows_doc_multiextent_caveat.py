@@ -14,6 +14,7 @@ These static assertions catch:
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -56,3 +57,21 @@ def test_documents_7zip_workaround() -> None:
         "must be told to copy the ISO to disk and extract it with 7-Zip, "
         "which reassembles multi-extent files correctly."
     )
+
+
+def test_an_extracted_disc_is_given_a_drive_letter() -> None:
+    """#1227 (restore-bat-10): the guide said to run restore.bat "against
+    the extracted folder".  restore.bat looks at drive letters only and
+    takes no folder, so the guide gives the folder a letter (subst) and
+    takes it away again.  windows-e2e's subst leg runs it."""
+    content = RECOVER_WINDOWS_TXT.read_text(encoding="utf-8")
+    start = content.index("\nFILES LARGER THAN 4 GiB")
+    section = content[start:content.index("\nCHECK THE BINARY", start)]
+    assert "against the extracted" not in " ".join(section.split())
+    made = re.search(r"^    subst ([A-Z]): C:\\\S+$", section, re.MULTILINE)
+    assert made, section
+    assert made.group(1) in "DEFGHIJKLMNOPQRSTUVWXYZ", "a letter restore.bat scans"
+    assert f"\n    subst {made.group(1)}: /d\n" in section[made.end():]
+    env = (REPO_ROOT / "recovery" / "docs" / "ENV_VARS.txt").read_text(encoding="utf-8")
+    entry = env[env.index("\nLCSAS_MOUNT_DIRS\n"):env.index("\nBEHAVIOR KNOBS")]
+    assert made.group(0).strip() in " ".join(entry.split()), entry

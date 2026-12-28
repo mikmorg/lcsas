@@ -225,7 +225,10 @@ LCSAS_MOUNT_DIRS
             each time it looks for a disc.  restore.bat does not read
             it: it passes its drive letters to tier 1 as
             --mount-parent, and tier 1 reads the variable only when
-            no --mount-parent is given.
+            no --mount-parent is given.  For restore.bat, give a
+            folder that holds a copy of a disc a drive letter first:
+            subst X: C:\discs\disc1 (see RESTORE_WINDOWS.txt, "FILES
+            LARGER THAN 4 GiB").
   Why:      Opt-in — the compiled-in default covers Linux, macOS, and
             BSD conventions.  Override only when discs are mounted
             under a non-standard path (e.g., systemd-managed
