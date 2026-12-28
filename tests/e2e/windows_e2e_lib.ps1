@@ -2522,18 +2522,23 @@ function Invoke-Tier2WrongPasswordLeg {
     if (Test-Path -LiteralPath $target) { Remove-Item -Recurse -Force -LiteralPath $target }
     New-Item -ItemType Directory -Force -Path $target | Out-Null
     $answers = Join-Path $env:RUNNER_TEMP "answers-$TargetName.txt"
-    @($target, 'definitely-the-wrong-password', '', '', '', '', '', '') |
+    @($target, '', '', '', '', '', '') |
         Set-Content -Path $answers -Encoding ascii
     $outFile = Join-Path $env:RUNNER_TEMP "out-$TargetName.txt"
     $pwBefore = Get-TempNames 'lcsas-pw-*'
     $env:LCSAS_NO_RELOCATE = '1'
     $env:LCSAS_BACKUP_SET = $id
     $env:LCSAS_PACK_CACHE_DIR = $cache
+    # As in the contract case: the password from the environment, nobody
+    # there to ask again.
+    $env:LCSAS_PASSWORD = 'definitely-the-wrong-password'
+    $env:LCSAS_INTERACTIVE = 'off'
     try {
         cmd /c "`"$bat`" < `"$answers`" > `"$outFile`" 2>&1"
         $rc = $LASTEXITCODE
     } finally {
-        foreach ($v in @('LCSAS_NO_RELOCATE', 'LCSAS_BACKUP_SET', 'LCSAS_PACK_CACHE_DIR')) {
+        foreach ($v in @('LCSAS_NO_RELOCATE', 'LCSAS_BACKUP_SET', 'LCSAS_PACK_CACHE_DIR',
+                         'LCSAS_PASSWORD', 'LCSAS_INTERACTIVE')) {
             Remove-Item "Env:$v" -ErrorAction SilentlyContinue
         }
     }
