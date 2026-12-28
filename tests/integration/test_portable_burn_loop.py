@@ -194,8 +194,8 @@ class _SiteA:
 
     def staged_iso_record(self) -> sqlite3.Row:
         (row,) = self.query(
-            "SELECT sv.iso_sha256, sv.iso_size_bytes FROM session_volumes sv "
-            "JOIN volumes v USING (volume_id) WHERE v.label = ?", self.label,
+            "SELECT iso_sha256, iso_size_bytes FROM volumes WHERE label = ?",
+            self.label,
         )
         return row
 
@@ -316,8 +316,8 @@ def test_stage_burn_iso_import_marks_the_volume_verified_with_one_copy(
     (copy,) = site_a.copies()
     assert copy["location"] == _SITE
     assert copy["status"] == "ACTIVE"
-    assert copy["iso_sha256"] == receipt["iso_sha256"]
-    assert copy["iso_size_bytes"] == receipt["iso_size_bytes"]
+    assert vol["iso_sha256"] == receipt["iso_sha256"]
+    assert vol["iso_size_bytes"] == receipt["iso_size_bytes"]
     assert copy["burn_date"] == receipt["burn_date"]
     assert [r["name"] for r in site_a.query(
         "SELECT name FROM locations WHERE name = ?", _SITE)] == [_SITE]
@@ -374,9 +374,8 @@ def test_second_burn_at_another_site_only_adds_a_copy(site_a, site_b):
     copies = site_a.copies()
     assert [c["location"] for c in copies] == sorted([_SITE, _SECOND_SITE])
     assert {c["status"] for c in copies} == {"ACTIVE"}
-    # Both discs came from one ISO: same hash on both rows.  Each passing
-    # disc has its VERIFY_PASS, as on the direct burn path (#671).
-    assert {c["iso_sha256"] for c in copies} == {site_a.staged_iso_record()["iso_sha256"]}
+    # Each passing disc has its VERIFY_PASS, as on the direct burn path
+    # (#671).
     assert len(site_a.events("VERIFY_PASS")) == 2
     assert len(site_a.events("BURN_RECEIPT_IMPORTED")) == 2
 

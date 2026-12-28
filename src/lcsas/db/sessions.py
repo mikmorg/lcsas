@@ -373,8 +373,9 @@ def staging_incomplete(conn: sqlite3.Connection, volume_id: int) -> bool:
     ``lcsas stage`` records the ISO's hash on the volume just before the
     ISO gets its final name, after ECC and the size check.  A staged,
     never-burned (STAGING/BURNING) volume without a hash was interrupted
-    part-way: its ISO, if any, may lack RS03 data and must not be burned or imported.  The way out
-    is ``lcsas session abort`` and a new ``lcsas stage``.
+    part-way: its ISO, if any, may lack RS03 data and must not be burned
+    or imported.  The way out is ``lcsas session abort`` and a new
+    ``lcsas stage``.
 
     Burned volumes are never reported: rows from before ISO hashes were
     recorded also have an empty hash.

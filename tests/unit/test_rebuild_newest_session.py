@@ -302,8 +302,7 @@ def test_receipts_import_after_rebuild_with_allow_unhashed(
     try:
         iso_hash = {
             r["label"]: r["iso_sha256"] for r in orig.execute(
-                "SELECT v.label, sv.iso_sha256 FROM session_volumes sv "
-                "JOIN volumes v USING (volume_id)")
+                "SELECT label, iso_sha256 FROM volumes")
         }
     finally:
         orig.close()

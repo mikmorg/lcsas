@@ -115,7 +115,7 @@ def _disc_snapshots(staging_root: Path) -> set[str]:
 
 def _hash_of(conn, volume_id: int) -> str:
     return conn.execute(
-        "SELECT iso_sha256 FROM session_volumes WHERE volume_id = ?",
+        "SELECT iso_sha256 FROM volumes WHERE volume_id = ?",
         (volume_id,),
     ).fetchone()[0]
 

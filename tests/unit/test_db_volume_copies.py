@@ -14,10 +14,10 @@ from lcsas.db.volume_copies import (
     deprecate_copy,
     destroy_copy,
     get_copies_for_volume,
-    get_iso_sha256_for_label,
     move_volume_copy,
 )
 from lcsas.db.volume_events import get_events_for_volume
+from lcsas.db.volume_iso import get_iso_sha256_for_label
 from lcsas.db.volumes import create_volume, get_volume_by_id
 from lcsas.utils.labels import generate_uuid
 from tests.unit.volume_status import update_status
@@ -79,30 +79,22 @@ class TestVolumeCopyCRUD:
         assert copy2.notes == "re-burn"
         assert copy2.status == "ACTIVE"
 
-    def test_upsert_never_nulls_existing_iso_sha256(self, conn, volume):
-        """FMA-04: an upsert without a hash must not blank the recorded
-        one — that hash is the portable verify fallback's only evidence.
-        An upsert WITH a hash still replaces (new disc, new image)."""
+    def test_a_new_disc_never_changes_the_recorded_iso(self, conn, volume):
+        """FMA-04: a disc recorded without a hash must not blank the
+        recorded one, the portable verify's only evidence.  Nor does one
+        recorded with another hash replace it: a volume has one ISO
+        (schema v13), and another is no disc of it."""
         add_volume_copy(
             conn, volume.volume_id, "Home_Shelf",
             iso_sha256="a" * 64, iso_size_bytes=1000,
         )
-
-        # Re-burn recorded without evidence (legacy caller): preserved.
-        add_volume_copy(conn, volume.volume_id, "Home_Shelf")
-        copies = get_copies_for_volume(conn, volume.volume_id)
-        assert len(copies) == 1
-        assert copies[0].iso_sha256 == "a" * 64
-        assert copies[0].iso_size_bytes == 1000
-
-        # Re-burn recorded with fresh evidence: replaced.
-        add_volume_copy(
-            conn, volume.volume_id, "Home_Shelf",
-            iso_sha256="b" * 64, iso_size_bytes=2000,
-        )
-        copies = get_copies_for_volume(conn, volume.volume_id)
-        assert copies[0].iso_sha256 == "b" * 64
-        assert copies[0].iso_size_bytes == 2000
+        for sha, size in ((None, None), ("b" * 64, 2000)):
+            add_volume_copy(conn, volume.volume_id, "Home_Shelf",
+                            iso_sha256=sha, iso_size_bytes=size)
+            copies = get_copies_for_volume(conn, volume.volume_id)
+            assert len(copies) == 1
+            assert copies[0].iso_sha256 == "a" * 64
+            assert copies[0].iso_size_bytes == 1000
 
     def test_upsert_blank_media_serial_preserves_existing(self, conn, volume):
         """FMA-04 companion: media_serial defaults to '' (not None).
@@ -250,8 +242,9 @@ class TestLastCopyAutoDemotion:
 class TestGetIsoSha256ForLabel:
     """Tests for the per-label SHA lookup used by the portable verifier."""
 
-    def test_returns_hash_from_volume_copy(self, conn, volume):
-        """volume_copies row carries the burn-time hash → return it."""
+    def test_returns_hash_given_with_a_disc(self, conn, volume):
+        """A disc recorded with its ISO's hash gives it to a volume that
+        has none → return it."""
         add_volume_copy(
             conn, volume.volume_id, "Home_Shelf",
             iso_sha256="a" * 64,
@@ -262,17 +255,11 @@ class TestGetIsoSha256ForLabel:
         """Unknown label → None (caller decides what to do)."""
         assert get_iso_sha256_for_label(conn, "NOPE") is None
 
-    def test_returns_none_when_no_copy_has_hash(self, conn, volume):
-        """volume_copies row exists but iso_sha256 is NULL → None.
-
-        Models pre-Phase-13 catalogs where the column existed but
-        wasn't populated at burn time.
-        """
+    def test_returns_none_when_no_hash_is_on_record(self, conn, volume):
         add_volume_copy(conn, volume.volume_id, "Home_Shelf", iso_sha256=None)
         assert get_iso_sha256_for_label(conn, "TEST_001") is None
 
-    def test_first_non_null_wins_across_copies(self, conn, volume):
-        """Multiple copies — first row with a non-null hash wins."""
+    def test_a_later_disc_adds_the_missing_hash(self, conn, volume):
         add_volume_copy(conn, volume.volume_id, "Home_Shelf", iso_sha256=None)
         add_volume_copy(
             conn, volume.volume_id, "Offsite_Safe",
@@ -280,10 +267,8 @@ class TestGetIsoSha256ForLabel:
         )
         assert get_iso_sha256_for_label(conn, "TEST_001") == "b" * 64
 
-    def test_falls_back_to_session_volumes(self, conn, volume):
-        """No volume_copy row at all → fall back to session_volumes
-        (which gets the hash at ISO mastering time, before any disc
-        is actually burned to a location)."""
+    def test_the_stage_records_it(self, conn, volume):
+        """No disc recorded: the hash is there from ISO mastering on."""
         from lcsas.db.sessions import add_session_volume, create_session
 
         sess = create_session(conn, "TEST_TINY", "/tmp/staging-21-3")
@@ -296,9 +281,9 @@ class TestGetIsoSha256ForLabel:
         )
         assert get_iso_sha256_for_label(conn, "TEST_001") == "c" * 64
 
-    def test_prefers_volume_copies_over_session_volumes(self, conn, volume):
-        """When both sources carry a hash, volume_copies wins (it's
-        per-location and rewritten at every re-burn)."""
+    def test_the_staged_hash_stays(self, conn, volume):
+        """A disc recorded with another hash does not replace the one the
+        stage recorded (schema v13: one ISO, on the volume)."""
         from lcsas.db.sessions import add_session_volume, create_session
 
         sess = create_session(conn, "TEST_TINY", "/tmp/staging-21-3b")
@@ -313,12 +298,11 @@ class TestGetIsoSha256ForLabel:
             conn, volume.volume_id, "Home_Shelf",
             iso_sha256="d" * 64,
         )
-        # volume_copies hash 'd' wins, not session_volumes 'c'.
-        assert get_iso_sha256_for_label(conn, "TEST_001") == "d" * 64
+        assert get_iso_sha256_for_label(conn, "TEST_001") == "c" * 64
 
 
 class TestCopyIsoSizeBytes:
-    """FMA-03: the post-ECC byte length rides on the copy row so device
+    """FMA-03: the post-ECC byte length is on record so device
     verification still has a length on rebuilt / receipt-imported
     catalogs."""
 
@@ -335,18 +319,16 @@ class TestCopyIsoSizeBytes:
         copies = get_copies_for_volume(conn, volume.volume_id)
         assert copies[0].iso_size_bytes is None
 
-    def test_reburn_upsert_replaces_size(self, conn, volume):
-        """A re-burn describes a NEW disc: the size must track the new
-        image, exactly like the hash."""
-        add_volume_copy(
-            conn, volume.volume_id, "Home_Shelf",
-            iso_sha256="a" * 64, iso_size_bytes=1000,
-        )
-        add_volume_copy(
-            conn, volume.volume_id, "Home_Shelf",
-            iso_sha256="b" * 64, iso_size_bytes=2000,
-        )
-        copies = get_copies_for_volume(conn, volume.volume_id)
-        assert len(copies) == 1
-        assert copies[0].iso_sha256 == "b" * 64
-        assert copies[0].iso_size_bytes == 2000
+    def test_a_missing_size_is_added_for_the_same_hash_only(
+        self, conn, volume,
+    ):
+        add_volume_copy(conn, volume.volume_id, "Home_Shelf",
+                        iso_sha256="a" * 64)
+        for sha, size, want in (("b" * 64, 2000, None),
+                                ("a" * 64, 1000, 1000)):
+            add_volume_copy(conn, volume.volume_id, "Home_Shelf",
+                            iso_sha256=sha, iso_size_bytes=size)
+            copies = get_copies_for_volume(conn, volume.volume_id)
+            assert len(copies) == 1
+            assert copies[0].iso_sha256 == "a" * 64
+            assert copies[0].iso_size_bytes == want

@@ -150,7 +150,7 @@ _BASES: dict[str, Callable[..., dict]] = {
 
 
 def _no_hash(env: dict) -> None:
-    env["conn"].execute("UPDATE session_volumes SET iso_sha256 = ''")
+    env["conn"].execute("UPDATE volumes SET iso_sha256 = NULL")
 
 
 def _killed(env: dict) -> None:
@@ -206,7 +206,7 @@ def _second(step: Callable[[dict], None]) -> Callable[[dict], None]:
 
 def _no_hash_of(env: dict) -> None:
     env["conn"].execute(
-        "UPDATE session_volumes SET iso_sha256 = '' WHERE volume_id = ?",
+        "UPDATE volumes SET iso_sha256 = NULL WHERE volume_id = ?",
         (env["volume_id"],))
 
 

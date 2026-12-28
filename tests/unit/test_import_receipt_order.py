@@ -64,8 +64,8 @@ def _disc(db: Path, label: str) -> tuple:
     conn = get_connection(db)
     try:
         row = conn.execute(
-            "SELECT c.status, c.burn_date, c.last_verified_at, c.iso_sha256, "
-            "c.iso_size_bytes, v.status FROM volume_copies c "
+            "SELECT c.status, c.burn_date, c.last_verified_at, v.iso_sha256, "
+            "v.iso_size_bytes, v.status FROM volume_copies c "
             "JOIN volumes v USING (volume_id) WHERE v.label = ? "
             "ORDER BY c.id DESC LIMIT 1", (label,),
         ).fetchone()

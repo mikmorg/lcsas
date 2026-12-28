@@ -230,7 +230,7 @@ class TestCreateLocationOnlyWhenTheBurnStarts:
     def test_a_burn_refused_before_its_first_disc_creates_nothing(self, env):
         from lcsas.exceptions import BurnError
 
-        env["conn"].execute("UPDATE session_volumes SET iso_sha256 = ''")
+        env["conn"].execute("UPDATE volumes SET iso_sha256 = NULL")
         env["conn"].commit()
         with pytest.raises(BurnError, match="did not finish"):
             env["orch"].burn_session(env["session_id"], location="Vault",

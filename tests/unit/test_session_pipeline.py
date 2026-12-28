@@ -839,9 +839,9 @@ class TestDeviceHashVerify:
             assert copies[0].iso_sha256 == sv.iso_sha256
             assert copies[0].last_verified_at is not None
 
-    def test_burn_session_writes_copy_iso_sha256(self, env):
-        """volume_copies.iso_sha256 mirrors session_volumes.iso_sha256,
-        and a re-burn no longer blanks the stored hash (UPSERT regression)."""
+    def test_burn_session_keeps_the_iso_hash(self, env):
+        """The hash the stage recorded is the one the disc's record gives,
+        and a re-burn no longer blanks it (UPSERT regression)."""
         conn = env["conn"]
         orch = env["orch"]
 
@@ -856,7 +856,7 @@ class TestDeviceHashVerify:
             assert len(copies) == 1
             assert copies[0].iso_sha256 == sv.iso_sha256
 
-        # Re-burn to the same location: the UPSERT must keep the hash.
+        # Re-burn to the same location: the hash is kept.
         orch.burn_session(result.session_id, "Home_Shelf", skip_burn=True)
         for sv in session_vols:
             copies = get_copies_for_volume(conn, sv.volume_id)
@@ -883,8 +883,8 @@ class TestDeviceHashVerify:
 
         # Simulate a pre-upgrade catalog row: no recorded size, ISO gone.
         conn.execute(
-            "UPDATE session_volumes SET iso_size_bytes = NULL "
-            "WHERE session_id = ?",
+            "UPDATE volumes SET iso_size_bytes = NULL WHERE volume_id IN "
+            "(SELECT volume_id FROM session_volumes WHERE session_id = ?)",
             (result.session_id,),
         )
         conn.commit()
@@ -983,8 +983,8 @@ class TestDeviceHashVerify:
 
         result = orch.stage()
         conn.execute(
-            "UPDATE session_volumes SET iso_size_bytes = NULL "
-            "WHERE session_id = ?",
+            "UPDATE volumes SET iso_size_bytes = NULL WHERE volume_id IN "
+            "(SELECT volume_id FROM session_volumes WHERE session_id = ?)",
             (result.session_id,),
         )
         conn.commit()

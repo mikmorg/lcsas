@@ -1027,7 +1027,7 @@ def _receipt(
     ISO, burned at Home on *burn_date* (in the file *name*, when one
     volume has two)."""
     ((sha, size),) = a.sql(
-        "SELECT iso_sha256, iso_size_bytes FROM session_volumes")
+        "SELECT iso_sha256, iso_size_bytes FROM volumes")
     path = a.root / "incoming" / (name or f"{label}_Home.json")
     BurnReceipt(
         volume_label=label, session_id=sid, location="Home",

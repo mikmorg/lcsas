@@ -372,7 +372,7 @@ def test_unfinished_stage_names_abort_not_a_burn(rc7, caplog, how):
         (_staging_dir(rc7["db"]) / "session.json").unlink()
     else:
         conn = get_connection(rc7["db"])
-        conn.execute("UPDATE session_volumes SET iso_sha256 = ''")
+        conn.execute("UPDATE volumes SET iso_sha256 = NULL")
         conn.commit()
         conn.close()
     status, stage = _status_and_stage(rc7, caplog)

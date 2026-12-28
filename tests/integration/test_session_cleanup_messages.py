@@ -110,7 +110,7 @@ def test_stage_clean_prints_the_session_id(
 def _receipt(inst: ScratchInstall, out: Path, *, passed: bool) -> Path:
     """The receipt ``burn-iso --emit-receipt`` writes for the staged ISO."""
     ((label, sha, size),) = inst.query(
-        "SELECT v.label, sv.iso_sha256, sv.iso_size_bytes "
+        "SELECT v.label, v.iso_sha256, v.iso_size_bytes "
         "FROM session_volumes sv JOIN volumes v USING (volume_id)")
     path = out / f"{label}_Home_Shelf.json"
     path.write_text(json.dumps({
