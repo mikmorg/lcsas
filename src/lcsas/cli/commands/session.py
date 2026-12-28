@@ -14,7 +14,7 @@ from lcsas.cli.common import (
 from lcsas.log import get_logger
 
 if TYPE_CHECKING:
-    from lcsas.burn.orchestrator import BurnOrchestrator
+    from lcsas.burn.clean import SessionCleaner
 
 logger = get_logger()
 
@@ -63,9 +63,7 @@ def cmd_session_list(args: argparse.Namespace) -> int:
 
 def cmd_session_abort(args: argparse.Namespace) -> int:
     """Abort a never-burned burn session (or one stranded volume), reclaiming packs."""
-    from lcsas.burn.orchestrator import BurnOrchestrator
-    from lcsas.ecc.dvdisaster import SubprocessDVDisasterRunner
-    from lcsas.iso.xorriso import SubprocessXorrisoRunner
+    from lcsas.burn.clean import SessionCleaner
 
     config = _load_config_opt(args)
     if config is None:
@@ -84,11 +82,7 @@ def cmd_session_abort(args: argparse.Namespace) -> int:
         return 1
 
     with _open_catalog(args, config) as conn:
-        orch = BurnOrchestrator(
-            config, conn,
-            SubprocessXorrisoRunner(tmpdir=config.staging_path),
-            SubprocessDVDisasterRunner(tmpdir=config.staging_path),
-        )
+        cleaner = SessionCleaner(conn)
         never_burned = getattr(args, "never_burned", False)
         # #1318: a volume that a disc in service at the same location
         # names is deleted only when the owner says so.
@@ -99,32 +93,32 @@ def cmd_session_abort(args: argparse.Namespace) -> int:
                 # --force --dry-run' (#1208): every refusal is checked,
                 # then what would go is said; nothing changes, no question.
                 if args.volume:
-                    orch.abort_volume(args.volume, never_burned=never_burned,
-                                      dry_run=True,
-                                      allow_incomplete_location=allow)
+                    cleaner.abort_volume(args.volume, never_burned=never_burned,
+                                         dry_run=True,
+                                         allow_incomplete_location=allow)
                 else:
-                    orch.clean_session(args.ref, force=True,
-                                       never_burned=never_burned,
-                                       dry_run=True,
-                                       allow_incomplete_location=allow)
+                    cleaner.clean_session(args.ref, force=True,
+                                          never_burned=never_burned,
+                                          dry_run=True,
+                                          allow_incomplete_location=allow)
                 return 0
             if not yes:
-                answer = _confirm_abort(orch, args, never_burned=never_burned)
+                answer = _confirm_abort(cleaner, args, never_burned=never_burned)
                 if isinstance(answer, int):
                     return answer
                 args.ref = answer
             # #1231: the question showed the pack-list warning already.
             if args.volume:
-                orch.abort_volume(args.volume, never_burned=never_burned,
-                                  warned=not yes,
-                                  allow_incomplete_location=allow)
+                cleaner.abort_volume(args.volume, never_burned=never_burned,
+                                     warned=not yes,
+                                     allow_incomplete_location=allow)
             else:
                 # #677: a consolidation session's sources go back to
                 # VERIFIED inside abort_session (clean_session, #817), and
                 # it logs their labels.
-                orch.abort_session(args.ref, never_burned=never_burned,
-                                   warned=not yes,
-                                   allow_incomplete_location=allow)
+                cleaner.abort_session(args.ref, never_burned=never_burned,
+                                      warned=not yes,
+                                      allow_incomplete_location=allow)
         except ValueError as e:
             logger.error("%s", e)
             return 1
@@ -132,7 +126,7 @@ def cmd_session_abort(args: argparse.Namespace) -> int:
 
 
 def _confirm_abort(
-    orch: BurnOrchestrator, args: argparse.Namespace, *, never_burned: bool,
+    cleaner: SessionCleaner, args: argparse.Namespace, *, never_burned: bool,
 ) -> str | int:
     """Say what ``session abort`` deletes and ask first (#1096).
 
@@ -146,15 +140,15 @@ def _confirm_abort(
     """
     allow = getattr(args, "allow_incomplete_location", False)
     if args.volume:
-        vol = orch.abortable_volume(args.volume, never_burned=never_burned,
-                                    allow_incomplete_location=allow)
+        vol = cleaner.abortable_volume(args.volume, never_burned=never_burned,
+                                       allow_incomplete_location=allow)
         what = (f"This deletes volume {args.volume} ({vol.status}) and its "
                 "ISO image, and returns its packs to the unarchived pool.")
-        lists_warning = orch.burned_siblings_warning([vol.volume_id])
+        lists_warning = cleaner.burned_siblings_warning([vol.volume_id])
         session_id = str(args.ref)
     else:
-        plan = orch.abort_plan(args.ref, never_burned=never_burned,
-                               allow_incomplete_location=allow)
+        plan = cleaner.abort_plan(args.ref, never_burned=never_burned,
+                                  allow_incomplete_location=allow)
         session_id = plan.session_id
         if plan.volumes:
             listed = ", ".join(f"{label} ({status})"

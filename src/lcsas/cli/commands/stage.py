@@ -308,6 +308,24 @@ def cmd_stage(args: argparse.Namespace) -> int:
     # No signal handler here: Ctrl-C raises KeyboardInterrupt, which
     # stage() already catches to delete a half-built volume (#699).
     with _open_catalog(args, config) as conn:
+        dry_run = getattr(args, "dry_run", False)
+        if args.clean:
+            from lcsas.burn.clean import SessionCleaner
+            from lcsas.db.sessions import resolve_session_id
+
+            session_ref = args.session or "latest"
+            try:
+                # #968: name the session cleaned, not "latest".
+                session_id = resolve_session_id(conn, session_ref)
+                # #1085: --dry-run shows what would be deleted.  #1208:
+                # never an abort; 'session abort' asks first.
+                SessionCleaner(conn).clean_session(session_id, dry_run=dry_run)
+            except ValueError as e:
+                logger.error("%s", e)
+                return 1
+            if not dry_run:
+                logger.info(f"Cleaned session: {session_id}")
+            return 0
         orch = BurnOrchestrator(
             config, conn,
             SubprocessXorrisoRunner(tmpdir=config.staging_path),
@@ -321,23 +339,6 @@ def cmd_stage(args: argparse.Namespace) -> int:
             ),
         )
 
-        dry_run = getattr(args, "dry_run", False)
-        if args.clean:
-            from lcsas.db.sessions import resolve_session_id
-
-            session_ref = args.session or "latest"
-            try:
-                # #968: name the session cleaned, not "latest".
-                session_id = resolve_session_id(conn, session_ref)
-                # #1085: --dry-run shows what would be deleted.  #1208:
-                # never an abort; 'session abort' asks first.
-                orch.clean_session(session_id, dry_run=dry_run)
-            except ValueError as e:
-                logger.error("%s", e)
-                return 1
-            if not dry_run:
-                logger.info(f"Cleaned session: {session_id}")
-            return 0
         # #1085: --session only means something with --clean.
         if args.session is not None:
             logger.warning(

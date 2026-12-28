@@ -3777,6 +3777,12 @@ def _snapshot_sort_key(snap: SnapshotMeta) -> tuple[int, float]:
     return time_sort_key(snap.time)
 
 
+def has_fast_zstd() -> bool:
+    """Whether zstd data is read with the ``zstandard`` package, not with
+    the slow built-in decoder."""
+    return _HAS_ZSTD
+
+
 _QUIET = False
 
 

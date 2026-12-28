@@ -1122,7 +1122,7 @@ older stored counts as `STAGED`.
   a disc of one of those failed its check. `lcsas status` names each such
   volume with its step; the session itself gets no line.
 - **`CLEANED`** — `clean_session` removed ISOs and the staging directory
-  (`BurnOrchestrator.clean_session`).
+  (`SessionCleaner.clean_session`).
 
 Volume statuses (set by the `VolumeLifecycle` events in
 `src/lcsas/db/lifecycle.py`):
@@ -1170,7 +1170,7 @@ The pipeline is interrupt-safe in three places:
    session. There is no "resume this session" command. Either burn the
    waiting volumes with `lcsas burn --session <id>`, or discard the
    session with `lcsas session abort <id>` (`cmd_session_abort`,
-   `BurnOrchestrator.abort_session`) and stage again. An INCOMPLETE
+   `SessionCleaner.abort_session`) and stage again. An INCOMPLETE
    volume must always be discarded this way, and so must a session whose
    stage was killed hard (no `session.json`, #862): `stage` then names
    it as a session whose stage did not finish and gives only the abort
@@ -1234,7 +1234,7 @@ the location is burned. So `session abort` (the session, `--volume`,
 `--dry-run`) refuses with "Not deleting <labels>: staged for <location>
 in burn session <id> together with <labels>, which has a disc in service
 there. ...", and `catalog reconcile` keeps such a ghost and exits 1
-(`half_burned`, `half_burned_refusal` in `src/lcsas/burn/orchestrator.py`).
+(`half_burned`, `half_burned_refusal` in `src/lcsas/burn/clean.py`).
 The refusal says to burn the volume if its ISO is still there, or to
 import the receipt of a disc burned on another computer. Only when it
 cannot be burned any more: `--allow-incomplete-location` on the same
@@ -1262,7 +1262,7 @@ refusal does not name the burn: it names `lcsas burn --session <id>
 
 `lcsas stage --clean --session <id|latest>` deletes the staged ISOs and
 the staging directory, marks the session `CLEANED` and prints its id
-(`cmd_stage`, `BurnOrchestrator.clean_session`). `lcsas burn --session
+(`cmd_stage`, `SessionCleaner.clean_session`). `lcsas burn --session
 <id> --dry-run` of a cleaned session marks each volume a real burn would
 stop on because its ISO is gone (#968). `stage --clean` refuses a session
 with a volume that has no verified disc. The refusal names the burn,
@@ -1388,7 +1388,7 @@ Refs are by symbol name (line numbers drift); grep the file for the symbol.
 | `BurnOrchestrator._stage_single_volume` | `src/lcsas/burn/orchestrator.py` | `_stage_single_volume` |
 | `BurnOrchestrator.stage` | `src/lcsas/burn/orchestrator.py` | `stage` |
 | `BurnOrchestrator.burn_session` | `src/lcsas/burn/orchestrator.py` | `burn_session` |
-| `BurnOrchestrator.clean_session` | `src/lcsas/burn/orchestrator.py` | `clean_session` |
+| `SessionCleaner.clean_session` | `src/lcsas/burn/clean.py` | `clean_session` |
 | `BurnOrchestrator._gather_packs_for_staging` | `src/lcsas/burn/orchestrator.py` | `_gather_packs_for_staging` |
 | Planning: metadata reserve, bin-packing, minimum fill | `src/lcsas/burn/planning.py` | `metadata_reserve` / `plan_volumes` |
 | Tool version check (injected, #731) | `src/lcsas/burn/tool_versions.py` | `check_tool_versions` |
