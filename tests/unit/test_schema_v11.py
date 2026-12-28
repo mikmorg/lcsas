@@ -365,6 +365,37 @@ def test_rebuild_of_a_v10_disc_catalog_reads_lost_from_its_notes(
     assert len(set(uuids)) == 3 and all(uuids)
 
 
+def test_a_rebuild_never_changes_an_older_disc_catalog(
+    tmp_path: Path,
+) -> None:
+    """#1334: an older disc catalog is merged from a migrated copy. The
+    disc stays as burned, nothing appears beside it, and the copy is gone
+    afterwards, also when the merge failed."""
+    from lcsas.db.rebuild import rebuild_catalog
+
+    db = _unpack(V10_CATALOG, tmp_path / "catalog.db")
+    _add_v10_discs(db)
+    good = _disc_dir(tmp_path, "good", db)
+    conn = sqlite3.connect(db)
+    conn.execute("INSERT INTO volume_copies (volume_id, location, burn_date) "
+                 "VALUES (1, 'Nowhere', '2026-11-24T00:00:00+00:00')")
+    conn.commit()
+    conn.close()
+    bad = _disc_dir(tmp_path, "bad", db)
+    for disc in (good, bad):
+        (disc / "catalog.db").chmod(0o444)
+    before = {d: (d / "catalog.db").read_bytes() for d in (good, bad)}
+    out = tmp_path / "rebuilt"
+    out.mkdir()
+    result = rebuild_catalog([good, bad], out / "catalog.db")
+    assert (result.discs_processed, result.discs_skipped) == (1, 1)
+    assert "FOREIGN KEY constraint failed" in result.errors[0]
+    for disc, was in before.items():
+        assert [p.name for p in disc.iterdir()] == ["catalog.db"]
+        assert (disc / "catalog.db").read_bytes() == was
+    assert not [p.name for p in out.iterdir() if "rebuild" in p.name]
+
+
 def test_the_first_write_says_the_catalog_was_upgraded(
     tmp_path: Path, caplog: pytest.LogCaptureFixture,
 ) -> None:

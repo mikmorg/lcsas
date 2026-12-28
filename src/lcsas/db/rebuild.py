@@ -6,7 +6,9 @@ import copy
 import json
 import logging
 import os
+import shutil
 import sqlite3
+import tempfile
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -20,7 +22,11 @@ from lcsas.db.disc_catalog import (
 )
 from lcsas.db.lifecycle import VolumeLifecycle
 from lcsas.db.repos import REPO_STATUSES
-from lcsas.db.schema import CURRENT_SCHEMA_VERSION, STATISTICS_TABLES
+from lcsas.db.schema import (
+    CURRENT_SCHEMA_VERSION,
+    STATISTICS_TABLES,
+    SchemaVersionError,
+)
 from lcsas.db.snapshots import DISC_BLANKED_SNAPSHOT_COLUMNS
 from lcsas.db.volume_events import VALID_EVENT_TYPES
 from lcsas.exceptions import CatalogError
@@ -291,11 +297,52 @@ def _merge_disc_catalogs(
     return state.result
 
 
+def _in_this_schema(source: _Source, folder: Path) -> Path:
+    """The catalog to merge for *source*: the disc's own when it is of
+    this schema or a newer one, else a copy of it made in *folder* and
+    migrated there (#1334).
+
+    A disc catalog is never migrated: the disc stays as it was burned.
+    With the copy, one place knows what an older schema's rows mean, the
+    steps of :func:`~lcsas.db.schema.migrate`, and the merge below reads
+    one shape.  A rebuild and a migration then give one answer, also where
+    an older catalog says something only in the text of a note."""
+    from lcsas.db.schema import migrate
+
+    if source.version is None or source.version >= CURRENT_SCHEMA_VERSION:
+        return source.catalog_db
+    copied = folder / "catalog.db"
+    shutil.copyfile(source.catalog_db, copied)
+    conn = sqlite3.connect(copied)
+    try:
+        conn.execute("PRAGMA synchronous=OFF")  # thrown away after the merge
+        migrate(conn)
+    finally:
+        conn.close()
+    return copied
+
+
 def _merge_one_disc(
     target: sqlite3.Connection, source: _Source, state: _MergeState,
 ) -> None:
-    """Attach *source*'s catalog and merge its data into *target*,
-    recording what it decided in *state*.
+    """Merge one disc catalog into *target* (:func:`_merge_attached`),
+    from a migrated copy beside *target* when it is of an older schema
+    (:func:`_in_this_schema`)."""
+    main = next((str(r[2]) for r in target.execute("PRAGMA database_list")
+                 if str(r[1]) == "main"), "")
+    with tempfile.TemporaryDirectory(
+        prefix=".lcsas-rebuild-", dir=Path(main).parent if main else None,
+    ) as folder:
+        _merge_attached(target, source,
+                        _in_this_schema(source, Path(folder)), state)
+
+
+def _merge_attached(
+    target: sqlite3.Connection, source: _Source, source_db: Path,
+    state: _MergeState,
+) -> None:
+    """Attach *source_db*, *source*'s catalog or its copy in this schema,
+    and merge its data into *target*, recording what it decided in *state*.
 
     Inserts with ON CONFLICT (natural key) DO NOTHING, so records are only added
     when they do not already exist.  Volume status and split records
@@ -306,7 +353,6 @@ def _merge_one_disc(
     """
     counts: dict[str, int] = {}
     freshness = source.freshness
-    source_db = source.catalog_db
 
     # Use a safe alias to avoid conflicts with other attached catalogs.
     alias = "src"
@@ -341,8 +387,8 @@ def _merge_one_disc(
         # that made a rebuild necessary.  The disc is the record; preserve
         # what it recorded.
         #
-        # A v≤9 disc catalog has no such column, so probe before selecting
-        # it: those repositories pre-date retirement and are therefore active.
+        # A repository of a v≤9 disc catalog comes active: it pre-dates
+        # retirement.  (A hand-made catalog may lack the column.)
         src_repo_cols = {
             r[1] for r in target.execute(
                 f"PRAGMA {alias}.table_info(repositories)"
@@ -439,17 +485,11 @@ def _merge_one_disc(
         counts["volume_packs"] = cur.rowcount
 
         # 7. volume_copies — one row per disc (schema v11, #969).
-        #    iso_size_bytes arrived in schema v8 (FMA-03); disc catalogs
-        #    burned before that lack the column, so select it only when
-        #    the source actually has it (disc catalogs are frozen
-        #    forever — they can never be migrated in place).
-        counts["volume_copies"] = _merge_discs(target, alias)
+        counts["volume_copies"] = _merge_discs(target, alias, source)
         counts["meta_discs"] = _merge_meta_discs(target, alias)
 
-        # 8. Provenance/audit tables (FMA-10).  These arrived after the
-        #    earliest disc catalogs, so a disc burned before them
-        #    simply lacks the table; probe sqlite_master and skip the
-        #    merge for that disc rather than failing the whole rebuild.
+        # 8. Provenance/audit tables (FMA-10).  A catalog that lacks one
+        #    has nothing to merge from it.
         src_tables = {
             r[0] for r in target.execute(
                 f"SELECT name FROM {alias}.sqlite_master WHERE type = 'table'"
@@ -500,8 +540,6 @@ def _merge_one_disc(
             counts["volume_events"] = cur.rowcount
         else:
             counts["volume_events"] = 0
-        # #969: the lost discs among those merged from a v10 catalog.
-        _set_lost_from_notes(target)
 
         # 8b. burn_sessions — keyed on session_id (a global UUID-ish text
         #     key, identical across catalogs).
@@ -554,7 +592,7 @@ def _merge_one_disc(
         # 9. key_escrow (KEY-08, #573) — the recorded password splits.
         counts["key_escrow"] = (
             _merge_split_records(target, alias, freshness, state)
-            if "key_escrow" in src_tables else 0
+            if source.records_splits else 0
         )
 
         _record_disc(source, counts, state)
@@ -774,68 +812,41 @@ def _insert_keeping_ids(
     return added
 
 
-def _merge_discs(target: sqlite3.Connection, alias: str) -> int:
+def _merge_discs(
+    target: sqlite3.Connection, alias: str, source: _Source,
+) -> int:
     """Merge the disc records of the attached disc catalog *alias*.
 
     A disc is carried by every disc catalog staged after it was recorded,
-    so it is merged once: by its ``uuid`` when the source has one
+    so it is merged once: by its ``uuid`` when *source* has one
     (schema v11; its row in a newer catalog was merged first, discs
     being merged newest first, and holds its newest status and place).
     A source older than v11 has no ``uuid`` and one disc per (volume,
     location): its disc is merged only when no disc of that volume is
-    at that location yet, as before v11.  Such a row's ``lost`` comes
-    from its fate NOTE once the events are merged
-    (:func:`_set_lost_from_notes`).  A disc keeps its disc number when
-    no other disc has it.  Returns the number of discs added.
+    at that location yet, as before v11 (the migrated copy gives it a
+    uuid of its own, which no other catalog knows).  A disc keeps its
+    disc number when no other disc has it.  Returns the number of discs
+    added.
     """
-    cols = {
-        str(r[1]) for r in target.execute(
-            f"PRAGMA {alias}.table_info(volume_copies)"
-        ).fetchall()
-    }
-    if not cols:
+    if target.execute(
+        f"SELECT 1 FROM {alias}.sqlite_master WHERE type = 'table' "
+        "AND name = 'volume_copies'"
+    ).fetchone() is None:
         return 0
-    size_expr = "svc.iso_size_bytes" if "iso_size_bytes" in cols else "NULL"
-    common = ("volume_id, location, status, burn_date, notes, iso_sha256, "
-              "iso_size_bytes, last_verified_at, media_serial")
-    select_common = (f"v.volume_id, svc.location, svc.status, "
-                     f"svc.burn_date, svc.notes, svc.iso_sha256, "
-                     f"{size_expr}, svc.last_verified_at, svc.media_serial")
-    joins = (f"FROM {alias}.volume_copies svc "
-             f"JOIN {alias}.volumes sv ON sv.volume_id = svc.volume_id "
-             f"JOIN volumes v ON v.uuid = sv.uuid ")
-    if "uuid" in cols:
-        lost_expr = "svc.lost" if "lost" in cols else "0"
-        return _insert_keeping_ids(
-            target, "volume_copies", f"{common}, uuid, lost",
-            f"{select_common}, svc.uuid, {lost_expr}",
-            joins + "WHERE NOT EXISTS (SELECT 1 FROM volume_copies t "
-                    "WHERE t.uuid = svc.uuid)",
-            "svc.id",
-        )
+    columns = ("location", "status", "burn_date", "notes", "iso_sha256",
+               "iso_size_bytes", "last_verified_at", "media_serial", "uuid",
+               "lost")
+    known = ("t.uuid = svc.uuid" if source.names_discs else
+             "t.volume_id = v.volume_id AND t.location = svc.location")
     return _insert_keeping_ids(
-        target, "volume_copies", f"{common}, lost",
-        f"{select_common}, "
-        "CASE WHEN svc.status = 'DESTROYED' THEN -1 ELSE 0 END",
-        joins + "WHERE NOT EXISTS (SELECT 1 FROM volume_copies t "
-                "WHERE t.volume_id = v.volume_id "
-                "AND t.location = svc.location)",
+        target, "volume_copies", f"volume_id, {', '.join(columns)}",
+        "v.volume_id, " + ", ".join(f"svc.{c}" for c in columns),
+        f"FROM {alias}.volume_copies svc "
+        f"JOIN {alias}.volumes sv ON sv.volume_id = svc.volume_id "
+        f"JOIN volumes v ON v.uuid = sv.uuid "
+        f"WHERE NOT EXISTS (SELECT 1 FROM volume_copies t WHERE {known})",
         "svc.id",
     )
-
-
-def _set_lost_from_notes(target: sqlite3.Connection) -> None:
-    """Settle ``lost`` on the destroyed discs merged from catalogs older
-    than v11 (marked -1 by :func:`_merge_discs`): lost when the newest
-    fate NOTE at the disc's location says so, as the v10 -> v11 step of
-    ``migrate()`` reads it."""
-    from lcsas.db.schema import _V10_LOST_FATE_SQL
-
-    target.execute(
-        _V10_LOST_FATE_SQL.replace("WHERE status = 'DESTROYED'",
-                                   "WHERE status = 'DESTROYED' AND lost = -1")
-    )
-    target.execute("UPDATE volume_copies SET lost = 0 WHERE lost = -1")
 
 
 def _merge_meta_discs(target: sqlite3.Connection, alias: str) -> int:
@@ -905,6 +916,11 @@ class _Source:
     refusal: str = ""
     # The disc has no catalog.db (its refusal says so).
     missing: bool = False
+    # Its volume_copies names each disc by a uuid (schema v11).
+    names_discs: bool = False
+    # It has a key_escrow table (schema v9): with none, it says nothing of
+    # any split.
+    records_splits: bool = False
 
     @property
     def catalog_db(self) -> Path:
@@ -926,6 +942,8 @@ class _Source:
 
     def merge_failure(self, exc: BaseException) -> str:
         """The error line for a merge of this disc that failed."""
+        if isinstance(exc, SchemaVersionError):
+            return f"{self.name}: {exc} Nothing from it was merged."
         if self.newer:
             return (
                 f"{self.name}: written by a newer LCSAS (schema "
@@ -992,6 +1010,11 @@ def _read_source(disc_path: Path) -> _Source:
         source.version = int(row[0])
         source.freshness = (_row_freshness(conn), source.freshness[1])
         unknown = _unknown_values(conn)
+        source.names_discs = any(
+            str(r[1]) == "uuid"
+            for r in conn.execute("PRAGMA table_info(volume_copies)"))
+        source.records_splits = bool(
+            conn.execute("PRAGMA table_info(key_escrow)").fetchall())
         source.labels = {
             str(label): str(uuid_) for label, uuid_ in conn.execute(
                 "SELECT label, uuid FROM volumes"
@@ -1523,6 +1546,8 @@ def rebuild_catalog(
     Sources (#963):
     - Every source is opened read-only and immutable: the rebuild never
       writes a disc catalog, nor a ``-wal``/``-journal`` file beside it.
+      One of an older schema is merged from a migrated copy, made beside
+      the output and removed again (:func:`_in_this_schema`, #1334).
     - Each is read before anything is merged.  One that cannot be read,
       or that holds a value this LCSAS does not know, is refused in
       words ("written by a newer LCSAS (schema vN)" for a newer schema);
