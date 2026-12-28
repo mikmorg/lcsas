@@ -16,9 +16,12 @@ import pytest
 from lcsas.cli.main import main
 from lcsas.db.connection import get_connection
 from lcsas.db.locations import create_location
+from lcsas.db.packs import register_pack
+from lcsas.db.repos import register_repo, set_repo_status
 from lcsas.db.schema import create_all
-from lcsas.db.volume_copies import add_volume_copy
+from lcsas.db.volume_copies import add_volume_copy, deprecate_copy
 from lcsas.db.volume_events import add_event
+from lcsas.db.volume_packs import bulk_link_packs
 from lcsas.db.volumes import create_volume
 
 
@@ -104,3 +107,38 @@ def test_the_json_document_lists_them_all(tmp_path, capsys) -> None:
     capsys.readouterr()
     assert main(["--catalog", str(db), "status", "--json"]) == 0
     assert len(json.loads(capsys.readouterr().out)["volumes"]) == 31
+
+
+@pytest.mark.parametrize("ended_by", ["burned again", "pruned", "retired"])
+def test_a_lost_volume_is_listed_until_its_packs_are_burned_again(
+    tmp_path, capsys, ended_by,
+) -> None:
+    """It stays LOST for good, so a line for each replaced disc would
+    stay for good too."""
+    db = _archive(tmp_path, 31)
+    conn = get_connection(db)
+    register_repo(conn, "fam", "Family", str(tmp_path / "mirror"))
+    pack = register_pack(conn, sha256="a" * 64, size_bytes=64, repo_id="fam")
+    lost = _volume(conn, "LOST_ONE", "VERIFIED", "Bank_Box")
+    bulk_link_packs(conn, lost, [pack.pack_id])
+    assert deprecate_copy(conn, lost, "Bank_Box")
+    conn.commit()
+
+    out = _table(db, capsys)
+    assert "1 LOST" in out
+    assert "  Volumes that need something (1):\n  LOST_ONE " in out
+
+    if ended_by == "burned again":
+        new = _volume(conn, "NEW_ONE", "VERIFIED", "Bank_Box")
+        bulk_link_packs(conn, new, [pack.pack_id])
+    elif ended_by == "pruned":
+        conn.execute("UPDATE packs SET is_pruned = 1")
+    else:
+        set_repo_status(conn, "fam", "retired")
+    conn.commit()
+    conn.close()
+
+    out = _table(db, capsys)
+    assert "1 LOST" in out
+    assert "LOST_ONE" not in out
+    assert "need something" not in out

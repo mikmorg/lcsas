@@ -428,6 +428,7 @@ VOLUMES_LISTED = 30
 
 def _log_volumes(
     volumes: list[Volume], *, lost_ids: Collection[int],
+    to_replace: Collection[int],
     disc_locations: dict[int, list[str]], unknown_ids: Collection[int],
     failed_labels: Collection[str], list_all: bool, command: str,
 ) -> None:
@@ -438,7 +439,10 @@ def _log_volumes(
     counts by status and of the discs by location, then only the volumes
     that need something: one that is not VERIFIED, has no disc in
     service, or whose disc failed its check (*failed_labels*).  A
-    deprecated volume needs nothing: its packs are on newer ones.
+    deprecated volume needs nothing: its packs are on newer ones.  Nor
+    does a lost one, but for those in *to_replace*
+    (:func:`~lcsas.db.queries.lost_volumes_to_replace`): it stays LOST
+    after its packs are burned again.
     *command* lists them all.
     """
     from lcsas.db.queries import volume_display_status
@@ -471,9 +475,13 @@ def _log_volumes(
         places = disc_locations.get(v.volume_id, [])
         for place in places:
             discs_at[place] = discs_at.get(place, 0) + 1
-        if shown not in ("DEPRECATED", "DESTROYED") and (
+        if v.volume_id in lost_ids:
+            needs = v.volume_id in to_replace or v.label in failed_labels
+        else:
+            needs = shown not in ("DEPRECATED", "DESTROYED") and (
                 shown != "VERIFIED" or not places
-                or v.label in failed_labels):
+                or v.label in failed_labels)
+        if needs:
             wanting.append(v)
     logger.info("  By status: %s", ", ".join(
         f"{n} {name}" for name, n in sorted(by_status.items())))
@@ -1078,6 +1086,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
         get_archive_status_summary,
         get_ghost_volumes,
         get_lost_volume_ids,
+        lost_volumes_to_replace,
         volume_display_status,
     )
     from lcsas.db.sessions import (
@@ -1133,6 +1142,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
         ):
             disc_locations.setdefault(row["volume_id"], []).append(row["location"])
         lost_ids = get_lost_volume_ids(conn)
+        to_replace = lost_volumes_to_replace(conn, lost_ids)
         # #968: a stage running now (it holds the catalog lock) is making
         # its volumes: they are neither incomplete nor killed.
         running = _running_stage(conn, db_path)
@@ -1433,7 +1443,8 @@ def _cmd_status(args: argparse.Namespace) -> int:
                f"{summary['unarchived']} unarchived, "
                f"{summary['pruned']} pruned")
     _log_volumes(
-        volumes, lost_ids=lost_ids, disc_locations=disc_locations,
+        volumes, lost_ids=lost_ids, to_replace=to_replace,
+        disc_locations=disc_locations,
         unknown_ids=unknown_ids, failed_labels=failed_labels,
         list_all=getattr(args, "volumes", False),
         command=f"lcsas{_typed_globals(args)} status --volumes",
