@@ -233,8 +233,9 @@ post-verification step.
    yet, so they stay `VERIFIED`, and the same command can be run again.
 9. **On success:** `merger.mark_sources_consolidating(volume_ids,
    session_id=...)` flips every source `VERIFIED → CONSOLIDATING` and
-   records a `NOTE` event on it naming the new burn session
-   (`src/lcsas/consolidate/merger.py`).  Then log the staged session ID
+   records the new burn session in its `consolidation_session` column
+   (schema v13), with a `NOTE` event that says the same for people to
+   read (`src/lcsas/consolidate/merger.py`).  Then log the staged session ID
    and the remaining manual steps (`burn`, verify,
    `consolidate --deprecate`), and how to cancel.  When the sources also
    have discs in service at other locations than the one staged for,
@@ -248,7 +249,7 @@ post-verification step.
 
 **Cancelling:** `lcsas session abort <session>` on the consolidation's
 burn session deletes its never-burned volumes as for any session, then
-returns the sources it names in their `NOTE` event to `VERIFIED`
+returns the sources whose `consolidation_session` names it to `VERIFIED`
 (`release_consolidation_sources` in `src/lcsas/consolidate/merger.py`,
 called from `cmd_session_abort`).
 

@@ -338,9 +338,10 @@ registered locations (e.g. quarterly rotation from `Home_Safe` to
 **Expected outcome:** A single `volume_copies` row mutated in place —
 `location = to`, `notes` extended with the move record — plus one
 `LOCATION_MOVE` row in `volume_events`. No new disc row is
-created; the disc retains its `burn_date`, `iso_sha256`, and
-`media_serial`. `volumes.location` is not changed: it is the location
-the volume was staged for, not where its discs are (see
+created; the disc retains its `burn_date` and `media_serial`. (The hash of
+the ISO image is the volume's, `volumes.iso_sha256`, since schema v13.)
+`volumes.location` is not changed: it is the location the volume was
+staged for, not where its discs are (see
 [How `volume_copies` and `locations` interact](#how-volume_copies-and-locations-interact)).
 
 **Merging two locations: `lcsas location merge FROM INTO [--yes]`**
@@ -618,10 +619,14 @@ name (PK)  ◀─────FK──── location                       volum
                           volume_id     ─────FK────▶
                           status (ACTIVE|DEPRECATED|DESTROYED)
                           burn_date
-                          iso_sha256
                           media_serial
                           uuid, lost      (schema v11)
+                          retired_at, reinstated_at
+                                          (schema v13)
 ```
+
+The hash of the ISO image is not here: every disc of a volume is burned
+from one image, so it is `volumes.iso_sha256` since schema v13.
 
 Key behaviours derived from the schema (the `locations` and
 `volume_copies` table DDL in `src/lcsas/db/schema.py`):
