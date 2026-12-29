@@ -261,6 +261,22 @@ def eject(drive: Path) -> None:
         cdemu("unload")
 
 
+def mount_disc(device: str, drive: Path, tries: int = 20,
+               pause: float = 0.5) -> None:
+    """Mount the disc just loaded.  The virtual drive once said "no medium
+    found" 0.6 s after a load that had succeeded (rc18 gate, cause not
+    found), so try again for about 10 s, and say so in the log.  The last
+    try raises, as a drive that stays empty must fail the smoke test."""
+    cmd = ["mount", "-o", "ro", device, str(drive)]
+    for n in range(1, tries):
+        if subprocess.run(cmd, check=False).returncode == 0:
+            if n > 1:
+                print(f"[smoke] NOTE: the disc mounted only at try {n}")
+            return
+        time.sleep(pause)
+    sh(cmd)
+
+
 def insert(iso: Path, device: str, drive: Path) -> None:
     """Put *iso* in the cdemu drive and mount it where restore.sh looks.
     A disc already in stays (tier 1 may be reading it)."""
@@ -271,7 +287,7 @@ def insert(iso: Path, device: str, drive: Path) -> None:
     cdemu("load", str(iso))
     time.sleep(0.6)
     drive.mkdir(parents=True, exist_ok=True)
-    sh(["mount", "-o", "ro", device, str(drive)])
+    mount_disc(device, drive)
     _in_drive.append(iso)
 
 
