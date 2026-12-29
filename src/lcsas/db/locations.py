@@ -192,6 +192,22 @@ def list_locations(conn: sqlite3.Connection) -> list[Location]:
     return [_row_to_location(r) for r in rows]
 
 
+def _repoint(conn: sqlite3.Connection, old: str, new: str) -> int:
+    """Make every row that names location *old* name *new*, the place a
+    disc was moved from included (schema v13, #1334: that was only in the
+    event's text, and a disc's checks there no longer counted after a
+    rename).  Returns the number of rows; in the caller's transaction."""
+    rows = 0
+    for table in _location_tables(conn):
+        rows += conn.execute(
+            f"UPDATE {table} SET location = ? WHERE location = ?",
+            (new, old),
+        ).rowcount
+    conn.execute("UPDATE volume_events SET from_location = ? "
+                 "WHERE from_location = ?", (new, old))
+    return rows
+
+
 def _location_tables(conn: sqlite3.Connection) -> tuple[str, ...]:
     """The tables whose ``location`` column names a location: disc
     records, audit events, volumes, and (schema v11) meta discs."""
@@ -286,12 +302,7 @@ def rename_location(conn: sqlite3.Connection, old: str, new: str) -> int:
             "VALUES (?, ?, ?)",
             (new, loc.description, loc.created_at),
         )
-        moved = 0
-        for table in _location_tables(conn):
-            moved += conn.execute(
-                f"UPDATE {table} SET location = ? WHERE location = ?",
-                (new, old),
-            ).rowcount
+        moved = _repoint(conn, old, new)
         conn.execute("DELETE FROM locations WHERE name = ?", (old,))
         conn.commit()
     except Exception:
@@ -328,12 +339,7 @@ def merge_location(conn: sqlite3.Connection, old: str, into: str) -> int:
             "WHERE location = ? AND status = 'ACTIVE' ORDER BY id",
             (old,),
         ).fetchall()
-        moved = 0
-        for table in _location_tables(conn):
-            moved += conn.execute(
-                f"UPDATE {table} SET location = ? WHERE location = ?",
-                (into, old),
-            ).rowcount
+        moved = _repoint(conn, old, into)
         for disc_id, volume_id in rows:
             # Never before the volume's older records (#1216), as
             # 'location move' dates it.
@@ -349,7 +355,8 @@ def merge_location(conn: sqlite3.Connection, old: str, into: str) -> int:
                 detail=json.dumps({
                     "from_location": old, "to_location": into,
                     "disc_number": disc_id, "merged": True}),
-                event_date=now, disc_id=disc_id, commit=False,
+                event_date=now, disc_id=disc_id, from_location=into,
+                commit=False,
             )
         conn.execute("DELETE FROM locations WHERE name = ?", (old,))
         conn.commit()

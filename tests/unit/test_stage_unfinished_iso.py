@@ -127,7 +127,7 @@ class TestKilledDuringEcc:
         # The catalog knows the staging never finished.
         session = get_latest_session(conn)
         [sv] = get_session_volumes(conn, session.session_id)
-        assert sv.iso_sha256 == ""
+        assert sv.iso_sha256 is None
         assert staging_incomplete(conn, vol.volume_id)
 
         # 2. burn --session refuses it, before any prompt or disc check.
@@ -167,7 +167,7 @@ class TestKilledDuringEcc:
                                 prompt=NullOperatorPrompt())
         result = orch.stage()
         [manifest] = result.manifests
-        conn.execute("UPDATE session_volumes SET iso_sha256 = ''")
+        conn.execute("UPDATE volumes SET iso_sha256 = NULL")
         conn.commit()
         assert manifest.iso_path is not None and manifest.iso_path.exists()
         assert staging_incomplete(conn, manifest.volume_id)

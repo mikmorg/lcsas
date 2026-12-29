@@ -1024,7 +1024,7 @@ def test_label_examples_match_the_generator() -> None:
 
 def test_session_list_status_help_names_the_schema_statuses() -> None:
     """``lcsas session list --status`` must take exactly the burn
-    session statuses the schema allows, and the session-list line in
+    session statuses LCSAS shows, and the session-list line in
     stage-and-burn.md must match it.
 
     Red-first catch: the help and the doc offered ABORTED, which the
@@ -1036,7 +1036,9 @@ def test_session_list_status_help_names_the_schema_statuses() -> None:
     check = re.search(r"CHECK \(status IN \(([^)]*)\)\)", SQL_CREATE_BURN_SESSIONS)
     assert check, "self-check: burn_sessions status CHECK not found"
     statuses = re.findall(r"'([A-Z]+)'", check.group(1))
-    assert len(statuses) >= 4
+    # Stored since schema v13; how far a session is, is worked out.
+    assert statuses == ["STAGED", "CLEANED"]
+    statuses[1:1] = ["PARTIAL", "COMPLETE"]
 
     root_sub = _subparsers_of(build_parser())
     assert root_sub is not None
@@ -1045,7 +1047,7 @@ def test_session_list_status_help_names_the_schema_statuses() -> None:
     sess_list = session_sub.choices["list"]
     named = next(list(a.choices) for a in sess_list._actions
                  if "--status" in a.option_strings)
-    assert named == statuses, f"--status takes {named}, schema allows {statuses}"
+    assert named == statuses, f"--status takes {named}, LCSAS shows {statuses}"
 
     doc = (REPO_ROOT / "docs" / "workflows" / "stage-and-burn.md").read_text(encoding="utf-8")
     line = re.search(r"`lcsas session list \[--status <([A-Z|]+)>\]`", doc)

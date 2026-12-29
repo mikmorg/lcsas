@@ -294,8 +294,10 @@ recorded before then show /16, and the oldest /15.)
   2026-12-24  5-tenant             haiku   15/15   $0.13  master 7804a0b
   2026-12-24  no-catalog           haiku   15/15   $0.14  master 7804a0b
   2026-12-24  split-key-docs (2)   haiku   15/15   $0.31  master 7804a0b
-  (not built) windows              haiku   --/16   --     retires once #476 passes
-                                                          (#479)
+
+  No blind run covers Windows: the variant was never built and was retired
+  (#479).  windows-e2e.yml runs restore.bat on a real Windows runner, and
+  the Windows drill (#476) is done by hand.
 
   The 2026-12-24 rows are the v1.0.0-rc17 sweep (#478), on master
   7804a0b: discs that name only what their location restores (#1292)

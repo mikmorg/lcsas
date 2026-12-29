@@ -52,6 +52,7 @@ from lcsas.burn.orchestrator import BurnOrchestrator, NothingToStageError
 from lcsas.db.locations import list_locations
 from lcsas.db.volume_copies import add_volume_copy
 from lcsas.exceptions import BurnError
+from tests.unit.older_catalog import as_older
 from tests.unit.test_burn_keeps_status import (
     _burn,
     _left_burning_by_older_lcsas,
@@ -150,7 +151,7 @@ _BASES: dict[str, Callable[..., dict]] = {
 
 
 def _no_hash(env: dict) -> None:
-    env["conn"].execute("UPDATE session_volumes SET iso_sha256 = ''")
+    env["conn"].execute("UPDATE volumes SET iso_sha256 = NULL")
 
 
 def _killed(env: dict) -> None:
@@ -206,7 +207,7 @@ def _second(step: Callable[[dict], None]) -> Callable[[dict], None]:
 
 def _no_hash_of(env: dict) -> None:
     env["conn"].execute(
-        "UPDATE session_volumes SET iso_sha256 = '' WHERE volume_id = ?",
+        "UPDATE volumes SET iso_sha256 = NULL WHERE volume_id = ?",
         (env["volume_id"],))
 
 
@@ -764,6 +765,7 @@ def test_a_stored_partial_is_not_said(tmp_path, monkeypatch, caplog):
     """#1216: a PARTIAL an older LCSAS stored, for a session whose volume
     is burned: status says nothing of a failed burn."""
     env = _burned(tmp_path, monkeypatch)
+    as_older(env["conn"], 12)
     env["conn"].execute("UPDATE burn_sessions SET status = 'PARTIAL'")
     force_status(env["conn"], env["volume_id"], "CONSOLIDATING")
     env["conn"].commit()

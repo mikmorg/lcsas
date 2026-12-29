@@ -9,6 +9,7 @@ from pathlib import Path
 
 from lcsas.db.models import Repository
 from lcsas.exceptions import InputError
+from lcsas.utils.timestamps import utc_now
 
 # Valid values for ``repositories.status`` (schema v10).
 #
@@ -48,6 +49,9 @@ def _row_to_repo(row: sqlite3.Row) -> Repository:
         encryption_key_id=row["encryption_key_id"],
         created_at=created_at,
         status=status or REPO_STATUS_ACTIVE,
+        # Absent on catalogs older than v13.
+        key_changed_at=(row["key_changed_at"]
+                        if "key_changed_at" in row.keys() else None),  # noqa: SIM118
     )
 
 
@@ -59,8 +63,6 @@ def register_repo(
     encryption_key_id: str = "",
 ) -> Repository:
     """Insert a repository. Returns the created Repository object."""
-    from lcsas.utils.timestamps import utc_now
-
     conn.execute(
         """INSERT INTO repositories (repo_id, name, mirror_path,
                                      encryption_key_id, created_at)
@@ -172,7 +174,8 @@ def set_repo_status(
 
 
 def set_encryption_key_id(
-    conn: sqlite3.Connection, repo_id: str, key_id: str, *, commit: bool = True,
+    conn: sqlite3.Connection, repo_id: str, key_id: str, *,
+    password_changed: bool, commit: bool = True,
 ) -> None:
     """Record *key_id* as the repository's key file (#956).
 
@@ -181,10 +184,38 @@ def set_encryption_key_id(
     ``stage`` the current one after the password of a repository with no
     recorded split changed.  ``stage`` compares it with the mirror's
     ``keys/``.
+
+    *password_changed*: whether the recorded key file is gone from the
+    mirror, which the caller has checked.  Then ``key_changed_at`` becomes
+    now: a volume made from now on opens with the new password, an older
+    one may open only with the old (#1302).  With both key files in the
+    mirror it is no change: the record only names the other one.  A first
+    key file is no change either, nor is one in place of a stray file
+    ``repo add`` once took for the key (#1220).
     """
+    old = get_repo(conn, repo_id).encryption_key_id
     conn.execute(
         "UPDATE repositories SET encryption_key_id = ? WHERE repo_id = ?",
         (key_id, repo_id),
+    )
+    if password_changed and old != key_id and len(old) == 64:
+        conn.execute(
+            "UPDATE repositories SET key_changed_at = ? WHERE repo_id = ?",
+            (utc_now(), repo_id),
+        )
+    if commit:
+        conn.commit()
+
+
+def restore_key_record(
+    conn: sqlite3.Connection, before: Repository, *, commit: bool = True,
+) -> None:
+    """Put back the key file and the date of its change as *before* has
+    them: the stage that recorded a new one made no volume (#956)."""
+    conn.execute(
+        "UPDATE repositories SET encryption_key_id = ?, key_changed_at = ? "
+        "WHERE repo_id = ?",
+        (before.encryption_key_id, before.key_changed_at, before.repo_id),
     )
     if commit:
         conn.commit()

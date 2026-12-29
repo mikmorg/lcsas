@@ -5,8 +5,15 @@ from __future__ import annotations
 import logging
 import sqlite3
 from datetime import datetime, timedelta
+from typing import NamedTuple
 
 from lcsas.db.models import VolumeEvent
+from lcsas.db.old_catalogs import (
+    columns,
+    keeps_facts_in_notes,
+    note_facts,
+    parse_move,
+)
 from lcsas.utils.timestamps import parse_utc, utc_now
 
 _logger = logging.getLogger(__name__)
@@ -40,10 +47,7 @@ def has_disc_column(conn: sqlite3.Connection, schema: str = "main") -> bool:
     """True when the catalog's volume_events has ``disc_id`` (schema v12,
     #1183).  A read-only command (``status``, ``volume impact``) runs on
     an older catalog as it is, so every reader of the column asks first."""
-    return any(
-        str(r[1]) == "disc_id"
-        for r in conn.execute(f"PRAGMA {schema}.table_info(volume_events)")
-    )
+    return "disc_id" in columns(conn, "volume_events", schema)
 
 
 # Valid event types — must match the CHECK constraint in schema.py.
@@ -114,18 +118,26 @@ def _just_after(newest: datetime | None, text: str) -> str:
 
 
 def newest_doubt(conn: sqlite3.Connection, volume_id: int) -> datetime | None:
-    """The date of the volume's newest event that a passed disc check has
-    to be later than to count: a failed check, or a disc put back in
-    service (:func:`~lcsas.db.volume_copies.why_disc_not_passed`)."""
-    row = conn.execute(
+    """The date of the newest thing recorded of the volume that a passed
+    disc check has to be later than to count: a failed check, or a disc put
+    back in service (:func:`~lcsas.db.volume_copies.why_disc_not_passed`)."""
+    if keeps_facts_in_notes(conn):
+        back = list(note_facts(conn, volume_id).reinstated_at.values())
+    else:
+        back = [str(r[0]) for r in conn.execute(
+            "SELECT reinstated_at FROM volume_copies "
+            "WHERE volume_id = ? AND reinstated_at IS NOT NULL",
+            (volume_id,))]
+    failed = conn.execute(
         """SELECT event_date FROM volume_events
            WHERE volume_id = ?
-             AND (event_type IN ('VERIFY_FAIL', 'VERIFY_FAIL_REBURN')
-                  OR (event_type = 'NOTE'
-                      AND detail LIKE 'disc at % put back in service%'))
+             AND event_type IN ('VERIFY_FAIL', 'VERIFY_FAIL_REBURN')
            ORDER BY julianday(event_date) DESC LIMIT 1""",
         (volume_id,)).fetchone()
-    return parse_utc(row[0]) if row is not None else None
+    if failed is not None:
+        back.append(str(failed[0]))
+    return max((when for when in map(parse_utc, back) if when is not None),
+               default=None)
 
 
 def check_time(conn: sqlite3.Connection, volume_id: int) -> str:
@@ -150,6 +162,8 @@ def add_event(
     *,
     event_date: str | None = None,
     disc_id: int | None = None,
+    status_change: tuple[str, str] | None = None,
+    from_location: str | None = None,
     commit: bool = True,
 ) -> VolumeEvent:
     """Record a lifecycle event for a volume.
@@ -177,6 +191,11 @@ def add_event(
         disc check, a disc's fate note, a move.  Not written on a
         catalog older than v12 (a unit-test fixture; every command that
         writes migrates the catalog first).
+    status_change:
+        The statuses the volume went from and to, on the NOTE of a status
+        change (schema v13).  Only ``db/lifecycle.py`` gives it.
+    from_location:
+        Where the disc was before, on a LOCATION_MOVE (schema v13).
     """
     if event_type not in VALID_EVENT_TYPES:
         raise ValueError(
@@ -190,23 +209,57 @@ def add_event(
 
         event_date = to_utc_iso(event_date) or event_date
 
+    values: dict[str, object] = {
+        "volume_id": volume_id, "event_type": event_type,
+        "event_date": event_date, "location": location, "detail": detail}
     if disc_id is not None and has_disc_column(conn):
-        cursor = conn.execute(
-            """INSERT INTO volume_events
-                   (volume_id, event_type, event_date, location, detail,
-                    disc_id)
-               VALUES (?, ?, ?, ?, ?, ?)""",
-            (volume_id, event_type, event_date, location, detail, disc_id),
-        )
-    else:
-        cursor = conn.execute(
-            """INSERT INTO volume_events (volume_id, event_type, event_date, location, detail)
-               VALUES (?, ?, ?, ?, ?)""",
-            (volume_id, event_type, event_date, location, detail),
-        )
+        values["disc_id"] = disc_id
+    if status_change is not None:
+        values["from_status"], values["to_status"] = status_change
+    if from_location is not None:
+        values["from_location"] = from_location
+    cursor = conn.execute(
+        f"INSERT INTO volume_events ({', '.join(values)}) "
+        f"VALUES ({', '.join('?' * len(values))})", tuple(values.values()))
     if commit:
         conn.commit()
     return get_event(conn, cursor.lastrowid)  # type: ignore[arg-type]
+
+
+class DiscMove(NamedTuple):
+    """One LOCATION_MOVE, as :func:`moves_of_volume` lists it."""
+
+    event_date: str
+    #: The place the disc came from, under its name of today.
+    from_location: str
+    #: The name it had when the disc was moved.
+    named_then: str
+    #: None for a move from before discs had numbers (schema v11).
+    disc_id: int | None
+
+
+def moves_of_volume(
+    conn: sqlite3.Connection, volume_id: int,
+) -> list[DiscMove]:
+    """Every move of a disc of the volume on record, the oldest first."""
+    have = columns(conn, "volume_events")
+    disc = "disc_id" if "disc_id" in have else "NULL"
+    came = "from_location" if "from_location" in have else "NULL"
+    found = []
+    for date, detail, disc_id, from_location in conn.execute(
+        f"""SELECT event_date, detail, {disc}, {came} FROM volume_events
+            WHERE volume_id = ? AND event_type = 'LOCATION_MOVE'
+            ORDER BY julianday(event_date), event_id""", (volume_id,),
+    ):
+        said = parse_move(detail)
+        then = said.from_location if said is not None else from_location
+        if then is None:
+            continue
+        found.append(DiscMove(
+            str(date), str(from_location or then), str(then),
+            disc_id if disc_id is not None
+            else said.disc_number if said is not None else None))
+    return found
 
 
 def name_the_disc(
@@ -312,11 +365,3 @@ def get_events_for_volume(
             (volume_id,),
         ).fetchall()
     return [_row_to_event(r) for r in rows]
-
-
-# #758: the NOTE a catalog rebuild writes on a volume it brought in as
-# STAGING/BURNING with no disc record and no burn evidence.  The prefix
-# is what lcsas.db.lifecycle.VolumeLifecycle.burn_unknown() looks for.
-REBUILD_UNKNOWN_NOTE_PREFIX = "Catalog rebuild: burn state unknown"
-
-

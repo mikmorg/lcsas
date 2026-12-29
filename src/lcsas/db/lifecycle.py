@@ -12,8 +12,11 @@ does from every start state.
 No method commits unless its docstring says so: its writes share the
 caller's transaction, as the calls they replace did.
 
-A lost volume is DEPRECATED plus an ``auto-deprecated:`` note; there is no
-LOST status (ADR 0003).
+A lost volume is DEPRECATED with the cause ``last-disc-lost``; there is no
+LOST status (ADR 0003).  The cause, the burn session a volume is
+consolidated into and "burn state unknown" are columns written with the
+status, in one UPDATE (:func:`_write_status`, schema v13, #1334).  The notes
+say the same for people; nothing reads their text.
 """
 
 from __future__ import annotations
@@ -21,22 +24,26 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
-import re
 import sqlite3
 from dataclasses import dataclass, field
 
 from lcsas.constants import (
     AUTO_DEPRECATED_NOTE_PREFIX,
+    CAUSE_CONSOLIDATED,
+    CAUSE_LAST_DISC_LOST,
+    REBUILD_UNKNOWN_NOTE_PREFIX,
     STATUS_BURNED,
     STATUS_BURNING,
     STATUS_CONSOLIDATING,
     STATUS_DEPRECATED,
+    STATUS_DESTROYED,
     STATUS_STAGING,
     STATUS_VERIFIED,
 )
 from lcsas.db.models import Volume
+from lcsas.db.old_catalogs import keeps_facts_in_notes, note_facts
 from lcsas.db.pack_copies import STAYING_SQL
-from lcsas.db.volume_events import REBUILD_UNKNOWN_NOTE_PREFIX, add_event
+from lcsas.db.volume_events import add_event
 from lcsas.db.volumes import (
     check_deprecation_safe,
     get_volume_by_id,
@@ -85,108 +92,127 @@ def _at_risk_text(label: str, count: int) -> str:
             f"they were consolidated onto first.")
 
 
+def _write_status(
+    conn: sqlite3.Connection,
+    volume_id: int,
+    status: str,
+    *,
+    cause: str | None = None,
+    session: str | None = None,
+) -> None:
+    """Write a volume's status and, in the same UPDATE, what belongs to it:
+    *cause*, why it is DEPRECATED; *session*, the burn session it is
+    CONSOLIDATING into; ``verified_at`` when it becomes VERIFIED.  A status
+    either does not belong to clears it, and a volume that was burned is no
+    longer of unknown burn state."""
+    conn.execute(
+        """UPDATE volumes SET status = :status,
+               deprecated_cause = :cause,
+               consolidation_session = :session,
+               burn_unknown = CASE WHEN :status IN ('STAGING', 'BURNING')
+                                   THEN burn_unknown ELSE 0 END,
+               verified_at = COALESCE(:verified_at, verified_at)
+           WHERE volume_id = :volume_id""",
+        {"status": status, "cause": cause, "session": session,
+         "verified_at": utc_now() if status == STATUS_VERIFIED else None,
+         "volume_id": volume_id})
+
+
 def _update_status(
     conn: sqlite3.Connection,
     volume_id: int,
     status: str,
     *,
     commit: bool = True,
-    force: bool = False,
+    session: str | None = None,
 ) -> None:
-    """Update the status of a volume.
+    """Update the status of a volume along the status graph.
 
-    Enforces valid state transitions unless *force* is ``True``.
-    Automatically sets ``verified_at`` when status transitions to VERIFIED.
+    Refuses a change the graph does not have (``InputError``).  DEPRECATED
+    is reached here only by consolidation, and says so.  *session* is the
+    burn session of a volume that becomes CONSOLIDATING.
     """
     volume = get_volume_by_id(conn, volume_id)
     current = volume.status
 
-    if not force:
-        allowed = _TRANSITIONS.get(current, set())
-        if status not in allowed:
-            raise InputError(
-                f"Invalid status transition for {volume.label}: "
-                f"{current} → {status} (allowed: {sorted(allowed)})"
-            )
-        # Safety check: refuse DEPRECATED if packs would become unreplicated.
-        # Use a savepoint for write-lock protection (nests safely in outer transactions).
-        if status == "DEPRECATED":
-            # Outside a transaction a SAVEPOINT opens one and its RELEASE
-            # commits it, so the change would be committed at once, before
-            # the caller's commit (or rollback: 'consolidate --deprecate'
-            # of several volumes is all or nothing, #905).
-            if not conn.in_transaction:
-                conn.execute("BEGIN")
-            conn.execute("SAVEPOINT deprecate_check")
-            try:
-                at_risk = check_deprecation_safe(conn, volume_id)
-                if at_risk:
-                    conn.execute("ROLLBACK TO deprecate_check")
-                    raise InputError(_at_risk_text(volume.label, len(at_risk)))
-                conn.execute(
-                    "UPDATE volumes SET status = ? WHERE volume_id = ?",
-                    (status, volume_id),
-                )
-                conn.execute("RELEASE deprecate_check")
-                add_event(
-                    conn, volume_id, "NOTE",
-                    detail=f"Status changed: {current} → {status}",
-                    commit=False,
-                )
-                if commit:
-                    conn.commit()
-            except Exception:
-                with contextlib.suppress(Exception):
-                    conn.execute("ROLLBACK TO deprecate_check")
-                raise
-            return
-    else:
-        _logger.warning(
-            "Forced status change for volume %d → %s (bypassing transition rules)",
-            volume_id, status,
+    allowed = _TRANSITIONS.get(current, set())
+    if status not in allowed:
+        raise InputError(
+            f"Invalid status transition for {volume.label}: "
+            f"{current} → {status} (allowed: {sorted(allowed)})"
         )
+    # Safety check: refuse DEPRECATED if packs would become unreplicated.
+    # Use a savepoint for write-lock protection (nests safely in outer transactions).
+    if status == "DEPRECATED":
+        # Outside a transaction a SAVEPOINT opens one and its RELEASE
+        # commits it, so the change would be committed at once, before
+        # the caller's commit (or rollback: 'consolidate --deprecate'
+        # of several volumes is all or nothing, #905).
+        if not conn.in_transaction:
+            conn.execute("BEGIN")
+        conn.execute("SAVEPOINT deprecate_check")
+        try:
+            at_risk = check_deprecation_safe(conn, volume_id)
+            if at_risk:
+                conn.execute("ROLLBACK TO deprecate_check")
+                raise InputError(_at_risk_text(volume.label, len(at_risk)))
+            _write_status(conn, volume_id, status, cause=CAUSE_CONSOLIDATED)
+            conn.execute("RELEASE deprecate_check")
+            _note_status_change(conn, volume_id, current, status)
+            if commit:
+                conn.commit()
+        except Exception:
+            with contextlib.suppress(Exception):
+                conn.execute("ROLLBACK TO deprecate_check")
+            raise
+        return
 
-    if status == "VERIFIED":
-        now = utc_now()
-        conn.execute(
-            "UPDATE volumes SET status = ?, verified_at = ? WHERE volume_id = ?",
-            (status, now, volume_id),
-        )
-    else:
-        conn.execute(
-            "UPDATE volumes SET status = ? WHERE volume_id = ?",
-            (status, volume_id),
-        )
-
-    add_event(
-        conn, volume_id, "NOTE",
-        detail=f"Status changed: {current} → {status}",
-        commit=False,
-    )
+    _write_status(conn, volume_id, status, session=session)
+    _note_status_change(conn, volume_id, current, status)
 
     if commit:
         conn.commit()
+
+
+def _note_status_change(
+    conn: sqlite3.Connection, volume_id: int, old: str, new: str,
+    *, location: str | None = None, why: str = "",
+) -> None:
+    """The NOTE of a status change: for people in its text, and in
+    ``from_status`` and ``to_status`` for this module."""
+    add_event(
+        conn, volume_id, "NOTE", location=location,
+        detail=f"Status changed: {old} → {new}{why}",
+        status_change=(old, new), commit=False,
+    )
+
+
+def _status_changes(
+    conn: sqlite3.Connection, volume_id: int,
+) -> list[tuple[str, str]]:
+    """Every status change recorded for the volume, ``(from, to)``, the
+    oldest first."""
+    if keeps_facts_in_notes(conn):
+        return note_facts(conn, volume_id).changes_of.get(volume_id, [])
+    return [(str(r[0]), str(r[1])) for r in conn.execute(
+        """SELECT from_status, to_status FROM volume_events
+           WHERE volume_id = ? AND to_status IS NOT NULL
+           ORDER BY julianday(event_date), event_id""", (volume_id,))]
 
 
 def _status_before_burning(conn: sqlite3.Connection, volume_id: int) -> str:
     """The status a BURNING volume had before its burn started (#810).
 
     A burn killed outright (power loss, ``kill -9``) leaves its volume
-    BURNING; the status it came from is only in the NOTE that
-    :func:`_update_status` wrote ("Status changed: X → BURNING").
-    Returns ``BURNED`` when the newest such note says it was BURNED (an
+    BURNING; the status it came from is only in the record of that change
+    (:func:`_status_changes`).
+    Returns ``BURNED`` when the newest change to BURNING was from BURNED (an
     older LCSAS moved a BURNED volume to BURNING for its burn), else
-    ``STAGING``, also when there is no note.
+    ``STAGING``, also when there is no record.
     """
-    row = conn.execute(
-        """SELECT detail FROM volume_events
-           WHERE volume_id = ? AND event_type = 'NOTE'
-             AND detail LIKE 'Status changed: % → BURNING'
-           ORDER BY julianday(event_date) DESC, event_id DESC LIMIT 1""",
-        (volume_id,),
-    ).fetchone()
-    if row is not None and str(row[0]).startswith(
-            f"Status changed: {STATUS_BURNED} →"):
+    came_from = [old for old, new in _status_changes(conn, volume_id)
+                 if new == STATUS_BURNING]
+    if came_from and came_from[-1] == STATUS_BURNED:
         return STATUS_BURNED
     return STATUS_STAGING
 
@@ -278,12 +304,6 @@ def _receipt(detail: str | None) -> dict[str, object]:
     return receipt if isinstance(receipt, dict) else {}
 
 
-# "Status changed: BURNED → X" or "Status changed: VERIFIED → X", as
-# _update_status has written it since before rc1 (d24dcbf).
-_LEFT_DURABLE_NOTE = re.compile(
-    rf"Status changed: ({STATUS_BURNED}|{STATUS_VERIFIED}) → ([A-Z]+)")
-
-
 def _left_burned_or_verified(
     conn: sqlite3.Connection, volume_id: int,
 ) -> str | None:
@@ -324,18 +344,11 @@ def _left_burned_or_verified(
     disc of it.
     """
     reason = None
-    for (detail,) in conn.execute(
-        """SELECT detail FROM volume_events
-           WHERE volume_id = ? AND event_type = 'NOTE'
-           ORDER BY julianday(event_date), event_id""",
-        (volume_id,),
-    ):
-        match = _LEFT_DURABLE_NOTE.match(str(detail or ""))
-        if match is None:
+    for status, new_status in _status_changes(conn, volume_id):
+        if status not in (STATUS_BURNED, STATUS_VERIFIED):
             continue
-        status, new_status = match.groups()
         if new_status == STATUS_BURNING:
-            # Not the newest "→ BURNING" note: _burn_evidence reads that
+            # Not the newest change to BURNING: _burn_evidence reads that
             # one first.
             reason = f"it was {status} when an earlier burn of it started"
         else:
@@ -351,29 +364,31 @@ def _rebuild_burn_unknown(conn: sqlite3.Connection, volume_id: int) -> bool:
     before that volume was burned.  Unless its own disc was read
     (``db/rebuild.py`` then marks it BURNED), it comes back STAGING with
     no disc record and no events, which is how a never-burned volume
-    looks.  The rebuild writes a ``NOTE`` starting with
-    :data:`REBUILD_UNKNOWN_NOTE_PREFIX` on each such volume.
+    looks.  The rebuild marks each such volume (``volumes.burn_unknown``,
+    :meth:`VolumeLifecycle.burn_state_not_known`).
 
     True while that holds: the volume is STAGING or BURNING, has the
-    note, no ``volume_copies`` row and no :func:`_burn_evidence`.
+    mark, no ``volume_copies`` row and no :func:`_burn_evidence`.
     Recording its disc ends it.  ``session abort``, ``stage --clean``
     and ``catalog reconcile --fix`` never delete such a volume unless
     the owner confirms it was never burned (``--never-burned``).
     """
-    row = conn.execute(
-        """SELECT 1 FROM volumes v
-           WHERE v.volume_id = ?
-             AND v.status IN ('STAGING', 'BURNING')
-             AND NOT EXISTS (SELECT 1 FROM volume_copies vc
-                             WHERE vc.volume_id = v.volume_id)
-             AND EXISTS (SELECT 1 FROM volume_events e
-                         WHERE e.volume_id = v.volume_id
-                           AND e.event_type = 'NOTE'
-                           AND substr(e.detail, 1, ?) = ?)""",
-        (volume_id, len(REBUILD_UNKNOWN_NOTE_PREFIX),
-         REBUILD_UNKNOWN_NOTE_PREFIX),
-    ).fetchone()
-    return row is not None and _burn_evidence(conn, volume_id) is None
+    if keeps_facts_in_notes(conn):
+        marked = volume_id in note_facts(conn, volume_id).burn_unknown
+    else:
+        marked = conn.execute(
+            "SELECT 1 FROM volumes WHERE volume_id = ? AND burn_unknown = 1",
+            (volume_id,)).fetchone() is not None
+    return (
+        marked
+        and conn.execute(
+            """SELECT 1 FROM volumes v
+               WHERE v.volume_id = ?
+                 AND v.status IN ('STAGING', 'BURNING')
+                 AND NOT EXISTS (SELECT 1 FROM volume_copies vc
+                                 WHERE vc.volume_id = v.volume_id)""",
+            (volume_id,)).fetchone() is not None
+        and _burn_evidence(conn, volume_id) is None)
 
 
 @dataclass(frozen=True)
@@ -784,12 +799,10 @@ class VolumeLifecycle:
         """The owner says a disc of the volume passed a check done
         elsewhere (``verify --mark-verified``): STAGING or BURNED becomes
         VERIFIED.  With *record_disc* the disc is recorded at *location*
-        with the staged ISO's hash (``last_verified_at`` stays NULL:
-        nothing here read it).  The volume is closed and a
-        ``VERIFY_PASS`` event written, naming the disc recorded, or
-        *disc_id* (#1183).  Commits."""
+        (``last_verified_at`` stays NULL: nothing here read it).  The
+        volume is closed and a ``VERIFY_PASS`` event written, naming the
+        disc recorded, or *disc_id* (#1183).  Commits."""
         from lcsas.db.locations import ensure_location
-        from lcsas.db.sessions import get_staged_iso
         from lcsas.db.volume_copies import add_volume_copy
 
         vol = get_volume_by_id(self._conn, volume_id)
@@ -798,12 +811,9 @@ class VolumeLifecycle:
         _update_status(self._conn, volume_id, STATUS_VERIFIED, commit=False)
         if record_disc and location:
             ensure_location(self._conn, location, commit=False)
-            staged = get_staged_iso(self._conn, volume_id)
             disc_id = add_volume_copy(
                 self._conn, volume_id, location,
                 notes="Recorded by verify --mark-verified",
-                iso_sha256=staged[0] if staged else None,
-                iso_size_bytes=staged[1] if staged else None,
                 media_serial=media_batch,
                 commit=False,
             ).id
@@ -835,14 +845,13 @@ class VolumeLifecycle:
         verified disc on a volume no later check promotes (#1216).
         Returns the volume when its status changed, else None."""
         status = get_volume_by_id(self._conn, volume_id).status
-        if status == STATUS_BURNED:
-            _update_status(self._conn, volume_id, STATUS_VERIFIED,
-                           commit=False)
-        elif disc_recorded and status in (STATUS_STAGING, STATUS_BURNING):
-            _update_status(self._conn, volume_id, STATUS_VERIFIED,
-                           force=True, commit=False)
-        else:
+        if status != STATUS_BURNED and not (
+                disc_recorded and status in (STATUS_STAGING, STATUS_BURNING)):
             return None
+        if status == STATUS_STAGING:
+            _update_status(self._conn, volume_id, STATUS_BURNING,
+                           commit=False)
+        _update_status(self._conn, volume_id, STATUS_VERIFIED, commit=False)
         return get_volume_by_id(self._conn, volume_id)
 
     # -----------------------------------------------------------------
@@ -979,7 +988,7 @@ class VolumeLifecycle:
         None.
 
         There is no LOST status in the schema (Q33, ADR 0003): a lost
-        volume is DEPRECATED plus the ``auto-deprecated:`` NOTE written
+        volume is DEPRECATED with the cause ``last-disc-lost`` written
         here, and owner displays show it as LOST
         (``lcsas.db.queries.get_lost_volume_ids``).
 
@@ -1005,16 +1014,11 @@ class VolumeLifecycle:
         ).fetchone()
         if row["total"] == 0 or row["active"] > 0:
             return None
-        result = self._conn.execute(
-            """UPDATE volumes SET status = 'DEPRECATED'
-               WHERE volume_id = ? AND status NOT IN ('DEPRECATED', 'DESTROYED')""",
-            (volume_id,),
-        )
-        if result.rowcount == 0:
+        if get_volume_by_id(self._conn, volume_id).status in (
+                STATUS_DEPRECATED, STATUS_DESTROYED):
             return None
-        # The prefix is what lcsas.db.queries.get_lost_volume_ids matches
-        # to tell a lost volume from one deprecated by consolidation (ADR
-        # 0003).
+        _write_status(self._conn, volume_id, STATUS_DEPRECATED,
+                      cause=CAUSE_LAST_DISC_LOST)
         add_event(
             self._conn, volume_id, "NOTE",
             location=location,
@@ -1046,24 +1050,11 @@ class VolumeLifecycle:
         if not deprecated_by_loss(self._conn, volume_id):
             return None
         status = STATUS_VERIFIED if verified else STATUS_BURNED
-        if verified:
-            self._conn.execute(
-                "UPDATE volumes SET status = ?, verified_at = ? WHERE volume_id = ?",
-                (status, utc_now(), volume_id),
-            )
-        else:
-            self._conn.execute(
-                "UPDATE volumes SET status = ? WHERE volume_id = ?",
-                (status, volume_id),
-            )
-        add_event(
-            self._conn, volume_id, "NOTE",
+        _write_status(self._conn, volume_id, status)
+        _note_status_change(
+            self._conn, volume_id, STATUS_DEPRECATED, status,
             location=location,
-            detail=(
-                f"Status changed: DEPRECATED → {status}; this lost volume has "
-                f"a disc in service again at {location}"
-            ),
-            commit=False,
+            why=f"; this lost volume has a disc in service again at {location}",
         )
         vol = get_volume_by_id(self._conn, volume_id)
         _logger.info(
@@ -1077,16 +1068,18 @@ class VolumeLifecycle:
     # -----------------------------------------------------------------
 
     def consolidation_started(
-        self, volume_id: int, *, note: str | None = None,
+        self, volume_id: int, *, session_id: str | None = None,
     ) -> Volume:
         """The volume's packs are being consolidated onto a new volume: it
-        becomes CONSOLIDATING.  *note*, when given, is written as a NOTE
-        event after the status change (the burn session it ties the
-        volume to, #677)."""
+        becomes CONSOLIDATING.  *session_id* is the burn session they were
+        staged into, when known: aborting it makes the volume VERIFIED again
+        (#677).  A NOTE says so too."""
         _update_status(self._conn, volume_id, STATUS_CONSOLIDATING,
-                      commit=False)
-        if note is not None:
-            add_event(self._conn, volume_id, "NOTE", detail=note,
+                       session=session_id, commit=False)
+        if session_id is not None:
+            add_event(self._conn, volume_id, "NOTE",
+                      detail=(f"consolidation: packs staged into burn "
+                              f"session {session_id}"),
                       commit=False)
         return get_volume_by_id(self._conn, volume_id)
 
@@ -1232,9 +1225,28 @@ class VolumeLifecycle:
         BURNING volume becomes BURNED (#678; its disc is not recorded,
         and ``verify --disc --location`` records it).  No note: the
         rebuilt catalog's newest timestamp is its freshness."""
-        self._conn.execute(
-            "UPDATE volumes SET status = 'BURNED' WHERE volume_id = ?",
-            (volume_id,),
+        _write_status(self._conn, volume_id, STATUS_BURNED)
+
+    def burn_state_not_known(self, volume_id: int) -> None:
+        """A catalog rebuild brought the volume in STAGING or BURNING with
+        no disc record and no burn evidence, and its own disc was not read:
+        nobody knows whether it was burned (#758,
+        :func:`_rebuild_burn_unknown`).  Marks it, with a NOTE dated when
+        the volume was made, never now: a catalog's newest timestamp is its
+        freshness, and the note adds no row newer than the discs read.
+        Nothing when it is marked already."""
+        vol = get_volume_by_id(self._conn, volume_id)
+        if self._conn.execute(
+            "UPDATE volumes SET burn_unknown = 1 "
+            "WHERE volume_id = ? AND burn_unknown = 0", (volume_id,),
+        ).rowcount == 0:
+            return
+        add_event(
+            self._conn, volume_id, "NOTE",
+            detail=(f"{REBUILD_UNKNOWN_NOTE_PREFIX}: this catalog was "
+                    f"rebuilt from discs, and none of them shows whether "
+                    f"{vol.label} was burned"),
+            event_date=vol.created_at, commit=False,
         )
 
     # -----------------------------------------------------------------

@@ -25,12 +25,13 @@ from lcsas.db.queries import (
     volume_display_status,
 )
 from lcsas.db.repos import register_repo
-from lcsas.db.schema import create_all
+from lcsas.db.schema import create_all, migrate
 from lcsas.db.volume_copies import add_volume_copy, deprecate_copy, destroy_copy
 from lcsas.db.volume_events import add_event, get_events_for_volume
 from lcsas.db.volume_packs import bulk_link_packs
 from lcsas.db.volumes import create_volume, get_volume_by_id
 from lcsas.utils.labels import generate_uuid
+from tests.unit.older_catalog import as_older
 from tests.unit.volume_status import update_status
 
 
@@ -132,7 +133,10 @@ class TestLostPredicate:
 
     def test_old_event_wording_still_counts(self, cat):
         """Catalogs written before the glossary pass carry "last physical
-        copy"; only the "auto-deprecated:" prefix is matched."""
+        copy"; only the "auto-deprecated:" prefix is matched.  Such a
+        catalog says it in the note only, until it is upgraded (schema
+        v13)."""
+        as_older(cat, 12)
         vol = _vol(cat, "OLD_WORDING", "DEPRECATED")
         add_volume_copy(cat, vol.volume_id, "Home_Shelf")
         cat.execute(
@@ -143,6 +147,21 @@ class TestLostPredicate:
             cat, vol.volume_id, "NOTE", location="Home_Shelf",
             detail="auto-deprecated: last physical copy destroyed at Home_Shelf",
         )
+        assert _lost(cat, vol)
+        migrate(cat)
+        assert _lost(cat, vol)
+
+    def test_a_note_no_longer_makes_a_volume_lost(self, cat):
+        """#1334, ADR 0003 as amended: the cause is a column; the text of
+        a note, which anyone may write, says nothing."""
+        vol = _vol(cat, "NOTED", "DEPRECATED")
+        add_volume_copy(cat, vol.volume_id, "Home_Shelf")
+        cat.execute("UPDATE volume_copies SET status = 'DESTROYED'")
+        add_event(cat, vol.volume_id, "NOTE", location="Home_Shelf",
+                  detail="auto-deprecated: last in-service disc lost at "
+                         "Home_Shelf")
+        assert not _lost(cat, vol)
+        cat.execute("UPDATE volumes SET deprecated_cause = 'last-disc-lost'")
         assert _lost(cat, vol)
 
     def test_regained_disc_is_not_lost(self, cat):

@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from lcsas.config.media import MediaType
 from lcsas.db.lifecycle import VolumeLifecycle
 from lcsas.db.models import Pack
+from lcsas.db.old_catalogs import keeps_facts_in_notes, note_facts
 from lcsas.db.queries import get_packs_on_volumes
 from lcsas.db.sessions import update_session_status
 from lcsas.db.volumes import get_volume_by_id
@@ -16,13 +17,6 @@ from lcsas.db.volumes import get_volume_by_id
 #: Plans the volumes a stage makes of some packs on a media type
 #: (``BurnOrchestrator.plan_volumes``): one ``(packs, bytes)`` per volume.
 VolumePlanner = Callable[[list[Pack], MediaType], list[tuple[list[Pack], int]]]
-
-
-def consolidation_note(session_id: str) -> str:
-    """Detail of the NOTE event that ties a source volume to the burn
-    session its packs were staged into (#677).  ``session abort`` of that
-    session finds the sources by it (no schema change: volume_events)."""
-    return f"consolidation: packs staged into burn session {session_id}"
 
 
 def release_consolidation_sources(
@@ -53,23 +47,15 @@ def consolidation_sources(
     volume whose newest consolidation is this one: after an undone one it
     may be a source of another session (#1215 review).
     """
-    rows = conn.execute(
-        """SELECT DISTINCT v.volume_id, v.label FROM volumes v
-           JOIN volume_events e ON e.volume_id = v.volume_id
-           WHERE v.status = 'CONSOLIDATING'
-             AND e.event_type = 'NOTE'
-             AND e.detail = ?
-             AND NOT EXISTS (
-                 SELECT 1 FROM volume_events newer
-                 WHERE newer.volume_id = e.volume_id
-                   AND newer.event_type = 'NOTE'
-                   AND (julianday(newer.event_date), newer.event_id)
-                       > (julianday(e.event_date), e.event_id)
-                   AND newer.detail LIKE ?)
-           ORDER BY v.label""",
-        (consolidation_note(session_id), consolidation_note("%")),
-    ).fetchall()
-    return [(int(r[0]), str(r[1])) for r in rows]
+    if keeps_facts_in_notes(conn):
+        of = note_facts(conn).consolidation_session
+        return [(int(r[0]), str(r[1])) for r in conn.execute(
+            "SELECT volume_id, label FROM volumes "
+            "WHERE status = 'CONSOLIDATING' ORDER BY label").fetchall()
+            if of.get(int(r[0])) == session_id]
+    return [(int(r[0]), str(r[1])) for r in conn.execute(
+        "SELECT volume_id, label FROM volumes WHERE status = 'CONSOLIDATING' "
+        "AND consolidation_session = ? ORDER BY label", (session_id,))]
 
 
 def sources_consolidated_for(
@@ -275,11 +261,10 @@ class VolumeMerger:
         silently stuck as ACTIVE with no indication of intent.
 
         With *session_id* (the burn session the packs were staged into),
-        each source also gets a :func:`consolidation_note` event, so
+        each source names it (``volumes.consolidation_session``), so
         aborting that session returns the sources to VERIFIED (#677).
         """
         lifecycle = VolumeLifecycle(self._conn)
-        note = consolidation_note(session_id) if session_id is not None else None
         for vid in source_volume_ids:
-            lifecycle.consolidation_started(vid, note=note)
+            lifecycle.consolidation_started(vid, session_id=session_id)
         self._conn.commit()

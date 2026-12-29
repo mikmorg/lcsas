@@ -210,9 +210,10 @@ def test_reburn_beside_two_in_service_replaces_neither(cfg: Path) -> None:
 
 
 def test_a_receipt_finds_its_own_disc_among_several(cfg: Path) -> None:
-    """Receipts are matched to the disc with their burn date and ISO
-    hash, so a re-run of either of two receipts at one location is seen
-    as already imported (#666, #969)."""
+    """Receipts are matched to the disc with their burn date, so a re-run
+    of either of two receipts at one location is seen as already imported
+    (#666, #969).  Both discs are of the volume's one ISO (schema v13): a
+    receipt with another hash is of no disc of it."""
     from lcsas.burn.receipt_import import (
         receipt_already_imported,
         receipt_disc,
@@ -220,23 +221,23 @@ def test_a_receipt_finds_its_own_disc_among_several(cfg: Path) -> None:
 
     c = get_connection(cfg.parent / "catalog.db")
     try:
-        c.execute("UPDATE volume_copies SET iso_sha256 = ? WHERE id = 3",
+        c.execute("UPDATE volumes SET iso_sha256 = ? WHERE volume_id = 2",
                   ("a" * 64,))
         new = add_volume_copy(c, 2, "Home",
                               burn_date="2026-12-01T00:00:00+00:00",
-                              iso_sha256="b" * 64)
+                              iso_sha256="a" * 64)
         c.commit()
         old_disc = receipt_disc(c, 2, "Home", "2026-10-03T00:00:00+00:00",
                                 "a" * 64)
         new_disc = receipt_disc(c, 2, "Home", "2026-12-01T00:00:00Z",
-                                "b" * 64)
+                                "a" * 64)
         assert old_disc is not None and old_disc.id == 3
         assert new_disc is not None and new_disc.id == new.id
         assert receipt_disc(c, 2, "Home", "2026-12-01T00:00:00Z",
-                            "a" * 64) is None
-        for when, digest in (("2026-10-03T00:00:00+00:00", "a" * 64),
-                             ("2026-12-01T00:00:00+00:00", "b" * 64)):
-            assert receipt_already_imported(c, 2, "Home", when, digest)
+                            "b" * 64) is None
+        for when in ("2026-10-03T00:00:00+00:00",
+                     "2026-12-01T00:00:00+00:00"):
+            assert receipt_already_imported(c, 2, "Home", when, "a" * 64)
     finally:
         c.close()
 

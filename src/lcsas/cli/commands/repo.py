@@ -635,8 +635,7 @@ def cmd_repo_remove(args: argparse.Namespace) -> int:
                 ).fetchone()[0]
                 update_used_bytes(conn, volume_id, int(used), commit=False)
         snap_count = delete_snapshots_for_repo(conn, repo.repo_id)
-        # #573: the repository's recorded password split goes with it, under
-        # its repo_id and under its name (splits recorded before #571).
+        # #573: the repository's recorded password split goes with it.
         from lcsas.db.password_state import set_split
         set_split(conn, repo.repo_id, None, commit=False)
         delete_repo(conn, repo.repo_id)

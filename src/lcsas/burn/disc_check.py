@@ -139,43 +139,23 @@ def recorded_image(
 ) -> RecordedImage:
     """The ISO image of *volume_id* on record in the catalog.
 
-    Hash + length come from ``session_volumes`` (written at stage time),
-    falling back to ``volume_copies``: the disc rows survive receipt
-    import and catalog rebuild from disc, where session_volumes does not
-    (FMA-03).  A pre-v7 session row with no length takes it from its ISO
-    file, when that is still there.
+    Its hash and length are the volume's (``db/volume_iso.py``).  With no
+    length (staged before schema v7) it is taken from the ISO file, when
+    that is still there.
 
     With no hash on record (a volume staged by an early version), the
     readability check is *check_media* of the volume's capacity (#1081).
     """
-    expected: str | None = None
-    iso_size: int | None = None
+    from lcsas.db.sessions import get_staged_iso_path
+    from lcsas.db.volume_iso import volume_iso
 
-    row = conn.execute(
-        "SELECT iso_path, iso_sha256, iso_size_bytes FROM session_volumes "
-        "WHERE volume_id = ? AND iso_sha256 IS NOT NULL AND iso_sha256 != '' "
-        "ORDER BY rowid DESC LIMIT 1",
-        (volume_id,),
-    ).fetchone()
-    if row is not None:
-        expected = str(row["iso_sha256"])
-        iso_size = row["iso_size_bytes"]
-        if iso_size is None and row["iso_path"]:
-            iso_file = Path(row["iso_path"])
-            if iso_file.exists():
-                iso_size = iso_file.stat().st_size
-    else:
-        # Rebuilt / receipt-imported catalog: session_volumes is empty
-        # but the volume_copies rows carry the evidence (schema v8, FMA-03).
-        copy_row = conn.execute(
-            "SELECT iso_sha256, iso_size_bytes FROM volume_copies "
-            "WHERE volume_id = ? AND iso_sha256 IS NOT NULL AND iso_sha256 != '' "
-            "ORDER BY (iso_size_bytes IS NULL), id DESC LIMIT 1",
-            (volume_id,),
-        ).fetchone()
-        if copy_row is not None:
-            expected = str(copy_row["iso_sha256"])
-            iso_size = copy_row["iso_size_bytes"]
+    iso = volume_iso(conn, volume_id)
+    expected = None if iso is None else iso.sha256
+    iso_size = None if iso is None else iso.size_bytes
+    if iso is not None and iso_size is None:
+        staged = get_staged_iso_path(conn, volume_id)
+        if staged is not None and Path(staged).exists():
+            iso_size = Path(staged).stat().st_size
 
     if expected is None:
         (capacity,) = conn.execute(

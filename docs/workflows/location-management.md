@@ -338,9 +338,10 @@ registered locations (e.g. quarterly rotation from `Home_Safe` to
 **Expected outcome:** A single `volume_copies` row mutated in place —
 `location = to`, `notes` extended with the move record — plus one
 `LOCATION_MOVE` row in `volume_events`. No new disc row is
-created; the disc retains its `burn_date`, `iso_sha256`, and
-`media_serial`. `volumes.location` is not changed: it is the location
-the volume was staged for, not where its discs are (see
+created; the disc retains its `burn_date` and `media_serial`. (The hash of
+the ISO image is the volume's, `volumes.iso_sha256`, since schema v13.)
+`volumes.location` is not changed: it is the location the volume was
+staged for, not where its discs are (see
 [How `volume_copies` and `locations` interact](#how-volume_copies-and-locations-interact)).
 
 **Merging two locations: `lcsas location merge FROM INTO [--yes]`**
@@ -407,9 +408,9 @@ META disc's fate (`meta_discs`).
    `DEPRECATED` / `DESTROYED` and write one `NOTE` event for the disc:
    `disc at <location> recorded as deprecated (out of service)`,
    `... recorded as destroyed` or `... recorded as lost (whereabouts
-   unknown)`. The disc status stays `DESTROYED` for a lost disc (Q38);
-   since schema v11 the row's `lost` column says it too (the v10 → v11
-   migration sets it from that note). A `ValueError` (no matching
+   unknown)`. The disc status stays `DESTROYED` for a lost disc (Q38),
+   and the row's `lost` column tells it apart (schema v11; `retired_at`,
+   the date, since v13). The note is for people: no code reads it. A `ValueError` (no matching
    disc — no `ACTIVE` disc for `deprecate`, no disc row at all for
    `destroy`) is logged and returns 1.
 4. **Lost disc:** with `--lost`, `cmd_copy` warns that the disc may be in
@@ -419,8 +420,8 @@ META disc's fate (`meta_discs`).
    [`DISC_CONFIDENTIALITY.md`](../DISC_CONFIDENTIALITY.md)).
 5. **Lost volume:** if that was the volume's *last* in-service disc, the
    volume is now a lost volume. The catalog records it as `DEPRECATED`
-   plus a `NOTE` event starting `auto-deprecated:` (there is no `LOST`
-   status, see [ADR 0003](../adr/0003-lost-volumes-are-not-a-schema-state.md)),
+   with `deprecated_cause` `last-disc-lost`, and writes a `NOTE` event
+   that says so (there is no `LOST` status, see [ADR 0003](../adr/0003-lost-volumes-are-not-a-schema-state.md)),
    and every owner display shows it as `LOST`. `cmd_copy` warns and lists,
    by repository:
    - the packs that are now on no disc in service, only in the mirror
@@ -618,10 +619,14 @@ name (PK)  ◀─────FK──── location                       volum
                           volume_id     ─────FK────▶
                           status (ACTIVE|DEPRECATED|DESTROYED)
                           burn_date
-                          iso_sha256
                           media_serial
                           uuid, lost      (schema v11)
+                          retired_at, reinstated_at
+                                          (schema v13)
 ```
+
+The hash of the ISO image is not here: every disc of a volume is burned
+from one image, so it is `volumes.iso_sha256` since schema v13.
 
 Key behaviours derived from the schema (the `locations` and
 `volume_copies` table DDL in `src/lcsas/db/schema.py`):

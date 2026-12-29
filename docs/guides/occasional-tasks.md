@@ -557,7 +557,8 @@ If you keep two discs of one volume at the same location, each of these
 commands asks which one you mean: `lcsas location discs Home_Shelf` lists
 them with their disc numbers, and `--disc-number N` names one. `disc
 destroy` also asks when one disc is in service and an older one there is
-deprecated, as after a re-burn.
+deprecated, as after a re-burn. The same goes for META discs
+(`LCSAS_META`).
 
 Each command says how many packs the location now lacks, and names the
 stage to run. If a collection in `lcsas.toml` names the location, that is
@@ -668,8 +669,9 @@ disc and the old password.
    The list has two rows. The row marked `*` belongs to the new password.
    The other row belongs to the old one: note its ID.
 
-3. Remove the old password from the repository. Replace `OLD_ID` with the
-   ID you noted:
+3. Remove the old password from the repository, before anything is staged:
+   a disc staged between steps 2 and 3 opens with both passwords. Replace
+   `OLD_ID` with the ID you noted:
 
    ```bash
    rustic key remove OLD_ID --repo ~/lcsas/mirror/family --password-file ~/lcsas/passwords/family-new.txt
@@ -725,13 +727,17 @@ disc and the old password.
    one: that is expected, and step 5 has made the new cards. `lcsas
    status` shows a warning that the password changed, and asks for a new
    password card if you have not made one since the change, until a
-   `lcsas stage` has staged a volume after the change.
+   `lcsas stage` has staged a volume after the change. From then on it
+   names each location whose discs may open only with the old password, with
+   the stage command for it, until you have burned a disc staged after the
+   change for that location. (A password changed before LCSAS
+   v1.0.0-rc18 has no recorded date, so `lcsas status` names no location
+   for it.)
 
    With collections, stage each one with `--partial`
    (`lcsas stage --collection NAME --partial`): a collection held back by
    its minimum fill would otherwise get no disc that opens with the new
-   password, and the warning in `lcsas status` ends as soon as any one
-   location has been staged.
+   password.
 
    Then put that newest disc in the drive, mount it at a fixed place, and
    restore from it with the new password file:

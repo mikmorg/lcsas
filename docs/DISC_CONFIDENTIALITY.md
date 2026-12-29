@@ -26,7 +26,9 @@ following in the clear. The META disc carries the same key files and
 
 - **The disc catalog** (`catalog.db`, a SQLite copy of the whole catalog
   on every data disc, current as of that disc's staging). That includes:
-  - every repository's **name and id** (its mirror path is blank, see §2);
+  - every repository's **name and id** (its mirror path is blank, see §2),
+    and since v1.0.0-rc18 the **date its last password change was recorded**
+    (`key_changed_at`; what that tells a finder is in §4);
   - every snapshot's **id, time and hostname**, and which repository it
     belongs to;
   - every **disc label**, volume uuid, media type, size and status;
@@ -194,6 +196,14 @@ itself does not change. So the old key file on an old disc, opened with the
 old password, plus the index and snapshots of any newer disc, decrypts
 everything backed up after the change as well (#956). Only a new repository,
 with a new master key, starts a clean break.
+
+A disc staged after a password change also says when the change was recorded
+(§1). With the volumes' dates and the locations in the same catalog, that
+shows which older discs may still open with the old password, and where they
+are kept. The date stays on the disc on purpose: with it, `lcsas status` can
+name those locations on a catalog rebuilt from discs too (#1302). So when a
+password has leaked, give the older discs a safe place, or destroy them, and
+do not count on nobody knowing which they are.
 
 The only true revocation for a leaked or weak password is the **physical
 destruction of every disc** that carries the affected key files.

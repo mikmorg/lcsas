@@ -296,6 +296,31 @@ def test_fates_of_a_meta_disc(cfg: Path, caplog: pytest.LogCaptureFixture,
     assert _metas(cfg)[2] == (3, "Home", "ACTIVE", False)
 
 
+def test_destroy_asks_which_of_a_deprecated_and_an_in_service_one(
+    cfg: Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    """#1216: after a new META disc is made, the old, deprecated one is
+    what the owner throws away; ``disc destroy`` took the new one."""
+    for _ in range(2):
+        assert _cli(cfg, "meta", "record", "--location", "Home") == 0
+    assert _cli(cfg, "disc", "deprecate", "LCSAS_META", "Home",
+                "--disc-number", "1") == 0
+    before = _metas(cfg)
+    assert before == [(1, "Home", "DEPRECATED", False),
+                      (2, "Home", "ACTIVE", False)]
+    caplog.clear()
+    assert _cli(cfg, "disc", "destroy", "LCSAS_META", "Home") == 1
+    assert "disc number 1" in caplog.text and "disc number 2" in caplog.text
+    assert "--disc-number" in caplog.text
+    assert _metas(cfg) == before
+    assert _cli(cfg, "disc", "destroy", "LCSAS_META", "Home",
+                "--disc-number", "1") == 0
+    assert _metas(cfg) == [(1, "Home", "DESTROYED", False), before[1]]
+    # Only one left that is not destroyed: no question.
+    assert _cli(cfg, "disc", "destroy", "LCSAS_META", "Home") == 0
+    assert _metas(cfg)[1] == (2, "Home", "DESTROYED", False)
+
+
 def test_summary_counts_several_at_one_place(cfg: Path) -> None:
     c = get_connection(cfg.parent / "catalog.db")
     try:

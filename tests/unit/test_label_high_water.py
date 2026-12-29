@@ -31,6 +31,7 @@ from tests.unit.test_session_pipeline import (
     _wire_drive_identity,
     _zeros_device_reader,
 )
+from tests.unit.tiny_media import tiny_pack_size
 
 
 @pytest.fixture
@@ -41,8 +42,8 @@ def orch_env(tmp_path):
     for name in config.repositories:
         register_repo(conn, name, name.title(),
                       str(config.repositories[name].mirror_path))
-    # Two volumes' worth on TEST_TINY (2 MB): 3 packs of 800 KB.
-    _seed_packs(conn, config, num_packs=3, pack_size=800_000)
+    # One pack fits a TEST_TINY volume, so 3 packs fill 3 volumes.
+    _seed_packs(conn, config, num_packs=3, pack_size=tiny_pack_size(1))
     xorriso = MagicMock()
 
     def _create_iso(source_dir, output_iso, volume_label, **kwargs):

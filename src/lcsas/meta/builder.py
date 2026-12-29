@@ -3,8 +3,8 @@
 A meta disc contains everything needed to restore data from LCSAS
 archive discs, minus only the password:
 
-* Portable copies of ``rustic``, ``xorriso``, and ``python3``
-  with all required shared libraries.
+* The restore programs for each target: tier 1 (``lcsas-restore``),
+  ``rustic``, ``restic`` and ``python3``.
 * The full LCSAS source code.
 * The one restore driver, ``restore.sh`` (``recovery/scripts/restore.sh``
   from the source tree), at the disc root.

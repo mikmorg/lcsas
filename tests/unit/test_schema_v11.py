@@ -8,7 +8,8 @@ a ``lost`` flag, and adds ``meta_discs``.
 
 The migration is tested on the real v1.0 catalogs (made by a scratch
 install, ``tests/fixtures/catalogs/make_catalogs.py``): every row of
-every table comes through as it was.
+every table comes through as it was, but for what v13 moved
+(test_schema_v13.py).
 """
 
 from __future__ import annotations
@@ -33,9 +34,10 @@ FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "catalogs"
 #: The schema v10 disc catalog kept for good: v1.0's catalog is made again
 #: at its tag, by an LCSAS that writes v11 (test_catalogs_across_releases).
 V10_CATALOG = "schema-v10/catalog.db.gz"
+#: The disc columns of v10 that every later schema has too.
 V10_COPY_COLUMNS = (
     "id", "volume_id", "location", "status", "burn_date", "notes",
-    "iso_sha256", "iso_size_bytes", "last_verified_at", "media_serial",
+    "last_verified_at", "media_serial",
 )
 
 
@@ -45,17 +47,18 @@ def _unpack(name: str, dst: Path) -> Path:
     return dst
 
 
-def _rows(db: Path) -> dict[str, list[tuple[object, ...]]]:
+def _rows(db: Path) -> dict[str, list[dict[str, object]]]:
     """Every row of every table but schema_version, volume_copies and
     sqlite_sequence, in rowid order."""
     conn = sqlite3.connect(db)
+    conn.row_factory = sqlite3.Row
     try:
         tables = [r[0] for r in conn.execute(
             "SELECT name FROM sqlite_master WHERE type='table' "
             "AND name NOT IN ('schema_version', 'volume_copies', "
             "'sqlite_sequence', 'meta_discs') ORDER BY name")]
-        return {t: conn.execute(f"SELECT * FROM {t} ORDER BY rowid").fetchall()
-                for t in tables}
+        return {t: [dict(r) for r in conn.execute(
+            f"SELECT * FROM {t} ORDER BY rowid")] for t in tables}
     finally:
         conn.close()
 
@@ -129,12 +132,21 @@ def test_migration_keeps_every_row(tmp_path: Path, name: str) -> None:
 
     assert _version(db) == CURRENT_SCHEMA_VERSION
     after = _rows(db)
-    # v12 adds volume_events.disc_id last, NULL on every old event: the
-    # old events name no disc.
-    events = after.pop("volume_events")
-    assert [row[-1] for row in events] == [None] * len(events)
-    after["volume_events"] = [row[:-1] for row in events]
-    assert after == before
+    # The old events name no disc (v12).
+    assert {row["disc_id"] for row in after["volume_events"]} == {None}
+    # v13 keeps a volume's ISO on the volume and no session's progress.
+    isos = {v["volume_id"]: (v["iso_sha256"], v["iso_size_bytes"])
+            for v in after["volumes"]}
+    for row in before["session_volumes"]:
+        assert (row.pop("iso_sha256") or None,
+                row.pop("iso_size_bytes")) == isos[row["volume_id"]]
+    for row in before["burn_sessions"]:
+        if row["status"] in ("PARTIAL", "COMPLETE"):
+            row["status"] = "STAGED"
+    assert set(after) == set(before)
+    for table, rows in before.items():
+        assert [{c: new[c] for c in old} for old, new in zip(
+            rows, after[table], strict=True)] == rows, table
     assert _copies(db) == copies  # ids included
     conn = sqlite3.connect(db)
     try:
@@ -186,6 +198,44 @@ def test_status_words_of_migrated_discs(tmp_path: Path) -> None:
     assert words == {(1, "Home_Shelf"): "in service",
                      (2, "Home_Shelf"): "lost",
                      (1, "Bank"): "destroyed"}
+
+
+def _rename_as_v10_did(db: Path, old: str, new: str) -> None:
+    """``lcsas location rename`` of a v10 LCSAS: every location column
+    moves, a note's text keeps the old name."""
+    conn = sqlite3.connect(db)
+    conn.execute("INSERT INTO locations (name) VALUES (?)", (new,))
+    for table in ("volumes", "volume_copies", "volume_events"):
+        conn.execute(f"UPDATE {table} SET location = ? WHERE location = ?",
+                     (new, old))
+    conn.execute("DELETE FROM locations WHERE name = ?", (old,))
+    conn.commit()
+    conn.close()
+
+
+@pytest.mark.parametrize("how", ["migrated", "rebuilt"])
+def test_a_lost_disc_stays_lost_when_its_location_was_renamed(
+    tmp_path: Path, how: str,
+) -> None:
+    """#1216: the step looked for the disc's present location in the
+    text of the note, which keeps the name from before a rename: the lost
+    disc came out destroyed, and nobody was told a stranger may hold it."""
+    from lcsas.db.rebuild import rebuild_catalog
+
+    db = _unpack(V10_CATALOG, tmp_path / "catalog.db")
+    _add_v10_discs(db)
+    _rename_as_v10_did(db, "Home_Shelf", "Study")
+    _rename_as_v10_did(db, "Bank", "Vault")
+    if how == "migrated":
+        _migrate(db)
+    else:
+        disc = _disc_dir(tmp_path, "v10disc", db)
+        db = tmp_path / "rebuilt.db"
+        assert rebuild_catalog([disc], db).ok
+    assert _copies(db, ("volume_id", "location", "status", "lost")) == [
+        (1, "Study", "ACTIVE", 0),
+        (2, "Study", "DESTROYED", 1),
+        (1, "Vault", "DESTROYED", 0)]
 
 
 def test_a_new_disc_never_overwrites_an_old_one(tmp_path: Path) -> None:
@@ -325,6 +375,37 @@ def test_rebuild_of_a_v10_disc_catalog_reads_lost_from_its_notes(
     ]
     uuids = [r[5] for r in _merged(out)]
     assert len(set(uuids)) == 3 and all(uuids)
+
+
+def test_a_rebuild_never_changes_an_older_disc_catalog(
+    tmp_path: Path,
+) -> None:
+    """#1334: an older disc catalog is merged from a migrated copy. The
+    disc stays as burned, nothing appears beside it, and the copy is gone
+    afterwards, also when the merge failed."""
+    from lcsas.db.rebuild import rebuild_catalog
+
+    db = _unpack(V10_CATALOG, tmp_path / "catalog.db")
+    _add_v10_discs(db)
+    good = _disc_dir(tmp_path, "good", db)
+    conn = sqlite3.connect(db)
+    conn.execute("INSERT INTO volume_copies (volume_id, location, burn_date) "
+                 "VALUES (1, 'Nowhere', '2026-11-24T00:00:00+00:00')")
+    conn.commit()
+    conn.close()
+    bad = _disc_dir(tmp_path, "bad", db)
+    for disc in (good, bad):
+        (disc / "catalog.db").chmod(0o444)
+    before = {d: (d / "catalog.db").read_bytes() for d in (good, bad)}
+    out = tmp_path / "rebuilt"
+    out.mkdir()
+    result = rebuild_catalog([good, bad], out / "catalog.db")
+    assert (result.discs_processed, result.discs_skipped) == (1, 1)
+    assert "FOREIGN KEY constraint failed" in result.errors[0]
+    for disc, was in before.items():
+        assert [p.name for p in disc.iterdir()] == ["catalog.db"]
+        assert (disc / "catalog.db").read_bytes() == was
+    assert not [p.name for p in out.iterdir() if "rebuild" in p.name]
 
 
 def test_the_first_write_says_the_catalog_was_upgraded(

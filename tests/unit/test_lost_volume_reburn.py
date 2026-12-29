@@ -185,7 +185,7 @@ def test_lost_volume_receipt_import_brings_it_back(
     """A burn-iso receipt for a disc burned after the loss was recorded."""
     conn = burned["conn"]
     iso_sha = conn.execute(
-        "SELECT iso_sha256 FROM session_volumes WHERE volume_id = ?",
+        "SELECT iso_sha256 FROM volumes WHERE volume_id = ?",
         (burned["volume_id"],),
     ).fetchone()[0]
     receipt = tmp_path / "receipt.json"

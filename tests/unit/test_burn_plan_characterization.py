@@ -718,7 +718,7 @@ def test_dry_run_of_a_consolidating_volume_names_no_burn(burned, caplog):
 def test_burn_refuses_an_incomplete_stage(waiting, no_drive, caplog):
     """#665: the ISO's hash was never recorded."""
     sid, label = waiting["session_id"], waiting["label"]
-    waiting["conn"].execute("UPDATE session_volumes SET iso_sha256 = ''")
+    waiting["conn"].execute("UPDATE volumes SET iso_sha256 = NULL")
     waiting["conn"].commit()
     rc, lines = _run(_burn_argv(waiting, "--location", "Home"), caplog)
     assert rc == 1

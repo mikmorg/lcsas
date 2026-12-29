@@ -24,6 +24,8 @@ from lcsas.db.schema import (
     get_schema_version,
     migrate,
 )
+from tests.unit.older_catalog import as_older
+from tests.unit.split_rows import upgrade_split_rows
 
 AT = "2024-05-06T07:08:09.123+00:00"
 
@@ -34,8 +36,8 @@ def _split(k: int, n: int, split_id: int, at: str = AT) -> Split:
 
 def _raw_row(conn: sqlite3.Connection, key: str, k: int, n: int,
              split_id: int, at: str = AT) -> None:
-    """A ``key_escrow`` row under *key*, as the catalog stores it (a
-    name-keyed one is what builds before #571 wrote)."""
+    """A ``key_escrow`` row under *key*, as the catalog stores it (one
+    under a name is what builds before v1.0.0-rc3 wrote)."""
     conn.execute(
         "INSERT INTO key_escrow (repo_id, threshold, shares, slip39_id, "
         "split_at) VALUES (?, ?, ?, ?, ?)", (key, k, n, split_id, at))
@@ -189,7 +191,7 @@ def test_the_state_carries_the_drift_of_an_active_repository(conn, tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# #571: splits keyed by the catalog repo_id (a UUID), legacy name-keyed rows
+# #571, #1220: splits keyed by the catalog repo_id (a UUID), never by name
 # ---------------------------------------------------------------------------
 
 # A repo_id the way `lcsas repo add` makes one: a UUID, not the name.
@@ -213,55 +215,73 @@ def test_record_found_under_repo_id(uuid_conn):
     assert _raw(uuid_conn, FAMILY_ID) == (3, 5, 1, AT)
 
 
-def test_record_honours_legacy_name_keyed_record(uuid_conn):
-    """Builds before #571 recorded the split under the repository's name."""
+def test_a_record_under_a_name_is_nobodys(uuid_conn):
+    """#1220: a repository's name is not its key.  A retired repository
+    may share it, and its split was then read as the other one's."""
     _raw_row(uuid_conn, "family", 2, 4, 9)
-    rec = password_states(uuid_conn).record_for(FAMILY_ID)
-    assert rec is not None
-    assert (rec.k, rec.n) == (2, 4)
-
-
-def test_record_prefers_repo_id_over_legacy_name(uuid_conn):
-    _raw_row(uuid_conn, "family", 2, 4, 9)
-    _raw_row(uuid_conn, FAMILY_ID, 3, 5, 1)
-    rec = password_states(uuid_conn).record_for(FAMILY_ID)
-    assert rec is not None
-    assert (rec.k, rec.n) == (3, 5)
-
-
-def test_set_split_drops_the_legacy_name_keyed_record(uuid_conn):
-    _raw_row(uuid_conn, "family", 2, 4, 9)
+    states = password_states(uuid_conn)
+    assert states.record_for(FAMILY_ID) is None
+    assert states.split_since("2020-01-01T00:00:00+00:00") is None
     set_split(uuid_conn, FAMILY_ID, _split(3, 5, 1))
-    assert _raw(uuid_conn, "family") is None
-    _raw_row(uuid_conn, "family", 2, 4, 9)
     set_split(uuid_conn, FAMILY_ID, None)
-    assert uuid_conn.execute("SELECT COUNT(*) FROM key_escrow").fetchone()[0] == 0
-
-
-def test_set_split_with_a_legacy_key_drops_that_row_only(uuid_conn):
-    """``password split``: the row under the word typed after --repo goes,
-    unless that word is a repository's ID; the catalog name's row stays."""
-    _raw_row(uuid_conn, "family", 2, 4, 9)
-    _raw_row(uuid_conn, "fam", 2, 4, 9)
-    set_split(uuid_conn, FAMILY_ID, _split(3, 5, 1), legacy_key="fam")
-    assert _raw(uuid_conn, "fam") is None
     assert _raw(uuid_conn, "family") == (2, 4, 9, AT)
-    set_split(uuid_conn, FAMILY_ID, _split(3, 5, 1), legacy_key=FAMILY_ID)
-    assert _raw(uuid_conn, FAMILY_ID) == (3, 5, 1, AT)
 
 
-def test_set_split_keeps_a_name_that_is_another_repositorys_id(uuid_conn):
-    register_repo(uuid_conn, "family-old", "family-old", "/mnt/old")
-    uuid_conn.execute("UPDATE repositories SET name = 'family-old' "
-                      "WHERE repo_id = ?", (FAMILY_ID,))
-    _raw_row(uuid_conn, "family-old", 2, 4, 9)
-    set_split(uuid_conn, FAMILY_ID, None)
-    assert _raw(uuid_conn, "family-old") == (2, 4, 9, AT)
+def test_the_upgrade_keys_a_record_by_its_repository(uuid_conn):
+    _raw_row(uuid_conn, "family", 2, 4, 9)
+    assert upgrade_split_rows(uuid_conn) == []
+    assert _raw(uuid_conn, "family") is None
+    assert _raw(uuid_conn, FAMILY_ID) == (2, 4, 9, AT)
+
+
+OTHER_ID = "5f1d8a90-3b7e-4c21-a6d4-8e2f9b0c7d13"
+
+
+@pytest.mark.parametrize("case", ["two of the name", "a record of its own",
+                                  "no such name"])
+def test_the_upgrade_guesses_no_repository(uuid_conn, case):
+    """#1220: two repositories of one name (one retired), a repository
+    with a record of its own, a name of none: the row is kept as it is,
+    used for nothing, and said."""
+    why = {"two of the name": "2 repositories have that name",
+           "a record of its own": "that repository has a record of its own",
+           "no such name": "no repository has that name"}[case]
+    key = "gone" if case == "no such name" else "family"
+    if case == "two of the name":
+        register_repo(uuid_conn, OTHER_ID, "family", "/mnt/old")
+        uuid_conn.execute("UPDATE repositories SET status = 'retired' "
+                          "WHERE repo_id = ?", (OTHER_ID,))
+    if case == "a record of its own":
+        _raw_row(uuid_conn, FAMILY_ID, 3, 5, 1)
+    before = password_states(uuid_conn).record_for(FAMILY_ID)
+    _raw_row(uuid_conn, key, 2, 4, 9)
+    (said,) = upgrade_split_rows(uuid_conn)
+    assert f"Table key_escrow, row '{key}'" in said and why in said
+    assert _raw(uuid_conn, key) == (2, 4, 9, AT)
+    assert password_states(uuid_conn).record_for(FAMILY_ID) == before
+    assert password_states(uuid_conn).record_for(OTHER_ID) is None
+
+
+def test_an_older_catalog_gives_the_answer_the_upgrade_gives():
+    """A disc catalog of before v13 is never upgraded: its record under a
+    name is read by the same rule."""
+    c = get_memory_connection()
+    c.execute("CREATE TABLE repositories (repo_id TEXT, name TEXT)")
+    c.execute("CREATE TABLE key_escrow (repo_id TEXT, threshold INTEGER, "
+              "shares INTEGER, slip39_id INTEGER, split_at TEXT)")
+    c.execute("INSERT INTO repositories VALUES (?, 'family')", (FAMILY_ID,))
+    _raw_row(c, "family", 2, 4, 9)
+    assert password_states(c).record_for(FAMILY_ID) == _split(2, 4, 9)
+    since = password_states(c).split_since("2020-01-01T00:00:00+00:00")
+    assert since is not None and since.names == ["family"]
+    c.execute("INSERT INTO repositories VALUES (?, 'family')", (OTHER_ID,))
+    assert password_states(c).record_for(FAMILY_ID) is None
+    assert password_states(c).record_for(OTHER_ID) is None
+    c.close()
 
 
 def test_record_none_when_nothing_recorded(uuid_conn):
     assert password_states(uuid_conn).record_for(FAMILY_ID) is None
-    # An unregistered repo_id has no name to fall back to.
     assert password_states(uuid_conn).record_for("not-registered") is None
 
 
@@ -271,14 +291,6 @@ def test_read_tolerates_missing_tables():
     assert states.record_for(FAMILY_ID) is None
     assert list(states) == []
     c.close()
-
-
-def test_drift_honours_legacy_name_keyed_record(uuid_conn, tmp_path):
-    _raw_row(uuid_conn, "family", 3, 5, 1)
-    assert _drift(uuid_conn, tmp_path, FAMILY_ID, split=True, k=3, n=5) is None
-    drift = _drift(uuid_conn, tmp_path, FAMILY_ID, split=False)
-    assert drift is not None
-    assert "split=false" in drift.text and "3-of-5" in drift.text
 
 
 def test_drift_names_repository_by_name_not_uuid(uuid_conn, tmp_path):
@@ -340,14 +352,10 @@ def test_split_drift_error_is_runtime_error():
 
 
 def _v8_catalog():
-    """A v8 catalog: the current schema minus key_escrow, version pinned to 8."""
+    """An empty v8 catalog: no key_escrow."""
     c = get_memory_connection()
-    create_all(c)  # builds the current schema
-    # Roll back to a v8 shape: drop the v9-only table and rewrite the version.
-    c.execute("DROP TABLE key_escrow")
-    c.execute("DELETE FROM schema_version")
-    c.execute("INSERT INTO schema_version (version) VALUES (8)")
-    c.commit()
+    create_all(c)
+    as_older(c, 8)
     return c
 
 
@@ -411,9 +419,7 @@ def test_rebuild_from_disc_catalog_without_key_escrow(tmp_path: Path):
     disc_db = disc_dir / "catalog.db"
     dc = get_connection(disc_db)
     create_all(dc)
-    dc.execute("DROP TABLE key_escrow")
-    dc.execute("DELETE FROM schema_version")
-    dc.execute("INSERT INTO schema_version (version) VALUES (8)")
+    as_older(dc, 8)
     dc.execute(
         "INSERT INTO repositories (repo_id, name, mirror_path) "
         "VALUES ('family', 'Family', '/mnt/mirror/family')"

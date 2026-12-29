@@ -19,6 +19,7 @@ from lcsas.db.schema import (
     get_schema_version,
     migrate,
 )
+from tests.unit.older_catalog import as_older
 from tests.unit.test_db_volume_packs import assert_a_pack_is_on_a_volume_once
 
 # Historical v5 catalog DDL, replayed verbatim (FMA-02).  This is the
@@ -317,12 +318,13 @@ class TestSchema:
         assert "volume_events" in tables
 
     def test_volume_copies_v4_columns(self, memory_db):
-        """Schema v4 volume_copies should have iso_sha256, last_verified_at, media_serial."""
+        """volume_copies should have last_verified_at and media_serial.
+        Its ISO hash is the volume's since schema v13."""
         cols = {
             r[1]
             for r in memory_db.execute("PRAGMA table_info(volume_copies)").fetchall()
         }
-        assert "iso_sha256" in cols
+        assert "iso_sha256" not in cols
         assert "last_verified_at" in cols
         assert "media_serial" in cols
 
@@ -635,33 +637,22 @@ class TestMigrateV4ToV5:
         conn.close()
 
 
+def _volume_iso(conn: sqlite3.Connection) -> tuple[object, ...]:
+    return tuple(conn.execute(
+        "SELECT iso_sha256, iso_size_bytes FROM volumes").fetchone())
+
+
 class TestMigrateV6ToV7:
     """v6 → v7: session_volumes.iso_size_bytes for device read-back
-    verification (BURN-04)."""
+    verification (BURN-04).  v13 keeps the pair on the volume."""
 
     def _make_v6_db(self):
-        """Minimal v6-era database: session_volumes without iso_size_bytes."""
+        """A v6-era database: session_volumes without iso_size_bytes."""
         conn = get_memory_connection()
-        conn.execute(
-            """CREATE TABLE schema_version (
-                version INTEGER NOT NULL,
-                applied_at DATETIME DEFAULT CURRENT_TIMESTAMP
-            )"""
-        )
-        conn.execute("INSERT INTO schema_version (version) VALUES (6)")
-        conn.execute(
-            """CREATE TABLE session_volumes (
-                session_id  TEXT    NOT NULL,
-                volume_id   INTEGER NOT NULL,
-                iso_path    TEXT    NOT NULL,
-                iso_sha256  TEXT,
-                PRIMARY KEY (session_id, volume_id)
-            )"""
-        )
-        conn.execute(
-            "INSERT INTO session_volumes (session_id, volume_id, iso_path, iso_sha256) "
-            "VALUES ('s1', 1, '/staging/V1.iso', 'abc123')"
-        )
+        seed_v5_catalog(conn)
+        seed_v5_rows(conn)
+        conn.execute("UPDATE schema_version SET version = 6")
+        conn.execute("UPDATE session_volumes SET iso_sha256 = 'abc123'")
         conn.commit()
         return conn
 
@@ -671,19 +662,12 @@ class TestMigrateV6ToV7:
         migrate(conn)
         assert get_schema_version(conn) == CURRENT_SCHEMA_VERSION
 
-        cols = {
-            r[1]
-            for r in conn.execute("PRAGMA table_info(session_volumes)").fetchall()
-        }
-        assert "iso_size_bytes" in cols
-
-        # Pre-upgrade rows stay NULL (and keep their other columns)
-        row = conn.execute(
-            "SELECT iso_path, iso_sha256, iso_size_bytes FROM session_volumes"
-        ).fetchone()
-        assert row["iso_size_bytes"] is None
-        assert row["iso_path"] == "/staging/V1.iso"
-        assert row["iso_sha256"] == "abc123"
+        # The hash of a pre-upgrade row is the volume's; its size, never
+        # recorded, stays NULL.
+        assert _volume_iso(conn) == ("abc123", None)
+        row = conn.execute("SELECT * FROM session_volumes").fetchone()
+        assert row.keys() == ["session_id", "volume_id", "iso_path"]
+        assert row["iso_path"] == "/staging/sess1/VOL-0001.iso"
         assert_foreign_keys_clean(conn, whole_catalog=False)
         conn.close()
 
@@ -700,53 +684,24 @@ class TestMigrateV6ToV7:
         conn = self._make_v6_db()
         create_all(conn)
         assert get_schema_version(conn) == CURRENT_SCHEMA_VERSION
-        cols = {
-            r[1]
-            for r in conn.execute("PRAGMA table_info(session_volumes)").fetchall()
-        }
-        assert "iso_size_bytes" in cols
+        assert _volume_iso(conn) == ("abc123", None)
         conn.close()
 
 
 class TestMigrateV7ToV8:
     """v7 → v8: volume_copies.iso_size_bytes so device verification
-    survives receipt import / catalog rebuild (FMA-03)."""
+    survives receipt import / catalog rebuild (FMA-03).  v13 keeps the
+    pair on the volume."""
 
     def _make_v7_db(self):
-        """Minimal v7-era database: volume_copies without iso_size_bytes."""
+        """A v7-era database: volume_copies without iso_size_bytes."""
         conn = get_memory_connection()
+        seed_v5_catalog(conn)
+        seed_v5_rows(conn)
+        conn.execute("UPDATE schema_version SET version = 7")
         conn.execute(
-            """CREATE TABLE schema_version (
-                version INTEGER NOT NULL,
-                applied_at DATETIME DEFAULT CURRENT_TIMESTAMP
-            )"""
-        )
-        conn.execute("INSERT INTO schema_version (version) VALUES (7)")
-        conn.execute(
-            """CREATE TABLE volume_copies (
-                id              INTEGER PRIMARY KEY AUTOINCREMENT,
-                volume_id       INTEGER NOT NULL,
-                location        TEXT    NOT NULL,
-                status          TEXT    NOT NULL DEFAULT 'ACTIVE',
-                burn_date       TEXT    NOT NULL,
-                notes           TEXT    DEFAULT '',
-                iso_sha256      TEXT,
-                last_verified_at DATETIME,
-                media_serial    TEXT    NOT NULL DEFAULT '',
-                UNIQUE(volume_id, location)
-            )"""
-        )
-        # The parents its row names: the v11 step rebuilds volume_copies
-        # with its foreign keys (#969), which then must resolve.
-        conn.execute("CREATE TABLE volumes (volume_id INTEGER PRIMARY KEY)")
-        conn.execute("CREATE TABLE locations (name TEXT PRIMARY KEY)")
-        conn.execute("INSERT INTO volumes VALUES (1)")
-        conn.execute("INSERT INTO locations VALUES ('Home_Shelf')")
-        conn.execute(
-            "INSERT INTO volume_copies "
-            "(volume_id, location, burn_date, iso_sha256) "
-            "VALUES (1, 'Home_Shelf', '2026-01-01T00:00:00+00:00', 'abc123')"
-        )
+            "ALTER TABLE session_volumes ADD COLUMN iso_size_bytes INTEGER")
+        conn.execute("UPDATE volume_copies SET iso_sha256 = 'abc123'")
         conn.commit()
         return conn
 
@@ -756,19 +711,11 @@ class TestMigrateV7ToV8:
         migrate(conn)
         assert get_schema_version(conn) == CURRENT_SCHEMA_VERSION
 
-        cols = {
-            r[1]
-            for r in conn.execute("PRAGMA table_info(volume_copies)").fetchall()
-        }
-        assert "iso_size_bytes" in cols
-
-        # Pre-upgrade rows stay NULL (and keep their other columns)
-        row = conn.execute(
-            "SELECT location, iso_sha256, iso_size_bytes FROM volume_copies"
-        ).fetchone()
-        assert row["iso_size_bytes"] is None
+        # The disc's hash is the volume's, which no session row gave one.
+        assert _volume_iso(conn) == ("abc123", None)
+        row = conn.execute("SELECT * FROM volume_copies").fetchone()
+        assert "iso_size_bytes" not in row.keys()  # noqa: SIM118
         assert row["location"] == "Home_Shelf"
-        assert row["iso_sha256"] == "abc123"
         assert_foreign_keys_clean(conn, whole_catalog=False)
         conn.close()
 
@@ -784,9 +731,9 @@ class TestMigrateV7ToV8:
         create_all(conn)
         cols = {
             r[1]
-            for r in conn.execute("PRAGMA table_info(volume_copies)").fetchall()
+            for r in conn.execute("PRAGMA table_info(volumes)").fetchall()
         }
-        assert "iso_size_bytes" in cols
+        assert {"iso_sha256", "iso_size_bytes"} <= cols
         assert get_schema_version(conn) == CURRENT_SCHEMA_VERSION
         conn.close()
 
@@ -796,24 +743,10 @@ class TestMigrateV9ToV10:
     good can be marked retired instead of guessed at (#437)."""
 
     def _make_v9_db(self):
-        """Minimal v9-era database: repositories without `status`."""
+        """A v9-era database: repositories without `status`."""
         conn = get_memory_connection()
-        conn.execute(
-            """CREATE TABLE schema_version (
-                version INTEGER NOT NULL,
-                applied_at DATETIME DEFAULT CURRENT_TIMESTAMP
-            )"""
-        )
-        conn.execute("INSERT INTO schema_version (version) VALUES (9)")
-        conn.execute(
-            """CREATE TABLE repositories (
-                repo_id          TEXT PRIMARY KEY,
-                name             TEXT NOT NULL,
-                mirror_path      TEXT NOT NULL,
-                encryption_key_id TEXT NOT NULL DEFAULT '',
-                created_at       DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
-            )"""
-        )
+        create_all(conn)
+        as_older(conn, 9)
         conn.execute(
             "INSERT INTO repositories "
             "(repo_id, name, mirror_path, encryption_key_id) "
@@ -867,14 +800,11 @@ class TestMigrateV9ToV10:
         conn.close()
 
     def test_migrated_and_fresh_shapes_match(self):
-        """A migrated v9→v10 catalog and a freshly-created v10 one must
-        agree on `repositories` down to name/type/notnull/default.
-
-        This is the assertion that would have caught a CHECK constraint
-        added to SQL_CREATE_REPOSITORIES: SQLite cannot retro-apply one
-        through ALTER TABLE ADD COLUMN, so it would exist on fresh
-        catalogs only.  (PRAGMA table_info does not surface CHECKs, so
-        the sqlite_master comparison below is the one that catches it.)
+        """A migrated v9 catalog and a freshly-created one must agree on
+        `repositories` down to name/type/notnull/default, and on its
+        CHECK: PRAGMA table_info does not show one, so the sqlite_master
+        comparison below catches it.  (test_schema_v13.py compares every
+        table.)
         """
         migrated = self._make_v9_db()
         migrate(migrated)
@@ -896,8 +826,6 @@ class TestMigrateV9ToV10:
                 "SELECT sql FROM sqlite_master "
                 "WHERE type='table' AND name='repositories'"
             ).fetchone()
-            # Normalize whitespace; the migrated table's DDL is the
-            # original CREATE with the ADD COLUMN clause appended.
             return " ".join(row[0].split()).upper()
 
         migrated_ddl, fresh_ddl = ddl(migrated), ddl(fresh)
@@ -1153,9 +1081,12 @@ class TestMigrationCrashAtomicity:
         conn = sqlite3.connect(db, factory=_InstrumentedConnection)
         assert migrate(conn) == CURRENT_SCHEMA_VERSION
         # v5→v6 renames volume_events; v10→v11 renames the rebuilt
-        # volume_copies into place (#969).
-        assert [sql.split()[2] for sql, _ in conn.rename_txn_states] == [
-            "volume_events", "volume_copies_v11"]
+        # volume_copies into place (#969), v12→v13 each table that gets a
+        # check.
+        renamed = [sql.split()[2] for sql, _ in conn.rename_txn_states]
+        assert renamed[:2] == ["volume_events", "volume_copies_v11"]
+        assert len(renamed) > 2
+        assert all(name.endswith("_v13") for name in renamed[2:]), renamed
         for sql, in_txn in conn.rename_txn_states:
             assert in_txn, f"{sql!r} ran outside a transaction (autocommitted)"
         conn.close()

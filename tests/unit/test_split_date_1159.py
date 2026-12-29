@@ -146,7 +146,7 @@ class Staged:
         burned at *burned_at* was staged before the split.  The disc is
         recorded either way."""
         ((sha, size),) = self.a.sql(
-            "SELECT iso_sha256, iso_size_bytes FROM session_volumes")
+            "SELECT iso_sha256, iso_size_bytes FROM volumes")
         receipt = self.root / "incoming" / f"{self.label}_Home.json"
         BurnReceipt(
             volume_label=self.label, session_id=self.sid, location="Home",

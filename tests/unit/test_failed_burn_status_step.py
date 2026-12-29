@@ -38,6 +38,7 @@ from lcsas.db.sessions import add_session_volume, create_session
 from lcsas.db.volume_packs import bulk_link_packs, get_pack_ids_for_volume
 from lcsas.db.volumes import create_volume, list_volumes
 from lcsas.iso.xorriso import MediaStatus
+from tests.unit.older_catalog import as_older
 from tests.unit.test_session_pipeline import (
     _make_config,
     _seed_packs,
@@ -159,6 +160,7 @@ def test_a_stored_partial_gives_the_waiting_line_alone(staged, capsys):
     cfg, db, _iso = staged
     conn = get_connection(db)
     try:
+        as_older(conn, 12)
         conn.execute("UPDATE burn_sessions SET status = 'PARTIAL'")
         conn.commit()
     finally:

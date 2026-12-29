@@ -47,6 +47,7 @@ from lcsas.db.volume_events import (
 )
 from lcsas.db.volume_packs import bulk_link_packs
 from lcsas.db.volumes import create_volume
+from tests.unit.older_catalog import as_older
 
 LABEL = "LCSAS_BD25_2026_0001"
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "catalogs"
@@ -597,10 +598,7 @@ def _as_v11(db: Path) -> None:
     """*db* as schema v11 left it: no volume_events.disc_id."""
     conn = sqlite3.connect(db)
     try:
-        conn.execute("ALTER TABLE volume_events DROP COLUMN disc_id")
-        conn.execute("UPDATE schema_version SET version = 11 "
-                     "WHERE version = 12")
-        conn.commit()
+        as_older(conn, 11)
     finally:
         conn.close()
 
@@ -648,13 +646,14 @@ def test_v11_to_v12_adds_the_column_and_keeps_the_events(
                   detail="Batch disc verify")
         before = [tuple(r) for r in conn.execute(
             "SELECT * FROM volume_events ORDER BY event_id")]
-        assert ensure_schema(conn) == CURRENT_SCHEMA_VERSION == 12
+        assert ensure_schema(conn) == CURRENT_SCHEMA_VERSION
         after = [tuple(r) for r in conn.execute(
             "SELECT * FROM volume_events ORDER BY event_id")]
-        assert after == [(*row, None) for row in before]
+        # disc_id, and what v13 adds: from_status, to_status, from_location.
+        assert after == [(*row, None, None, None, None) for row in before]
         assert [r[0] for r in conn.execute(
-            "SELECT version FROM schema_version ORDER BY version")][-2:] == [
-            11, 12]
+            "SELECT version FROM schema_version ORDER BY version")] == [
+            11, 12, 13]
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
 
         def shape(c: sqlite3.Connection) -> list[tuple[Any, ...]]:

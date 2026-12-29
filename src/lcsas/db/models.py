@@ -54,6 +54,10 @@ class Repository:
     # gone for good, not merely unmounted — see lcsas.db.repos.
     # Catalogs older than v10 have no column and read back as 'active'.
     status: str = "active"
+    # When a changed key file was recorded (schema v13, #1302): volumes
+    # made before it may open only with the old password.  None: no change is on
+    # record, or an older catalog.
+    key_changed_at: str | None = None
 
 
 @dataclass(frozen=True)
@@ -91,9 +95,7 @@ class VolumeCopy:
     iso_sha256: str | None
     last_verified_at: str | None
     media_serial: str
-    # Post-ECC ISO byte length, mirrored from session_volumes so device
-    # verification survives receipt import / catalog rebuild (FMA-03).
-    # None on rows written before schema v8.
+    # The ISO the disc was burned from: the volume's (db/volume_iso.py).
     iso_size_bytes: int | None = None
     # Schema v11 (#969): the disc's name across catalogs, and whether a
     # DESTROYED disc is lost rather than destroyed.  "" / False when read
@@ -140,9 +142,9 @@ class SessionVolume:
     volume_id: int
     iso_path: str
     iso_sha256: str | None
-    # Post-ECC ISO byte length — what device read-back verification
-    # hashes once the ISO file is gone (BURN-04).  None on rows written
-    # before schema v7.
+    # The volume's ISO (db/volume_iso.py): the hash is None while its stage
+    # is not finished; the size is None when an LCSAS before schema v7
+    # staged it.
     iso_size_bytes: int | None = None
 
 

@@ -3,15 +3,15 @@ discs state, split drift and password changes (KEY-08, #956, #1160 C2).
 
 One read, :func:`password_states`, and one write, :func:`set_split`.
 Every rule of the catalog's split records sits behind them: the
-``key_escrow`` table (schema v9+; the table keeps that name), the
-records an earlier build keyed by the repository's name (#571), and the
+``key_escrow`` table (schema v9+; the table keeps that name), and the
 catalog vintages without the table or without a ``name`` or ``status``
 column.  Policy (refuse, warn, write a NOTE) stays with the callers.
 
 A split is keyed by the catalog repo_id (the UUID ``repo add`` assigns),
-the ID the packs being staged carry.  Builds before #571 keyed it by the
-repository's name; such a record is still honoured
-(:meth:`PasswordStates.record_for`), and the write drops it.
+the ID the packs being staged carry.  Builds before v1.0.0-rc3 keyed it
+by the repository's name (#571).  The upgrade to schema v13 keys such a
+record by the repo_id (#1220); an older catalog that is only read gets the
+same answer from :func:`~lcsas.db.old_catalogs.splits_by_name`.
 """
 
 from __future__ import annotations
@@ -26,8 +26,9 @@ from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, overload
+from typing import TYPE_CHECKING, Literal, NamedTuple, overload
 
+from lcsas.db.old_catalogs import columns, keeps_facts_in_notes, splits_by_name
 from lcsas.exceptions import StagingError
 from lcsas.utils.timestamps import parse_utc, utc_now
 
@@ -410,7 +411,7 @@ class PasswordState:
     catalog_name: str | None
     #: Not retired (a catalog with no ``status`` column: active).
     active: bool
-    #: The recorded split (by repo_id, else the #571 name key); None
+    #: The recorded split; None when there is none, and
     #: before schema v9.
     record: Split | None
     #: The stated split: the record on a catalog that can record splits
@@ -480,9 +481,9 @@ def _catalog_rows(conn: sqlite3.Connection) -> list[_Row]:
 
 
 def _split_rows(conn: sqlite3.Connection) -> dict[str, Split] | None:
-    """Every ``key_escrow`` row by its key (a repo_id, or a name, #571),
-    the first row of a key a hand-built table holds twice; None when the
-    catalog has no ``key_escrow`` table.
+    """Every ``key_escrow`` row by its repo_id (one an older catalog keeps
+    under a repository's name too, :func:`splits_by_name`), the first row
+    of a key a hand-built table holds twice; None when the catalog has no ``key_escrow`` table.
 
     A row whose numbers do not read as numbers (a hand-edited catalog;
     the schema says NOT NULL) is left out on its own, so it costs only
@@ -490,12 +491,14 @@ def _split_rows(conn: sqlite3.Connection) -> dict[str, Split] | None:
     row elsewhere never reached it (#1160 C2 PR1 review)."""
     if not can_record_splits(conn):
         return None
+    named = (splits_by_name(conn).of_repo if keeps_facts_in_notes(conn)
+             else {})
     out: dict[str, Split] = {}
     for r in conn.execute(
         "SELECT repo_id, threshold, shares, slip39_id, split_at "
         "FROM key_escrow"
     ).fetchall():
-        key = str(r[0])
+        key = named.get(str(r[0]), str(r[0]))
         if key in out:
             continue
         try:
@@ -614,24 +617,10 @@ class PasswordStates(Sequence[PasswordState]):
         return out
 
     def record_for(self, repo_id: str) -> Split | None:
-        """The recorded split of *repo_id*.
-
-        Looks under *repo_id* first.  If nothing is there, looks under
-        the repository's catalog name: builds before #571 recorded the
-        split under the name given to ``password split --repo``.  An ID
-        the catalog does not have is looked up under itself only.  None
-        on a catalog with no ``key_escrow`` table.
-        """
-        if self._splits is None:
-            return None
-        record = self._splits.get(repo_id)
-        if record is not None:
-            return record
-        row = self._rows.get(repo_id)
-        name = row.name if row is not None else None
-        if name is None or name == repo_id:
-            return None
-        return self._splits.get(name)
+        """The recorded split of *repo_id*, or None: none is recorded, or
+        the catalog has no ``key_escrow`` table.  Never one recorded for
+        another repository of the same name (#1220)."""
+        return None if self._splits is None else self._splits.get(repo_id)
 
     def first_drift(
         self, *, within: Collection[str] | None = None,
@@ -690,9 +679,7 @@ class PasswordStates(Sequence[PasswordState]):
         (``join.named_table``, #1160 decision 13) shows its record on that
         table's line, so the refusal never puts the config's K/N there.
         A table placed on another repository is that repository's line,
-        and never shows a retired one's record (#1156).  A table the join
-        leaves unplaced (not refused) is still looked up by its name:
-        splits recorded before #571 were keyed by name.  Needs the join.
+        and never shows a retired one's record (#1156).  Needs the join.
         """
         join = self._join
         if join is None:
@@ -707,11 +694,6 @@ class PasswordStates(Sequence[PasswordState]):
                       if named is not None else None)
             if named is not None and record is not None:
                 out[named.name] = (record.k, record.n)
-        for key in join.unplaced_tables():
-            record = (self._splits.get(key)
-                      if self._splits is not None else None)
-            if record is not None:
-                out[key] = (record.k, record.n)
         return out
 
     def split_since(
@@ -729,18 +711,14 @@ class PasswordStates(Sequence[PasswordState]):
         session staged on that day (in the owner's time zone) before the
         record was written, and one from an undated card for every
         session staged before the record.  A ``split_at`` that does not
-        read as a time counts for none.  A record keyed by a
-        repository's name (#571) counts for that repository.
+        read as a time counts for none.
         """
-        if self._conn is None or not self.can_record:
-            return None
         found = [
-            (str(r[0]), made) for r in self._conn.execute(
-                """SELECT r.name, ke.split_at FROM key_escrow ke
-                   JOIN repositories r
-                     ON ke.repo_id = r.repo_id OR ke.repo_id = r.name"""
-            ).fetchall()
-            if (made := SplitDate(str(r[1]))).may_follow(staged_at or "")
+            (row.name or repo_id, made)
+            for repo_id, split in (self._splits or {}).items()
+            if (row := self._rows.get(repo_id)) is not None
+            and split.made is not None
+            and (made := split.made).may_follow(staged_at or "")
             and (burned_at is None or made.may_precede(burned_at))
         ]
         if not found:
@@ -948,35 +926,82 @@ def password_states(
                           tolerate_damage)
 
 
+class OldPasswordLocation(NamedTuple):
+    """A location whose every disc in service was staged before a
+    repository's password change was recorded.  They may open only with the
+    old password; one staged while both key files were in the mirror opens
+    with either."""
+
+    #: The repository's table, or its catalog name.
+    name: str
+    #: Its table; None when it has none.
+    table: str | None
+    location: str
+    #: When the change was recorded, as stored.
+    changed_at: str
+
+
+def old_password_locations(
+    conn: sqlite3.Connection, config_names: Mapping[str, str],
+) -> list[OldPasswordLocation]:
+    """#1302: the locations that keep a disc with packs of an active
+    repository whose password was changed, and no disc in service made
+    since.  By repository, then location.  *config_names*: catalog ID ->
+    table name.
+
+    Every disc carries the key files of all repositories as they were when
+    its volume was staged.  So one volume made since the change, whatever
+    packs it holds, opens at its location with the new password.  Empty on
+    a catalog older than schema v13, which has no date of the change."""
+    if "key_changed_at" not in columns(conn, "repositories"):
+        return []
+    found = [
+        OldPasswordLocation(config_names.get(str(r[0]), str(r[1])),
+                            config_names.get(str(r[0])), str(r[2]), str(r[3]))
+        for r in conn.execute(
+            # The newest volume of each location first, once: asked again for
+            # each pack, a settled change cost seconds on every status.  No
+            # readable date there (NULL) is no volume made since.
+            """WITH newest AS (
+                   SELECT d.location, MAX(julianday(v.created_at)) AS made
+                   FROM volume_copies d
+                   JOIN volumes v ON v.volume_id = d.volume_id
+                   WHERE d.status = 'ACTIVE'
+                   GROUP BY d.location)
+               SELECT r.repo_id, r.name, n.location, r.key_changed_at
+               FROM repositories r CROSS JOIN newest n
+               WHERE r.key_changed_at IS NOT NULL AND r.status = 'active'
+                 AND COALESCE(n.made >= julianday(r.key_changed_at), 0) = 0
+                 AND EXISTS (
+                     SELECT 1 FROM volume_copies d
+                     JOIN volume_packs vp ON vp.volume_id = d.volume_id
+                     JOIN packs p ON p.pack_id = vp.pack_id
+                     WHERE d.location = n.location AND d.status = 'ACTIVE'
+                       AND p.repo_id = r.repo_id)""")]
+    return sorted(found, key=lambda o: (o.name, o.location))
+
+
 def set_split(
     conn: sqlite3.Connection,
     repo_id: str,
     split: Split | None,
     *,
-    legacy_key: str | None = None,
     commit: bool = True,
 ) -> Split | None:
     """Record, replace (on rotation) or with *split* None clear the
     recorded split of the catalog repository *repo_id*, in one
     transaction.  Returns the split it replaced or cleared, or None.
 
-    A record an earlier build left under the repository's name (#571) is
-    dropped too, unless that name is another repository's ID, so one row
-    stands for one repository.  Re-splitting overwrites the prior record:
+    Re-splitting overwrites the prior record:
     the newest split is the one heirs should follow.  Clearing on a
     catalog with no ``key_escrow`` table does nothing.
-
-    *legacy_key* (``password split``): drop the record kept under that
-    key instead (the name the owner typed), unless it is the ID of any
-    catalog repository.
 
     Raises ValueError when *repo_id* is not in the catalog, or *split*
     has no split ID or date, or not ``1 <= K <= N``.
     """
-    row = conn.execute(
-        "SELECT name FROM repositories WHERE repo_id = ?", (repo_id,)
-    ).fetchone()
-    if row is None:
+    if conn.execute(
+        "SELECT 1 FROM repositories WHERE repo_id = ?", (repo_id,)
+    ).fetchone() is None:
         raise ValueError(f"repository '{repo_id}' is not in the catalog")
     if split is not None and (
         split.split_id is None or split.made is None
@@ -1002,16 +1027,6 @@ def set_split(
                    split_at  = excluded.split_at""",
             (repo_id, split.k, split.n, split.split_id, split.made.stored),
         )
-    if legacy_key is not None:
-        if conn.execute(
-            "SELECT 1 FROM repositories WHERE repo_id = ?", (legacy_key,)
-        ).fetchone() is None:  # the key isn't a repository's id
-            conn.execute("DELETE FROM key_escrow WHERE repo_id = ?",
-                         (legacy_key,))
-    elif (name := row[0]) is not None and name != repo_id and conn.execute(
-        "SELECT 1 FROM repositories WHERE repo_id = ?", (name,)
-    ).fetchone() is None:  # the name isn't another repository's id
-        conn.execute("DELETE FROM key_escrow WHERE repo_id = ?", (name,))
     if commit:
         conn.commit()
     return old

@@ -607,21 +607,24 @@ def _password_changed(recorded_key: str, mirror_path: Path | None) -> bool:
 
 def _say_old_discs_need_old_password(
     name: str, recorded_key: str, mirror_path: Path | None,
-) -> None:
+) -> bool:
     """#1003: when the password of *name* changed, say that the discs
-    burned before the change still need the old one.
+    burned before the change still need the old one.  Returns whether it
+    changed.
 
     The test is the one ``stage`` makes (#956): the recorded key file is
     no longer in the mirror.  Called just before a split records the key
-    file its password opens; after that, nothing shows the change.
+    file its password opens, which dates the change (#1302).
     """
     from lcsas.db.password_state import KEEP_OLD_PASSWORD
 
-    if _password_changed(recorded_key, mirror_path):
+    changed = _password_changed(recorded_key, mirror_path)
+    if changed:
         logger.warning(
             "The password of '%s' changed since its key file was recorded. "
             "%s", name, KEEP_OLD_PASSWORD,
         )
+    return changed
 
 
 def _confirm_replacing_split(
@@ -767,11 +770,10 @@ def _record_split_by_name(
     """Record a split under the catalog repo_id of the repository *name*.
 
     *name* is found like every other ``--repo`` (#687), on the config
-    join of *config* (:meth:`TableJoin.find`).  Also drops a record that
-    an earlier build left under the name (#571), so one row stands for one
-    repository.  *key_file*, the key file the split password opens, goes
-    into ``repositories.encryption_key_id``: ``stage`` refuses once it is
-    gone from the mirror (#956).  Returns the repository's repo_id.
+    join of *config* (:meth:`TableJoin.find`).  *key_file*, the key file
+    the split password opens, goes into
+    ``repositories.encryption_key_id``: ``stage`` refuses once it is gone
+    from the mirror (#956).  Returns the repository's repo_id.
     *made*: when the split was made (:class:`SplitDate`); None is now.
     """
     from lcsas.config.table_join import Reads, TableJoin
@@ -785,15 +787,15 @@ def _record_split_by_name(
     doubt = _split_key_doubt(join, name, repo, key_file, key_file is not None)
     if doubt is not None:  # checked before any share exists; never written
         raise InputError(doubt)
-    _say_old_discs_need_old_password(
+    changed = _say_old_discs_need_old_password(
         name, repo.encryption_key_id, _table_mirror(join, repo.repo_id))
     if made is None:
         made = SplitDate.now()
-    # C2 later: drop the record under the catalog name (set_split's own rule).
     set_split(conn, repo.repo_id, Split(threshold, shares, split_id, made),
-              legacy_key=name, commit=False)
+              commit=False)
     if key_file is not None:
-        set_encryption_key_id(conn, repo.repo_id, key_file, commit=False)
+        set_encryption_key_id(conn, repo.repo_id, key_file,
+                              password_changed=changed, commit=False)
     conn.commit()
     return repo.repo_id
 
@@ -1033,10 +1035,11 @@ def _record_existing_split(args: argparse.Namespace) -> int:
                     # record it, so stage does not take the split for one
                     # made before a password change.
                     from lcsas.db.repos import set_encryption_key_id
-                    _say_old_discs_need_old_password(
+                    changed = _say_old_discs_need_old_password(
                         name, repo.encryption_key_id,
                         _table_mirror(join, repo.repo_id))
-                    set_encryption_key_id(conn, repo.repo_id, key_file)
+                    set_encryption_key_id(conn, repo.repo_id, key_file,
+                                          password_changed=changed)
                     logger.info(
                         "The catalog already records this %d-of-%d split "
                         "(split ID %05d) of repository '%s'; recorded that "
@@ -1531,8 +1534,6 @@ def cmd_key_unsplit(args: argparse.Namespace) -> int:
                 logger.info("Nothing cleared.")
                 return 0
 
-        # Under the repo_id, and under the name for a record an earlier
-        # build made (#571), as `repo remove` does.
         set_split(conn, repo.repo_id, None, commit=False)
         conn.commit()
 

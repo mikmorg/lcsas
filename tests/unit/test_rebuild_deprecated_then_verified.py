@@ -47,18 +47,17 @@ def _disc(base: Path, name: str, *, status: str, copy_status: str,
                  (CREATED,))
     conn.execute(
         "INSERT INTO volumes (label, uuid, media_type, capacity_bytes, "
-        "status, created_at, closed_at, verified_at) "
-        "VALUES (?, ?, 'BD25', 25000000000, ?, ?, ?, ?)",
-        (LABEL, UUID, status, CREATED, FIRST_BURN, FIRST_BURN),
+        "status, created_at, closed_at, verified_at, iso_sha256) "
+        "VALUES (?, ?, 'BD25', 25000000000, ?, ?, ?, ?, ?)",
+        (LABEL, UUID, status, CREATED, FIRST_BURN, FIRST_BURN, "c" * 64),
     )
     vid = conn.execute("SELECT volume_id FROM volumes").fetchone()[0]
     # Schema v11 (#969): a disc is the same disc in every catalog by its
     # uuid; here one disc per burn date.
     conn.execute(
         "INSERT INTO volume_copies (volume_id, location, status, burn_date, "
-        "iso_sha256, last_verified_at, uuid) VALUES (?, 'Home', ?, ?, ?, ?, ?)",
-        (vid, copy_status, burn_date, "c" * 64, burn_date,
-         f"disc-{burn_date}"),
+        "last_verified_at, uuid) VALUES (?, 'Home', ?, ?, ?, ?)",
+        (vid, copy_status, burn_date, burn_date, f"disc-{burn_date}"),
     )
     conn.execute(
         "INSERT INTO volume_events (volume_id, event_type, event_date, "

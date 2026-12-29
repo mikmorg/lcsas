@@ -22,8 +22,8 @@ import pytest
 from lcsas.burn.next_step import ABORT_FLAG_WHY
 from lcsas.burn.receipt import BurnReceipt, receipt_now
 from lcsas.cli.main import main
-from lcsas.db.sessions import get_staged_iso
 from lcsas.db.volume_copies import add_volume_copy
+from lcsas.db.volume_iso import get_iso_sha256_for_label, volume_iso
 from lcsas.db.volumes import get_volume_by_label
 from tests.unit.test_burn_keeps_status import _setup
 from tests.unit.test_owner_leftovers_1144 import AFTER, BEFORE, _split
@@ -66,7 +66,7 @@ def _receipt(env: dict, label: str, *, verify_passed: bool | None = True,
     """The receipt ``burn-iso --emit-receipt`` writes for *label*'s ISO."""
     vol = get_volume_by_label(env["conn"], label)
     assert vol is not None
-    staged = get_staged_iso(env["conn"], vol.volume_id)
+    staged = volume_iso(env["conn"], vol.volume_id)
     assert staged is not None
     sha, size = staged
     path = (Path(env["db"]).parent / "incoming"
@@ -314,8 +314,7 @@ def _bad_hash(env: dict, label: str) -> Path:
     """A receipt of *label* whose ISO hash is not the staged one."""
     path = _receipt(env, label, name="-bad")
     path.write_text(path.read_text().replace(
-        get_staged_iso(env["conn"], get_volume_by_label(
-            env["conn"], label).volume_id)[0], "f" * 64))
+        str(get_iso_sha256_for_label(env["conn"], label)), "f" * 64))
     return path
 
 

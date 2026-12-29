@@ -165,6 +165,6 @@ def test_a_stray_file_recorded_as_the_key_is_no_password_change(
     states = object.__new__(PasswordStates)
     states._conn = conn
     mirror = {"test": tmp_path / "mirror" / "test"}
-    set_encryption_key_id(conn, "test", ".DS_Store")
+    set_encryption_key_id(conn, "test", ".DS_Store", password_changed=False)
     assert states._changed(mirror, {}) == []
     conn.close()

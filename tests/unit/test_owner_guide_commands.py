@@ -74,7 +74,7 @@ def test_going_back_puts_the_catalog_where_the_old_config_looks(
     (root / "catalog.db").write_text("current")
     (root / "catalog.db-wal").write_text("current wal")
     if format_changed:
-        (root / "catalog.db.v11-before-upgrade").write_text("saved")
+        (root / "catalog.db.v12-before-upgrade").write_text("saved")
 
     section = _section(
         DOCKER_GUIDE, "## Go back to the old release\n", "## What changed in"

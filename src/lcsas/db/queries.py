@@ -6,8 +6,13 @@ import sqlite3
 from collections.abc import Collection
 from typing import Any, NamedTuple
 
-from lcsas.constants import AUTO_DEPRECATED_NOTE_PREFIX, DISPLAY_STATUS_LOST
+from lcsas.constants import (
+    CAUSE_LAST_DISC_LOST,
+    DISPLAY_STATUS_LOST,
+    STATUS_DEPRECATED,
+)
 from lcsas.db.models import Pack, Volume
+from lcsas.db.old_catalogs import keeps_facts_in_notes, note_facts
 from lcsas.db.pack_copies import (
     DISCS_IN_SERVICE,
     DURABLE_SQL,
@@ -36,41 +41,40 @@ _SQLITE_BATCH = 900
 #       CONSOLIDATING: a catalog from before BURN-10, or status/disc
 #       drift), or
 #   (b) it is DEPRECATED because its last in-service disc went
-#       (_DEPRECATED_BY_LOSS_SQL).
+#       (_deprecated_by_loss_sql).
 # Zero disc records is a legacy volume that counts by status alone, so
 # it is never lost; nor is a DESTROYED or never-burned STAGING/BURNING one.
 #
-# Deprecated by loss = the newest NOTE that deprecated the volume is the
-# auto-deprecation note written by lcsas.db.lifecycle (last_disc_lost)
-# when its last in-service disc went.  A volume deprecated by
-# consolidation gets a "Status changed: ... → DEPRECATED" note instead,
-# so it stays DEPRECATED even after its discs are later recorded
-# deprecated or destroyed.  The NEWEST one decides (#726): a lost volume
-# that got a disc back is VERIFIED or BURNED again, and if it is later
-# consolidated its "Status changed" note is newer than the old
-# auto-deprecation note.
-_DEPRECATED_BY_LOSS_SQL = f"""(
-    v.status = 'DEPRECATED' AND (
-        SELECT substr(le.detail, 1, {len(AUTO_DEPRECATED_NOTE_PREFIX)})
-               = '{AUTO_DEPRECATED_NOTE_PREFIX}'
-        FROM volume_events le
-        WHERE le.volume_id = v.volume_id
-          AND le.event_type = 'NOTE'
-          AND (substr(le.detail, 1, {len(AUTO_DEPRECATED_NOTE_PREFIX)})
-                   = '{AUTO_DEPRECATED_NOTE_PREFIX}'
-               OR le.detail LIKE 'Status changed: % → DEPRECATED')
-        ORDER BY julianday(le.event_date) DESC, le.event_id DESC
-        LIMIT 1
-    ) = 1
-)"""
+# Deprecated by loss = volumes.deprecated_cause says so (schema v13, ADR
+# 0003 as amended), written with the status by lcsas.db.lifecycle.  A
+# volume deprecated by consolidation has another cause, so it stays
+# DEPRECATED even after its discs are later recorded deprecated or
+# destroyed.  In an older catalog the newest note of its deprecation says
+# it (old_catalogs.note_facts).
 
-_LOST_VOLUME_SQL = f"""(
+
+def _deprecated_by_loss_sql(
+    conn: sqlite3.Connection, volume_id: int | None = None,
+) -> str:
+    """Boolean SQL over a ``volumes`` row ``v``: deprecated because its last
+    in-service disc went.  *volume_id*, when only that row is asked for."""
+    if keeps_facts_in_notes(conn):
+        ids = ",".join(str(n) for n in sorted(
+            note_facts(conn, volume_id).deprecated_by_loss))
+        return (f"(v.status = '{STATUS_DEPRECATED}' "
+                f"AND v.volume_id IN ({ids}))")
+    return f"(v.deprecated_cause = '{CAUSE_LAST_DISC_LOST}')"
+
+
+def _lost_volume_sql(conn: sqlite3.Connection) -> str:
+    """Boolean SQL over a ``volumes`` row ``v``: a lost volume."""
+    return f"""(
     EXISTS (SELECT 1 FROM volume_copies lc
             WHERE lc.volume_id = v.volume_id)
     AND NOT EXISTS (SELECT 1 FROM volume_copies lc
                     WHERE lc.volume_id = v.volume_id
                       AND lc.status = 'ACTIVE')
-    AND (v.status IN {DURABLE_SQL} OR {_DEPRECATED_BY_LOSS_SQL})
+    AND (v.status IN {DURABLE_SQL} OR {_deprecated_by_loss_sql(conn)})
 )"""
 
 
@@ -82,7 +86,7 @@ def deprecated_by_loss(conn: sqlite3.Connection, volume_id: int) -> bool:
     recorded again (#726)."""
     row = conn.execute(
         f"SELECT 1 FROM volumes v WHERE v.volume_id = ? "
-        f"AND {_DEPRECATED_BY_LOSS_SQL}",
+        f"AND {_deprecated_by_loss_sql(conn, volume_id)}",
         (volume_id,),
     ).fetchone()
     return row is not None
@@ -92,12 +96,12 @@ def get_lost_volume_ids(conn: sqlite3.Connection) -> frozenset[int]:
     """Return the ids of every lost volume (Q33, ADR 0003).
 
     A lost volume is a burned volume with no disc left in service.  The
-    catalog has no LOST status: see ``_LOST_VOLUME_SQL`` for how one is
+    catalog has no LOST status: see ``_lost_volume_sql`` for how one is
     told apart from a volume deprecated by consolidation.  One query for
     the whole catalog, so list displays avoid a query per volume.
     """
     rows = conn.execute(
-        f"SELECT v.volume_id FROM volumes v WHERE {_LOST_VOLUME_SQL}"
+        f"SELECT v.volume_id FROM volumes v WHERE {_lost_volume_sql(conn)}"
     ).fetchall()
     return frozenset(int(r[0]) for r in rows)
 

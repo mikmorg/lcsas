@@ -1,6 +1,8 @@
 # ADR 0003 — Lost volumes are not a schema state
 
-- Status: Accepted
+- Status: Accepted, amended on 2026-12-28: the reason is stored in columns
+  (see [Amendment](#amendment-2026-12-28-the-reason-is-stored-in-columns)).
+  LOST is still not a stored status.
 - Date: 2026-10-30
 - Issue: none (owner decisions Q33 and Q38 of the 2026-10-30 review;
   glossary in `CONTEXT.md`, in the source repository; not on the meta disc)
@@ -151,7 +153,63 @@ attack (`docs/DISC_CONFIDENTIALITY.md`).
    `touch_last_verified()` sends `disc_back_in_service()` when the check
    passes (#752).
 
+## Amendment (2026-12-28): the reason is stored in columns
+
+Owner decision, for schema v13 (#1334). The text above is kept as it was
+decided. This replaces in it every part that says a reader looks at the text
+of a note: in decision 2, the second case of "lost" (the newest `NOTE` that
+deprecated the volume) with `_LOST_VOLUME_SQL` and `_DEPRECATED_BY_LOSS_SQL`;
+in decision 1, "No schema change"; and in the consequences, `"Lost" depends
+on the text of a NOTE event`.
+
+**Why.** The text of a note was one of several facts the catalog kept only in
+words: why a volume was deprecated, that nobody knows whether it was burned,
+which burn session a consolidation staged into, when a disc went out of
+service. A note names a location by the name it had that day. So a location
+renamed later could change the answer about an old disc (#1216), and a change
+of a note's words could change what a volume is.
+
+**What is true now.**
+
+1. The reason a volume or a disc was retired is stored in columns, and the
+   code reads only those:
+   - `volumes.deprecated_cause`: `last-disc-lost` or `consolidated`, on a
+     `DEPRECATED` volume only. A volume is lost when it has disc records,
+     none of them `ACTIVE`, and either its status still claims a disc or its
+     cause is `last-disc-lost` (`get_lost_volume_ids()`, still the one place
+     that decides).
+   - `volume_copies.lost` and `meta_discs.lost` (since v11), and
+     `volume_copies.retired_at` and `reinstated_at`.
+   - `volumes.burn_unknown` and `volumes.consolidation_session`, for the two
+     other facts.
+   `src/lcsas/db/lifecycle.py` writes the ones about a volume, in the same
+   write as the status (ADR 0004).
+2. **`LOST` is still not a stored status.** A lost volume is `DEPRECATED`.
+   The statuses, and the CHECK on `volumes.status`, are what they were, and
+   so is what the restore tiers read. Decisions 3 to 6 stand; where decision
+   6 says the newest deprecating note decides, the cause does: it is cleared
+   when the volume comes back, and written again when it is deprecated again.
+3. The notes are still written, in the same words. They are the history a
+   person reads. No code takes one of the facts above from their text, but
+   for item 4 (`tests/unit/test_volume_status_writers.py`). Other parts of
+   an event's detail are still read, and this ADR does not change that: the
+   JSON of an imported burn receipt, the date of the check in a receipt's
+   failure, and the words that marked an ISO image check before schema v12.
+4. The catalog of a disc burned before v13 has only the notes, and is never
+   changed. One module, `src/lcsas/db/old_catalogs.py`, reads them there, by
+   the rules of decision 2. The upgrade fills the columns with the same
+   reader, so a volume that was lost before it is lost after it.
+5. When a note and the catalog's rows disagree, the upgrade keeps the answer
+   that calls no disc in service and no pack archived on doubt, and says
+   which row it was.
+
+The last consequence below asked to look at a stored `LOST` again if the
+`volumes` table is ever rebuilt. v13 adds columns to that table and does not
+rebuild it, and the owner decided against the status again.
+
 ## Consequences
+
+(As decided on 2026-10-30. The second one ended with the amendment.)
 
 - Disc catalogs, the restore path and tier 1 see no change: they still
   read `DEPRECATED`. An heir browsing a disc catalog with sqlite sees

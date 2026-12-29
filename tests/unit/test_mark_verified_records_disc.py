@@ -222,7 +222,7 @@ def test_an_unfinished_stage_needs_allow_incomplete_staging(tmp_path, capsys):
     conn = get_connection(db)
     ensure_location(conn, "Home")
     # The stage was killed before it recorded the ISO's hash (#665).
-    conn.execute("UPDATE session_volumes SET iso_sha256 = ''")
+    conn.execute("UPDATE volumes SET iso_sha256 = NULL")
     conn.commit()
     conn.close()
     args = ["--catalog", str(db), "verify", "VOL_MV", "--mark-verified",

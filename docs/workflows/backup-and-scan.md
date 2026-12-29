@@ -604,8 +604,8 @@ This is the `.packs` field of the `MirrorScanResult` returned by
   `parse_snapshots_output` read each group as a snapshot, so
   `restore exec --snapshot latest` resolved to `''`. The parser now
   flattens group objects (and the older `[group_key, [snapshots]]` pairs),
-  skips id-less entries with a warning, and `scan` deletes the `''` rows an
-  earlier scan left (`delete_blank_snapshots`, `src/lcsas/db/snapshots.py`).
+  skips id-less entries with a warning. The upgrade to schema v13 deletes the
+  `''` rows an earlier scan left, and the catalog refuses new ones.
   Found by `tests/integration/test_scan_real_repo.py` (#517), the first
   test to run `cmd_scan`'s snapshot block against a real rustic repository.
 

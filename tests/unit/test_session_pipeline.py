@@ -45,6 +45,7 @@ from lcsas.db.volumes import get_volume_by_id, get_volume_by_label
 from lcsas.exceptions import BurnError
 from lcsas.iso.xorriso import SubprocessXorrisoRunner
 from lcsas.utils.hashing import sha256_file
+from tests.unit.tiny_media import tiny_pack_size
 from tests.unit.volume_status import force_status
 
 requires_xorriso = pytest.mark.skipif(
@@ -216,8 +217,9 @@ def multi_vol_env(tmp_path):
                       str(config.repositories[name].mirror_path))
 
     # TEST_TINY capacity = 2_097_152 bytes, usable = 2_097_152 (0% ecc).
-    # 3 packs @ 800KB = 2.4MB > 2MB → needs 2 volumes.
-    packs = _seed_packs(conn, config, num_packs=3, pack_size=800_000)
+    # One pack fits a volume beside its disc metadata, two do not.
+    packs = _seed_packs(conn, config, num_packs=3,
+                        pack_size=tiny_pack_size(1))
 
     xorriso = MagicMock()
     # create_iso must produce a real file so the ISO-existence check passes
@@ -839,9 +841,9 @@ class TestDeviceHashVerify:
             assert copies[0].iso_sha256 == sv.iso_sha256
             assert copies[0].last_verified_at is not None
 
-    def test_burn_session_writes_copy_iso_sha256(self, env):
-        """volume_copies.iso_sha256 mirrors session_volumes.iso_sha256,
-        and a re-burn no longer blanks the stored hash (UPSERT regression)."""
+    def test_burn_session_keeps_the_iso_hash(self, env):
+        """The hash the stage recorded is the one the disc's record gives,
+        and a re-burn no longer blanks it (UPSERT regression)."""
         conn = env["conn"]
         orch = env["orch"]
 
@@ -856,7 +858,7 @@ class TestDeviceHashVerify:
             assert len(copies) == 1
             assert copies[0].iso_sha256 == sv.iso_sha256
 
-        # Re-burn to the same location: the UPSERT must keep the hash.
+        # Re-burn to the same location: the hash is kept.
         orch.burn_session(result.session_id, "Home_Shelf", skip_burn=True)
         for sv in session_vols:
             copies = get_copies_for_volume(conn, sv.volume_id)
@@ -883,8 +885,8 @@ class TestDeviceHashVerify:
 
         # Simulate a pre-upgrade catalog row: no recorded size, ISO gone.
         conn.execute(
-            "UPDATE session_volumes SET iso_size_bytes = NULL "
-            "WHERE session_id = ?",
+            "UPDATE volumes SET iso_size_bytes = NULL WHERE volume_id IN "
+            "(SELECT volume_id FROM session_volumes WHERE session_id = ?)",
             (result.session_id,),
         )
         conn.commit()
@@ -983,8 +985,8 @@ class TestDeviceHashVerify:
 
         result = orch.stage()
         conn.execute(
-            "UPDATE session_volumes SET iso_size_bytes = NULL "
-            "WHERE session_id = ?",
+            "UPDATE volumes SET iso_size_bytes = NULL WHERE volume_id IN "
+            "(SELECT volume_id FROM session_volumes WHERE session_id = ?)",
             (result.session_id,),
         )
         conn.commit()
@@ -1419,7 +1421,8 @@ class TestMidStageCompensation:
         vols = conn.execute("SELECT volume_id FROM volumes").fetchall()
         assert len(vols) == 1
         sv = conn.execute(
-            "SELECT * FROM session_volumes WHERE volume_id = ?",
+            "SELECT v.iso_sha256 FROM session_volumes sv "
+            "JOIN volumes v USING (volume_id) WHERE sv.volume_id = ?",
             (vols[0]["volume_id"],),
         ).fetchone()
         assert sv is not None

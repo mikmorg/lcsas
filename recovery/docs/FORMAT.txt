@@ -108,8 +108,9 @@ LCSAS CATALOG
   disc holds a pack; without it they ask for discs by pack instead.
 
   - Schema version: the highest "version" in table schema_version,
-    SELECT MAX(version) FROM schema_version (10 for discs from LCSAS
-    1.0, 11 from the release after it).  The table has one row for each version the catalog went
+    SELECT MAX(version) FROM schema_version.  It is 13 on discs from
+    LCSAS 1.0, and 10, 11, 12 or 13 on discs from its release
+    candidates.  The table has one row for each version the catalog went
     through: a catalog made new has one row, and each migration
     appends one, older rows kept.  So a catalog first made by an
     older LCSAS has several rows, oldest first; the highest is its
@@ -141,9 +142,10 @@ LCSAS CATALOG
     version keeps).  repo_id is the <repo_id> folder name under
     metadata/.  Tier 1 counts the rows of snapshots, and reads none
     of its columns.  PRAGMA quick_check is SQLite's own check of the
-    file.  A later version may add tables, indexes, nullable columns
-    and new values in other columns (a status, a media type); a
-    reader must not fail on any of them.
+    file.  A later version may add tables, indexes, columns and new
+    values in other columns (a status, a media type), and may drop a
+    column that is not listed here; a reader must not fail on any of
+    them.
   - The schema is written in SQL that SQLite 3.46.0 can parse: that
     is the SQLite built into tier 1 (recovery/vendored/sqlite/).  One
     entry in sqlite_master it cannot parse would make every table
@@ -172,7 +174,12 @@ LCSAS CATALOG
   - volumes.location is the location the volume was staged for.
     Where its discs are kept is in volume_copies (one row for each
     disc: location, status).  A reader that wants to know where a
-    disc is reads volume_copies, never volumes.location.
+    disc is reads volume_copies, never volumes.location.  It is
+    written when the volume is staged.  Only renaming that location,
+    or merging it into another, changes it (to the new name): burning
+    a disc for another location, moving a disc or losing one changes
+    volume_copies only.
+  - volume_copies: one row for each disc of a volume.
     From v11 each row is one disc and keeps its id (the disc number)
     for good: a volume may have several rows at one location, a
     destroyed or lost disc's row stays, and the columns uuid (32 hex
@@ -184,10 +191,30 @@ LCSAS CATALOG
   - meta_discs (v11) records the META discs burned: location, status
     (ACTIVE, DEPRECATED or DESTROYED), burn_date, lcsas_version,
     notes, uuid, lost.  No restore tier reads it.
-    volumes.location is written when the volume is staged.  Only
-    renaming that location changes it (to the new name): burning a
-    disc for another location, moving a disc or losing one changes
-    volume_copies only.
+  - volume_events is the history of each volume.  Its text (detail)
+    is for people.  v12 added disc_id: the disc (volume_copies.id) an
+    event is about, empty when it is about no disc or the disc is not
+    known, as on every event from before v12.  v13 added from_status and
+    to_status (a change of the volume's status) and from_location
+    (where a disc was moved from).
+  - v13 also stores, in columns after the older ones of volumes, what
+    older versions said only in the text of an event, or in two other
+    tables:
+      iso_sha256, iso_size_bytes: the volume's ISO image.  Until v12
+        they stood in session_volumes and volume_copies.
+      deprecated_cause: why a DEPRECATED volume left service:
+        'consolidated' (its packs are on another volume) or
+        'last-disc-lost' (none of its discs is left in service; until
+        v12 an event starting "auto-deprecated:" said so).  LCSAS
+        shows the second one as LOST.
+      burn_unknown: 1 when a catalog was put together again from discs
+        and nobody could tell whether this volume was burned.
+      consolidation_session: the burn session a CONSOLIDATING volume's
+        packs were staged in.
+    volume_copies got retired_at and reinstated_at (when the disc was
+    last taken out of service, and put back), and repositories got
+    key_changed_at (when the repository's password last changed).  No
+    restore tier reads any of these.
   - The file uses a rollback journal (journal_mode DELETE), not WAL,
     so it opens on a read-only disc.  Open it read-only (tier 1 uses
     the SQLite URI parameter immutable=1).

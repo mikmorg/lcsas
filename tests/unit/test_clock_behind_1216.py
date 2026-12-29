@@ -23,13 +23,13 @@ import pytest
 
 from lcsas.burn.receipt_import import _burned_before_stage
 from lcsas.cli.main import main
-from lcsas.consolidate.merger import consolidation_note, consolidation_sources
+from lcsas.consolidate.merger import consolidation_sources
 from lcsas.db import volume_events
 from lcsas.db.connection import get_connection, get_memory_connection
 from lcsas.db.disc_failures import failed_discs
 from lcsas.db.lifecycle import _status_before_burning
 from lcsas.db.locations import ensure_location, merge_location
-from lcsas.db.schema import create_all
+from lcsas.db.schema import create_all, migrate
 from lcsas.db.volume_copies import (
     add_volume_copy,
     disc_has_passed,
@@ -42,6 +42,7 @@ from lcsas.db.volume_copies import (
 )
 from lcsas.db.volume_events import add_event, event_now, get_events_for_volume
 from lcsas.db.volumes import create_volume
+from tests.unit.older_catalog import add_history, as_older
 from tests.unit.test_burn_keeps_status import _burn, one  # noqa: F401
 from tests.unit.test_receipt_import_provenance import (  # noqa: F401
     _receipt,
@@ -161,26 +162,36 @@ def test_a_burn_and_its_failed_reburn(one, monkeypatch):  # noqa: F811
     assert failed_discs(one["conn"]) == frozenset()
 
 
-def test_the_notes_are_read_by_date_too(conn):
+def test_the_status_changes_are_read_by_date_too(conn):
     """A rebuilt catalog holds the events of several discs, not in the
     order they happened."""
-    from lcsas.db.sessions import create_session
 
     vid = _volume(conn, status="BURNING")
-    add_event(conn, vid, "NOTE", detail="Status changed: BURNED → BURNING",
-              event_date="2026-06-01T00:00:00+00:00")
-    add_event(conn, vid, "NOTE", detail="Status changed: STAGING → BURNING",
-              event_date="2026-01-01T00:00:00+00:00")
+    for old, when in (("BURNED", "2026-06-01T00:00:00+00:00"),
+                      ("STAGING", "2026-01-01T00:00:00+00:00")):
+        add_history(conn, vid, "NOTE",
+                    detail=f"Status changed: {old} → BURNING",
+                    event_date=when)
     assert _status_before_burning(conn, vid) == "BURNED"
+
+
+def test_an_old_catalogs_newest_consolidation_note_counts(conn):
+    """A source that was consolidated, freed and consolidated again has a
+    note for each session.  The newest by date is the one it is in, read
+    as it is and after the upgrade (schema v13)."""
+    from lcsas.db.sessions import create_session
 
     source = _volume(conn, "SRC", "CONSOLIDATING")
     for sid, when in (("new", "2026-06-01T00:00:00+00:00"),
                       ("undone", "2026-01-01T00:00:00+00:00")):
         create_session(conn, "BD25", "/x", session_id=sid)
-        add_event(conn, source, "NOTE", detail=consolidation_note(sid),
-                  event_date=when)
-    assert consolidation_sources(conn, "new") == [(source, "SRC")]
-    assert consolidation_sources(conn, "undone") == []
+        add_event(conn, source, "NOTE", detail="consolidation: packs staged "
+                  f"into burn session {sid}", event_date=when)
+    as_older(conn, 12)
+    for _ in ("as it is", "upgraded"):
+        assert consolidation_sources(conn, "new") == [(source, "SRC")]
+        assert consolidation_sources(conn, "undone") == []
+        migrate(conn)
 
 
 def _two_discs_passed_in_june(conn: sqlite3.Connection) -> tuple[int, int]:

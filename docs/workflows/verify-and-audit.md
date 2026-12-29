@@ -29,8 +29,8 @@ For the meaning of status strings (`STAGING`, `BURNING`, `BURNED`,
 `src/lcsas/db/volume_events.py` (`VALID_EVENT_TYPES`) and the schema in
 `src/lcsas/db/schema.py`.  Owner displays also show
 `LOST`, which is never stored: a lost volume (a burned volume with no disc
-left in service) is recorded as `DEPRECATED` plus an `auto-deprecated:`
-`NOTE` event, and `get_lost_volume_ids` in `src/lcsas/db/queries.py` is the
+left in service) is recorded as `DEPRECATED` with the cause
+`last-disc-lost` (`volumes.deprecated_cause`, schema v13), and `get_lost_volume_ids` in `src/lcsas/db/queries.py` is the
 one place that decides it
 ([ADR 0003](../adr/0003-lost-volumes-are-not-a-schema-state.md)).
 

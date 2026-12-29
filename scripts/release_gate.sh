@@ -45,9 +45,8 @@
 
 set -euo pipefail
 
-# The sweep.  `default` is single-key by another name, and `windows` was
-# never built; tests/unit/test_release_gate_1223.py compares the rest with
-# run_variant.sh.
+# The sweep.  `default` is single-key by another name;
+# tests/unit/test_release_gate_1223.py compares the rest with run_variant.sh.
 SWEEP_VARIANTS="
 single-key
 tier1-missing

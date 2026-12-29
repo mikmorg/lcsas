@@ -64,8 +64,8 @@ def _disc(db: Path, label: str) -> tuple:
     conn = get_connection(db)
     try:
         row = conn.execute(
-            "SELECT c.status, c.burn_date, c.last_verified_at, c.iso_sha256, "
-            "c.iso_size_bytes, v.status FROM volume_copies c "
+            "SELECT c.status, c.burn_date, c.last_verified_at, v.iso_sha256, "
+            "v.iso_size_bytes, v.status FROM volume_copies c "
             "JOIN volumes v USING (volume_id) WHERE v.label = ? "
             "ORDER BY c.id DESC LIMIT 1", (label,),
         ).fetchone()
@@ -181,7 +181,7 @@ def test_receipt_fills_the_hash_of_a_disc_recorded_by_verify(
     assert iso_hash is None and vstatus == "VERIFIED"
 
     out = _import(cfg, receipt, caplog)
-    assert "ISO hash and size were added" in out
+    assert "The ISO hash and size it gives were added" in out
     r = json.loads(receipt.read_text())
     assert _disc(db, label) == (
         "ACTIVE", burn_date, verified_at, r["iso_sha256"],

@@ -8,6 +8,7 @@ from pathlib import Path
 from lcsas.db import rebuild, schema
 from lcsas.db.connection import get_connection
 from lcsas.restore.planner import RestorePlanner
+from tests.unit.older_catalog import as_older
 from tests.unit.test_db_volume_packs import assert_a_pack_is_on_a_volume_once
 
 # Shared fixtures for the recency-aware merge tests (FMA-06).
@@ -453,9 +454,11 @@ class TestRebuildMerge:
             ("LOC1", "Location 1"),
         )
         source_conn.execute(
-            "INSERT INTO volumes (label, uuid, media_type, capacity_bytes, status) "
-            "VALUES (?, ?, ?, ?, ?)",
-            ("VOL001", "uuid-001", "BD25", 25000000000, "VERIFIED"),
+            "INSERT INTO volumes (label, uuid, media_type, capacity_bytes, "
+            "status, iso_sha256, iso_size_bytes) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            ("VOL001", "uuid-001", "BD25", 25000000000, "VERIFIED",
+             "b" * 64, 4096),
         )
         src_vol_id = source_conn.execute(
             "SELECT volume_id FROM volumes WHERE uuid = ?", ("uuid-001",)
@@ -464,11 +467,12 @@ class TestRebuildMerge:
         # Add volume_copy with all fields
         source_conn.execute(
             "INSERT INTO volume_copies "
-            "(volume_id, location, status, burn_date, notes, iso_sha256, "
-            "last_verified_at, media_serial) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "(volume_id, location, status, burn_date, notes, "
+            "last_verified_at, media_serial, retired_at, reinstated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (src_vol_id, "LOC1", "ACTIVE", "2026-01-15", "Test copy",
-             "b" * 64, "2026-02-01T12:00:00", "SERIAL123"),
+             "2026-02-01T12:00:00", "SERIAL123", "2026-01-20T00:00:00",
+             "2026-01-25T00:00:00"),
         )
         source_conn.commit()
         source_conn.close()
@@ -483,11 +487,15 @@ class TestRebuildMerge:
         assert target_conn.execute(
             "SELECT COUNT(*) FROM volume_copies").fetchone()[0] == 1
         vc = target_conn.execute(
-            "SELECT location, status, burn_date, notes, iso_sha256, last_verified_at, media_serial "
-            "FROM volume_copies WHERE location = ?",
-            ("LOC1",),
+            "SELECT volume_copies.location, volume_copies.status, burn_date, "
+            "volume_copies.notes, iso_sha256, "
+            "last_verified_at, media_serial, iso_size_bytes, retired_at, "
+            "reinstated_at FROM volume_copies JOIN volumes USING (volume_id) "
+            "WHERE volume_copies.location = ?", ("LOC1",),
         ).fetchone()
         assert vc is not None
+        assert tuple(vc[7:]) == (4096, "2026-01-20T00:00:00",
+                                 "2026-01-25T00:00:00")
         assert vc[0] == "LOC1"
         assert vc[1] == "ACTIVE"
         assert vc[2] == "2026-01-15"
@@ -514,18 +522,20 @@ class TestRebuildMerge:
         # merge would attach the audit rows to the wrong/absent volume.
         source_conn.execute(
             "INSERT INTO volumes (volume_id, label, uuid, media_type, "
-            "capacity_bytes, status) VALUES (?, ?, ?, ?, ?, ?)",
-            (77, "VOL001", "uuid-evt", "BD25", 25000000000, "VERIFIED"),
+            "capacity_bytes, status, iso_sha256, iso_size_bytes) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (77, "VOL001", "uuid-evt", "BD25", 25000000000, "VERIFIED",
+             "c" * 64, 4096),
         )
         source_conn.execute(
             "INSERT INTO burn_sessions (session_id, media_type, status, "
             "staging_dir) VALUES (?, ?, ?, ?)",
-            ("sess-abc", "BD25", "COMPLETE", "/staging/sess-abc"),
+            ("sess-abc", "BD25", "CLEANED", "/staging/sess-abc"),
         )
         source_conn.execute(
-            "INSERT INTO session_volumes (session_id, volume_id, iso_path, "
-            "iso_sha256, iso_size_bytes) VALUES (?, ?, ?, ?, ?)",
-            ("sess-abc", 77, "/staging/sess-abc/VOL001.iso", "c" * 64, 4096),
+            "INSERT INTO session_volumes (session_id, volume_id, iso_path) "
+            "VALUES (?, ?, ?)",
+            ("sess-abc", 77, "/staging/sess-abc/VOL001.iso"),
         )
         source_conn.execute(
             "INSERT INTO volume_events (volume_id, event_type, event_date, "
@@ -554,11 +564,11 @@ class TestRebuildMerge:
         sess = tuple(target_conn.execute(
             "SELECT session_id, status, staging_dir FROM burn_sessions"
         ).fetchone())
-        assert sess == ("sess-abc", "COMPLETE", "/staging/sess-abc")
+        assert sess == ("sess-abc", "CLEANED", "/staging/sess-abc")
 
         sv = tuple(target_conn.execute(
             "SELECT session_id, volume_id, iso_sha256, iso_size_bytes "
-            "FROM session_volumes"
+            "FROM session_volumes JOIN volumes USING (volume_id)"
         ).fetchone())
         assert sv == ("sess-abc", tgt_vol_id, "c" * 64, 4096)
 
@@ -654,20 +664,7 @@ class TestRebuildPreservesRepoStatus:
         conn = get_connection(path)
         schema.create_all(conn)
         if not with_status_col:
-            # Rewind `repositories` to its v9 shape (no status column).
-            conn.executescript(
-                """
-                ALTER TABLE repositories RENAME TO repositories_v9_tmp;
-                CREATE TABLE repositories (
-                    repo_id          TEXT PRIMARY KEY,
-                    name             TEXT NOT NULL,
-                    mirror_path      TEXT NOT NULL,
-                    encryption_key_id TEXT NOT NULL DEFAULT '',
-                    created_at       DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
-                );
-                DROP TABLE repositories_v9_tmp;
-                """
-            )
+            as_older(conn, 9)
         cols = "repo_id, name, mirror_path"
         vals = ["ghost", "Ghost", "/mnt/gone"]
         if with_status_col and status is not None:
@@ -1260,18 +1257,16 @@ class TestRebuildCarriesEventDiscs:
         self, tmp_path: Path,
     ) -> None:
         disc = self._disc_with_checked_disc(tmp_path, "d1", FRESH_MTIME, 1)
-        _keep_mtime_write(disc / "catalog.db", [
-            ("ALTER TABLE volume_events DROP COLUMN disc_id", ()),
-            ("UPDATE schema_version SET version = 11 WHERE version = 12", ()),
-        ])
+        conn = get_connection(disc / "catalog.db")
+        as_older(conn, 11)
+        conn.close()
         result, output = merged(tmp_path, disc)
         assert result.ok, result.errors
         assert self._event_discs(output) == [("Post-burn 1", None)]
 
 
 def test_repo_remove_drops_its_split_record(tmp_path: Path, capsys) -> None:
-    """#573: `repo remove` no longer leaves the split record behind, under
-    the repo_id or (splits recorded before #571) the name."""
+    """#573: `repo remove` no longer leaves the split record behind."""
     from lcsas.cli.main import main
     from lcsas.db.repos import list_repos
     from tests.unit.split_rows import read_split_row, write_split_row
@@ -1283,14 +1278,12 @@ def test_repo_remove_drops_its_split_record(tmp_path: Path, capsys) -> None:
     conn = get_connection(db)
     repo_id = next(r.repo_id for r in list_repos(conn) if r.name == "photos")
     write_split_row(conn, repo_id, 2, 3, 7)
-    write_split_row(conn, "photos", 2, 3, 7)  # pre-#571 shape
     write_split_row(conn, "other", 2, 5, 8)
     conn.close()
 
     assert main(["--catalog", str(db), "repo", "remove", repo_id]) == 0
     conn = get_connection(db)
     assert read_split_row(conn, repo_id) is None
-    assert read_split_row(conn, "photos") is None
     assert read_split_row(conn, "other") is not None
     conn.close()
 
@@ -1408,9 +1401,9 @@ class TestRebuildDamagedDisc:
 
 def test_known_values_are_the_schema_checks() -> None:
     """#963: the values rebuild accepts from a disc are exactly those the
-    schema's CHECK constraints (and the repository statuses) allow, so a
-    value only a newer LCSAS knows refuses its disc instead of dropping
-    its row."""
+    schema's CHECK constraints allow, and what an older schema's allowed
+    and its migrated copy no longer has, so a value only a newer LCSAS
+    knows refuses its disc instead of dropping its row."""
     import re
 
     from lcsas.db.repos import REPO_STATUSES
@@ -1421,18 +1414,22 @@ def test_known_values_are_the_schema_checks() -> None:
         "burn_sessions": schema.SQL_CREATE_BURN_SESSIONS,
         "volume_events": schema.SQL_CREATE_VOLUME_EVENTS,
         "meta_discs": schema.SQL_CREATE_META_DISCS,
+        "repositories": schema.SQL_CREATE_REPOSITORIES,
     }
+    # Only an older catalog stores these (schema v13).
+    older = {"burn_sessions": {"PARTIAL", "COMPLETE"}}
     seen = set()
     for table, column, known in rebuild._KNOWN_VALUES:
         seen.add(table)
+        m = re.search(rf"\b{column}\s+IN\s*\((.*?)\)", ddl[table], re.S)
+        assert m, (table, column)
+        values = set(re.findall(r"'([^']+)'", m.group(1)))
+        # deprecated_cause may be NULL.
+        assert values | older.get(table, set()) == known - {None}, table
+        assert (None in known) is (column == "deprecated_cause")
         if table == "repositories":
-            assert known == set(REPO_STATUSES)
-            continue
-        m = re.search(rf"CHECK\s*\(\s*{column}\s+IN\s*\((.*?)\)\s*\)",
-                      ddl[table], re.S)
-        assert m, table
-        assert set(re.findall(r"'([^']+)'", m.group(1))) == known, table
-    assert seen == {*ddl, "repositories"}
+            assert values == set(REPO_STATUSES)
+    assert seen == set(ddl)
 
 
 def test_disc_catalog_states(tmp_path: Path) -> None:
@@ -1653,6 +1650,7 @@ def test_every_message_in_order(tmp_path: Path, caplog) -> None:
         [(_label(4), "uuid-4", "VERIFIED", "2026-03-01 00:00:00")],
     )
     _keep_mtime_write(d3 / "catalog.db", [
+        ("PRAGMA ignore_check_constraints = ON", ()),
         ("UPDATE repositories SET status = 'frozen'", ()),
     ])
     # d2, the stalest catalog, written by a newer LCSAS.

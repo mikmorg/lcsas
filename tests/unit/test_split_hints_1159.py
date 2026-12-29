@@ -30,13 +30,14 @@ import pytest
 from lcsas.burn.next_step import ABORT_FLAG_WHY
 from lcsas.burn.receipt import BurnReceipt, receipt_now
 from lcsas.cli.main import main
-from lcsas.db.sessions import get_staged_iso
 from lcsas.db.volume_copies import (
     add_volume_copy,
     deprecate_copy,
     move_volume_copy,
 )
+from lcsas.db.volume_iso import volume_iso
 from lcsas.db.volumes import get_volume_by_label
+from tests.unit.older_catalog import as_older
 from tests.unit.test_burn_keeps_status import _burn, _setup
 from tests.unit.test_owner_leftovers_1144 import AFTER, BEFORE, _split
 from tests.unit.tiny_media import tiny_pack_size
@@ -110,7 +111,7 @@ def _receipt(env: dict, *, location: str = "Home", sha: str = BAD_SHA,
     vol = get_volume_by_label(env["conn"], label)
     _must(vol is not None, "the volume is in the catalog")
     assert vol is not None
-    staged = get_staged_iso(env["conn"], vol.volume_id)
+    staged = volume_iso(env["conn"], vol.volume_id)
     _must(staged is not None, "the ISO's hash was recorded")
     assert staged is not None
     path = (Path(env["db"]).parent / "incoming"
@@ -118,7 +119,7 @@ def _receipt(env: dict, *, location: str = "Home", sha: str = BAD_SHA,
     BurnReceipt(
         volume_label=label, session_id=env["session_id"], location=location,
         device="/dev/sr0", burn_date=receipt_now(),
-        iso_sha256=sha, iso_size_bytes=staged[1], verify_passed=True,
+        iso_sha256=sha, iso_size_bytes=staged.size_bytes, verify_passed=True,
     ).write(path)
     return path
 
@@ -126,9 +127,9 @@ def _receipt(env: dict, *, location: str = "Home", sha: str = BAD_SHA,
 def _staged_sha(env: dict) -> str:
     vol = get_volume_by_label(env["conn"], env["label"])
     assert vol is not None
-    staged = get_staged_iso(env["conn"], vol.volume_id)
+    staged = volume_iso(env["conn"], vol.volume_id)
     assert staged is not None
-    return staged[0]
+    return staged.sha256
 
 
 def _mismatch(env: dict, receipt: Path) -> str:
@@ -337,6 +338,7 @@ def _picker_and_status(
     """The picker and status each give *fix*, status once, also for a
     session an older LCSAS stored as PARTIAL (#1216)."""
     assert _picker(env, caplog) == [KEPT_HEADER, f"  {fix}"]
+    as_older(env["conn"], 12)
     env["conn"].execute("UPDATE burn_sessions SET status = 'PARTIAL'")
     env["conn"].commit()
     lines = _status(env, caplog)

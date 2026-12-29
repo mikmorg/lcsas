@@ -18,7 +18,7 @@ unannounced:
   ``status`` reads no retired mirror and does not wait on a stale mount;
 * the "staged before a password split" texts of ``status``, ``burn`` and
   ``catalog import-receipts``, for a split recorded under the catalog ID
-  and one recorded under the name (#571), and with several splits: the
+  and one an earlier build recorded under the name (#571), and with several splits: the
   order of the names, the newest date, a retired repository's split;
 * the ``catalog rebuild`` warning for a split that is on no disc, and
   which repositories get it (it follows the config's tables);
@@ -165,7 +165,7 @@ DRIFTS: dict[str, Drift] = {
                             where="[repos.photos] or [defaults]"),
         defaults=SPLIT_2_OF_3),
     # #571: a record an earlier build left under the repository's name
-    # is read like one under the catalog ID.
+    # is read like one under the catalog ID once the catalog is upgraded.
     "record under the name": Drift(
         [Repo("photos", SPLIT_2_OF_3, record=(3, 5, 4242), name_keyed=True),
          Repo("documents")],
@@ -621,6 +621,16 @@ def _v8(conn: sqlite3.Connection, mirror: Path) -> None:
                  (PHOTOS, "Family Photos", str(mirror)))
 
 
+def _recorded_by_name(conn: sqlite3.Connection, mirror: Path) -> None:
+    """Before schema v13, which keys the record by the catalog ID."""
+    from lcsas.db.schema import SQL_CREATE_KEY_ESCROW
+
+    _v8(conn, mirror)
+    conn.execute(SQL_CREATE_KEY_ESCROW)
+    conn.execute("INSERT INTO key_escrow VALUES ('Family Photos', 3, 5, 42, ?)",
+                 (SPLIT_AT,))
+
+
 def _hand_rolled(conn: sqlite3.Connection, mirror: Path) -> None:
     conn.execute("CREATE TABLE repositories (repo_id TEXT, mirror_path TEXT)")
     conn.execute("INSERT INTO repositories VALUES (?, ?)",
@@ -634,8 +644,8 @@ VINTAGES: dict[str, tuple[Callable[[sqlite3.Connection, Path], None],
     "v9+ with a record":
         (_recorded(PHOTOS), ("photos", "3-of-5", "00042"),
          ("Family Photos", "3-of-5", "00042")),
-    "v9+ with a record under the name (#571)":
-        (_recorded("Family Photos"), ("photos", "3-of-5", "00042"),
+    "v9 to v12 with a record under the name (#571)":
+        (_recorded_by_name, ("photos", "3-of-5", "00042"),
          ("Family Photos", "3-of-5", "00042")),
     "v9+ with no record":
         (_v11, ("photos", "none", ""), ("Family Photos", "none", "")),
@@ -1017,7 +1027,7 @@ def _receipt(
     ISO, burned at Home on *burn_date* (in the file *name*, when one
     volume has two)."""
     ((sha, size),) = a.sql(
-        "SELECT iso_sha256, iso_size_bytes FROM session_volumes")
+        "SELECT iso_sha256, iso_size_bytes FROM volumes")
     path = a.root / "incoming" / (name or f"{label}_Home.json")
     BurnReceipt(
         volume_label=label, session_id=sid, location="Home",
@@ -1448,15 +1458,11 @@ def test_record_existing_stores_the_cards_day_and_when_it_was_recorded(
 ) -> None:
     """The storage of a split recorded from a card, under the catalog
     ID: the day the card prints and when the record was written,
-    ``D/R`` (#1159; rc15 stored midnight UTC of the day).  A row an
-    earlier build left under the word given to ``--repo`` (#571; here
-    the table's name, which is not the catalog name) is dropped.  Every
-    line printed is as before."""
+    ``D/R`` (#1159; rc15 stored midnight UTC of the day).  Every line
+    printed is as before."""
     a = archive(tmp_path, [
         Repo("photos", SPLIT_2_OF_3, key="pictures"), Repo("documents"),
     ])
-    a.sql("INSERT INTO key_escrow VALUES ('pictures', 2, 3, 1, ?)",
-          (SPLIT_AT,))
     card, split_id = share_card(tmp_path, "2022-02-02", repo="pictures")
     capsys.readouterr()
     before = utc_now()
@@ -1504,17 +1510,16 @@ def test_record_existing_stores_the_cards_day_and_when_it_was_recorded(
     ("password", "unsplit", "--repo", "photos", "--yes"),
     ("repo", "remove", "photos", "--with-packs", "--yes"),
 ], ids=["password unsplit", "repo remove"])
-def test_clearing_a_split_clears_the_row_under_the_name_too(
+def test_clearing_a_split_clears_its_own_row_alone(
     tmp_path: Path, command: tuple[str, ...],
 ) -> None:
-    """#571, #573: a split is cleared under the catalog ID and under the
-    catalog name, where earlier builds kept it; but never the row under
-    the name when that name is another repository's catalog ID."""
+    """#573, #1220: a split is cleared under the catalog ID, one an
+    earlier build recorded under the name included (the upgrade moved it);
+    never the row of another repository whose catalog ID is that name."""
     a = archive(tmp_path, [
-        Repo("photos", SPLIT_2_OF_3, record=(2, 3, 4242)),
+        Repo("photos", SPLIT_2_OF_3, record=(2, 3, 4242), name_keyed=True),
         Repo("documents"),
     ])
-    a.sql("INSERT INTO key_escrow VALUES ('photos', 2, 3, 1, ?)", (SPLIT_AT,))
     assert a.run(*command) == 0
     assert a.sql("SELECT repo_id FROM key_escrow") == []
 

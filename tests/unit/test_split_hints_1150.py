@@ -26,6 +26,7 @@ from lcsas.burn.next_step import ANY_LOCATION, burn_plans
 from lcsas.burn.orchestrator import WaitingSessionGapError
 from lcsas.cli.main import main
 from lcsas.db.sessions import create_session
+from tests.unit.older_catalog import as_older
 from tests.unit.test_burn_keeps_status import _burn, _setup
 from tests.unit.test_owner_leftovers_1144 import AFTER, _split
 from tests.unit.tiny_media import tiny_pack_size
@@ -94,6 +95,7 @@ def test_a_stored_partial_asks_for_no_burn(burned, caplog):
     burn failed, for a session whose volume is burned.  The split's fix
     is said once, in its own warning."""
     sid = burned["session_id"]
+    as_older(burned["conn"], 12)
     burned["conn"].execute("UPDATE burn_sessions SET status = 'PARTIAL'")
     burned["conn"].commit()
     before = _status(burned, caplog)

@@ -98,13 +98,13 @@ def test_newest_session_rebuilt_from_its_last_disc(
 
 
 def test_true_ghost_is_still_a_ghost(two_sessions, caplog, capsys):  # noqa: F811
-    """With the rebuild's note gone (a catalog that knows nothing more of
+    """With the rebuild's mark gone (a catalog that knows nothing more of
     it than a never-burned volume), the volume is a ghost again and the
     reconcile hint stays."""
     env = two_sessions
     _rebuild([env["x_tree"]], env["db"])
     conn = get_connection(env["db"])
-    conn.execute("DELETE FROM volume_events WHERE event_type = 'NOTE'")
+    conn.execute("UPDATE volumes SET burn_unknown = 0")
     conn.commit()
     conn.close()
     text, doc = _status(env["db"], caplog, capsys)

@@ -54,6 +54,7 @@ from lcsas.burn.receipt import (
     durable_name_of,
     read_receipt,
 )
+from lcsas.db.volume_iso import fill_volume_iso, volume_iso
 from lcsas.log import get_logger
 
 if TYPE_CHECKING:
@@ -309,7 +310,8 @@ def receipt_disc(
     receipt_hash: str,
 ) -> VolumeCopy | None:
     """The disc a receipt describes: one of the volume's discs at
-    *location* with the receipt's burn date and ISO hash, or None.
+    *location* with the receipt's burn date and ISO hash, or None.  A
+    receipt without a hash (an early ``burn-iso``) is told by its date.
     Since schema v11 several discs of a volume may be recorded there
     (#969), deprecated, destroyed or lost ones among them."""
     from lcsas.db.volume_copies import discs_of_volume_at
@@ -317,7 +319,7 @@ def receipt_disc(
 
     for copy in discs_of_volume_at(conn, volume_id, location):
         if (same_instant(copy.burn_date, burn_date)
-                and (copy.iso_sha256 or "") == receipt_hash):
+                and receipt_hash in ("", copy.iso_sha256)):
             return copy
     return None
 
@@ -366,6 +368,21 @@ def killed_stage_of(
     if folder is None or unfinished_stage_refusal(folder, session_id) is None:
         return None
     return session_id
+
+
+def _other_iso(
+    receipt_file: object, receipt_hash: str, known_hash: str, label: str,
+) -> str:
+    """Why a receipt is refused whose ISO is not the one an earlier receipt
+    or a disc gave for the volume."""
+    return (
+        f"Receipt '{receipt_file}' iso_sha256 {receipt_hash} does not match "
+        f"previously recorded hash {known_hash} for volume '{label}'; "
+        "rejecting.  Find out which ISO is on this disc: read it with "
+        "'lcsas burn-iso ISO --verify-only' against the ISO you burned the "
+        "volume's other disc from. If it does not match, burn that ISO on a "
+        "new disc."
+    )
 
 
 class ReceiptImport:
@@ -465,11 +482,9 @@ class ReceiptImport:
             list_locations,
             resolve_location,
         )
-        from lcsas.db.sessions import get_staged_iso
         from lcsas.db.volume_copies import (
             discs_moved_away,
             discs_of_volume_at,
-            fill_missing_iso,
             get_copies_for_volume,
             get_copy_at_location,
             get_disc_retired_at,
@@ -646,7 +661,7 @@ class ReceiptImport:
         # hashes whatever file it is given on the burning machine, so an
         # ISO damaged or swapped on its way there would otherwise burn,
         # pass its own verify, and import as VERIFIED.
-        staged = get_staged_iso(conn, vol.volume_id)
+        staged = volume_iso(conn, vol.volume_id)
         hash_mismatch = False
         unchecked = ""
         if staged is None:
@@ -654,8 +669,16 @@ class ReceiptImport:
         elif not receipt_hash:
             unchecked = "the receipt carries no iso_sha256"
         else:
-            staged_hash, staged_size = staged
-            if receipt_hash != staged_hash:
+            staged_hash, staged_size = staged.sha256, staged.size_bytes
+            if (receipt_hash != staged_hash
+                    and not self._staged_here(vol.volume_id)):
+                # The hash on record came from a receipt or a disc, not
+                # from a stage of this catalog: which of the two ISOs is
+                # the right one is not known.
+                logger.error(
+                    _other_iso(receipt_file, receipt_hash, staged_hash, label))
+                hash_mismatch = True
+            elif receipt_hash != staged_hash:
                 # #1159: never a re-burn that 'burn' refuses as staged
                 # before a password split: the split's fix (#1265: after
                 # the other volumes' receipts).  Another refusal leaves
@@ -705,16 +728,8 @@ class ReceiptImport:
                     continue
                 prior_hash = prior_detail.get("iso_sha256") or ""
                 if prior_hash and prior_hash != receipt_hash:
-                    logger.error(
-                        f"Receipt '{receipt_file}' iso_sha256 "
-                        f"{receipt_hash} does not match previously "
-                        f"recorded hash {prior_hash} for volume "
-                        f"'{label}'; rejecting.  Find out which ISO is on "
-                        "this disc: read it with 'lcsas burn-iso ISO "
-                        "--verify-only' against the ISO you burned the "
-                        "volume's other disc from. If it does not match, "
-                        "burn that ISO on a new disc."
-                    )
+                    logger.error(_other_iso(
+                        receipt_file, receipt_hash, prior_hash, label))
                     hash_mismatch = True
                     break
         if hash_mismatch:
@@ -786,8 +801,7 @@ class ReceiptImport:
         # this receipt's disc (a re-burn there), so the receipt is for
         # a disc it replaced.  The disc record keeps its newer burn
         # date and verify time; a passing receipt only fills in an ISO
-        # hash or size the record lacks (a disc recorded by 'verify
-        # --disc --location' after a rebuild has none).  A failing one
+        # hash or size the volume lacks (after a rebuild it may).  A failing one
         # records no VERIFY_FAIL_REBURN: the newer disc is what is
         # there.  The import event makes a re-run "already imported".
         # #1216: a burn date in the future (a clock that was ahead) does
@@ -801,15 +815,10 @@ class ReceiptImport:
             if (recorded_ts is not None and burn_ts is not None
                     and burn_ts < recorded_ts and not no_proof):
                 filled = ""
-                if not verify_failed and (
-                    (receipt_hash and not old_copy.iso_sha256)
-                    or (receipt_size is not None
-                        and old_copy.iso_size_bytes is None)
-                ):
-                    fill_missing_iso(conn, old_copy, receipt_hash or None,
-                                     receipt_size)
-                    filled = (" Its ISO hash and size were added to the "
-                              "disc record, which lacked them.")
+                if not verify_failed and fill_volume_iso(
+                        conn, vol.volume_id, receipt_hash, receipt_size):
+                    filled = (" The ISO hash and size it gives were added "
+                              "to the volume's record, which lacked them.")
                 logger.warning(
                     f"Receipt '{receipt_file}': the disc of '{label}' "
                     f"at {location} on record was burned "
@@ -954,6 +963,12 @@ class ReceiptImport:
                                old_copy is not None))
         return Imported.FAILED_DISC if verify_failed else Imported.DISC
 
+    def _staged_here(self, volume_id: int) -> bool:
+        """True when a burn session of this catalog staged the volume."""
+        return self._conn.execute(
+            "SELECT 1 FROM session_volumes WHERE volume_id = ? LIMIT 1",
+            (volume_id,)).fetchone() is not None
+
     def _record_passed_check(
         self, vol: Volume, discs: Sequence[VolumeCopy],
         receipt_file: str | Path,
@@ -970,7 +985,7 @@ class ReceiptImport:
         ``verify --disc`` gives it.  With two or more there the receipt
         does not say which was read, so none is stamped.  Uncommitted."""
         from lcsas.db.lifecycle import VolumeLifecycle
-        from lcsas.db.volume_copies import fill_missing_iso, stamp_disc_read
+        from lcsas.db.volume_copies import stamp_disc_read
         from lcsas.db.volume_events import add_event
 
         conn = self._conn
@@ -987,7 +1002,7 @@ class ReceiptImport:
                 f"('lcsas location discs {location}' lists the numbers).")
             return
         [disc] = discs
-        fill_missing_iso(conn, disc, iso_sha256, iso_size_bytes)
+        fill_volume_iso(conn, vol.volume_id, iso_sha256, iso_size_bytes)
         stamp_disc_read(conn, disc, checked_at, media_batch)
         lifecycle = VolumeLifecycle(conn)
         lifecycle.disc_back_in_service(vol.volume_id, location=location,

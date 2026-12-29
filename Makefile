@@ -1,4 +1,4 @@
-.PHONY: dev lint typecheck test-unit test-integration test-e2e test-recovery-hardening test-tier3-qemu test-all gate coverage coverage-floor clean blind-restore blind-restore-single-key blind-restore-split-2of5 blind-restore-split-docs blind-restore-mixed-split blind-restore-split-alike blind-restore-two-copies blind-restore-windows blind-restore-teardown fetch-recovery verify-recovery gen-catalogue audit-gate shell-coverage verify-burn-e2e shellcheck
+.PHONY: dev lint typecheck test-unit test-integration test-e2e test-recovery-hardening test-tier3-qemu test-all gate coverage coverage-floor clean blind-restore blind-restore-single-key blind-restore-split-2of5 blind-restore-split-docs blind-restore-mixed-split blind-restore-split-alike blind-restore-two-copies blind-restore-teardown fetch-recovery verify-recovery gen-catalogue audit-gate shell-coverage verify-burn-e2e shellcheck
 
 # Default target: lint + typecheck + every test level ending with the
 # recovery-hardening gate.  `make` with no args runs the full build
@@ -270,24 +270,6 @@ blind-restore-two-copies:
 	$(BLIND_SUDO) bash tests/e2e/cdemu_blind_restore/run_variant.sh two-copies \
 	    || { echo "FAIL: variant two-copies" >&2; $(MAKE) blind-restore-teardown; exit 1; }
 	$(MAKE) blind-restore-teardown
-
-# UX-08 layer 3: the Windows heir journey end-to-end through
-# recovery/scripts/restore.bat under wine (the discs presented as a
-# directory tree — Windows has no cdemu/vhba).  NEVER BUILT: its blockers
-# (UX-01, INFRA-01) landed, and the owner decided on 2026-10-30 to retire it
-# once the manual Windows drill (#476) passes (#479).  Until then the
-# variant exits non-zero with that reason, spending nothing — so this
-# target FAILS loud, by design.
-# The cheap pre-flight available today is `make -C recovery test` (which
-# runs recovery/tests/test_restore_bat_e2e.sh when wine is present).
-blind-restore-windows:
-	@if [ "$$LCSAS_BLIND_ACK_COST" != "1" ]; then \
-		echo "ERROR: blind-restore-windows spawns a real Claude sub-agent (real API spend)." >&2; \
-		echo "       Re-invoke with LCSAS_BLIND_ACK_COST=1 to proceed." >&2; \
-		exit 1; \
-	fi
-	bash tests/e2e/cdemu_blind_restore/run_variant.sh windows \
-	    || { echo "FAIL: variant windows" >&2; exit 1; }
 
 # Populate ~/.cache/lcsas/recovery-binaries/ with the rustic + Python
 # tarballs pinned in recovery/UPSTREAM.sha256.  Idempotent; required
