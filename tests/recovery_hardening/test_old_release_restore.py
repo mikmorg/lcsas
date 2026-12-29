@@ -70,7 +70,8 @@ ROOT = Path(__file__).resolve().parents[2]
 BUILDER = ROOT / "tests" / "fixtures" / "old_release" / "build_archive.py"
 
 #: Release tags whose archive HEAD must restore: the newest first.
-RELEASES = ["v1.0.0-rc16", "v1.0.0-rc15", "v1.0.0-rc13", "v1.0.0-rc12"]
+RELEASES = ["v1.0.0-rc17", "v1.0.0-rc16", "v1.0.0-rc15", "v1.0.0-rc13",
+            "v1.0.0-rc12"]
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("LCSAS_OLD_RELEASE") != "1",

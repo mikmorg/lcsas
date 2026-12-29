@@ -75,6 +75,6 @@ jobs:
       - name: Every release ran (not skipped)
         # Two tests per release in RELEASES: restore.sh and restore.bat.
         run: |
-          python3 scripts/ci_min_passed.py /tmp/old-release.xml --min-passed 8 --max-skipped 0 \
-            --require "tests/recovery_hardening/test_old_release_restore.py::test_heads_readers_restore_an_old_releases_archive[v1.0.0-rc16]" \
-            --require "tests/recovery_hardening/test_old_release_restore.py::test_heads_restore_bat_restores_an_old_releases_archive[v1.0.0-rc16]"
+          python3 scripts/ci_min_passed.py /tmp/old-release.xml --min-passed 10 --max-skipped 0 \
+            --require "tests/recovery_hardening/test_old_release_restore.py::test_heads_readers_restore_an_old_releases_archive[v1.0.0-rc17]" \
+            --require "tests/recovery_hardening/test_old_release_restore.py::test_heads_restore_bat_restores_an_old_releases_archive[v1.0.0-rc17]"

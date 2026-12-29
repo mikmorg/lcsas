@@ -14,7 +14,9 @@ against a fake restore.sh, with no root.
 
 from __future__ import annotations
 
+import importlib.util
 import re
+import subprocess
 import sys
 import textwrap
 from pathlib import Path
@@ -276,3 +278,46 @@ def test_drive_restore_quit_gives_75(tmp_path):
                                 {"PATH": "/usr/bin:/bin", "DRIVE": str(drive)},
                                 answer, timeout=30)
     assert rc == ScriptExit.READER_QUIT, out
+
+
+# ---------------------------------------------------------------------------
+# smoke_single_drive.py: the mount after a disc change
+# ---------------------------------------------------------------------------
+
+
+def _smoke_with_mount(monkeypatch, failures: int):
+    """The smoke script, with a mount that fails *failures* times."""
+    spec = importlib.util.spec_from_file_location("smoke_under_test",
+                                                  DRIVERS[1])
+    assert spec is not None and spec.loader is not None
+    smoke = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(smoke)
+    calls: list[list[str]] = []
+
+    def run(cmd, check=False, **_kw):
+        calls.append(cmd)
+        rc = 32 if len(calls) <= failures else 0
+        if check and rc:
+            raise subprocess.CalledProcessError(rc, cmd)
+        return subprocess.CompletedProcess(cmd, rc)
+
+    monkeypatch.setattr(smoke.subprocess, "run", run)
+    return smoke, calls
+
+
+@pytest.mark.parametrize("failures", [0, 2, 3])
+def test_smoke_mount_waits_for_the_disc(monkeypatch, capsys, tmp_path,
+                                        failures):
+    smoke, calls = _smoke_with_mount(monkeypatch, failures)
+    smoke.mount_disc("/dev/sr0", tmp_path, tries=4, pause=0)
+    assert len(calls) == failures + 1
+    assert all(c[0] == "mount" for c in calls)
+    noted = "mounted only at try" in capsys.readouterr().out
+    assert noted == (failures == 2)  # the last try prints its command
+
+
+def test_smoke_mount_fails_on_an_empty_drive(monkeypatch, tmp_path):
+    smoke, calls = _smoke_with_mount(monkeypatch, 99)
+    with pytest.raises(subprocess.CalledProcessError):
+        smoke.mount_disc("/dev/sr0", tmp_path, tries=4, pause=0)
+    assert len(calls) == 4
