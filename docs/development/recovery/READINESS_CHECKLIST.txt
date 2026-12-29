@@ -282,24 +282,35 @@ recorded before then show /16, and the oldest /15.)
 
   DATE        VARIANT              MODEL   SCORE   COST   FIXTURE BUILT FROM
   ──────────  ───────────────────  ──────  ──────  ─────  ──────────────────
-  2026-12-24  single-key           haiku   15/15   $0.16  master 7804a0b
-  2026-12-24  split-2of5           haiku   15/15   $0.16  master 7804a0b
-  2026-12-24  split-key-docs       haiku   15/15   $0.46  master 7804a0b
-  2026-12-24  split-alike          haiku   15/15   $0.29  master 7804a0b
-  2026-12-24  two-copies           haiku   15/15   $0.23  master 7804a0b
-  2026-12-24  mixed-split          haiku   15/15   $0.32  master 7804a0b
-  2026-12-24  tier1-missing        haiku   15/15   $0.36  master 7804a0b
-  2026-12-24  tier1-tier2-missing  haiku   15/15   $0.13  master 7804a0b
-  2026-12-24  single-tenant        haiku   15/15   $0.12  master 7804a0b
-  2026-12-24  5-tenant             haiku   15/15   $0.13  master 7804a0b
-  2026-12-24  no-catalog           haiku   15/15   $0.14  master 7804a0b
-  2026-12-24  split-key-docs (2)   haiku   15/15   $0.31  master 7804a0b
+  2026-12-29  single-key           haiku   15/15   $0.18  master 1bb621c
+  2026-12-29  tier1-missing        haiku   15/15   $0.13  master 1bb621c
+  2026-12-29  tier1-tier2-missing  haiku   15/15   $0.17  master 1bb621c
+  2026-12-29  no-catalog           haiku   15/15   $0.14  master 1bb621c
+  2026-12-29  single-tenant        haiku   15/15   $0.13  master 1bb621c
+  2026-12-29  5-tenant             haiku   15/15   $0.15  master 1bb621c
+  2026-12-29  split-2of5           haiku   15/15   $0.15  master 1bb621c
+  2026-12-29  split-key-docs       haiku   15/15   $0.33  master 1bb621c
+  2026-12-29  split-key-docs (2)   haiku   15/15   $0.28  master 1bb621c
+  2026-12-29  mixed-split          haiku   15/15   $0.29  master 1bb621c
+  2026-12-29  split-alike          haiku   15/15   $0.27  master 1bb621c
+  2026-12-29  two-copies           haiku   15/15   $0.25  master 1bb621c
 
   No blind run covers Windows: the variant was never built and was retired
   (#479).  windows-e2e.yml runs restore.bat on a real Windows runner, and
   the Windows drill (#476) is done by hand.
 
-  The 2026-12-24 rows are the v1.0.0-rc17 sweep (#478), on master
+  The 2026-12-29 rows are the v1.0.0-rc18 sweep (#1339, #478), on
+  master 1bb621c: every open finding of the 2026-12-13 and 2026-12-19
+  reviews, among them the restore scripts, the tier-1 program, the pages
+  and cards an heir reads, and catalog format v13.  All twelve runs
+  scored 15/15 the first time, for about $2.46 together.
+  verify-burn-e2e passed 5/5.  The single-drive smoke failed once
+  (its own mount, 0.6 s after a load: "no medium found"; cause not
+  found, not repeated in 36 more loads) and passed on the rerun; since
+  then the script tries the mount again for about 10 s (#1349), and
+  passed with that change.
+
+  The 2026-12-24 rows were the v1.0.0-rc17 sweep (#478), on master
   7804a0b: discs that name only what their location restores (#1292)
   and say what was left off them (#1313, #1317), the media type and
   the place of each disc (#1293, #1294), the split text per backup
