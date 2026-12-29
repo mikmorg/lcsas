@@ -37,8 +37,8 @@ Where things go, and why:
 Decisions:
 
 - **Debian 12:** `apt` refuses `lcsas` there, for its dvdisaster 0.79.5;
-  `lcsas-core` and `lcsas-burner` install. Bundling a dvdisaster of our own is
-  the alternative, and is still open.
+  `lcsas-core` and `lcsas-burner` install. We do not bundle a dvdisaster of
+  our own for it (owner, 2026-12-28).
 - **Release rule:** `.github/workflows/packages.yml` builds and tests the
   packages and keeps none of them. They are attached to a release only from
   v1.0.0 on, by hand, and only when the owner says so, each time. There is no
