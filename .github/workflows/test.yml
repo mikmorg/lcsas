@@ -342,8 +342,11 @@ jobs:
       # fixed since / 66 skipped / 1 xfailed.  FLOOR = 2197 (2% below).
       # Round 4: PR run 52287474991: 2319 passed and 7 fixed since.
       # FLOOR = 2280 (2% below).
+      # rc18 version bump, PR run 52587806499 (2026-12-29): +2 skips,
+      # v1.0.0-rc17 in test_old_release_restore.py (old-release.yml runs
+      # them): 2352 passed / 68 skipped / 1 xfailed.
       FLOOR: "2280"
-      MAX_SKIPPED: "66"
+      MAX_SKIPPED: "68"
       # #1223: the xfail ceiling.  That run: 1 xfailed (the restore.bat
       # wine_gap case of test_restore_script_outcomes.py, a strict xfail:
       # CI's wine cmd cannot show its outcome).  A new xfail raises it in
