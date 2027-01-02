@@ -175,7 +175,7 @@ def cmd_volume_show(args: argparse.Namespace) -> int:
         logger.info(f"  status:      {shown}")
         logger.info(f"  media type:  {vol.media_type}")
         logger.info(
-            f"  staged for:  {staged_first_for(conn, vol) or 'not recorded'}")
+            f"  staged for:  {staged_first_for(vol) or 'not recorded'}")
         for session in sessions_of_volume(conn, vol.volume_id):
             logger.info(f"  session:     {session.session_id} "
                         f"[{session.status}]")

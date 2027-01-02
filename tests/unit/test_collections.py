@@ -381,7 +381,8 @@ class TestStageCollection:
             self, tmp_path, capsys):
         """The same message for the other ways a volume staged for the
         location has no disc recorded: its stage was killed (abort it),
-        or its ISO is gone (the receipts, else reconcile)."""
+        its ISO is gone (the receipts, else reconcile), or a disc of it
+        was burned but is not recorded (verify, or the receipt)."""
         cfg, db = _setup(tmp_path, _BANK)
         assert _stage(cfg, "--collection", "bank") == 0
         conn = get_connection(db)
@@ -412,6 +413,26 @@ class TestStageCollection:
             "catalog import-receipts <receipt files>); otherwise lcsas "
             "catalog reconcile --fix deletes its volumes from the catalog "
             "and returns the packs to the unarchived pool."
+        ) in err
+
+        # A disc of it was read back at the location, but none is recorded.
+        [(label, _media, _location, _repos)] = _volumes(db)
+        conn = get_connection(db)
+        try:
+            conn.execute(
+                "INSERT INTO volume_events (volume_id, event_type, location, "
+                "detail) SELECT volume_id, 'VERIFY_PASS', 'Bank_Box', "
+                "'Disc verify' FROM volumes")
+            conn.commit()
+        finally:
+            conn.close()
+        assert _stage(cfg, "--collection", "bank") == 1
+        err = " ".join(capsys.readouterr().err.split())
+        assert (
+            f"A disc of it may have been burned, but none is recorded: for "
+            f"each disc you hold, run lcsas verify {label} --disc --location "
+            f"<where it is kept>, or import its burn receipt (lcsas catalog "
+            f"import-receipts <receipt files>)."
         ) in err
 
     def test_a_location_with_everything_keeps_the_plain_message(
@@ -648,8 +669,8 @@ class TestStatusJson:
             "partial_sessions", "password_changed",
             "retired_packs_on_no_disc", "single_disc_packs",
             "split_drift", "stage_running", "staged_before_split",
-            "staged_for_unknown", "stale_discs", "unchecked_tables",
-            "unregistered_tables", "volumes", "waiting",
+            "stale_discs", "unchecked_tables", "unregistered_tables",
+            "volumes", "waiting",
         ]
         # What the text says: "Next: 3 pack(s) are on no disc ...".
         assert doc["packs_to_stage"] == 3

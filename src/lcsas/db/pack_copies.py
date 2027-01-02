@@ -274,12 +274,8 @@ def pack_copies(
     locations hold, or no disc yet.
 
     ``checked`` is the newest date among the pack's discs there: the
-    disc a restore can best count on.  A volume staged by LCSAS
-    v1.0.0-rc7 or older waits for no known location (#1204), so it is
-    counted only with no *location*.
+    disc a restore can best count on.
     """
-    from lcsas.db.first_disc import STAGED_FOR_UNKNOWN_SQL
-
     failed = _failed_sql(conn)
     discs_sql, params = _discs_sql(
         location,
@@ -296,9 +292,7 @@ def pack_copies(
                 JOIN volume_packs vp ON vp.volume_id = h.volume_id
                 GROUP BY vp.pack_id""", params)
     }
-    at = ""
-    if location is not None:
-        at = f" AND v.location = ? AND NOT {STAGED_FOR_UNKNOWN_SQL}"
+    at = "" if location is None else " AND v.location = ?"
     waiting = {
         int(r[0]): int(r[1]) for r in conn.execute(
             f"""SELECT vp.pack_id, COUNT(*) FROM volumes v

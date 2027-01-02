@@ -46,7 +46,6 @@ from lcsas.burn.next_step import (
     reburn_hint,
     reburn_plan,
     replacement_hint,
-    staged_for_unknown_burn_refusal,
 )
 from lcsas.burn.orchestrator import BurnOrchestrator, NothingToStageError
 from lcsas.db.locations import list_locations
@@ -976,18 +975,6 @@ def test_nothing_to_stage_hint_names_the_burn(tmp_path, monkeypatch):
     assert raised.value.recovery_hint == (
         "lcsas burn --session <id> --location <name>, or lcsas session "
         "abort <id> to discard the waiting ISOs.")
-
-
-def test_rc7_text_names_the_burn(tmp_path, monkeypatch):
-    """#1204: the text for a session staged by rc7 or older."""
-    env = _consolidating_sibling(tmp_path, monkeypatch)
-    sid = env["session_id"]
-    text = staged_for_unknown_burn_refusal(
-        env["conn"], sid, [env["label"], env["other_label"]])
-    assert text is not None
-    assert text.endswith(
-        f"Name the location when you burn them: lcsas burn --session {sid} "
-        f"--location <location>.")
 
 
 def test_stage_holdback_warning_names_the_burn(tmp_path, monkeypatch,

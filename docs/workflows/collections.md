@@ -684,14 +684,6 @@ output of plain `lcsas status` is unchanged.
   the mirrors listed did not answer). `reason` is what the text output
   says after "could not tell whether [repos.NAME] is registered:"; it
   does not say "Nothing waits" either.
-- `staged_for_unknown` lists the volumes waiting for their first disc
-  that LCSAS v1.0.0-rc7 or older staged (#1204). Those releases
-  recorded the `[defaults]` location on every volume they staged, even
-  with `--for-location`, so the location such a volume is for is not
-  known: its `staged_for` is null, no location's `waiting` lists it,
-  and the text output says "(for a location not known)". Name the
-  location when you burn it:
-  `lcsas burn --session ID --location <location>`.
 - `stale_discs` counts the discs that were not read for too long:
   `older_than_days` days, or for a location in `older_than_days_at` the
   days given there: the `verify_days` of its collection, else 365
@@ -716,8 +708,8 @@ output of plain `lcsas status` is unchanged.
   snapshot of it. A script that watches a
   [backup job](../guides/your-own-backup-job.md#see-that-the-job-still-runs)
   reads it: LCSAS runs no backup, so nothing else shows that one stopped.
-- `format` is 1. It changes only when a field changes meaning or is
-  removed. New fields can appear without a change.
+- `format` is 1. From v1.0.0 on it changes only when a field changes
+  meaning or is removed. New fields can appear without a change.
 
 `--json` gives the summary only; it cannot be combined with
 `--stale-discs` or `--redundancy`.

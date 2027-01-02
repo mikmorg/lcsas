@@ -18,7 +18,6 @@ from lcsas.cli.common import (
     _no_drive_message,
     _open_catalog,
     _resolve_device,
-    _typed_globals,
     _validate_config_or_exit,
     unknown_location_message,
 )
@@ -312,34 +311,17 @@ def _burn_location(
     (every volume has a verified disc: a burn for one more location), or
     none recording a location, it is ``--location`` or the configured
     default, as before.
-
-    #1204: volumes staged by LCSAS v1.0.0-rc7 or older recorded the
-    ``[defaults]`` location whatever ``--for-location`` named, so the
-    location they are for is not known: without ``--location`` the burn
-    is refused (never the recorded default), and with it the discs are
-    recorded there.
     """
-    from lcsas.burn.next_step import (
-        burn_command,
-        plan_burn,
-        staged_for_unknown_burn_refusal,
-    )
-    from lcsas.db.first_disc import staged_elsewhere, staged_for_unknown
+    from lcsas.burn.next_step import burn_command, plan_burn
+    from lcsas.db.first_disc import staged_elsewhere
     from lcsas.db.first_disc import staged_for as staged_for_of
     from lcsas.db.sessions import get_session_volumes
     from lcsas.db.volumes import get_volume_by_id
 
     vols = [get_volume_by_id(conn, sv.volume_id)
             for sv in get_session_volumes(conn, session_id)]
-    unknown = [vol.label for vol in vols if staged_for_unknown(conn, vol)]
-    first = [vol for vol in vols if staged_for_of(conn, vol) is not None]
+    first = [vol for vol in vols if staged_for_of(vol) is not None]
     staged_for = sorted({vol.location for vol in first})
-    if args.location is None and unknown:
-        # #1150: the step status and stage name for them (a split's
-        # fix, a disc to record, ...), never a burn 'burn' refuses.
-        logger.error("%s Nothing was burned.", staged_for_unknown_burn_refusal(
-            conn, session_id, sorted(unknown), _typed_globals(args)))
-        return None
     if args.location is None:
         if len(staged_for) > 1:
             logger.error(
@@ -356,7 +338,7 @@ def _burn_location(
         return staged_for[0] if staged_for else default_location
     location: str = args.location
     elsewhere = [vol for vol in first
-                 if staged_elsewhere(conn, vol, location)]
+                 if staged_elsewhere(vol, location)]
     if elsewhere and not getattr(args, "allow_other_location", False):
         places = ", ".join(sorted({v.location for v in elsewhere}))
         logger.error(
@@ -410,14 +392,9 @@ def _session_to_burn(
     waiting = burn_plans(conn, location, waiting_only=True)
     if len(waiting) == 1:
         [plan] = waiting
-        # #1204: a session staged by rc7 or older is for no known
-        # location; _burn_location then asks for --location.
-        for_what = ("for a location not known"
-                    if plan.location_unknown and not args.location
-                    else f"for location {plan.location}")
         logger.info("Burn session %s is the one waiting to be burned "
-                    "(%s; %s).", plan.session_id, ", ".join(plan.waiting),
-                    for_what)
+                    "(%s; for location %s).", plan.session_id,
+                    ", ".join(plan.waiting), plan.location)
         return plan.session_id
     # Only with none waiting are the sessions that keep ISOs planned.
     plans = waiting or burn_plans(conn, location)

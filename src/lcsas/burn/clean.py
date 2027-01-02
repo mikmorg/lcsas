@@ -155,9 +155,7 @@ def half_burned(
     the session by its planned label.  Deleting one of those volumes
     while its sibling's disc is in service leaves the location with a
     newest disc that lists backups it cannot restore, by any tier, until
-    a later stage for the location is burned.  A volume staged by rc7 or
-    older is for no known location (#1204): any location with a
-    sibling's disc counts.
+    a later stage for the location is burned.
 
     Not a volume whose every pack a disc in service at the location
     holds by now: its first disc failed, say, and a later stage put its
@@ -166,7 +164,6 @@ def half_burned(
     """
     if not volume_ids:
         return []
-    from lcsas.db.first_disc import STAGED_FOR_UNKNOWN_SQL
     from lcsas.db.queries import volume_packs_missing_at
 
     ids = ",".join("?" * len(volume_ids))
@@ -181,7 +178,7 @@ def half_burned(
             WHERE v.volume_id IN ({ids})
               AND b.volume_id NOT IN ({ids})
               AND vc.status = 'ACTIVE'
-              AND (vc.location = v.location OR {STAGED_FOR_UNKNOWN_SQL})
+              AND vc.location = v.location
             ORDER BY vc.location, sv.session_id, v.label, b.label""",
         [*volume_ids, *volume_ids]).fetchall()
     found: dict[tuple[str, str], tuple[list[str], list[str]]] = {}
@@ -323,14 +320,11 @@ def burned_siblings_warning(
     if not burned:
         return ""
     # The stage that takes the packs again: the one for the location the
-    # deleted volumes were staged for (#1318; not known for a volume
-    # staged by rc7 or older, #1204).
-    from lcsas.db.first_disc import STAGED_FOR_UNKNOWN_SQL
-
+    # deleted volumes were staged for (#1318).
     places = [str(r[0]) for r in conn.execute(
         f"SELECT DISTINCT v.location FROM volumes v "
         f"WHERE v.volume_id IN ({ids}) AND v.location != '' "
-        f"AND NOT {STAGED_FOR_UNKNOWN_SQL} ORDER BY 1", list(volume_ids))]
+        f"ORDER BY 1", list(volume_ids))]
     sets = sets_of(conn, deleted)
     stage = (" and ".join(f"'{restage_command(place, sets)}'"
                           for place in places)
@@ -789,8 +783,7 @@ class SessionCleaner:
 
         The burn named has no ``--location``: ``burn`` then takes the
         location the volumes with no disc yet were staged for, which is
-        where its plan is made (#1204: none known, a location not named
-        yet).
+        where its plan is made.
         """
         from lcsas.burn.next_step import burn_command, plan_burn
 

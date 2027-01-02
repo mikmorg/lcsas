@@ -854,13 +854,8 @@ def get_unarchived_or_missing_at_location(
     CONDITION_CHECK, before it was a VERIFY_FAIL with an ``ISO verify:``
     detail).  Without *failed_hold*, no volume with a failed disc holds
     anything: what the location lacks whatever is still planned of it
-    (:func:`~lcsas.db.disc_failures.reburn_needs`).  A volume staged
-    by LCSAS v1.0.0-rc7 or older is staged for no known location (#1204),
-    so it holds nothing back here; ``stage`` then refuses its packs
-    (``_refuse_staged_for_unknown``).
+    (:func:`~lcsas.db.disc_failures.reburn_needs`).
     """
-    from lcsas.db.first_disc import STAGED_FOR_UNKNOWN_SQL
-
     rows = conn.execute(
         f"""SELECT p.* FROM packs p
            WHERE p.is_pruned = 0
@@ -872,7 +867,6 @@ def get_unarchived_or_missing_at_location(
                  WHERE v.location = ?
                    AND {holds_its_packs_sql(
                        conn, "v", failed_too=failed_hold)}
-                   AND NOT {STAGED_FOR_UNKNOWN_SQL}
              )
            ORDER BY julianday(p.created_at), p.pack_id""",
         (location, location),
@@ -885,8 +879,6 @@ def _waiting_for_location_sql(
 ) -> tuple[str, list[str]]:
     """The FROM and WHERE of the never-burned volumes ``v`` staged for
     *location* and their packs ``p`` that it lacks, and the parameters."""
-    from lcsas.db.first_disc import STAGED_FOR_UNKNOWN_SQL
-
     repo_sql, repo_args = "", []
     if repo_ids is not None:
         repo_sql = f" AND p.repo_id IN ({','.join('?' * len(repo_ids))})"
@@ -896,7 +888,6 @@ def _waiting_for_location_sql(
            JOIN packs p ON p.pack_id = vp.pack_id
            WHERE v.location = ?
              AND {holds_its_packs_sql(conn, "v")}
-             AND NOT {STAGED_FOR_UNKNOWN_SQL}
              AND p.is_pruned = 0
              AND NOT {HELD_AT_LOCATION}{repo_sql}""", [
         location, location, *repo_args]
