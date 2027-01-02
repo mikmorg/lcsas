@@ -643,8 +643,8 @@ class TestStatusJson:
         assert sorted(doc) == [
             "burn_unknown", "burned_unrecorded", "estate_card_out_of_date",
             "format", "ghosts", "incomplete", "locations", "lost_discs",
-            "meta_discs", "needs_reburn", "old_password_only", "packs",
-            "packs_to_stage",
+            "meta_discs", "needs_reburn", "newest_backups",
+            "old_password_only", "packs", "packs_to_stage",
             "partial_sessions", "password_changed",
             "retired_packs_on_no_disc", "single_disc_packs",
             "split_drift", "stage_running", "staged_before_split",

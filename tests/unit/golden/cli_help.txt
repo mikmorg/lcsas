@@ -50,8 +50,9 @@ options:
   --catalog PATH        Path to the master catalog (overrides config).
   --verbose, -v         Show full tracebacks on errors.
   --lock-timeout LOCK_TIMEOUT
-                        Seconds to wait for the catalog lock before failing
-                        with exit code 75 (default: wait forever). Overrides
+                        Seconds to wait for the catalog lock, and for a backup
+                        job that holds the mirrors lock, before failing with
+                        exit code 75 (default: wait forever). Overrides
                         LCSAS_LOCK_TIMEOUT.
 
 the monthly routine, after the backup:

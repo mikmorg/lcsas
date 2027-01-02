@@ -14,6 +14,7 @@ location copies``, and nothing new is stored: they are worked out from
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import sqlite3
 from collections import namedtuple
@@ -792,8 +793,9 @@ class TestStage:
         assert " + 1 extra copy) on TEST_TINY" in got.out
         # The mirror's file is as it was: only the staged link went.
         assert bad.read_bytes() == b"Z" * 2000
-        assert [p.parents[2].name for p in (db.parent / "staging").glob(
-            f"*/*/data/*/{bad.name}")] == ["T_TEST_TINY_2026_0001"]
+        # The label holds the year of the stage.
+        [kept] = (db.parent / "staging").glob(f"*/*/data/*/{bad.name}")
+        assert re.fullmatch(r"T_TEST_TINY_\d{4}_0001", kept.parents[2].name)
 
     def test_no_room_in_the_staging_area_drops_them(
         self, box, capsys, monkeypatch,

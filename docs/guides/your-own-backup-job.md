@@ -125,9 +125,11 @@ leaves the match out:
 !/srv/documents/scratch
 ```
 
-and give the file with `--glob-file`, as above. See what a backup would take
-with `rustic backup --dry-run`, and look at the first one with `rustic ls
-latest`. rustic has more options of this kind, among them
+and give the file with `--glob-file`, as above. A pattern that starts with a
+folder's full path, like the last one, only works when the backup command
+names its folders by their full paths too: with `rustic backup documents` it
+leaves nothing out, and says nothing. See what a backup would take with
+`rustic backup --dry-run`, and look at the first one with `rustic ls latest`. rustic has more options of this kind, among them
 `--exclude-if-present` and `--one-file-system`: `rustic backup --help`.
 
 ## Files the job cannot read
@@ -152,7 +154,7 @@ does nothing for `rustic-c` and `lcsas-backup`.
 
 - `rustic forget` **without** `--prune` only takes backups off the list. It
   changes no pack, so nothing is burned again. It frees no space either.
-- A **prune** deletes the packs that no backup needs, and packs the rest
+- A **prune** deletes the packs that no backup needs, and may pack the rest
   of half-used ones anew. To LCSAS those are new packs: the next stage burns
   the same data once more. For a repository that goes on discs, the simplest
   rule is not to prune it.

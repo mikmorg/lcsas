@@ -27,7 +27,9 @@ echo "$(basename "$0") $state: $*" >> "$STUB_LOG"
 [ "$(basename "$0")" = lcsas ] && exit "$STUB_SCAN"
 exit "$STUB_RUSTIC"
 """
-_WARN = "[WARN] ignoring error: /srv/documents/x: Permission denied"
+# As rustic 0.11.2 says it, with exit code 0.
+_WARN = ("[WARN] ignoring error: Error: Failed to open ReadSourceOpen at "
+         "`/srv/documents/x`")
 
 
 def _script(root: Path) -> str:
