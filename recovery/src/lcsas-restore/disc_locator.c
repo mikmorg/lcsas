@@ -42,6 +42,8 @@ static int copy_file(const char *src, const char *dst, const char *want_hex);
 static void drain_disc(lcsas_disc_locator *l, const char *root);
 static void disc_name(const char *root, char *out, size_t cap);
 static int folder_of_a_disc(const lcsas_disc_locator *l, const char *path);
+static int offered_discs(lcsas_disc_locator *l, const char *hex,
+                         lcsas_catalog_volume vols[8], int *all_skipped);
 
 /*
  * A disc root whose volume_info.json has been announced (#456).  The
@@ -61,11 +63,12 @@ struct lcsas_seen_volume {
 };
 
 /*
- * A disc the drain has given up on for this run (#786), or a disc's
- * catalog the locator has looked into (#788, #950).  `path` is the disc
- * root or the catalog file; the numbers identify the disc that was
- * there, so another disc mounted at the same path is looked at afresh.
- * `verdict` is what was found in a catalog (CAT_*).
+ * A disc the drain has given up on (#786), a disc's catalog the locator
+ * has looked into (#788, #950), or a bad copy in the pack cache
+ * (#1354).  `path` is the disc root or the file; the numbers identify
+ * what was there, so another disc mounted at the same path is looked at
+ * afresh.  `verdict` is what was found in a catalog (CAT_*), or why the
+ * disc is not copied (SKIP_*).
  */
 struct lcsas_disc_memo {
     char              *path;
@@ -134,6 +137,8 @@ lcsas_disc_locator_init(lcsas_disc_locator *l,
     l->pack_mismatch_warned = 0;
     l->drain_skips         = NULL;
     l->n_drain_skips       = 0;
+    l->bad_copies          = NULL;
+    l->n_bad_copies        = 0;
     l->seen_catalogs       = NULL;
     l->n_seen_catalogs     = 0;
     l->catalog_evaluations = 0;
@@ -298,6 +303,10 @@ lcsas_disc_locator_free(lcsas_disc_locator *l)
     free(l->drain_skips);
     l->drain_skips   = NULL;
     l->n_drain_skips = 0;
+    for (i = 0; i < l->n_bad_copies; i++) free(l->bad_copies[i].path);
+    free(l->bad_copies);
+    l->bad_copies   = NULL;
+    l->n_bad_copies = 0;
     for (i = 0; i < l->n_seen_catalogs; i++) free(l->seen_catalogs[i].path);
     free(l->seen_catalogs);
     l->seen_catalogs   = NULL;
@@ -372,6 +381,38 @@ memo_add(struct lcsas_disc_memo **list, size_t *n, const char *path,
     grown[*n] = *m;
     grown[*n].path = dup;
     (*n)++;
+}
+
+/* #1354: 1 when `path` is a copy in the pack cache that did not serve a
+ * blob (set_aside), and is still that copy: one copied again has
+ * another date. */
+static int
+is_bad_copy(const lcsas_disc_locator *l, const char *path)
+{
+    struct lcsas_disc_memo now;
+    return l->n_bad_copies > 0 && memo_identity(path, NULL, &now) == 0
+        && memo_find(l->bad_copies, l->n_bad_copies, path, &now) != NULL;
+}
+
+/* `verdict` of a drain_skips entry: why the disc is not copied. */
+#define SKIP_FOR_GOOD  0   /* no room, or another archive's */
+#define SKIP_PARTIAL   1   /* #1354: its copy stopped partway */
+
+/* #1354: copy the disc at `root` (NULL: any disc) again although its
+ * copy stopped partway: it was put in again, or the reader pressed
+ * ENTER.  It may have been taken out too early, or been cleaned. */
+static void
+forget_partial(lcsas_disc_locator *l, const char *root)
+{
+    size_t i = l->n_drain_skips;
+    while (i-- > 0) {
+        struct lcsas_disc_memo *m = &l->drain_skips[i];
+        if (m->verdict != SKIP_PARTIAL
+                || (root != NULL && strcmp(m->path, root) != 0)) continue;
+        free(m->path);
+        /* The last entry, which was looked at already, takes its place. */
+        *m = l->drain_skips[--l->n_drain_skips];
+    }
 }
 
 void
@@ -942,6 +983,7 @@ visit_root(lcsas_disc_locator *l, const char *root)
 {
     push_discovered(l, root);
     if (!announce_volume(l, root)) return 0;
+    forget_partial(l, root);
     drain_disc(l, root);
     return 1;
 }
@@ -1149,12 +1191,25 @@ set_aside(lcsas_disc_locator *l, const char *path, int unreadable)
     size_t n = l->n_paths + l->n_discovered;
     const char *disc = NULL;
     char label[64];
+    struct lcsas_disc_memo id;
 
     if (l->n_rejected >= LCSAS_REJECTED_MAX
             || strlen(path) >= sizeof l->rejected[0])
         return -1;
     l->rejected_unreadable[l->n_rejected] = (unsigned char)unreadable;
     strcpy(l->rejected[l->n_rejected++], path);
+    /* #1354: a bad copy in the cache is replaced when its disc is seen,
+     * once.  It is not deleted now: the rest of it may be good, and its
+     * disc may be gone. */
+    if (l->cache_dir && inside_root(path, l->cache_dir)) {
+        for (i = 0; i < l->n_bad_copies; i++) {
+            if (strcmp(l->bad_copies[i].path, path) == 0) break;
+        }
+        if (i == l->n_bad_copies && memo_identity(path, NULL, &id) == 0) {
+            id.verdict = 0;
+            memo_add(&l->bad_copies, &l->n_bad_copies, path, &id);
+        }
+    }
     if (unreadable) return 0;
     l->n_damaged++;
     /* The disc it is on (the innermost folder searched that holds it),
@@ -1233,7 +1288,7 @@ try_with_meta(lcsas_disc_locator *l, const char *p, const char *hex,
  * because draining is opportunistic.
  *
  * The copy is written to "<dst>.part" and renamed to dst only once
- * every byte is read and written and the file is closed.  A scratched
+ * every byte is read and written, and is on the disk.  A scratched
  * disc, a full drive or a killed run therefore never leaves a short
  * dst behind, which the cache would trust from then on (it is
  * searched first, and drains skip a dst that exists).  Nothing looks
@@ -1273,6 +1328,9 @@ copy_file(const char *src, const char *dst, const char *want_hex)
     }
     if (ferror(in)) failed = 1;
     fclose(in);
+    /* #1354: on the disk before it gets its name, or a power cut could
+     * leave an empty or damaged pack under it. */
+    if (fflush(out) != 0 || lcsas_flush_fd(fileno(out)) != 0) failed = 1;
     if (fclose(out) != 0) failed = 1;
     if (!failed && want_hex) {
         unsigned char got[32];
@@ -1334,48 +1392,6 @@ lcsas_drain_fits(unsigned long long free_bytes,
     if (margin > LCSAS_DRAIN_MARGIN_MAX) margin = LCSAS_DRAIN_MARGIN_MAX;
     if (need_bytes > free_bytes) return 0;
     return free_bytes - need_bytes >= margin;
-}
-
-/*
- * Return the total bytes currently stored under the cache dir's
- * data/ subtree.  Walks the same two-level layout drain_disc
- * writes.  Returns 0 on stat failures.
- */
-static unsigned long long
-cache_bytes_used(const char *cache_dir)
-{
-    char data_dir[4096], prefix_dir[4096], file_path[4096];
-    DIR *d_root, *d_pref;
-    struct dirent *e_root, *e_pref;
-    struct stat st;
-    unsigned long long total = 0;
-    int rc;
-
-    if (!cache_dir) return 0;
-    rc = snprintf(data_dir, sizeof data_dir, "%s/data", cache_dir);
-    if (rc <= 0 || (size_t)rc >= sizeof data_dir) return 0;
-    d_root = opendir(data_dir);
-    if (!d_root) return 0;
-    while ((e_root = readdir(d_root)) != NULL) {
-        if (e_root->d_name[0] == '.') continue;
-        rc = snprintf(prefix_dir, sizeof prefix_dir, "%s/%s",
-                      data_dir, e_root->d_name);
-        if (rc <= 0 || (size_t)rc >= sizeof prefix_dir) continue;
-        d_pref = opendir(prefix_dir);
-        if (!d_pref) continue;
-        while ((e_pref = readdir(d_pref)) != NULL) {
-            if (e_pref->d_name[0] == '.') continue;
-            rc = snprintf(file_path, sizeof file_path, "%s/%s",
-                          prefix_dir, e_pref->d_name);
-            if (rc <= 0 || (size_t)rc >= sizeof file_path) continue;
-            if (stat(file_path, &st) == 0 && S_ISREG(st.st_mode)) {
-                total += (unsigned long long)st.st_size;
-            }
-        }
-        closedir(d_pref);
-    }
-    closedir(d_root);
-    return total;
 }
 
 /*
@@ -1512,8 +1528,8 @@ drain_walk(lcsas_disc_locator *l, const char *data_dir,
                         (unsigned long)sizeof dst);
                 continue;
             }
-            /* Skip if already cached. */
-            if (stat(dst, &st) == 0) continue;
+            /* Skip if already cached (#1354: and not a bad copy). */
+            if (stat(dst, &st) == 0 && !is_bad_copy(l, dst)) continue;
             if (stat(src, &st) != 0 || !S_ISREG(st.st_mode)) continue;
             if (copy == DRAIN_COUNT) {
                 if (is_set_pack(l, e_pref->d_name))
@@ -1563,10 +1579,12 @@ drain_walk(lcsas_disc_locator *l, const char *data_dir,
  * disc but don't fail the locate.  Returns at once without a cache.
  *
  * Issue #786: a disc that does not fit in the cache, or whose copy
- * stopped partway (a pack that would not read), is remembered for the
- * run and not walked again: its packs are read from the disc itself.
+ * stopped partway (a pack that would not read), is remembered and not
+ * walked again: its packs are read from the disc itself.
  * Without that, every blob looked up on such a disc walked the whole
- * disc again, one directory walk per blob on an optical drive.
+ * disc again, one directory walk per blob on an optical drive.  A disc
+ * whose copy stopped partway gets one more try each time it is put in,
+ * or ENTER is pressed (#1354: it was taken out too early, or cleaned).
  */
 static void
 drain_disc(lcsas_disc_locator *l, const char *root)
@@ -1586,6 +1604,7 @@ drain_disc(lcsas_disc_locator *l, const char *root)
     rc = snprintf(data_dir, sizeof data_dir, "%s/data", root);
     if (rc <= 0 || (size_t)rc >= sizeof data_dir) return;
     if (memo_identity(data_dir, root, &id) != 0) return;
+    id.verdict = SKIP_FOR_GOOD;
     if (memo_find(l->drain_skips, l->n_drain_skips, root, &id)) return;
 
     /* #950: a disc whose catalog does not know the backup set is
@@ -1612,23 +1631,6 @@ drain_disc(lcsas_disc_locator *l, const char *root)
                         "copying it to the cache.\n", name, l->repo_id);
             memo_add(&l->drain_skips, &l->n_drain_skips, root, &id);
             return;
-        }
-    }
-
-    /* Soft warning at 1 GiB total cache size.  Single-shot. */
-    {
-        static int big_warned = 0;
-        if (!big_warned) {
-            unsigned long long used = cache_bytes_used(l->cache_dir);
-            if (used > (1ULL << 30)) {   /* 1 GiB */
-                fprintf(stderr,
-                        "[lcsas-restore] WARNING: pack cache at %s "
-                        "is %.1f GB; set LCSAS_PACK_CACHE_DIR= (empty) "
-                        "to disable further drains if disk is tight.\n",
-                        l->cache_dir,
-                        (double)used / 1e9);
-                big_warned = 1;
-            }
         }
     }
 
@@ -1715,10 +1717,12 @@ drain_disc(lcsas_disc_locator *l, const char *root)
             "[lcsas-restore] copied %llu of %llu MB from disc %s to "
             "the cache.\n",
             DRAIN_MB_CEIL(pg.done), DRAIN_MB_CEIL(pg.total), name);
-    /* Stopped partway, and not because of the chunk limit: give the
-     * disc up for this run (#786). */
+    /* Stopped partway, and not because of the chunk limit: do not try
+     * again (#786) before the disc is put in again or the reader presses
+     * ENTER (#1354). */
     if (pg.done < pg.total
             && !(l->drain_chunk_packs > 0 && copied >= l->drain_chunk_packs)) {
+        id.verdict = SKIP_PARTIAL;
         memo_add(&l->drain_skips, &l->n_drain_skips, root, &id);
     }
 }
@@ -1780,13 +1784,20 @@ is_dir(const char *path)
  * #1008: the line after a wrong disc: "(still not found -- the disc in
  * the drive is LABEL; check ...)", naming each disc the box lists
  * under "Currently searching" by the label in its volume_info.json
- * (the META disc has none).  With none, the line names no disc.  The
- * Python reader prints the same (_still_not_found).
+ * (the META disc has none).  With none, the line names no disc.
+ * #1354: a disc the box asks for is the right one, but the pack `hex`
+ * cannot be read from it (a damaged folder, say): the line says that,
+ * not to check the label.  The Python reader prints the same
+ * (_still_not_found).
  */
 static void
-print_still_not_found(lcsas_disc_locator *l)
+print_still_not_found(lcsas_disc_locator *l, const char *hex)
 {
     FILE *o = l->prompt_out;
+    lcsas_catalog_volume vols[8];
+    int all_skipped;
+    int n_vols = offered_discs(l, hex, vols, &all_skipped);
+    int j;
     size_t i;
     size_t n = l->n_paths + l->n_discovered;
     int named = 0;
@@ -1812,6 +1823,14 @@ print_still_not_found(lcsas_disc_locator *l)
             if (i >= l->n_paths && folder_of_a_disc(l, root)) continue;
             if (!is_dir(root) || !root_label(root, label, sizeof label))
                 continue;
+            for (j = 0; j < n_vols; j++) {
+                if (strcmp(vols[j].label, label) != 0) continue;
+                fprintf(o, "(still not found -- disc %s is in the drive, "
+                        "but the data of this file cannot be read from it: "
+                        "clean the disc and press ENTER, try another disc "
+                        "that has it, or type 's')\n", label);
+                return;
+            }
             if (pass == 0) {
                 named++;
             } else {
@@ -2178,7 +2197,7 @@ wait_for_answer_or_disc(lcsas_disc_locator *l, const char *hex,
         if (announced) {
             /* A disc went in, but not the one with this pack.  Say so,
              * and put the "> " back under the line just printed. */
-            print_still_not_found(l);
+            print_still_not_found(l, hex);
             fputs("> ", l->prompt_out);
             fflush(l->prompt_out);
             l->mid_prompt_line = 1;
@@ -2320,13 +2339,14 @@ lcsas_disc_locate_pack(lcsas_disc_locator *l,
             return 0;
         }
         forget_unreadable(l);    /* #1134 */
+        forget_partial(l, NULL); /* #1354 */
         refresh_discovered(l);
         if (scan_paths(l, hex, out_path, out_path_cap)) {
             fputs("[lcsas-restore] found the disc; continuing.\n",
                   l->prompt_out);
             return 0;
         }
-        print_still_not_found(l);
+        print_still_not_found(l, hex);
     }
 }
 

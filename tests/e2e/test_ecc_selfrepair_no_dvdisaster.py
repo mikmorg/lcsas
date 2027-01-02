@@ -714,6 +714,42 @@ def test_map_repairs_past_crc_only_capacity(
     assert img.read_bytes() == original
 
 
+@pytest.mark.parametrize("with_map", [False, True], ids=["zeros", "map"])
+def test_fix_goes_on_after_a_crc_sector_is_repaired(
+    ecc_tools: tuple[Path, Path], images: dict[bool, bytes], tmp_path: Path,
+    with_map: bool,
+) -> None:
+    """#1354: one run of fix repairs all that can be repaired.  The CRC
+    sector at position 0 is lost, and at position 1, whose data it
+    covers, one data sector and 169 of the 170 parity sectors.  While
+    the CRC sector is lost every data sector of position 1 is suspect,
+    past the parity; once it is repaired only one is, and position 1
+    needs exactly its 170 roots.  fix stopped after the first step, and
+    a second run was needed.  With a map the lost parity sectors hold
+    garbage, which only the map tells: it counts in the second round
+    too."""
+    _, ecc = ecc_tools
+    img = tmp_path / "disc.img"
+    original = images[False]
+    img.write_bytes(original)
+    parity = [255 + k * 3 + 1 for k in range(169)]
+    _zero_sectors(img, [FIRST_CRC, 0 * 3 + 1])
+    args = [str(ecc), "fix", str(img)]
+    if with_map:
+        _garble_sectors(img, parity)
+        mapfile = tmp_path / "disc.map"
+        _ddrescue_map(mapfile, [FIRST_CRC, 0 * 3 + 1, *parity],
+                      len(original) // SECTOR)
+        args += ["--map", str(mapfile)]
+    else:
+        _zero_sectors(img, parity)
+    r = subprocess.run(args, capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert r.stdout.startswith("REPAIRED: "), r.stdout
+    assert "-- 171 sector(s) reconstructed" in r.stdout, r.stdout
+    assert img.read_bytes() == original, "repair was not byte-identical"
+
+
 @pytest.mark.parametrize(
     "text",
     [

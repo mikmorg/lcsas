@@ -152,7 +152,8 @@ The question is a box that names the disc:
     every 2 seconds while it waits, so a disc that mounts by itself is
     found without ENTER.  Windows always waits for ENTER.
   * Each new disc is named by the label in its volume_info.json, so a
-    wrong disc is plain to see.
+    wrong disc is plain to see.  When the disc the box asks for is in
+    but the pack cannot be read from it, a line says that.
   * The box says to take the META disc out only while it is still in.
 
 Copies and damage:
@@ -183,7 +184,14 @@ packs of the set it restores.
   * A cache in the tools folder is deleted with it.  A folder you named
     yourself stays.
   * A copy is written under another name first and given its own name
-    when it is complete, so a stopped copy is never used.
+    when it is complete and on the disk, so a stopped copy is never
+    used, also after a power cut.
+  * A copy in the cache that turns out to be damaged is set aside for
+    that file, and is copied again when a disc with that pack is in a
+    drive.
+  * A disc whose copy stopped partway is read where it is.  Tier 1
+    copies the rest when the disc is put in again or ENTER is pressed;
+    the Python reader tries a pack that would not copy again at ENTER.
 
 ────────────────────────────────────────────────────────────────────
 RUSTIC AND RESTIC: PUTTING THE SET TOGETHER

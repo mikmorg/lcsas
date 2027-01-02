@@ -439,8 +439,8 @@ believed only with two roots spare over the erasures: with none, the
 decoder "succeeds" whatever is wrong and changes nothing it was not
 told about; with two, it finds any one damaged sector nothing flagged.
 With fewer spare, every data sector the damaged CRC sector covered
-stays counted as damaged.  This is a verdict for the count; `fix` does
-not rely on it (§5.2).
+stays counted as damaged.  `fix` takes the sectors counted here as
+erasures, but writes nothing on this verdict alone (§5.2).
 
 `lcsas-ecc` exit codes (see `main.c`):
 
@@ -501,7 +501,17 @@ sector lost say, nothing is written.
 The repaired copy is then verified again, as a consistency check (it
 cannot see a wrong decode, which is a valid codeword): a sector it
 flags outside the positions left alone stops the whole repair, nothing
-is written, and `fix` exits 3.  When some positions failed, `fix` prints
+is written, and `fix` exits 3.
+
+When some positions failed and others were repaired, `fix` repairs
+again with what this second look found, until a round repairs nothing
+(#1354).  While a CRC sector is damaged, all the data sectors it covers
+can count as damaged, at the next position, more than the parity there
+can repair; once the CRC sector is repaired, only those that are really
+damaged do.  The read-error map still counts at the positions left
+alone.  Each round leaves fewer positions than the one before.
+
+When some positions failed in the end, `fix` prints
 `PARTLY REPAIRED: <image> -- N sector(s) reconstructed, M still
 damaged`, replaces the image as a full repair does (every sector it
 changed is confirmed, every other byte is as it was), and exits 1.

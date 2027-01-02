@@ -26,6 +26,7 @@ import tempfile
 import urllib.parse
 from collections.abc import Callable, Iterable
 from pathlib import Path
+from typing import BinaryIO
 
 # #1065: sqlite3 needs CPython's optional _sqlite3 module, which a
 # Python built from source may lack.  The reader uses it only to name
@@ -67,8 +68,6 @@ _DRAIN_MARGIN_MAX = 1024 * _MIB
 #: but no more often than every 16 MiB and no less than every 256 MiB.
 _DRAIN_STEP_MIN = 16 * _MIB
 _DRAIN_STEP_MAX = 256 * _MIB
-#: A one-time note when the cache holds more than this.
-_DRAIN_BIG_CACHE = 1024 * _MIB
 
 #: Exit code for "the reader typed q at the disc prompt (or its input
 #: ended there)".  The same as tier 1's EXIT_READER_QUIT: sysexits.h
@@ -161,6 +160,24 @@ def _ds_write(text: str) -> None:
 
 
 # ── The filesystem, as the disc search sees it (#885) ────────────
+
+
+#: fsync's errors that mean "this file system cannot do that" (EBADF:
+#: what Windows says for any of them).
+_NO_FLUSH_ERRNOS = frozenset({
+    errno.EINVAL, errno.ENOSYS, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EBADF,
+})
+
+
+def _ds_flush(f: BinaryIO) -> None:
+    """Wait until what was written to *f* is on the disk (tier 1:
+    lcsas_flush_fd).  Raises OSError when the disk would not take it."""
+    f.flush()
+    try:
+        os.fsync(f.fileno())
+    except OSError as exc:
+        if exc.errno not in _NO_FLUSH_ERRNOS:
+            raise
 
 
 class _DiscFs:
@@ -288,14 +305,6 @@ class _DiscFs:
         except OSError:
             return None
 
-    def tree_bytes(self, path: Path) -> int:
-        """Total size of the files below *path*; what cannot be looked
-        at counts as nothing."""
-        try:
-            return self._tree_bytes(path)
-        except OSError:
-            return 0
-
     def make_dirs(self, path: Path) -> OSError | None:
         """Make folder *path* and its parents; the error if that fails."""
         try:
@@ -374,7 +383,8 @@ class _DiscFs:
     def _copy(
         self, src: Path, dst: Path, pack_id: str, tick: Callable[[int], None],
     ) -> bool:
-        """Written to ``<dst>.part`` and renamed once complete, so a
+        """Written to ``<dst>.part`` and renamed once complete and on
+        the disk (#1354: a power cut can damage what is not), so a
         scratched disc, a full drive or a killed run never leaves a
         short pack that the cache would trust from then on.  False (and
         nothing kept) when the bytes read do not hash to *pack_id*."""
@@ -390,6 +400,7 @@ class _DiscFs:
                     digest.update(chunk)
                     fout.write(chunk)
                     tick(len(chunk))
+                _ds_flush(fout)
             if digest.hexdigest() != pack_id:
                 part.unlink(missing_ok=True)
                 return False
@@ -403,15 +414,6 @@ class _DiscFs:
     def _disk_usage(self, path: Path) -> tuple[int, int]:
         usage = shutil.disk_usage(path)
         return usage.free, usage.total
-
-    def _tree_bytes(self, path: Path) -> int:
-        used = 0
-        with contextlib.suppress(OSError):
-            for dirpath, _dirs, files in os.walk(path):
-                for f in files:
-                    with contextlib.suppress(OSError):
-                        used += os.stat(os.path.join(dirpath, f)).st_size
-        return used
 
     def _makedirs(self, path: Path) -> None:
         path.mkdir(parents=True, exist_ok=True)
@@ -555,7 +557,12 @@ class DiscSearch:
         self._drain_refused: set[tuple[str, int, int, int]] = set()
         # Packs that could not be copied (read error, wrong bytes): not
         # tried again, so a scratched pack is not re-read for each blob.
+        # Until ENTER at the prompt (#1354): the disc may be clean now.
         self._drain_failed: set[str] = set()
+        # #1354: the copies in the cache that did not serve a blob (a
+        # power cut can damage them).  True: copied again, once, when a
+        # disc with the pack is in a drive.  Tier 1: bad_copies.
+        self._bad_copies: dict[str, bool] = {}
         self._drain_warned: set[str] = set()
         if pack_cache is not None and str(pack_cache):
             err = self._fs.make_dirs(pack_cache)
@@ -876,8 +883,10 @@ class DiscSearch:
             if name not in wanted or name in self._drain_failed:
                 return
             # Already in the cache.  A copy that cannot be looked at
-            # counts as missing, and is copied again.
-            if self._fs.stat(cache / "data" / name[:2] / name) is not None:
+            # counts as missing, and is copied again, as a bad one is.
+            copy = cache / "data" / name[:2] / name
+            if (self._fs.stat(copy) is not None
+                    and not self._bad_copies.get(str(copy))):
                 return
             st = self._fs.stat(path)
             if st is not None and stat.S_ISREG(st.st_mode):
@@ -915,7 +924,6 @@ class DiscSearch:
         need = sum(size for _path, _pid, size in todo)
         name = self._disc_name(data_dir.parent)
         cache = self._pack_cache
-        self._note_big_cache(cache)
         usage = self._fs.free_bytes(cache)
         if usage is not None and not _drain_fits(usage[0], usage[1], need):
             self._drain_refused.add(key)
@@ -953,6 +961,9 @@ class DiscSearch:
         for src, pid, _size in todo:
             dst = cache / "data" / pid[:2] / pid
             outcome, exc = self._fs.copy_checked(src, dst, pid, tick)
+            if outcome == "ok" and self._bad_copies.get(str(dst)):
+                self._bad_copies[str(dst)] = False
+                self._unreadable.discard(str(dst))
             if outcome == "cache_full":
                 # The cache's drive is full or read-only: stop.
                 self._drain_refused.add(key)
@@ -971,17 +982,6 @@ class DiscSearch:
                           "its id; not copied to the cache.")
         self._log(f"copied {_mb_ceil(progress['done'])} of {_mb_ceil(need)} MB "
                   f"from disc {name} to the cache.")
-
-    def _note_big_cache(self, cache: Path) -> None:
-        """Say once when the cache holds more than 1 GiB (tier 1 too)."""
-        if "big" in self._drain_warned:
-            return
-        used = self._fs.tree_bytes(cache / "data")
-        if used > _DRAIN_BIG_CACHE:
-            self._drain_warned.add("big")
-            self._log(f"WARNING: pack cache at {cache} is "
-                      f"{used / 1e9:.1f} GB; set LCSAS_PACK_CACHE_DIR= "
-                      "(empty) to disable further copies if disk is tight.")
 
     # Sentinels returned by _lookup_volume_labels to disambiguate the
     # three catalog states the framed prompt needs to print, mirroring
@@ -1644,13 +1644,16 @@ class DiscSearch:
             # disc may have been reseated (tier 1: forget_unreadable).
             self._unreadable.clear()
             self._no_access.clear()
+            # #1354: and a pack that could not be copied is copied again
+            # (tier 1: forget_partial).
+            self._drain_failed.clear()
             # #602: copy whatever disc is in now, asked for or not.
             self._drain_visible_discs()
             hit = self._scan_pack_search_paths(pack_id)
             if hit is not None:
                 self._prompt_out("[lcsas-restore] found the disc; continuing.\n")
                 return hit
-            self._prompt_out(self._still_not_found())
+            self._prompt_out(self._still_not_found(offered))
 
         raise self._gave_up(not_found)
 
@@ -1696,6 +1699,7 @@ class DiscSearch:
                         raise data
                     self._unreadable.add(str(pack_path))
                     self._unreadable_packs.add(pack_id)
+                    self._note_bad_copy(pack_path)
                     self._log(f"cannot read {pack_path} "
                               f"({data.strerror or data}); "
                               "looking for another copy.")
@@ -1725,6 +1729,7 @@ class DiscSearch:
         """#1072: the copy at *pack_path* failed authentication: not
         chosen again for this blob, nor its disc asked for."""
         self._damaged.add(str(pack_path))
+        self._note_bad_copy(pack_path)
         root = self._copy_roots.get(str(pack_path))
         label = self._disc_label(root) if root is not None else None
         if label and label not in self._damaged_labels:
@@ -1734,6 +1739,13 @@ class DiscSearch:
         if not self.quiet_set_aside:
             self._prompt_out(f"[lcsas-restore] the copy at {pack_path} is "
                              "damaged; looking for another copy.\n")
+
+    def _note_bad_copy(self, pack_path: Path) -> None:
+        """#1354: a copy in the cache that did not serve a blob is copied
+        again when its disc is seen.  It is not deleted now: the rest of
+        it may be good, and its disc may be gone (tier 1: set_aside)."""
+        if self._pack_cache is not None and self._pack_cache in pack_path.parents:
+            self._bad_copies.setdefault(str(pack_path), True)
 
     def pack_was_unreadable(self, pack_id: str) -> bool:
         """Was a copy of *pack_id* found but not readable this run (#909)?"""
@@ -1762,12 +1774,20 @@ class DiscSearch:
         searching": those still there (a disc taken out is not)."""
         return [r for r in self._all_roots() if self._fs.is_dir(r)]
 
-    def _still_not_found(self) -> str:
+    def _still_not_found(self, offered: list[str]) -> str:
         """#1008: the line after a wrong disc, naming each disc the box
-        lists by its label (tier 1: print_still_not_found)."""
+        lists by its label (tier 1: print_still_not_found).  #1354: a
+        disc the box asked for (*offered*) is the right one, but the
+        pack cannot be read from it: the line says that."""
         self._refresh_discovered()
         labels = [lbl for lbl in map(self._disc_label, self._present_roots())
                   if lbl]
+        for lbl in labels:
+            if lbl in offered:
+                return (f"(still not found -- disc {lbl} is in the drive, but "
+                        "the data of this file cannot be read from it: clean "
+                        "the disc and press ENTER, try another disc that has "
+                        "it, or type 's')\n")
         if not labels:
             return "(still not found -- check the disc label and try again)\n"
         if len(labels) == 1:

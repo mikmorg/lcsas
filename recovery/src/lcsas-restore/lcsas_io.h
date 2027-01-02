@@ -38,6 +38,15 @@ int lcsas_pread_exact(int fd, void *buf, size_t len, long long off);
 int lcsas_write_exact(int fd, const void *buf, size_t len);
 
 /*
+ * Issue #1354 -- wait until what was written to fd is on the disk, so
+ * that a power cut cannot take it away.  A file system that cannot do
+ * this (some network and virtual ones) counts as success: nothing more
+ * can be done there.  Returns 0, or -1 with errno set: a late ENOSPC or
+ * EDQUOT, or EIO for a disk that fails.
+ */
+int lcsas_flush_fd(int fd);
+
+/*
  * Create (or overwrite) a regular file for writing.  On POSIX the
  * file is created 0600 and `mode` is ignored: the caller applies the
  * node's final mode after the content is written (#655), so a file
@@ -66,9 +75,9 @@ int lcsas_replace_file(const char *from, const char *to, unsigned int mode);
 /*
  * Issue #784 -- what is at `path` now, without following a symlink in
  * its last component: LCSAS_ENTRY_NONE (nothing, or it cannot be
- * looked at), _DIR (a real folder), _LINK (a symlink; on Windows any
- * reparse point: symlink, junction, mount point), _FILE (a regular
- * file) or _OTHER (a pipe, socket or device).
+ * looked at), _DIR (a real folder), _LINK (a symlink; on Windows a
+ * symlink, junction or mount point, see lcsas_reparse_is_link), _FILE
+ * (a regular file) or _OTHER (a pipe, socket or device).
  */
 #define LCSAS_ENTRY_NONE  0
 #define LCSAS_ENTRY_DIR   1
@@ -76,6 +85,24 @@ int lcsas_replace_file(const char *from, const char *to, unsigned int mode);
 #define LCSAS_ENTRY_FILE  3
 #define LCSAS_ENTRY_OTHER 4
 int lcsas_entry_kind(const char *path);
+
+/*
+ * Issue #1354 -- is a Windows reparse point with this tag a link?  Yes
+ * when the tag says "name surrogate" (bit 0x20000000: it stands for
+ * another place, as a symlink, a junction and a mount point do), or
+ * when the tag is not known (0).  OneDrive marks its own files and
+ * folders with reparse points that are not links: what is in them is
+ * really there.  Portable, and tested on any system.
+ */
+int lcsas_reparse_is_link(unsigned long tag);
+
+/*
+ * Issue #1354 -- LCSAS_PATH_START on Windows (posix_compat.h): the index
+ * in `p` of the first name that mkdir can make.  That is past a drive
+ * ("C:" or "C:\"), past "\\server\share\", and 1 for any other path.
+ * Portable, and tested on any system.
+ */
+size_t lcsas_win_path_start(const char *p);
 
 /*
  * Create directory `path` and all parents (mode 0700).  Returns 0 on

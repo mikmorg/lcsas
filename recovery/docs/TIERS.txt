@@ -123,8 +123,8 @@ WHERE RUSTIC AND RESTIC WRITE
 
 On a damaged pack restic exits 1, but leaves the files it could not
 finish at their names, with holes, and with the right size and date.
-Tiers 1 and 3 keep a file with the right size and date unread, so a
-later tier or run would take such a file for a finished one.  So
+Tiers 1 and 3 keep a large file with the right size and date unread, so
+a later tier or run would take such a file for a finished one.  So
 restore.sh has rustic and restic write into LCSAS_NOT_FINISHED/files
 in the restore folder, and moves the files into place (a rename, no
 copy) only when the program exits 0.  When it fails or is stopped,

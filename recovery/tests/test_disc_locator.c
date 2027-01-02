@@ -1519,6 +1519,328 @@ test_box_texts_966(const char *tmpdir)
     return f;
 }
 
+/* The tables a prompt looks a pack's discs up in. */
+#define DISCS_SCHEMA_1354 \
+    "CREATE TABLE schema_version (version INTEGER);" \
+    "INSERT INTO schema_version VALUES (10);" \
+    "CREATE TABLE packs (pack_id INTEGER PRIMARY KEY, sha256 TEXT," \
+    "  size_bytes INTEGER, repo_id TEXT);" \
+    "CREATE TABLE volumes (volume_id INTEGER PRIMARY KEY, label TEXT," \
+    "  uuid TEXT, media_type TEXT, status TEXT);" \
+    "CREATE TABLE volume_packs (volume_id INTEGER, pack_id INTEGER);"
+
+/*
+ * #1354: 's' is remembered for every disc.  Ten packs, each on eight
+ * discs of its own: ten boxes, 80 labels, and no box for a pack asked
+ * for again (64 labels were remembered).
+ */
+static int
+test_many_skips_1354(const char *tmpdir)
+{
+    static char sql[32768];
+    char cat_path[512];
+    char hex[65];
+    unsigned char id[32];
+    const char *search[1];
+    lcsas_disc_locator l;
+    lcsas_catalog *cat;
+    FILE *in;
+    FILE *out;
+    int pfd[2];
+    int boxes = 0;
+    int bad = 0;
+    int k, j;
+
+    search[0] = tmpdir;
+    strcpy(sql, DISCS_SCHEMA_1354);
+    for (k = 0; k < 10; k++) {
+        memset(id, 0xa0 + k, sizeof id);
+        lcsas_hex_encode(id, 32, hex);
+        hex[64] = '\0';
+        sprintf(sql + strlen(sql),
+                "INSERT INTO packs VALUES(%d, '%s', 10, 'r');", k, hex);
+        for (j = k * 8; j < k * 8 + 8; j++) {
+            sprintf(sql + strlen(sql),
+                    "INSERT INTO volumes VALUES(%d, 'MANY_%04d', 'u%d', "
+                    "'BD25', 'VERIFIED');"
+                    "INSERT INTO volume_packs VALUES(%d, %d);",
+                    j, j, j, j, k);
+        }
+    }
+    snprintf(cat_path, sizeof cat_path, "%s/many_catalog.db", tmpdir);
+    if (make_catalog(cat_path, sql) != 0
+            || (cat = lcsas_catalog_open(cat_path)) == NULL) {
+        fprintf(stderr, "FAIL 1354 skips: catalog\n");
+        return 1;
+    }
+    out = tmpfile();
+    if (!out || pipe(pfd) != 0) {
+        fprintf(stderr, "FAIL 1354 skips: setup\n");
+        if (out) fclose(out);
+        lcsas_catalog_close(cat);
+        return 1;
+    }
+    for (k = 0; k < 10; k++) {
+        if (write(pfd[1], "s\n", 2) != 2) { /* input ends early: q */ }
+    }
+    close(pfd[1]);
+    in = fdopen(pfd[0], "r");
+    lcsas_disc_locator_init(&l, search, 1, cat, 1);
+    lcsas_disc_locator_set_auto_mount(&l, 0);
+    if (in) l.prompt_in = in;
+    l.prompt_out = out;
+    for (k = 0; k < 20; k++) {      /* each pack twice */
+        memset(id, 0xa0 + k % 10, sizeof id);
+        if (locate_with_answers(&l, tmpdir, id, &boxes) != -1) bad++;
+    }
+    if (bad || boxes != 10 || l.reader_quit || l.n_skipped != 80) {
+        fprintf(stderr, "FAIL 1354 skips: %d boxes, %lu labels, quit %d\n",
+                boxes, (unsigned long)l.n_skipped, l.reader_quit);
+        bad++;
+    }
+    lcsas_disc_locator_free(&l);
+    if (in) fclose(in); else close(pfd[0]);
+    fclose(out);
+    lcsas_catalog_close(cat);
+    return bad;
+}
+
+/*
+ * #1354: the disc the box asks for is in the drive, but the pack cannot
+ * be read from it: ENTER gets a line that says so, and nothing about
+ * the label.
+ */
+static int
+test_right_disc_unreadable_1354(const char *tmpdir)
+{
+    char sql[2048];
+    char cat_path[512];
+    char disc[512];
+    unsigned char id[32];
+    const char *search[1];
+    lcsas_disc_locator l;
+    lcsas_catalog *cat;
+    FILE *in;
+    FILE *out;
+    int pfd[2];
+    int boxes = 0;
+    int bad = 0;
+
+    memset(id, 0xb1, sizeof id);
+    make_labelled_disc(tmpdir, "right_disc", "{\"label\": \"RIGHT_0001\"}");
+    snprintf(disc, sizeof disc, "%s/right_disc", tmpdir);
+    search[0] = disc;
+    snprintf(sql, sizeof sql, "%s"
+             "INSERT INTO packs VALUES(1, '%s', 10, 'r');"
+             "INSERT INTO volumes VALUES(1, 'RIGHT_0001', 'u1', 'BD25', "
+             "'VERIFIED');"
+             "INSERT INTO volume_packs VALUES(1, 1);", DISCS_SCHEMA_1354,
+             "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1");
+    snprintf(cat_path, sizeof cat_path, "%s/right_catalog.db", tmpdir);
+    if (make_catalog(cat_path, sql) != 0
+            || (cat = lcsas_catalog_open(cat_path)) == NULL) {
+        fprintf(stderr, "FAIL 1354 right disc: catalog\n");
+        return 1;
+    }
+    out = tmpfile();
+    if (!out || pipe(pfd) != 0) {
+        fprintf(stderr, "FAIL 1354 right disc: setup\n");
+        if (out) fclose(out);
+        lcsas_catalog_close(cat);
+        return 1;
+    }
+    if (write(pfd[1], "\nq\n", 3) != 3) { /* input ends early: q */ }
+    close(pfd[1]);
+    in = fdopen(pfd[0], "r");
+    lcsas_disc_locator_init(&l, search, 1, cat, 1);
+    lcsas_disc_locator_set_auto_mount(&l, 0);
+    if (in) l.prompt_in = in;
+    l.prompt_out = out;
+    if (locate_with_answers(&l, tmpdir, id, &boxes) != -1 || boxes != 2
+            || count_lines_with(out,
+                   "(still not found -- disc RIGHT_0001 is in the drive, but "
+                   "the data of this file cannot be read from it: clean the "
+                   "disc and press ENTER, try another disc that has it, or "
+                   "type 's')") != 1
+            || count_lines_with(out, "check the disc label") != 0) {
+        fprintf(stderr, "FAIL 1354 right disc: the line after ENTER\n");
+        bad++;
+    }
+    lcsas_disc_locator_free(&l);
+    if (in) fclose(in); else close(pfd[0]);
+    fclose(out);
+    lcsas_catalog_close(cat);
+    return bad;
+}
+
+/* 1 when the file at `path` holds exactly `want`. */
+static int
+holds(const char *path, const char *want)
+{
+    char buf[256];
+    size_t n;
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    n = fread(buf, 1, sizeof buf, f);
+    fclose(f);
+    return n == strlen(want) && memcmp(buf, want, n) == 0;
+}
+
+/*
+ * #1354: a copy in the pack cache that a power cut damaged is set aside
+ * for the blob, and is copied again as soon as its disc is in a drive:
+ * the next lookup gets it from the cache, and walks no disc.
+ */
+static int
+test_bad_cache_copy_1354(const char *tmpdir)
+{
+    const char *text = "a pack of the 1354 cache disc";
+    char root[1024], cache[1024], h[65], p[1200], found[4096], rm[2200];
+    unsigned char id[32];
+    const char *search[1];
+    lcsas_disc_locator l;
+    unsigned long walks;
+    int bad = 0, k, rc, saved;
+    FILE *err;
+
+    snprintf(root, sizeof root, "%s_1354disc", tmpdir);
+    snprintf(cache, sizeof cache, "%s/lcsas_dl_1354_%ld",
+             roomy_base(), (long)getpid());
+    mkdir_recursive(cache);
+    write_real_pack(root, text, h);
+    lcsas_hex_decode(h, 32, id);
+    snprintf(p, sizeof p, "%s/data/%c%c/%s", cache, h[0], h[1], h);
+    search[0] = root;
+    lcsas_disc_locator_init(&l, search, 1, NULL, 0);
+    lcsas_disc_locator_set_cache_dir(&l, cache);
+    err = capture_stderr_begin(&saved);
+    rc = lcsas_disc_locate_pack(&l, id, found, sizeof found);
+    k = holds(p, text);
+    /* What the power cut left; the reader sets it aside (twice: for two
+     * blobs).  Its disc's own copy is read for this blob. */
+    write_pack(p, "");
+    rc |= lcsas_disc_locator_reject_copy(&l, p);
+    rc |= lcsas_disc_locator_reject_copy(&l, p);
+    rc |= lcsas_disc_locate_pack(&l, id, found, sizeof found);
+    capture_stderr_end(saved);
+    if (err) fclose(err);
+    if (rc != 0 || !k || l.n_bad_copies != 1
+            || strncmp(found, root, strlen(root)) != 0) {
+        fprintf(stderr, "FAIL 1354 cache: rc %d, cached %d, %lu bad, %s\n",
+                rc, k, (unsigned long)l.n_bad_copies, found);
+        bad++;
+    }
+    if (!holds(p, text)) {
+        fprintf(stderr, "FAIL 1354 cache: the bad copy was not replaced\n");
+        bad++;
+    }
+    lcsas_disc_locator_clear_rejected(&l);
+    walks = l.drain_walks;
+    for (k = 0; k < 10; k++) {
+        rc |= lcsas_disc_locate_pack(&l, id, found, sizeof found);
+    }
+    if (rc != 0 || strcmp(found, p) != 0 || l.drain_walks != walks) {
+        fprintf(stderr, "FAIL 1354 cache: then rc %d, %s, %lu walks\n", rc,
+                found, l.drain_walks - walks);
+        bad++;
+    }
+    lcsas_disc_locator_free(&l);
+    snprintf(rm, sizeof rm, "rm -rf %s %s", root, cache);
+    (void)system(rm);
+    return bad;
+}
+
+/*
+ * #1354: a disc whose copy into the cache stopped partway (here pack B:
+ * a file is in the way in the cache) is not copied again by itself
+ * (#786), but is when it is put in again, though it is the same disc.
+ * ENTER at the prompt forgets it too.
+ */
+static int
+test_partial_copy_again_1354(const char *tmpdir)
+{
+    char parent[900], disc[1024], away[1024], cache[1024], block[1200];
+    char ha[65], hb[65], pb[1400], found[4096], rm[4400];
+    unsigned char ida[32], idb[32], none[32];
+    const char *parents[1];
+    const char *search[1];
+    lcsas_disc_locator l;
+    int bad = 0, rc, saved, pfd[2];
+    struct stat st;
+    FILE *err;
+    FILE *in;
+    FILE *out;
+
+    snprintf(parent, sizeof parent, "%s_1354mnt", tmpdir);
+    snprintf(disc, sizeof disc, "%s/D", parent);
+    snprintf(away, sizeof away, "%s_1354away", tmpdir);
+    snprintf(cache, sizeof cache, "%s/lcsas_dl_1354b_%ld",
+             roomy_base(), (long)getpid());
+    write_real_pack(disc, "pack A of the 1354 disc", ha);
+    write_real_pack(disc, "pack B of the 1354 disc", hb);
+    make_labelled_disc(parent, "D", "{\"label\": \"PARTIAL_0001\"}");
+    snprintf(block, sizeof block, "%s/data", cache);
+    mkdir_recursive(block);
+    snprintf(block, sizeof block, "%s/data/%c%c", cache, hb[0], hb[1]);
+    write_pack(block, "a file where a folder should be");
+    snprintf(pb, sizeof pb, "%s/%s", block, hb);
+    lcsas_hex_decode(ha, 32, ida);
+    lcsas_hex_decode(hb, 32, idb);
+    parents[0] = parent;
+    err = capture_stderr_begin(&saved);
+    lcsas_disc_locator_init(&l, NULL, 0, NULL, 0);
+    lcsas_disc_locator_set_mount_parents(&l, parents, 1);
+    lcsas_disc_locator_set_cache_dir(&l, cache);
+    rc = lcsas_disc_locate_pack(&l, ida, found, sizeof found);
+    if (rc != 0 || l.n_drain_skips != 1) bad = 1;
+    /* Nothing is in the way now: still not tried again by itself. */
+    unlink(block);
+    rc = lcsas_disc_locate_pack(&l, idb, found, sizeof found);
+    if (rc != 0 || stat(pb, &st) == 0) bad |= 2;
+    /* Out, and in again. */
+    if (rename(disc, away) != 0) bad |= 4;
+    if (lcsas_disc_locate_pack(&l, idb, found, sizeof found) != -1) bad |= 4;
+    if (rename(away, disc) != 0) bad |= 4;
+    rc = lcsas_disc_locate_pack(&l, idb, found, sizeof found);
+    if (rc != 0 || strcmp(found, pb) != 0 || l.n_drain_skips != 0) bad |= 8;
+    lcsas_disc_locator_free(&l);
+
+    /* ENTER: pack B's copy cannot be made again; the disc is a search
+     * path, so it is never "put in". */
+    snprintf(rm, sizeof rm, "rm -rf %s", block);
+    (void)system(rm);
+    write_pack(block, "a file where a folder should be");
+    memset(none, 0xc7, sizeof none);
+    search[0] = disc;
+    out = tmpfile();
+    if (!out || pipe(pfd) != 0) {
+        bad |= 16;
+        if (out) fclose(out);
+    } else {
+        if (write(pfd[1], "\nq\n", 3) != 3) { /* input ends early: q */ }
+        close(pfd[1]);
+        in = fdopen(pfd[0], "r");
+        lcsas_disc_locator_init(&l, search, 1, NULL, 1);
+        lcsas_disc_locator_set_auto_mount(&l, 0);
+        lcsas_disc_locator_set_cache_dir(&l, cache);
+        if (in) l.prompt_in = in;
+        l.prompt_out = out;
+        rc = lcsas_disc_locate_pack(&l, idb, found, sizeof found);
+        if (rc != 0 || l.n_drain_skips != 1) bad |= 32;
+        rc = lcsas_disc_locate_pack(&l, none, found, sizeof found);
+        if (rc != -1 || l.n_drain_skips != 0) bad |= 64;
+        lcsas_disc_locator_free(&l);
+        if (in) fclose(in); else close(pfd[0]);
+        fclose(out);
+    }
+    capture_stderr_end(saved);
+    if (err) fclose(err);
+    if (bad) fprintf(stderr, "FAIL 1354 partial copy: %d\n", bad);
+    snprintf(rm, sizeof rm, "rm -rf %s %s %s", parent, away, cache);
+    (void)system(rm);
+    return bad != 0;
+}
+
 int
 main(void)
 {
@@ -2355,17 +2677,18 @@ main(void)
         }
     }
 
-    /* >1 GiB cache soft warning: a SPARSE 2 GiB file pre-seeded in
-     * the cache's data/ tree makes cache_bytes_used exceed 1 GiB, so
-     * the next drain fires the single-shot size warning
-     * (disc_locator.c lines 585-591).  Sparse -> near-zero real disk.
-     * Skips (without failing) if the filesystem refuses ftruncate. */
+    /* #1354: a large cache is normal, and no warning is printed about
+     * it (one over 1 GiB said to turn the cache off).  A SPARSE 2 GiB
+     * file in the cache: near-zero real disk.  Skips (without failing)
+     * if the filesystem refuses ftruncate. */
     {
         char cache_dir[1024];
         char sp[1024];
         const char *search[] = { tmpdir };
         int fd;
         int seeded = 0;
+        int saved;
+        FILE *err;
         snprintf(cache_dir, sizeof cache_dir,
                  "%s/lcsas_dl_bigcache_%ld", roomy_base(), (long)getpid());
         snprintf(sp, sizeof sp, "%s/data/aa", cache_dir);
@@ -2379,11 +2702,21 @@ main(void)
         if (!seeded) {
             fprintf(stderr,
                     "[info] cannot create 2 GiB sparse file at %s; "
-                    "skipping >1GiB cache-warn test\n", sp);
+                    "skipping the large cache test\n", sp);
         } else {
             lcsas_disc_locator_init(&l, search, 1, NULL, 0);
             lcsas_disc_locator_set_cache_dir(&l, cache_dir);
+            err = capture_stderr_begin(&saved);
             rc = lcsas_disc_locate_pack(&l, pack_id, found, sizeof found);
+            capture_stderr_end(saved);
+            if (err) {
+                if (count_lines_with(err, "WARNING: pack cache") != 0) {
+                    fprintf(stderr, "FAIL 1354: a warning about the size of "
+                                    "the cache\n");
+                    fails++;
+                }
+                fclose(err);
+            }
             if (rc != 0) {
                 fprintf(stderr,
                         "FAIL: locate with oversized cache rc=%d\n", rc);
@@ -3892,6 +4225,10 @@ main(void)
     fails += test_newer_than_hint(tmpdir);
     fails += test_box_texts_966(tmpdir);
     fails += test_older_disc_of_this_archive_1043(tmpdir);
+    fails += test_many_skips_1354(tmpdir);
+    fails += test_right_disc_unreadable_1354(tmpdir);
+    fails += test_bad_cache_copy_1354(tmpdir);
+    fails += test_partial_copy_again_1354(tmpdir);
 
     /* Cleanup tmpdir. */
     {

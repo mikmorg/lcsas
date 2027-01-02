@@ -117,9 +117,8 @@
 #  define lseek(fd, off, w)  _lseeki64((fd), (off), (w))
 #  define symlink(t, l)      (errno = EPERM, -1)
 #  define chmod(p, m)        ((void)(p), (void)(m), 0)
-#  ifndef fsync
-#    define fsync(fd)        _commit(fd)
-#  endif
+#  undef  fileno
+#  define fileno(f)          _fileno(f)
 
 #else  /* POSIX */
 
@@ -149,15 +148,14 @@
  *   LCSAS_IS_SEP(c)        a directory separator: '/', and on Windows
  *                          '\' as well.
  *   LCSAS_PATH_START(p)    the index to start looking for separators:
- *                          past a leading drive ("C:" or "C:\") on
- *                          Windows, so "C:" itself is never made.
+ *                          past a leading drive ("C:" or "C:\") or
+ *                          "\\server\share\" on Windows: neither can be
+ *                          made (lcsas_win_path_start, lcsas_io.h).
  *   LCSAS_PATH_NCMP(a,b,n) compare n bytes of two paths; Windows paths
  *                          ignore case.  Needs <string.h>. */
 #ifdef _WIN32
 #  define LCSAS_IS_SEP(c)          ((c) == '/' || (c) == '\\')
-#  define LCSAS_PATH_START(p) \
-       (((p)[0] != '\0' && (p)[1] == ':') \
-            ? (LCSAS_IS_SEP((p)[2]) ? 3 : 2) : 1)
+#  define LCSAS_PATH_START(p)      lcsas_win_path_start(p)
 #  define LCSAS_PATH_NCMP(a, b, n) _strnicmp((a), (b), (n))
 #else
 #  define LCSAS_IS_SEP(c)          ((c) == '/')

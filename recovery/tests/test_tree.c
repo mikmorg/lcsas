@@ -55,6 +55,12 @@
  *   - #1079: the FILETIME a Windows build sets, and lcsas_read_file
  *     refuses a file larger than size_t holds (a seam stands in for
  *     a 32-bit system).
+ *   - #1354: a large file is flushed before it gets its name, and an
+ *     error of that is a failed write; a resume reads a small one and
+ *     keeps it only when its data is right; a blob goes out in as few
+ *     writes as its holes allow.  Also the two Windows rules that can be
+ *     checked anywhere: where a folder path starts, and which reparse
+ *     points are links.
  */
 #include "tree.h"
 #include "repo.h"
@@ -74,6 +80,7 @@
 #include <utime.h>
 #include <signal.h>
 #include <sys/resource.h>   /* RLIMIT_FSIZE (#1059, #1060) */
+#include <sys/uio.h>        /* writev (#1354) */
 
 static int fails = 0;
 
@@ -145,6 +152,37 @@ lcsas_repo_read_blob_any(const char *repo_path,
 
 #define TREE_ID \
     "0000000000000000000000000000000000000000000000000000000000000000"
+/* The SHA-256 of "abc", "A\n" and "Z\n": a resume reads a small file and
+ * keeps it only when its blobs hash to their ids (#1354). */
+#define ABC_ID \
+    "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+#define A_ID \
+    "06f961b802bc46ee168555f066d28f4f0e9afdf3f88174c1ee6f9de004fc30a0"
+#define Z_ID \
+    "ec39b67830c0c34d71b0b6bf1d1c424eb7caab9222eb401fdaef044cf2145e9b"
+
+/* #1354: this program's own fsync and write, which the code under test
+ * then calls.  fsync fails `g_sync_fails` times with g_sync_errno. */
+static int g_syncs, g_sync_fails, g_sync_errno;
+int fsync(int fd)
+{
+    (void)fd;
+    g_syncs++;
+    if (g_sync_fails == 0) return 0;
+    g_sync_fails--;
+    errno = g_sync_errno;
+    return -1;
+}
+
+static int g_writes;
+ssize_t write(int fd, const void *buf, size_t len)
+{
+    struct iovec v;
+    v.iov_base = (void *)buf;
+    v.iov_len = len;
+    g_writes++;
+    return writev(fd, &v, 1);
+}
 
 static void rmrf(const char *path)
 {
@@ -268,17 +306,21 @@ static char *tiny_tree_blob(int call, size_t *len_out)
 static const char *g_blobs[8];
 /* #1219: the zero bytes that follow g_blobs[N] in call N's blob. */
 static size_t g_zeros[8];
+/* #1354: every g_punch-th byte of call 1's blob is a zero (0: none). */
+static size_t g_punch;
 
 static char *scripted_blob(int call, size_t *len_out)
 {
     char *blob;
-    size_t len;
+    size_t len, k;
     if (call < 0 || call >= 8 || !g_blobs[call]) return NULL;
     len = strlen(g_blobs[call]);
     blob = (char *)malloc(len + g_zeros[call] + 1);
     if (!blob) return NULL;
     memcpy(blob, g_blobs[call], len);
     memset(blob + len, 0, g_zeros[call] + 1);
+    for (k = g_punch; call == 1 && k > 0 && k < len; k += g_punch)
+        blob[k] = '\0';
     *len_out = len + g_zeros[call];
     return blob;
 }
@@ -486,7 +528,7 @@ static void test_resume_skip_needs_mtime(void)
 {
     /* #661: a same-size file whose mtime differs from the node is not
      * this snapshot's file and must be rewritten; a same-size file
-     * with the node's mtime is skipped (resume). */
+     * with the node's mtime (and, #1354, its content) is skipped. */
     char *target = mktarget();
     char fpath[512], buf[16];
     struct stat st;
@@ -496,9 +538,10 @@ static void test_resume_skip_needs_mtime(void)
     g_blobs[0] = "{\"nodes\":[{\"name\":\"f\",\"type\":\"file\","
                  "\"mode\":420,\"size\":3,"
                  "\"mtime\":\"2020-01-01T00:00:00Z\","
-                 "\"content\":[\"" TREE_ID "\"]}]}";
+                 "\"content\":[\"" ABC_ID "\"]}]}";
     g_blobs[1] = "xyz";
     g_blobs[2] = NULL;
+    g_loc.length = 35;      /* 3 bytes, the IV and the MAC */
 
     write_file(fpath, "abc", 0644);
     ub.actime = ub.modtime = (time_t)1000000000;
@@ -529,6 +572,7 @@ static void test_resume_skip_needs_mtime(void)
         fprintf(stderr, "FAIL skip_mtime: finished file was rewritten\n");
         fails++;
     }
+    g_loc.length = 0;
     rmrf(target);
 }
 
@@ -1395,6 +1439,10 @@ static void test_tree_blob_too_large(void)
 #define FILE_NODE(name, size) \
     "{\"name\":\"" name "\",\"type\":\"file\",\"mode\":420,\"size\":" \
     #size ",\"content\":[\"" TREE_ID "\"]}"
+/* The same with a blob id of its own. */
+#define FILE_NODE_ID(name, size, id) \
+    "{\"name\":\"" name "\",\"type\":\"file\",\"mode\":420,\"size\":" \
+    #size ",\"content\":[\"" id "\"]}"
 
 static int run_scripted_with(const char *target,
                              struct lcsas_disc_locator *locator)
@@ -1674,15 +1722,17 @@ static void test_909_resume_removes_stale_partial(void)
     g_blobs[0] = "{\"nodes\":[{\"name\":\"f\",\"type\":\"file\","
                  "\"mode\":420,\"size\":3,"
                  "\"mtime\":\"2020-01-01T00:00:00Z\","
-                 "\"content\":[\"" TREE_ID "\"]}]}";
+                 "\"content\":[\"" ABC_ID "\"]}]}";
     g_blobs[1] = "xyz";
     g_blobs[2] = NULL;
+    g_loc.length = 35;      /* 3 bytes, the IV and the MAC */
     if (run_scripted(target) != 0) {
         fprintf(stderr, "FAIL 909_resume: rc != 0\n");
         fails++;
     }
     file_is(target, "f", "abc", "909_resume");
     no_partial(target, "f", "909_resume");
+    g_loc.length = 0;
     rmrf(target);
 }
 
@@ -1764,13 +1814,14 @@ static void test_1008_counts(void)
     lcsas_disc_locator loc;
     memset(&loc, 0, sizeof loc);
     loc.last_miss_skipped = 1;
+    g_loc.length = 34;      /* 2 bytes, the IV and the MAC */
     g_blobs[0] = "{\"nodes\":["
-                 FILE_NODE("a", 2) ","
+                 FILE_NODE_ID("a", 2, A_ID) ","
                  "{\"name\":\"sub\",\"type\":\"dir\",\"mode\":493,"
                  "\"subtree\":\"" TREE_ID "\"},"
                  FILE_NODE("b", 2) ","
                  "{\"name\":\"l\",\"type\":\"symlink\",\"linktarget\":\"a\"},"
-                 FILE_NODE("z", 2) "]}";
+                 FILE_NODE_ID("z", 2, Z_ID) "]}";
     g_blobs[1] = "A\n";
     g_blobs[2] = NULL;          /* sub's listing */
     g_blobs[3] = NULL;          /* b's data */
@@ -1810,6 +1861,7 @@ static void test_1008_counts(void)
         fails++;
     }
     memset(g_fail_codes, 0, sizeof g_fail_codes);
+    g_loc.length = 0;
     rmrf(target);
 
     /* A hardlink counts its file's size, or 0 when its node has none:
@@ -2497,7 +2549,7 @@ static void test_1219_resume_by_content(void)
     g_blobs[0] = "{\"nodes\":[{\"name\":\"f\",\"type\":\"file\","
                  "\"mode\":420,\"size\":9,"
                  "\"mtime\":\"2020-01-01T00:00:00Z\","
-                 "\"content\":[\"" TREE_ID "\"]}]}";
+                 "\"content\":[\"" ABC_ID "\"]}]}";
     g_blobs[1] = "xyz";
     g_blobs[2] = NULL;
     for (k = 0; k < 2; k++) {
@@ -3079,6 +3131,192 @@ static void test_1219_no_memory_is_listed(void)
 #endif
 }
 
+/* ── #1354: a power cut; the writes of a blob; Windows paths ───── */
+
+static void test_1354_flush(void)
+{
+    /* big (2000000 bytes) is flushed before it gets its name, small is
+     * not.  A flush the disk refuses is a failed write: big is listed
+     * (EIO) or the walk stops (a full disk), and nothing of it is left.
+     * One that is interrupted is done again; a file system that cannot
+     * flush does not fail the file. */
+    static const struct { int err, rc, syncs; } cases[] = {
+        { 0, 0, 1 },
+        { EIO, LCSAS_TREE_INCOMPLETE, 1 },
+        { ENOSPC, LCSAS_TREE_DISK_FULL, 1 },
+        { EDQUOT, LCSAS_TREE_DISK_FULL, 1 },
+        { EINTR, 0, 2 },
+        { EINVAL, 0, 1 }
+    };
+    char why[128];
+    size_t k;
+    sprintf(why, "the file could not be written: %.60s", strerror(EIO));
+    g_blobs[0] = "{\"nodes\":[" FILE_NODE("big", 2000000) ","
+                 FILE_NODE("small", 2) "]}";
+    g_blobs[1] = "A\n";
+    g_blobs[2] = "Z\n";
+    g_blobs[3] = NULL;
+    g_zeros[1] = 1999998;
+    for (k = 0; k < sizeof cases / sizeof cases[0]; k++) {
+        char *target = mktarget();
+        int rc;
+        g_syncs = 0;
+        g_sync_errno = cases[k].err;
+        g_sync_fails = cases[k].err != 0;
+        rc = run_scripted(target);
+        if (rc != cases[k].rc || g_syncs != cases[k].syncs) {
+            fprintf(stderr, "FAIL 1354_flush: %lu: rc %d, %d flushes\n",
+                    (unsigned long)k, rc, g_syncs);
+            fails++;
+        }
+        if (path_exists(target, "big") != (cases[k].rc == 0)) {
+            fprintf(stderr, "FAIL 1354_flush: %lu: big there: %d\n",
+                    (unsigned long)k, path_exists(target, "big"));
+            fails++;
+        }
+        no_partial(target, "big", "1354_flush");
+        if (rc == LCSAS_TREE_INCOMPLETE) listed(target, "big", why, "1354_flush");
+        if (rc != LCSAS_TREE_DISK_FULL)
+            file_is(target, "small", "Z\n", "1354_flush");
+        rmrf(target);
+    }
+    g_sync_fails = 0;
+    g_zeros[1] = 0;
+}
+
+/* f in `target` with `len` bytes of `text` (then zeros) and the date
+ * the backup has. */
+static void finished_file(const char *target, const char *text, long len)
+{
+    char p[512];
+    struct utimbuf ub;
+    sprintf(p, "%s/f", target);
+    write_file(p, text, 0644);
+    if (truncate(p, (off_t)len) != 0) perror("truncate");
+    ub.actime = ub.modtime = (time_t)1577836800L;
+    (void)utime(p, &ub);
+}
+
+static void test_1354_resume_reads_small(void)
+{
+    /* The size and the date are right each time.  What a power cut left
+     * (other data, zeros) is restored again; the right data is kept,
+     * also of a file of two blobs.  A file of 1 MiB was flushed, and is
+     * kept unread. */
+#define DATED(content) \
+    "{\"nodes\":[{\"name\":\"f\",\"type\":\"file\",\"mode\":420," \
+    "\"size\":3,\"mtime\":\"2020-01-01T00:00:00Z\"," \
+    "\"content\":[" content "]}]}"
+    char *target = mktarget();
+    g_blobs[0] = DATED("\"" ABC_ID "\"");
+    g_blobs[1] = "abc";
+    g_blobs[2] = NULL;
+    g_loc.length = 35;
+    finished_file(target, "xyz", 3);
+    if (run_scripted(target) != 0 || g_call != 2) {
+        fprintf(stderr, "FAIL 1354_resume: other data was kept\n");
+        fails++;
+    }
+    file_is(target, "f", "abc", "1354_resume");
+    finished_file(target, "", 3);
+    if (run_scripted(target) != 0 || g_call != 2) {
+        fprintf(stderr, "FAIL 1354_resume: zeros were kept\n");
+        fails++;
+    }
+    file_is(target, "f", "abc", "1354_resume");
+
+    g_blobs[0] = DATED("\"" A_ID "\",\"" Z_ID "\"");
+    g_loc.length = 34;
+    finished_file(target, "A\nZ\n", 4);
+    if (run_scripted(target) != 0 || g_call != 1) {
+        fprintf(stderr, "FAIL 1354_resume: a good file was read again\n");
+        fails++;
+    }
+
+    g_blobs[0] = DATED("\"" ABC_ID "\"");
+    g_loc.length = 32 + 1048576;
+    finished_file(target, "", 1048576);
+    if (run_scripted(target) != 0 || g_call != 1) {
+        fprintf(stderr, "FAIL 1354_resume: a large file was read again\n");
+        fails++;
+    }
+    g_loc.length = 0;
+    rmrf(target);
+}
+
+static void test_1354_few_writes(void)
+{
+    /* A zero in every 100 bytes: one write, not 400.  The data is
+     * right, and a hole at the end still is one. */
+    char *target = mktarget();
+    static char big[20001];
+    char p[512];
+    unsigned char *got = NULL;
+    size_t len = 0, k, wrong = 0;
+    memset(big, 'x', 20000);
+    g_blobs[0] = "{\"nodes\":[" FILE_NODE("f", 28192) "]}";
+    g_blobs[1] = big;
+    g_blobs[2] = NULL;
+    g_zeros[1] = 8192;
+    g_punch = 100;
+    g_writes = 0;
+    if (run_scripted(target) != 0 || g_writes != 1) {
+        fprintf(stderr, "FAIL 1354_writes: %d writes\n", g_writes);
+        fails++;
+    }
+    g_punch = 0;
+    g_zeros[1] = 0;
+    sprintf(p, "%s/f", target);
+    if (lcsas_read_file(p, &got, &len) != 0 || len != 28192) {
+        fprintf(stderr, "FAIL 1354_writes: %lu bytes\n", (unsigned long)len);
+        fails++;
+        len = 0;
+    }
+    for (k = 0; k < len; k++) {
+        int want = k >= 20000 || (k > 0 && k % 100 == 0) ? 0 : 'x';
+        if (got[k] != want) wrong++;
+    }
+    if (wrong) {
+        fprintf(stderr, "FAIL 1354_writes: %lu bytes differ\n",
+                (unsigned long)wrong);
+        fails++;
+    }
+    free(got);
+    rmrf(target);
+}
+
+static void test_1354_windows_paths(void)
+{
+    /* Where mkdir can start, and which reparse points are links.  Both
+     * are used on Windows only; they are checked here. */
+    static const struct { const char *path; size_t start; } starts[] = {
+        { "", 1 }, { "a", 1 }, { "a\\b", 1 }, { "/a/b", 1 }, { "\\a\\b", 1 },
+        { "C:", 2 }, { "C:a", 2 }, { "C:\\a", 3 }, { "C:/a", 3 },
+        { "\\\\nas\\photos\\restored", 13 },
+        { "//nas/photos/restored", 13 },
+        { "\\\\nas\\photos", 12 }, { "\\\\nas\\photos\\", 13 },
+        { "\\\\nas", 5 }
+    };
+    size_t k;
+    for (k = 0; k < sizeof starts / sizeof starts[0]; k++) {
+        size_t got = lcsas_win_path_start(starts[k].path);
+        if (got != starts[k].start) {
+            fprintf(stderr, "FAIL 1354_paths: %s: %lu\n", starts[k].path,
+                    (unsigned long)got);
+            fails++;
+        }
+    }
+    /* A symlink, a junction, not known; then OneDrive's folders. */
+    if (!lcsas_reparse_is_link(0xA000000CUL)
+            || !lcsas_reparse_is_link(0xA0000003UL)
+            || !lcsas_reparse_is_link(0UL)
+            || lcsas_reparse_is_link(0x9000001AUL)
+            || lcsas_reparse_is_link(0x9000601AUL)) {
+        fprintf(stderr, "FAIL 1354_paths: link or not\n");
+        fails++;
+    }
+}
+
 int main(void)
 {
     test_path_too_long();
@@ -3144,6 +3382,10 @@ int main(void)
     test_1219_inode_of_two_files();
     test_1219_too_big_is_listed();
     test_1219_no_memory_is_listed();
+    test_1354_flush();
+    test_1354_resume_reads_small();
+    test_1354_few_writes();
+    test_1354_windows_paths();
     if (fails) {
         fprintf(stderr, "test_tree: %d FAIL\n", fails);
         return 1;
