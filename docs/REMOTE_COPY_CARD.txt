@@ -1,0 +1,93 @@
+=============== LCSAS REMOTE COPY CARD ================
+(A template. docs/guides/restore-from-the-remote-copy.md says how
+to fill it in. Print one card for each backup set that has a copy
+in an S3 bucket. Replace every word that starts with MY- wherever
+it stands, and delete this note.)
+
+Owner         : MY-NAME
+Backup set    : MY-SET
+Size          : about MY-SIZE GB
+Made on       : MY-DATE
+
+WHAT THIS IS
+  A second way to get the files of this backup set back: from a
+  copy on the internet.  Use the discs first, and this card when
+  discs are lost or cannot be read.
+  DO NOT WAIT: the copy is deleted some time after the account
+  that holds it is closed or no longer paid.
+
+WHAT YOU NEED
+  - The META disc, LCSAS_META.  If you have none, the program on
+    it is also free at https://restic.net : put it in a folder,
+    and go to that folder in step 1.
+  - The password of this backup set.  It is NOT on this card: see
+    its password card.
+  - A computer on the internet, with more free space than the size
+    above.  Keep it plugged in and awake: this can take days.
+
+ON WINDOWS
+  1. Put the META disc in.  Press the Windows key, type cmd and
+     press Enter.  Type these two lines in the black window, with
+     Enter after each (D: is the disc drive; yours may have
+     another letter):
+
+       D:
+       cd \recovery\bin\x86_64-pc-windows-gnu
+
+  2. Type these three lines exactly, with no space at the end:
+
+       set AWS_ACCESS_KEY_ID=MY-KEY-ID
+       set AWS_SECRET_ACCESS_KEY=MY-SECRET
+       set RESTIC_REPOSITORY=s3:s3.MY-REGION.amazonaws.com/MY-BUCKET/MY-FOLDER
+
+  3. List the backups, then get the newest one.  Each line asks
+     for the password, and shows nothing while you type it:
+
+       restic snapshots --no-lock
+       restic restore latest --no-lock --target C:\restored
+
+ON A MAC, OR WITH LINUX
+  1. Put the META disc in, open Terminal, and type two lines, with
+     Enter after each.  The first:
+
+       cd /Volumes/LCSAS_META/recovery/bin         (Mac)
+       cd /media/$USER/LCSAS_META/recovery/bin     (Linux)
+
+     The second:
+
+       cd aarch64-apple-darwin                     (Mac)
+       cd x86_64-apple-darwin                      (Intel Mac)
+       cd x86_64-unknown-linux-musl                (Linux PC)
+
+  2. Type these three lines exactly:
+
+       export AWS_ACCESS_KEY_ID=MY-KEY-ID
+       export AWS_SECRET_ACCESS_KEY=MY-SECRET
+       export RESTIC_REPOSITORY=s3:s3.MY-REGION.amazonaws.com/MY-BUCKET/MY-FOLDER
+
+  3. List the backups, then get the newest one.  Each line asks
+     for the password, and shows nothing while you type it:
+
+       ./restic snapshots --no-lock
+       ./restic restore latest --no-lock --target ~/restored
+
+AFTER THAT
+  When it says "Summary: Restored" and names no error, your files
+  are in the folder "restored".
+  - Another disk or folder?  Change the end of the last line, for
+    example to E:\restored.
+  - It stopped?  Type the last line again.  It keeps what it has.
+  - Only some discs are missing?  Restore from the discs first.
+    Then name that same folder in the last line here: it gets only
+    what is missing or damaged.
+
+IF IT DOES NOT WORK
+  "Access Denied"          a line of step 2 is mistyped, or the
+                           key no longer works
+  "301 Moved Permanently"  the third line of step 2 is mistyped
+  "wrong password"         type the password again
+  "Invalid name"           Windows cannot store a file of that
+                           name: a Mac or Linux can
+
+Keep this card like a set of discs: never with the password.
+=======================================================

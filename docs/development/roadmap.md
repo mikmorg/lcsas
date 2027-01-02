@@ -35,7 +35,8 @@ roughly in descending order of "addresses a real limitation owners have hit."
 | **RISC-V meta disc target** | Blocked on upstream | `riscv64gc-*` has no upstream rustic / python-build-standalone artifact yet. Add when upstream ships. See [`../history/CROSS_PLATFORM_META_RFC.md`](../history/CROSS_PLATFORM_META_RFC.md) §6 Q1. |
 | **Windows ARM64 (`aarch64-pc-windows-msvc`)** | Blocked on upstream | No upstream rustic artifact, so no native build. `restore.bat` runs the x86-64 programs on Windows 11 on ARM (not tested on real hardware). |
 | **FreeBSD / OpenBSD targets** | Deferred | No upstream rustic artifact; different binary formats. |
-| **Cloud storage (S3/rclone)** | Out of scope | Architectural extension; would add a fourth storage stage (remote) after the mirror, the staging area and the discs. |
+| **Restore from a remote copy (S3)** | By hand now; in the restore scripts after v1.0.0 | The restic on the META disc reads the copy a backup job made: [`restore-from-the-remote-copy.md`](../guides/restore-from-the-remote-copy.md) and a printed card. Next: `restore.sh` and `restore.bat` offer it, for a missing disc or for no discs at all ([#1352](https://github.com/mikmorg/lcsas/issues/1352)). |
+| **Writing to cloud storage (S3/rclone)** | Out of scope | The owner's backup job makes the remote copy ([`your-own-backup-job.md`](../guides/your-own-backup-job.md#a-remote-copy-of-the-mirror)); LCSAS does not. |
 | **Multi-session optical writing** | Out of scope | Adds complexity; the current whole-disc model is simpler and sufficient. |
 | **Dashboard / rich status TUI** | Out of scope | `lcsas status` and `verify --all` are sufficient for owner use. |
 | **Email / webhook notifications** | Out of scope | External orchestration (cron, systemd timers) can handle this. |

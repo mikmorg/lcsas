@@ -94,6 +94,11 @@ This document provides a checklist and templates to make that possible.
   - Store each card with that place's physical records — never with
     the discs (password/data separation).
 
+- [ ] **Print a remote copy card, if there is a copy in an S3 bucket**: your
+  heir can restore from it when discs are lost. It holds a key to the
+  encrypted files, so keep it as you keep discs: never with the password. See
+  [restore-from-the-remote-copy.md](guides/restore-from-the-remote-copy.md).
+
 #### Option: Split the password into share cards (Shamir / SLIP-0039)
 
 A single copy of the password is a single point of failure: lose it and the

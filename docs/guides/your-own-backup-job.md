@@ -182,6 +182,9 @@ other packs.
 - Copy after a good backup only, and do not let the copy delete anything at
   the remote place: an empty mirror after a disk fault would empty it too.
 - Never register the remote copy with `lcsas repo add`.
+- Your family can restore from it with the META disc and a printed card:
+  [restore-from-the-remote-copy.md](restore-from-the-remote-copy.md). That
+  needs a storage class that opens at once, so read it before you choose one.
 - The master catalog, `lcsas.toml` and the password files are not in the
   mirror. Keep copies of them too: `lcsas catalog backup` makes the one of
   the catalog

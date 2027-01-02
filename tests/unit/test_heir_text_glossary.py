@@ -62,6 +62,7 @@ WALKTHROUGHS = (
     DOCS / "README.txt",
     DOCS / "BOOT.txt",
     REPO_ROOT / "docs" / "PASSWORD_CARD.txt",
+    REPO_ROOT / "docs" / "REMOTE_COPY_CARD.txt",
 )
 #: The scripts an heir runs: what they print is heir-facing.
 HEIR_SCRIPTS = (SCRIPTS / "restore.sh", SCRIPTS / "restore.bat", SCRIPTS / "restore_auto.sh")

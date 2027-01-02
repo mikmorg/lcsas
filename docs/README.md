@@ -48,6 +48,9 @@ Task-oriented walkthroughs for running an archive and restoring from it:
 - [guides/your-own-backup-job.md](guides/your-own-backup-job.md) — for an
   owner whose own job runs rustic, every night for example: the rules it must
   keep, a script, files to leave out, pruning, a remote copy of the mirror.
+- [guides/restore-from-the-remote-copy.md](guides/restore-from-the-remote-copy.md)
+  — for an owner whose backup job copies the mirror to an S3 bucket: a key
+  that can only read, the card for the family, a test, what it costs.
 - [guides/occasional-tasks.md](guides/occasional-tasks.md) — for an owner,
   afterwards: the monthly and yearly checks, a new repository or location,
   a damaged or lost disc, a password change, a lost master catalog, a lost
@@ -63,6 +66,8 @@ Task-oriented walkthroughs for running an archive and restoring from it:
 - [PASSWORD_CARD.txt](PASSWORD_CARD.txt) — printable fill-in-the-blanks
   password-card template for one repository's password (never kept with
   the discs — password and data stay physically apart).
+- [REMOTE_COPY_CARD.txt](REMOTE_COPY_CARD.txt) — printable template of the
+  card for restoring one backup set from its copy in an S3 bucket.
 - [RUNBOOK_migration_recovery.md](RUNBOOK_migration_recovery.md) — runbook for
   repairing a catalog wedged by an interrupted schema migration.
 
