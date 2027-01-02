@@ -110,36 +110,6 @@ class TestRepoRetireActivate:
         assert main(["--catalog", str(db), "repo", "list"]) == 0
         assert "retired" in capsys.readouterr().out
 
-    def test_retire_migrates_a_v9_catalog_in_place(self, tmp_path):
-        """The catalogs most likely to need retiring are old ones.  A v9
-        catalog has no `status` column, so `repo retire` must migrate
-        before it updates rather than fail on the UPDATE.
-        """
-        import sqlite3
-
-        from lcsas.db.schema import CURRENT_SCHEMA_VERSION, get_schema_version
-        from tests.unit.older_catalog import as_older
-
-        db, repo_id = _init_with_repo(tmp_path)
-
-        conn = sqlite3.connect(db)
-        as_older(conn, 9)
-        assert get_schema_version(conn) == 9
-        cols = {
-            r[1] for r in conn.execute("PRAGMA table_info(repositories)")
-        }
-        assert "status" not in cols
-        conn.close()
-
-        assert main(["--catalog", str(db), "repo", "retire", repo_id]) == 0
-
-        conn = sqlite3.connect(db)
-        try:
-            assert get_schema_version(conn) == CURRENT_SCHEMA_VERSION
-        finally:
-            conn.close()
-        assert _status(db, repo_id) == "retired"
-
 
 class TestRetireWarnsWhenStillInConfig:
     """#437 follow-up: retirement is a CATALOG fact, but mirror-existence

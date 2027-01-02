@@ -1,6 +1,6 @@
 """CRUD operations for the volume_copies table: one row per disc.
 
-Since schema v11 (#969) a disc has its own row, and its id is the disc
+A disc has its own row (#969), and its id is the disc
 number the owner sees (CONTEXT.md, "Disc number").  Any number of discs
 of one volume may be recorded at one location, and a row is never
 overwritten by another disc: a disc burned to replace one in service
@@ -8,10 +8,7 @@ gets a new row, and the one it replaces is recorded deprecated.
 
 A command names a disc by its volume's label and its location; when
 several discs of the volume there could be meant, by its disc number
-too (:func:`select_disc`).  An older catalog has fewer columns (no
-``uuid`` or ``lost`` before v11, no ``retired_at`` before v13): the read
-paths here work on it as it is (the read-only owner commands never
-migrate, #1096).
+too (:func:`select_disc`).
 
 The hash and size of the ISO a disc was burned from are the volume's
 (``db/volume_iso.py``); a :class:`~lcsas.db.models.VolumeCopy` carries them
@@ -28,12 +25,6 @@ from typing import NamedTuple
 
 from lcsas.db.lifecycle import VolumeLifecycle
 from lcsas.db.models import VolumeCopy
-from lcsas.db.old_catalogs import (
-    columns,
-    keeps_facts_in_notes,
-    note_facts,
-    told_lost,
-)
 from lcsas.db.volume_iso import fill_volume_iso, iso_columns_sql
 from lcsas.exceptions import InputError, UsageError
 from lcsas.utils.timestamps import AHEAD_SLACK, is_ahead, parse_utc, utc_now
@@ -48,17 +39,7 @@ def _volume_name(conn: sqlite3.Connection, volume_id: int) -> str:
     return str(row[0]) if row is not None else f"volume {volume_id}"
 
 
-def _get(row: sqlite3.Row, name: str, default: object) -> object:
-    try:
-        return row[name]
-    except (IndexError, KeyError):
-        return default
-
-
 def _row_to_copy(row: sqlite3.Row) -> VolumeCopy:
-    # last_verified_at, media_serial may be absent on v3 catalogs; uuid and
-    # lost on catalogs older than v11.
-    size = _get(row, "iso_size_bytes", None)
     return VolumeCopy(
         id=row["id"],
         volume_id=row["volume_id"],
@@ -66,20 +47,20 @@ def _row_to_copy(row: sqlite3.Row) -> VolumeCopy:
         status=row["status"],
         burn_date=row["burn_date"],
         notes=row["notes"],
-        iso_sha256=_get(row, "iso_sha256", None),  # type: ignore[arg-type]
-        last_verified_at=_get(row, "last_verified_at", None),  # type: ignore[arg-type]
-        media_serial=str(_get(row, "media_serial", "") or ""),
-        iso_size_bytes=int(size) if isinstance(size, int) else None,
-        uuid=str(_get(row, "uuid", "") or ""),
-        lost=bool(_get(row, "lost", 0)),
+        iso_sha256=row["iso_sha256"],
+        last_verified_at=row["last_verified_at"],
+        media_serial=row["media_serial"],
+        iso_size_bytes=row["iso_size_bytes"],
+        uuid=row["uuid"],
+        lost=bool(row["lost"]),
     )
 
 
-def _select_discs(conn: sqlite3.Connection, *more: str) -> str:
+def _select_discs(*more: str) -> str:
     """The SELECT every reader of ``volume_copies`` rows starts from (the
     table as ``vc``, *more* columns before its own)."""
     first = "".join(f"{column}, " for column in more)
-    return (f"SELECT {first}vc.*{iso_columns_sql(conn, 'vc')} "
+    return (f"SELECT {first}vc.*{iso_columns_sql('vc')} "
             f"FROM volume_copies vc")
 
 
@@ -98,7 +79,7 @@ def discs_of_volume_at(
 ) -> list[VolumeCopy]:
     """Every disc of a volume recorded at *location* (with one of
     *statuses*, when given), in service first, then newest first."""
-    sql = f"{_select_discs(conn)} WHERE volume_id = ? AND location = ?"
+    sql = f"{_select_discs()} WHERE volume_id = ? AND location = ?"
     params: list[object] = [volume_id, location]
     if statuses is not None:
         sql += f" AND status IN ({', '.join('?' for _ in statuses)})"
@@ -110,16 +91,16 @@ def discs_of_volume_at(
 def get_disc(conn: sqlite3.Connection, disc_number: int) -> VolumeCopy | None:
     """The disc with this disc number, or None."""
     row = conn.execute(
-        f"{_select_discs(conn)} WHERE id = ?", (disc_number,)
+        f"{_select_discs()} WHERE id = ?", (disc_number,)
     ).fetchone()
     return _row_to_copy(row) if row is not None else None
 
 
-def describe_disc(conn: sqlite3.Connection, disc: VolumeCopy) -> str:
+def describe_disc(disc: VolumeCopy) -> str:
     """One line naming a disc for a list the owner picks from: its disc
     number, status, burn date and media batch."""
     batch = f", media batch {disc.media_serial}" if disc.media_serial else ""
-    return (f"disc number {disc.number}: {disc_status_word(conn, disc)}, "
+    return (f"disc number {disc.number}: {disc_status_word(disc)}, "
             f"burned {(disc.burn_date or '?')[:10]}{batch}")
 
 
@@ -159,7 +140,7 @@ def select_disc(
         if disc.status not in allowed:
             raise DiscChoiceError(
                 f"Disc number {disc_number} ({label} at '{location}') is "
-                f"{disc_status_word(conn, disc)}: {none_message}"
+                f"{disc_status_word(disc)}: {none_message}"
             )
         return disc
     for group in prefer:
@@ -167,7 +148,7 @@ def select_disc(
         if len(found) == 1:
             return found[0]
         if found:
-            lines = "; ".join(describe_disc(conn, d) for d in found)
+            lines = "; ".join(describe_disc(d) for d in found)
             raise DiscChoiceError(
                 f"{len(found)} discs of {label} are recorded at "
                 f"'{location}' ({lines}). Say which one with "
@@ -355,22 +336,20 @@ def why_disc_not_passed(
       milliseconds before the recorded burn date.
     - No ``VERIFY_FAIL`` or ``VERIFY_FAIL_REBURN`` of the volume newer
       than that stamp could be about this disc.  An event that names a
-      disc (``disc_id``, schema v12, #1183) is about that disc alone.
-      One that names none (every event written before v12, and a burn
-      whose read-back failed, whose disc was not recorded) could be
-      about this disc when it is at the disc's location, or has no
-      location and is not an ISO image check (before v12, ``verify
-      --disc`` and ``--mark-failed`` recorded none): the rule ``lcsas
-      status`` uses for "needs re-burn", made strict because the caller
-      cannot be undone.  A burn whose new disc failed while a disc was
-      already recorded (``VERIFY_FAIL_REBURN``, and the read-back's
+      disc (``disc_id``, #1183) is about that disc alone.  One that names
+      none (a burn whose read-back failed, whose disc was not recorded)
+      could be about this disc when it is at the disc's location, or has
+      no location: the rule ``lcsas status`` uses for "needs
+      re-burn", made strict because the caller cannot be undone.  A
+      burn whose new disc failed while a disc was already recorded
+      (``VERIFY_FAIL_REBURN``, and the read-back's
       ``VERIFY_FAIL`` of the same date) is about that new disc, never
       recorded, and does not count (#1207).  A pass after the failure stamps the disc
       again, so ``lcsas verify <label> --disc`` clears it.
     - It was not put back in service (``disc reinstate``) since that
       stamp: a deprecated or destroyed disc keeps its stamp when it is
       reinstated, but nothing read it then (#1178).  The row says when
-      (``reinstated_at``, schema v13).
+      (``reinstated_at``).
 
     A disc moved since its stamp (``lcsas location move``, a
     ``LOCATION_MOVE`` event naming this disc number, or none) carries
@@ -378,12 +357,7 @@ def why_disc_not_passed(
     well as those of where it is now (#1233).  An
     event that names the disc counts wherever it was.
     """
-    from lcsas.db.volume_events import (
-        LEGACY_ISO_CHECK_DETAILS,
-        failed_replacement_sql,
-        has_disc_column,
-        moves_of_volume,
-    )
+    from lcsas.db.volume_events import failed_replacement_sql, moves_of_volume
 
     if disc.last_verified_at is None:
         return "never read back"
@@ -402,8 +376,6 @@ def why_disc_not_passed(
         if (move.disc_id in (None, disc.id) and moved is not None
                 and checked is not None and moved > checked):
             windows.append((move.from_location, move.event_date))
-    # NULL on a catalog older than v12: every event names no disc.
-    named = "e.disc_id" if has_disc_column(conn) else "NULL"
     for location, until in windows:
         row = conn.execute(
             f"""SELECT EXISTS (
@@ -414,19 +386,12 @@ def why_disc_not_passed(
                         AND julianday(e.event_date) > julianday(?)
                         AND (? IS NULL
                              OR julianday(e.event_date) <= julianday(?))
-                        AND ({named} = ?
-                             OR ({named} IS NULL
+                        AND (e.disc_id = ?
+                             OR (e.disc_id IS NULL
                                  AND NOT {failed_replacement_sql("e")}
                                  AND (e.location = ?
-                                      OR (e.location IS NULL
-                                          AND COALESCE(e.detail, '')
-                                              NOT LIKE ?
-                                          AND COALESCE(e.detail, '')
-                                              NOT LIKE ?
-                                          AND COALESCE(e.detail, '')
-                                              NOT LIKE ?)))))""",
-            (disc.volume_id, stamp, until, until, disc.id, location,
-             *(f"{d}%" for d in LEGACY_ISO_CHECK_DETAILS)),
+                                      OR e.location IS NULL))))""",
+            (disc.volume_id, stamp, until, until, disc.id, location),
         ).fetchone()
         if row[0]:
             return "its last check failed"
@@ -449,8 +414,6 @@ def _reinstated_at(
     conn: sqlite3.Connection, disc: VolumeCopy,
 ) -> str | None:
     """When the disc was last put back in service, or None."""
-    if keeps_facts_in_notes(conn):
-        return note_facts(conn, disc.volume_id).reinstated_at.get(disc.id)
     row = conn.execute(
         "SELECT reinstated_at FROM volume_copies WHERE id = ?", (disc.id,),
     ).fetchone()
@@ -465,15 +428,10 @@ def get_disc_retired_at(
     """When a disc of the volume that is recorded at *location* was last
     recorded deprecated, destroyed or lost, or None if there is no such
     record (#666)."""
-    if keeps_facts_in_notes(conn):
-        dates = note_facts(conn, volume_id).retired_at
-        retired = [dates[d.id] for d in discs_of_volume_at(
-            conn, volume_id, location) if d.id in dates]
-    else:
-        retired = [str(r[0]) for r in conn.execute(
-            "SELECT retired_at FROM volume_copies WHERE volume_id = ? "
-            "AND location = ? AND retired_at IS NOT NULL",
-            (volume_id, location))]
+    retired = [str(r[0]) for r in conn.execute(
+        "SELECT retired_at FROM volume_copies WHERE volume_id = ? "
+        "AND location = ? AND retired_at IS NOT NULL",
+        (volume_id, location))]
     return max(retired, default=None, key=lambda when: (
         parse_utc(when) or datetime.min.replace(tzinfo=UTC)))
 
@@ -486,13 +444,13 @@ def get_copies_for_volume(
     """Get all discs recorded for a specific volume, by disc number."""
     if active_only:
         rows = conn.execute(
-            f"{_select_discs(conn)} WHERE volume_id = ? "
+            f"{_select_discs()} WHERE volume_id = ? "
             "AND status = 'ACTIVE' ORDER BY id",
             (volume_id,),
         ).fetchall()
     else:
         rows = conn.execute(
-            f"{_select_discs(conn)} WHERE volume_id = ? ORDER BY id",
+            f"{_select_discs()} WHERE volume_id = ? ORDER BY id",
             (volume_id,),
         ).fetchall()
     return [_row_to_copy(r) for r in rows]
@@ -709,11 +667,6 @@ def find_stale_copies(
     ]
 
 
-def _has_lost_column(conn: sqlite3.Connection) -> bool:
-    """True on a catalog of schema v11 or later (``volume_copies.lost``)."""
-    return "lost" in columns(conn, "volume_copies")
-
-
 def _record_disc_fate(
     conn: sqlite3.Connection,
     disc: VolumeCopy,
@@ -744,7 +697,7 @@ def _record_disc_fate(
 def _disc_number_tag(conn: sqlite3.Connection, disc: VolumeCopy) -> str:
     """``; disc number N`` for a NOTE about *disc*, when another disc of
     its volume is recorded at its location too; else "" (one disc there
-    is named by its location alone, as before v11)."""
+    is named by its location alone)."""
     others = conn.execute(
         "SELECT COUNT(*) FROM volume_copies WHERE volume_id = ? "
         "AND location = ? AND id != ?",
@@ -969,7 +922,7 @@ def discs_from_media_batch(
     """Every disc recorded from *media_batch*, any status, as
     ``(label, disc)`` by label, location and disc number."""
     rows = conn.execute(
-        f"""{_select_discs(conn, "v.label AS vlabel")}
+        f"""{_select_discs("v.label AS vlabel")}
            JOIN volumes v ON v.volume_id = vc.volume_id
            WHERE vc.media_serial = ?
            ORDER BY v.label, vc.location, vc.id""",
@@ -988,20 +941,16 @@ def media_batches(conn: sqlite3.Connection) -> list[tuple[str, int]]:
     ]
 
 
-def disc_status_word(conn: sqlite3.Connection, disc: VolumeCopy) -> str:
+def disc_status_word(disc: VolumeCopy) -> str:
     """A disc's status as the owner's words say it (CONTEXT.md): "in
     service", "deprecated", "destroyed" or "lost".  A lost and a destroyed
-    disc share the DESTROYED status (Q38, ADR 0003); since schema v11 the
-    row's ``lost`` tells them apart.  On an older catalog the newest fate
-    note at the disc's location does, as it did then."""
+    disc share the DESTROYED status (Q38, ADR 0003); the row's ``lost``
+    tells them apart."""
     if disc.status == "ACTIVE":
         return "in service"
     if disc.status == "DEPRECATED":
         return "deprecated"
-    if _has_lost_column(conn):
-        return "lost" if disc.lost else "destroyed"
-    return ("lost" if told_lost(conn, disc.volume_id, disc.location)
-            else "destroyed")
+    return "lost" if disc.lost else "destroyed"
 
 
 class LostDisc(NamedTuple):
@@ -1021,11 +970,11 @@ def lost_discs(conn: sqlite3.Connection) -> list[LostDisc]:
     """Every disc recorded as lost (``disc destroy --lost``) and not put
     back in service, by label, location and disc number.  A lost disc
     shares the DESTROYED status with a destroyed one;
-    :func:`disc_status_word` tells them apart (#1009).  Since schema v11
-    one entry per lost disc, so two lost discs of one volume at one place
+    :func:`disc_status_word` tells them apart (#1009).  One entry
+    per lost disc, so two lost discs of one volume at one place
     are two entries."""
     rows = conn.execute(
-        f"""{_select_discs(conn, "v.label AS vlabel")}
+        f"""{_select_discs("v.label AS vlabel")}
            JOIN volumes v ON v.volume_id = vc.volume_id
            WHERE vc.status = 'DESTROYED'
            ORDER BY v.label, vc.location, vc.id"""
@@ -1035,7 +984,7 @@ def lost_discs(conn: sqlite3.Connection) -> list[LostDisc]:
         LostDisc(label, d.location, d.volume_id, d.id,
                  bool(_disc_number_tag(conn, d)))
         for label, d in found
-        if disc_status_word(conn, d) == "lost"
+        if disc_status_word(d) == "lost"
     ]
 
 
@@ -1068,7 +1017,7 @@ def reinstate_copy(
     in service.  Commits.
     """
     disc = disc_to_reinstate(conn, volume_id, location, disc_number)
-    was = disc_status_word(conn, disc)
+    was = disc_status_word(disc)
     from lcsas.db.volume_events import add_event
 
     event = add_event(
@@ -1098,7 +1047,7 @@ def discs_at_location(
     """Every disc recorded at *location*, any status, as ``(label,
     disc)`` by label and disc number (``lcsas location discs``, #1097)."""
     rows = conn.execute(
-        f"""{_select_discs(conn, "v.label AS vlabel")}
+        f"""{_select_discs("v.label AS vlabel")}
            JOIN volumes v ON v.volume_id = vc.volume_id
            WHERE vc.location = ?
            ORDER BY v.label, vc.id""",

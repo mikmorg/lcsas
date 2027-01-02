@@ -435,7 +435,7 @@ def _log_discs_at(conn: Any, name: str) -> int:
         logger.info(f"  {'LABEL':<25} {'DISC':>5}  {'STATUS':<11} "
                     f"{'BURNED':<10}  {'LAST READ':<10}  MEDIA BATCH")
         for label, d in kept:
-            word = disc_status_word(conn, d)
+            word = disc_status_word(d)
             logger.info(
                 f"  {label:<25} {d.number:>5}  {word:<11} "
                 f"{(d.burn_date or '')[:10]:<10}  "

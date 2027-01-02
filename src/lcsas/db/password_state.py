@@ -3,15 +3,12 @@ discs state, split drift and password changes (KEY-08, #956, #1160 C2).
 
 One read, :func:`password_states`, and one write, :func:`set_split`.
 Every rule of the catalog's split records sits behind them: the
-``key_escrow`` table (schema v9+; the table keeps that name), and the
-catalog vintages without the table or without a ``name`` or ``status``
-column.  Policy (refuse, warn, write a NOTE) stays with the callers.
+``key_escrow`` table (the table keeps that name), and a hand-built
+catalog without the table or without a ``name`` or ``status`` column.
+Policy (refuse, warn, write a NOTE) stays with the callers.
 
 A split is keyed by the catalog repo_id (the UUID ``repo add`` assigns),
-the ID the packs being staged carry.  Builds before v1.0.0-rc3 keyed it
-by the repository's name (#571).  The upgrade to schema v13 keys such a
-record by the repo_id (#1220); an older catalog that is only read gets the
-same answer from :func:`~lcsas.db.old_catalogs.splits_by_name`.
+the ID the packs being staged carry.
 """
 
 from __future__ import annotations
@@ -28,7 +25,6 @@ from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, NamedTuple, overload
 
-from lcsas.db.old_catalogs import columns, keeps_facts_in_notes, splits_by_name
 from lcsas.exceptions import StagingError
 from lcsas.utils.timestamps import parse_utc, utc_now
 
@@ -481,9 +477,9 @@ def _catalog_rows(conn: sqlite3.Connection) -> list[_Row]:
 
 
 def _split_rows(conn: sqlite3.Connection) -> dict[str, Split] | None:
-    """Every ``key_escrow`` row by its repo_id (one an older catalog keeps
-    under a repository's name too, :func:`splits_by_name`), the first row
-    of a key a hand-built table holds twice; None when the catalog has no ``key_escrow`` table.
+    """Every ``key_escrow`` row by its repo_id, the first row of a key a
+    hand-built table holds twice; None when the catalog has no
+    ``key_escrow`` table.
 
     A row whose numbers do not read as numbers (a hand-edited catalog;
     the schema says NOT NULL) is left out on its own, so it costs only
@@ -491,14 +487,12 @@ def _split_rows(conn: sqlite3.Connection) -> dict[str, Split] | None:
     row elsewhere never reached it (#1160 C2 PR1 review)."""
     if not can_record_splits(conn):
         return None
-    named = (splits_by_name(conn).of_repo if keeps_facts_in_notes(conn)
-             else {})
     out: dict[str, Split] = {}
     for r in conn.execute(
         "SELECT repo_id, threshold, shares, slip39_id, split_at "
         "FROM key_escrow"
     ).fetchall():
-        key = named.get(str(r[0]), str(r[0]))
+        key = str(r[0])
         if key in out:
             continue
         try:
@@ -951,10 +945,7 @@ def old_password_locations(
 
     Every disc carries the key files of all repositories as they were when
     its volume was staged.  So one volume made since the change, whatever
-    packs it holds, opens at its location with the new password.  Empty on
-    a catalog older than schema v13, which has no date of the change."""
-    if "key_changed_at" not in columns(conn, "repositories"):
-        return []
+    packs it holds, opens at its location with the new password."""
     found = [
         OldPasswordLocation(config_names.get(str(r[0]), str(r[1])),
                             config_names.get(str(r[0])), str(r[2]), str(r[3]))

@@ -1,10 +1,9 @@
 """What a catalog answers to the questions the owner's commands ask of it.
 
-``answers.json`` in ``tests/fixtures/catalogs/schema-v10/`` and
-``schema-v12/`` holds these answers as the last LCSAS of schema v12 gave
-them for the catalog kept there.  Every later LCSAS must give the same ones: for
-that catalog read as it is, after its migration, and rebuilt from a disc
-that carries it (``test_schema_v13.py``).
+``answers.json`` in ``tests/fixtures/catalogs/schema-v13/`` holds these
+answers for the catalog kept there.  Every later LCSAS must give the same
+ones: for that catalog read as it is, after its migration, and rebuilt
+from a disc that carries it (``test_schema_v13.py``).
 """
 
 from __future__ import annotations
@@ -48,7 +47,7 @@ def catalog_answers(conn: sqlite3.Connection) -> dict[str, Any]:
         "on_fewer_discs_than": {
             str(n): sorted(p.sha256 for p in get_redundancy_report(conn, n))
             for n in (1, 2, 3)},
-        "disc_words": {str(d.id): disc_status_word(conn, d)
+        "disc_words": {str(d.id): disc_status_word(d)
                        for _v, d in discs},
         "disc_doubts": {str(d.id): why_disc_not_passed(conn, d)
                         for _v, d in discs},

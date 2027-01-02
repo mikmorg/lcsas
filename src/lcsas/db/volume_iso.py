@@ -1,12 +1,9 @@
 """The hash and size of a volume's ISO image (#1226, #1334).
 
 A volume has one ISO image: ``lcsas stage`` hashes it once, when it is
-finished, and every disc of the volume is burned from it.  Since schema v13
-the catalog keeps the pair once, in ``volumes.iso_sha256`` and
-``volumes.iso_size_bytes``; only this module writes them.  Up to v12 each
-burn session and each disc had a pair of its own, and every reader looked
-in another order; :func:`volume_iso` still reads such a catalog, which a
-command that only reads does not migrate (``old_catalogs.py``).
+finished, and every disc of the volume is burned from it.  The
+catalog keeps the pair once, in ``volumes.iso_sha256`` and
+``volumes.iso_size_bytes``; only this module writes them.
 """
 
 from __future__ import annotations
@@ -14,28 +11,19 @@ from __future__ import annotations
 import sqlite3
 from typing import NamedTuple
 
-from lcsas.db.old_catalogs import columns, old_isos
-
 
 class VolumeIso(NamedTuple):
     """The ISO image of a volume, as staged (after ECC)."""
 
     sha256: str
-    #: None when only the hash is on record (staged before schema v7).
+    #: None when only the hash is on record.
     size_bytes: int | None
-
-
-def _kept_by_volume(conn: sqlite3.Connection) -> bool:
-    """True on a catalog of schema v13 or later."""
-    return "iso_sha256" in columns(conn, "volumes")
 
 
 def volume_iso(conn: sqlite3.Connection, volume_id: int) -> VolumeIso | None:
     """The ISO of the volume, or None when none is on record: its stage is
-    not finished (#665), or an early LCSAS staged it."""
-    if not _kept_by_volume(conn):
-        old = old_isos(conn, volume_id).get(volume_id)
-        return None if old is None else VolumeIso(old.sha256, old.size_bytes)
+    not finished (#665), or the catalog was rebuilt from discs that do not
+    say."""
     row = conn.execute(
         "SELECT iso_sha256, iso_size_bytes FROM volumes WHERE volume_id = ?",
         (volume_id,),
@@ -91,12 +79,9 @@ def fill_volume_iso(
     return cur.rowcount > 0
 
 
-def iso_columns_sql(conn: sqlite3.Connection, table: str) -> str:
+def iso_columns_sql(table: str) -> str:
     """The rest of a SELECT list after *table*'s own columns: the ISO hash
-    and size of the row's volume.  Nothing on an older catalog, whose
-    ``volume_copies`` and ``session_volumes`` rows carry their own."""
-    if not _kept_by_volume(conn):
-        return ""
+    and size of the row's volume."""
     return "".join(
         f", (SELECT iv.{column} FROM volumes iv "
         f"WHERE iv.volume_id = {table}.volume_id) AS {column}"

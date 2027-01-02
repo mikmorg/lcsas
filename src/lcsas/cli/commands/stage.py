@@ -11,7 +11,6 @@ from lcsas.cli.common import (
     _log_no_config,
     _open_catalog,
     _resolve_repo_names_to_ids,
-    _typed_globals,
     _validate_config_or_exit,
     unknown_location_message,
 )
@@ -442,10 +441,7 @@ def cmd_stage(args: argparse.Namespace) -> int:
 
         try:
             sessions_before = _session_ids(conn)
-            from lcsas.burn.orchestrator import (
-                NothingToStageError,
-                StagedForUnknownError,
-            )
+            from lcsas.burn.orchestrator import NothingToStageError
             from lcsas.db.password_state import SplitDriftError
             try:
                 # #1180: a catalog older than discs burned from it stops the
@@ -499,14 +495,6 @@ def cmd_stage(args: argparse.Namespace) -> int:
                     raise
                 logger.info("%s", e)
                 return 0
-            except StagedForUnknownError as e:
-                # #1204: the commands it names read the archive typed.
-                from lcsas.burn.next_step import staged_for_unknown_stage_text
-
-                logger.error("%s", staged_for_unknown_stage_text(
-                    conn, e.sessions, e.location, _typed_globals(args)))
-                return 1
-
             if getattr(args, "dry_run", False):
                 return 0
             if result.session_id == "":

@@ -41,7 +41,6 @@ from dataclasses import dataclass
 from lcsas.db.disc_failures import failed_discs
 from lcsas.db.models import Pack
 from lcsas.db.packs import _row_to_pack
-from lcsas.db.volume_events import legacy_iso_check_sql
 
 
 def _sql_list(statuses: Sequence[str]) -> str:
@@ -99,13 +98,11 @@ HELD_AT_LOCATION = f"(p.is_pruned = 0 AND p.pack_id IN ({PACKS_AT}))"
 def disc_failed_sql(alias: str) -> str:
     """Boolean SQL over a ``volumes`` row *alias*: a disc of it failed its
     check (BURN-05).  A check of its ISO image is no disc check (#1183):
-    a CONDITION_CHECK since schema v12, before it a VERIFY_FAIL that
-    :func:`~lcsas.db.volume_events.legacy_iso_check_sql` tells apart."""
+    that is a CONDITION_CHECK."""
     return f"""EXISTS (
         SELECT 1 FROM volume_events e
         WHERE e.volume_id = {alias}.volume_id
-          AND e.event_type = 'VERIFY_FAIL'
-          AND NOT {legacy_iso_check_sql("e")})"""
+          AND e.event_type = 'VERIFY_FAIL')"""
 
 
 def released_after_failure(
@@ -274,12 +271,8 @@ def pack_copies(
     locations hold, or no disc yet.
 
     ``checked`` is the newest date among the pack's discs there: the
-    disc a restore can best count on.  A volume staged by LCSAS
-    v1.0.0-rc7 or older waits for no known location (#1204), so it is
-    counted only with no *location*.
+    disc a restore can best count on.
     """
-    from lcsas.db.first_disc import STAGED_FOR_UNKNOWN_SQL
-
     failed = _failed_sql(conn)
     discs_sql, params = _discs_sql(
         location,
@@ -296,9 +289,7 @@ def pack_copies(
                 JOIN volume_packs vp ON vp.volume_id = h.volume_id
                 GROUP BY vp.pack_id""", params)
     }
-    at = ""
-    if location is not None:
-        at = f" AND v.location = ? AND NOT {STAGED_FOR_UNKNOWN_SQL}"
+    at = "" if location is None else " AND v.location = ?"
     waiting = {
         int(r[0]): int(r[1]) for r in conn.execute(
             f"""SELECT vp.pack_id, COUNT(*) FROM volumes v

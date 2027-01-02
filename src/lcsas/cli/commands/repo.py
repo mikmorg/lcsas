@@ -297,10 +297,6 @@ def _cmd_repo_set_status(
     from lcsas.db.repos import REPO_STATUS_ACTIVE, set_repo_status
 
     db_path = _resolve_db_path(args)
-    # _open_catalog's write mode (not mode="read"): a
-    # v9 catalog has no `status` column yet, so it must be migrated before
-    # the UPDATE — otherwise this would fail on exactly the catalogs that
-    # most need retiring.
     with _open_catalog(args, db_path=db_path) as conn:
         join = TableJoin.of(conn, _config_if_loadable(args), reads=Reads.NONE)
         try:

@@ -10,7 +10,7 @@ from __future__ import annotations
 import sqlite3
 from typing import NamedTuple
 
-#: The location of a failure that recorded none (before schema v12).
+#: The location of a failure that recorded none.
 UNKNOWN_LOCATION = "<unknown>"
 
 
@@ -38,17 +38,15 @@ def reburn_needs(conn: sqlite3.Connection) -> list[ReburnNeed]:
     #671), disc by disc (#1183).
 
     Only VERIFY_PASS, VERIFY_FAIL and VERIFY_FAIL_REBURN count; an ISO
-    image check is no disc check (a CONDITION_CHECK since schema v12;
-    before, a VERIFY_* with no location and an ``ISO verify:`` detail,
-    which is left out too).
+    image check is no disc check (a CONDITION_CHECK).
 
-    - A check that names its disc (``disc_id``, schema v12) is about that
+    - A check that names its disc (``disc_id``) is about that
       disc: a later pass of the same disc clears it, a pass of another
       disc does not.  While that disc is in service the volume needs a
       re-burn there.  Once it is out of service, as below for a failure
       with no disc there.
-    - A check that names no disc (written before v12, or a burn whose
-      new disc failed and was not recorded) is about its location: a
+    - A check that names no disc (a burn whose new disc failed and was
+      not recorded) is about its location: a
       later pass there that names no disc either clears it, as does a
       pass since of every disc in service there; a pass at another
       location does not.  One with no location either is taken to be at
@@ -97,13 +95,8 @@ def _newest_failures(
     the events."""
     from lcsas.db.queries import get_unarchived_or_missing_at_location
     from lcsas.db.sessions import retained_iso_session
-    from lcsas.db.volume_events import (
-        failed_replacement_sql,
-        has_disc_column,
-        is_legacy_iso_check,
-    )
+    from lcsas.db.volume_events import failed_replacement_sql
 
-    named = "e.disc_id" if has_disc_column(conn) else "NULL"
     discs: dict[int, tuple[int, str, str]] = {
         int(r[0]): (int(r[1]), str(r[2]), str(r[3]))
         for r in conn.execute(
@@ -131,8 +124,7 @@ def _newest_failures(
     # the volume is in service (#1207): (its order, label).
     replacements: dict[tuple[int, str], tuple[int, str]] = {}
     for seq, row in enumerate(conn.execute(
-        f"""SELECT e.volume_id, e.location, e.event_type, e.detail,
-                  {named} AS disc_id, v.label,
+        f"""SELECT e.volume_id, e.location, e.event_type, e.disc_id, v.label,
                   {failed_replacement_sql("e")} AS replacement
            FROM volume_events e JOIN volumes v USING (volume_id)
            WHERE e.event_type IN ('VERIFY_PASS', 'VERIFY_FAIL',
@@ -141,8 +133,6 @@ def _newest_failures(
     )):
         vid, loc = int(row["volume_id"]), row["location"]
         event_type, label = str(row["event_type"]), str(row["label"])
-        if is_legacy_iso_check(loc, row["detail"]):
-            continue
         disc_id = row["disc_id"]
         if disc_id is not None and int(disc_id) in discs:
             by_disc[int(disc_id)] = (event_type, label)

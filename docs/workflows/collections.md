@@ -620,11 +620,10 @@ output of plain `lcsas status` is unchanged.
   the mirror opens with either; the catalog does not say which discs those
   are.) It ends when a volume
   staged after the change is burned for that location. It is empty for a
-  change recorded before schema v13, which has no date.
+  change the catalog has no date for.
 - `meta_discs` lists the META discs in service that `lcsas meta record`
   recorded (schema v11, #1009), each with its `disc_number`, `location`,
-  `burn_date` and the `lcsas_version` that recorded it. It is null on a
-  catalog older than v11 (one `status` reads without migrating).
+  `burn_date` and the `lcsas_version` that recorded it.
 - `lost_discs` lists each disc recorded as lost (`lcsas disc destroy
   --lost`) and not put back in service, as `{"label": LABEL, "location":
   LOCATION, "disc_number": N}` (#1009). Two lost discs of one volume at
@@ -658,8 +657,7 @@ output of plain `lcsas status` is unchanged.
   gives the same sentence on a `WARNING:` line. The discs and the
   estate card state the split the catalog records, so fix lcsas.toml
   (or record or clear the split, as the sentence says) before the next
-  stage. A retired repository is never listed, and a catalog older than
-  schema v9 (which records no split) lists none.
+  stage. A retired repository is never listed.
 - `unregistered_tables` lists each `[repos.<name>]` table that no
   catalog repository is joined to by its mirror path, its name or its
   catalog ID, as `{"table": NAME, "mirror_path": PATH, "scan_first":
@@ -684,14 +682,6 @@ output of plain `lcsas status` is unchanged.
   the mirrors listed did not answer). `reason` is what the text output
   says after "could not tell whether [repos.NAME] is registered:"; it
   does not say "Nothing waits" either.
-- `staged_for_unknown` lists the volumes waiting for their first disc
-  that LCSAS v1.0.0-rc7 or older staged (#1204). Those releases
-  recorded the `[defaults]` location on every volume they staged, even
-  with `--for-location`, so the location such a volume is for is not
-  known: its `staged_for` is null, no location's `waiting` lists it,
-  and the text output says "(for a location not known)". Name the
-  location when you burn it:
-  `lcsas burn --session ID --location <location>`.
 - `stale_discs` counts the discs that were not read for too long:
   `older_than_days` days, or for a location in `older_than_days_at` the
   days given there: the `verify_days` of its collection, else 365
@@ -716,8 +706,8 @@ output of plain `lcsas status` is unchanged.
   snapshot of it. A script that watches a
   [backup job](../guides/your-own-backup-job.md#see-that-the-job-still-runs)
   reads it: LCSAS runs no backup, so nothing else shows that one stopped.
-- `format` is 1. It changes only when a field changes meaning or is
-  removed. New fields can appear without a change.
+- `format` is 1. From v1.0.0 on it changes only when a field changes
+  meaning or is removed. New fields can appear without a change.
 
 `--json` gives the summary only; it cannot be combined with
 `--stale-discs` or `--redundancy`.

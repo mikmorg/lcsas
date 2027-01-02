@@ -66,8 +66,7 @@ class TestLinkOnePack:
         assert ids.count(pack.pack_id) == 1
 
     def test_the_table_refuses_a_second_row(self, memory_db):
-        """#1335; test_db_schema.py and test_db_rebuild.py ask the same of
-        a migrated catalog and of a rebuilt one."""
+        """#1335; test_db_rebuild.py asks the same of a rebuilt catalog."""
         vol = _make_vol(memory_db)
         pack = _make_pack(memory_db)
         bulk_link_packs(memory_db, vol.volume_id, [pack.pack_id])

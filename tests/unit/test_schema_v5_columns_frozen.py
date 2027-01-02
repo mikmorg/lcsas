@@ -310,8 +310,8 @@ def test_both_readers_filter_on_the_required_status() -> None:
 
 def test_schema_version_is_read_as_its_highest_row() -> None:
     """#961: the highest ``version`` is the catalog's version, in tier 1
-    as in Python.  A master migrated step by step keeps a row for each
-    version it went through, oldest first."""
+    as in Python.  An upgraded catalog keeps a row for each version
+    it went through, oldest first."""
     assert "SELECT MAX(version) FROM schema_version" in c_reader_sql()
 
 

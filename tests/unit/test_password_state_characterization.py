@@ -164,13 +164,6 @@ DRIFTS: dict[str, Drift] = {
         UNCONFIGURED.format(name="photos", rk=2, rn=3, at=SPLIT_AT,
                             where="[repos.photos] or [defaults]"),
         defaults=SPLIT_2_OF_3),
-    # #571: a record an earlier build left under the repository's name
-    # is read like one under the catalog ID once the catalog is upgraded.
-    "record under the name": Drift(
-        [Repo("photos", SPLIT_2_OF_3, record=(3, 5, 4242), name_keyed=True),
-         Repo("documents")],
-        MISMATCH.format(name="photos", k=2, n=3, rk=3, rn=5, at=SPLIT_AT,
-                        where="[repos.photos] or [defaults]")),
     # A split recorded from a card (midnight of the card's date) prints
     # as it is stored.
     "record from a card": Drift(
@@ -238,11 +231,10 @@ def test_allow_split_drift_warns_and_notes_the_volume(
 def test_no_drift_says_nothing_of_it(
     tmp_path: Path, caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Config and records agree: a split under the catalog ID, one under
-    the name (#571), and a set with neither."""
+    """Config and records agree: two splits, and a set with neither."""
     a = archive(tmp_path, [
         Repo("photos", SPLIT_2_OF_3, record=(2, 3, 4242)),
-        Repo("videos", SPLIT_3_OF_5, record=(3, 5, 7), name_keyed=True),
+        Repo("videos", SPLIT_3_OF_5, record=(3, 5, 7)),
         Repo("documents"),
     ])
     with said(caplog) as logged:
@@ -272,7 +264,6 @@ STATUS_DRIFTS: dict[str, list[tuple[str, str]]] = {
     "table named otherwise": [("documents", "papers")],
     "no table": [("photos", "photos")],
     "table turns the split off": [("photos", "photos")],
-    "record under the name": [("photos", "photos")],
     "record from a card": [("photos", "photos")],
 }
 
@@ -326,11 +317,10 @@ def test_status_says_nothing_of_a_retired_or_agreeing_split(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """No line, and an empty ``split_drift``, when the config and the
-    records agree (under the catalog ID and under the name, #571), and
-    for a retired repository, which is never checked (#1157)."""
+    records agree, and for a retired repository, which is never checked (#1157)."""
     a = archive(tmp_path, [
         Repo("photos", SPLIT_2_OF_3, record=(2, 3, 4242)),
-        Repo("videos", SPLIT_3_OF_5, record=(3, 5, 7), name_keyed=True),
+        Repo("videos", SPLIT_3_OF_5, record=(3, 5, 7)),
         Repo("documents", SPLIT_2_OF_3, retired=True),
     ])
     with said(caplog) as logged:
@@ -373,13 +363,12 @@ CASES: dict[str, Case] = {
     "one_set": Case(
         [Repo("photos", record=(2, 3, 4242))],
         defaults=SPLIT_2_OF_3),
-    # #587: one set split 2-of-3, one 3-of-5 (recorded under its name,
-    # #571, and with nothing new to stage), one with an ordinary password.
+    # #587: one set split 2-of-3, one 3-of-5 (with nothing new to
+    # stage), one with an ordinary password.
     "mixed": Case([
         Repo("photos", SPLIT_2_OF_3, record=(2, 3, 4242)),
         Repo("documents"),
-        Repo("videos", SPLIT_3_OF_5, record=(3, 5, 7), name_keyed=True,
-             packs=0),
+        Repo("videos", SPLIT_3_OF_5, record=(3, 5, 7), packs=0),
     ]),
     "unsplit": Case([Repo("photos"), Repo("documents")]),
     # No [repos] table at all: [defaults] and the records.  Two sets
@@ -621,16 +610,6 @@ def _v8(conn: sqlite3.Connection, mirror: Path) -> None:
                  (PHOTOS, "Family Photos", str(mirror)))
 
 
-def _recorded_by_name(conn: sqlite3.Connection, mirror: Path) -> None:
-    """Before schema v13, which keys the record by the catalog ID."""
-    from lcsas.db.schema import SQL_CREATE_KEY_ESCROW
-
-    _v8(conn, mirror)
-    conn.execute(SQL_CREATE_KEY_ESCROW)
-    conn.execute("INSERT INTO key_escrow VALUES ('Family Photos', 3, 5, 42, ?)",
-                 (SPLIT_AT,))
-
-
 def _hand_rolled(conn: sqlite3.Connection, mirror: Path) -> None:
     conn.execute("CREATE TABLE repositories (repo_id TEXT, mirror_path TEXT)")
     conn.execute("INSERT INTO repositories VALUES (?, ?)",
@@ -643,9 +622,6 @@ VINTAGES: dict[str, tuple[Callable[[sqlite3.Connection, Path], None],
                           tuple[str, str, str], tuple[str, str, str]]] = {
     "v9+ with a record":
         (_recorded(PHOTOS), ("photos", "3-of-5", "00042"),
-         ("Family Photos", "3-of-5", "00042")),
-    "v9 to v12 with a record under the name (#571)":
-        (_recorded_by_name, ("photos", "3-of-5", "00042"),
          ("Family Photos", "3-of-5", "00042")),
     "v9+ with no record":
         (_v11, ("photos", "none", ""), ("Family Photos", "none", "")),
@@ -815,12 +791,12 @@ STATUS_CHANGED = (
 
 
 def _changed_archive(root: Path) -> Archive:
-    """Each mirror's key file is ``KEY_NOW``.  photos (split, recorded
-    under its name, #571) and documents (not split; its table is named
-    papers) record ``KEY_OLD``: their passwords changed.  videos records
-    the key file its mirror holds, and letters records none."""
+    """Each mirror's key file is ``KEY_NOW``.  photos (split) and
+    documents (not split; its table is named papers) record ``KEY_OLD``:
+    their passwords changed.  videos records the key file its mirror
+    holds, and letters records none."""
     return archive(root, [
-        Repo("photos", SPLIT_2_OF_3, record=(2, 3, 4242), name_keyed=True,
+        Repo("photos", SPLIT_2_OF_3, record=(2, 3, 4242),
              recorded_key=KEY_OLD),
         Repo("documents", key="papers", recorded_key=KEY_OLD),
         Repo("videos", SPLIT_3_OF_5, record=(3, 5, 7),
@@ -1037,18 +1013,15 @@ def _receipt(
     return path
 
 
-@pytest.mark.parametrize("name_keyed", [False, True],
-                         ids=["record under the ID", "record under the name"])
 def test_a_session_staged_before_a_split(
     tmp_path: Path, caplog: pytest.LogCaptureFixture,
-    capsys: pytest.CaptureFixture[str], name_keyed: bool,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """One session, staged in 2020; photos' split is recorded at an
     instant in 2021.  First its volume was never burned; then a receipt
     says it was burned in 2022, at Home."""
     a = archive(tmp_path, [
-        Repo("photos", SPLIT_2_OF_3, record=(2, 3, 4242),
-             name_keyed=name_keyed),
+        Repo("photos", SPLIT_2_OF_3, record=(2, 3, 4242)),
         Repo("documents"),
     ])
     assert a.stage() == 0
@@ -1105,16 +1078,13 @@ def test_a_session_staged_before_a_split(
         ("ERROR", f"{at_home} Nothing was burned.")]
 
 
-@pytest.mark.parametrize("name_keyed", [False, True],
-                         ids=["record under the ID", "record under the name"])
 def test_a_disc_burned_before_the_split_is_not_warned_of(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture, name_keyed: bool,
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
 ) -> None:
     """#1152: staged in 2020, burned in 2020, split in 2021: the disc is
     like any disc burned before the split."""
     a = archive(tmp_path, [
-        Repo("photos", SPLIT_2_OF_3, record=(2, 3, 4242),
-             name_keyed=name_keyed),
+        Repo("photos", SPLIT_2_OF_3, record=(2, 3, 4242)),
         Repo("documents"),
     ])
     assert a.stage() == 0
@@ -1141,8 +1111,7 @@ def test_a_session_staged_before_several_splits(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Three passwords were split: videos' in March, documents' in June
-    and photos' in September 2021 (photos' is recorded under its name,
-    #571).  The texts name each repository split since the session was
+    and photos' in September 2021.  The texts name each repository split since the session was
     staged, in the order of the names, with the date of the newest of
     those splits.  The newest of all is photos': the middle one by name
     and by catalog ID, so neither order finds its date.  A repository
@@ -1150,8 +1119,7 @@ def test_a_session_staged_before_several_splits(
     before it was burned, and no other."""
     a = archive(tmp_path, [
         Repo("documents", SPLIT_2_OF_3, record=(2, 3, 4242)),
-        Repo("photos", SPLIT_3_OF_5, record=(3, 5, 7), split_at=SPLIT_LATER,
-             name_keyed=True),
+        Repo("photos", SPLIT_3_OF_5, record=(3, 5, 7), split_at=SPLIT_LATER),
         Repo("videos", SPLIT_2_OF_3, record=(2, 3, 99),
              split_at=SPLIT_EARLIER, repo_id=VIDEOS_FIRST),
     ])
@@ -1414,18 +1382,15 @@ DIFFERENT_SPLIT = (
 
 @pytest.mark.parametrize("at", [SPLIT_AT, MIDNIGHT],
                          ids=["an instant", "midnight of a card's date"])
-@pytest.mark.parametrize("name_keyed", [False, True],
-                         ids=["record under the ID", "record under the name"])
 def test_the_lines_that_print_when_a_split_was_made(
     tmp_path: Path, caplog: pytest.LogCaptureFixture,
-    capsys: pytest.CaptureFixture[str], at: str, name_keyed: bool,
+    capsys: pytest.CaptureFixture[str], at: str,
 ) -> None:
     """``--record-existing`` with the card of another split, then
     ``unsplit``: each prints the stored time of the recorded split as it
     is stored."""
     a = archive(tmp_path, [
-        Repo("photos", SPLIT_2_OF_3, record=(2, 3, 4242), split_at=at,
-             name_keyed=name_keyed),
+        Repo("photos", SPLIT_2_OF_3, record=(2, 3, 4242), split_at=at),
         Repo("documents"),
     ])
     card, _split_id = share_card(tmp_path, "2022-02-02")
@@ -1513,11 +1478,10 @@ def test_record_existing_stores_the_cards_day_and_when_it_was_recorded(
 def test_clearing_a_split_clears_its_own_row_alone(
     tmp_path: Path, command: tuple[str, ...],
 ) -> None:
-    """#573, #1220: a split is cleared under the catalog ID, one an
-    earlier build recorded under the name included (the upgrade moved it);
+    """#573, #1220: a split is cleared under the catalog ID,
     never the row of another repository whose catalog ID is that name."""
     a = archive(tmp_path, [
-        Repo("photos", SPLIT_2_OF_3, record=(2, 3, 4242), name_keyed=True),
+        Repo("photos", SPLIT_2_OF_3, record=(2, 3, 4242)),
         Repo("documents"),
     ])
     assert a.run(*command) == 0

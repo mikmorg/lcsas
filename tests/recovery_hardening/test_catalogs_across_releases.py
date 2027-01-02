@@ -29,13 +29,10 @@ A catalog for a release not tagged yet is provisional: once the tag
 exists it must be made again at the tag (make_catalogs.py's docstring).
 CI's recovery-hardening job fetches the tags for this.
 
-``schema-v10/`` holds a schema v10 disc catalog kept for good (#969):
-v1.0's catalog as committed before schema v11, with its set's metadata.
-v1.0's own catalog is made again at its tag, by an LCSAS that writes v11,
-so without it nothing here would read a v10 catalog.  It is never remade
-and is not a release (no tag); it is read unmigrated and migrated like a
-release's catalog.  ``schema-v12/`` is kept the same way (#1334): the
-last schema whose history was in note text, not in columns.
+``schema-v13/`` holds a schema v13 disc catalog kept for good (#1356),
+with its set's metadata: v1.0's own is made again at its tag, and a later
+release writes a newer schema.  It is never remade and is not a release
+(no tag); it is read like a release's catalog.
 """
 from __future__ import annotations
 
@@ -81,8 +78,7 @@ class Expect:
 #: What each catalog of a release is, by the part of its name after the
 #: release.  A new kind of next-version change needs its row here.
 KINDS: dict[str, Expect] = {
-    "": Expect(10),
-    "migrated": Expect(10),
+    "": Expect(13),
     "next-row": Expect(14),
     "next-columns": Expect(14),
     "next-table-index": Expect(14),
@@ -111,23 +107,17 @@ def _catalogs() -> list[tuple[str, str, str]]:
 
 CATALOGS = _catalogs()
 
-#: The schema v10 disc catalog kept for good (#969, the module docstring).
-V10 = "schema-v10"
-V10_CATALOG = f"{V10}/catalog.db.gz"
-#: The schema v12 one (#1334).
-V12 = "schema-v12"
-V12_CATALOG = f"{V12}/catalog.db.gz"
-#: The kept catalogs -> their schema version.
-KEPT = {V10: 10, V12: 12}
+#: The kept disc catalogs (#1356, the module docstring) -> their schema
+#: version.
+KEPT = {"schema-v13": 13}
 
 
 def _info(release: str) -> dict[str, object]:
     """A release's ``<release>.json``, or a kept catalog's, which names
-    its own copy of the set's metadata (the v10 one's, for both)."""
+    its own copy of the set's metadata."""
     if release in KEPT:
         info: dict[str, object] = json.loads(
             (FIXTURES / release / "catalog.json").read_text())
-        info.setdefault("repo_base", f"{V10}/repo")
         return info
     return _releases()[release]
 
@@ -136,8 +126,8 @@ def _expect(release: str, kind: str) -> Expect:
     return Expect(KEPT[release]) if release in KEPT else KINDS[kind]
 
 
-#: Every catalog read unmigrated: each release's, and the kept ones.
-READ_CATALOGS = [*CATALOGS, (V10_CATALOG, V10, ""), (V12_CATALOG, V12, "")]
+#: Every catalog read: each release's, and the kept ones.
+READ_CATALOGS = [*CATALOGS, *((f"{k}/catalog.db.gz", k, "") for k in KEPT)]
 
 
 def test_every_release_has_its_catalogs() -> None:
@@ -342,11 +332,10 @@ def test_catalog_rebuild_reads_the_disc(
         assert not out.exists() or _labels(out) == [], caplog.text
 
 
-def _migrated(name: str, dst: Path) -> Path:
-    """The release's catalog as this LCSAS migrates it on first write
-    (schema v13), then given a second disc of its first volume at
-    that volume's location and a META disc: what a disc staged after the
-    owner upgraded carries."""
+def _with_more_discs(name: str, dst: Path) -> Path:
+    """The release's catalog as this LCSAS opens it to write (migrated,
+    when it is of an older schema), then given a second disc of its first
+    volume at that volume's location and a META disc."""
     from lcsas.db.connection import get_connection
     from lcsas.db.meta_discs import record_meta_disc
     from lcsas.db.schema import ensure_schema
@@ -374,56 +363,28 @@ def _migrated(name: str, dst: Path) -> Path:
 RELEASE_CATALOGS = [(n, r) for n, r, k in READ_CATALOGS if k == ""]
 
 
-def test_the_kept_v10_catalog_is_v10(tmp_path: Path) -> None:
-    """The kept catalog is what it is kept for: v10, one disc row per
-    volume and location, before any v11 column."""
-    db = _unpack(V10_CATALOG, tmp_path / "catalog.db")
-    conn = sqlite3.connect(db)
-    try:
-        assert conn.execute(
-            "SELECT MAX(version) FROM schema_version").fetchone()[0] == 10
-        cols = {str(r[1]) for r in conn.execute(
-            "PRAGMA table_info(volume_copies)")}
-        assert not cols & {"uuid", "lost"}, cols
-        assert conn.execute(
-            "SELECT name FROM sqlite_master WHERE name = 'meta_discs'"
-        ).fetchone() is None
-    finally:
-        conn.close()
-    assert V10 not in _releases()
-
-
-def test_the_kept_v12_catalog_is_v12(tmp_path: Path) -> None:
-    """The kept catalog is v12, its history in note text only: the ISO
-    pair on session and disc rows, and no v13 column."""
-    db = _unpack(V12_CATALOG, tmp_path / "catalog.db")
-    conn = sqlite3.connect(db)
-    try:
-        assert conn.execute(
-            "SELECT MAX(version) FROM schema_version").fetchone()[0] == 12
-        cols = {t: {str(r[1]) for r in conn.execute(
-            f"PRAGMA table_info({t})")}
-            for t in ("volumes", "volume_copies", "session_volumes",
-                      "volume_events")}
-        assert "deprecated_cause" not in cols["volumes"]
-        assert "retired_at" not in cols["volume_copies"]
-        assert "iso_sha256" in cols["volume_copies"] & cols["session_volumes"]
-        assert "disc_id" in cols["volume_events"]
-    finally:
-        conn.close()
-    assert V12 not in _releases()
+def test_a_kept_catalog_is_what_it_is_kept_for(tmp_path: Path) -> None:
+    for kept, version in KEPT.items():
+        conn = sqlite3.connect(
+            _unpack(f"{kept}/catalog.db.gz", tmp_path / "catalog.db"))
+        try:
+            assert conn.execute(
+                "SELECT MAX(version) FROM schema_version"
+            ).fetchone()[0] == version
+        finally:
+            conn.close()
+        assert kept not in _releases()
 
 
 @pytest.mark.parametrize(("name", "release"), RELEASE_CATALOGS)
 @pytest.mark.parametrize("reader", ["tier1", "tier3"])
-def test_readers_name_the_disc_after_migration(
+def test_readers_name_the_disc_with_two_discs_at_one_place(
     tmp_path: Path, reader: str, name: str, release: str,
 ) -> None:
-    """Both readers read a release's catalog migrated to this LCSAS's
-    schema, with two
-    discs of one volume at one location and a META disc recorded."""
+    """Both readers read a release's catalog with two discs of one
+    volume at one location and a META disc recorded (#969)."""
     info = _info(release)
-    catalog = _migrated(name, tmp_path / "catalog.db")
+    catalog = _with_more_discs(name, tmp_path / "catalog.db")
     res = _run_reader(reader, catalog, info, tmp_path / "w")
     output = res.stdout + res.stderr
     assert named_discs(output) == _first_disc(info), output
@@ -433,7 +394,7 @@ def test_readers_name_the_disc_after_migration(
 
 
 @pytest.mark.parametrize(("name", "release"), RELEASE_CATALOGS)
-def test_catalog_rebuild_reads_the_migrated_disc(
+def test_catalog_rebuild_keeps_two_discs_at_one_place(
     tmp_path: Path, caplog: pytest.LogCaptureFixture, name: str,
     release: str,
 ) -> None:
@@ -442,14 +403,14 @@ def test_catalog_rebuild_reads_the_migrated_disc(
     info = _info(release)
     disc = tmp_path / "disc"
     disc.mkdir()
-    _migrated(name, disc / "catalog.db")
+    _with_more_discs(name, disc / "catalog.db")
     (disc / "volume_info.json").write_text(json.dumps(info["disc"]))
     out = tmp_path / "rebuilt.db"
     with caplog.at_level(logging.INFO):
         assert main(["catalog", "rebuild", "--output", str(out),
                      str(disc)]) == 0, caplog.text
     assert _labels(out) == info["labels"], caplog.text
-    # Every disc the migrated catalog knows, the two just recorded too.
+    # Every disc the catalog knows, the two just recorded too.
     counts = []
     for db in (disc / "catalog.db", out):
         conn = sqlite3.connect(db)

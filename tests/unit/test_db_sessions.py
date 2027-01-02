@@ -9,7 +9,6 @@ import pytest
 
 import lcsas
 from lcsas.db.locations import ensure_location
-from lcsas.db.schema import migrate
 from lcsas.db.sessions import (
     add_session_volume,
     create_session,
@@ -21,10 +20,9 @@ from lcsas.db.sessions import (
     update_session_status,
     update_session_volume_iso,
 )
-from lcsas.db.volume_events import add_event
+from lcsas.db.volume_events import add_event, iso_check_detail
 from lcsas.db.volumes import create_volume
 from lcsas.utils.labels import generate_uuid
-from tests.unit.older_catalog import as_older
 
 
 class TestSessionCRUD:
@@ -134,7 +132,6 @@ class TestSessionProgress:
     time it is read.  It was stored at the end of a burn, an import and a
     rebuild, each with its own rule, and went stale."""
 
-    @pytest.mark.parametrize("stored", ["STAGED", "PARTIAL", "COMPLETE"])
     @pytest.mark.parametrize("volumes, shown", [
         ([], "STAGED"),
         (["STAGING"], "STAGED"),
@@ -149,10 +146,8 @@ class TestSessionProgress:
         (["VERIFIED failed"], "COMPLETE"),
         (["CONSOLIDATING", "DEPRECATED"], "COMPLETE"),
     ])
-    def test_the_status_of_each_state(self, conn, stored, volumes, shown):
-        """A PARTIAL or COMPLETE an older LCSAS stored counts for
-        nothing, before the catalog is upgraded and after (schema v13
-        stores neither)."""
+    def test_the_status_of_each_state(self, conn, volumes, shown):
+        """The catalog stores STAGED, whatever is shown."""
         ensure_location(conn, "Home")
         create_session(conn, "TEST_TINY", "/tmp/s1", session_id="s1")
         create_session(conn, "TEST_TINY", "/tmp/s2", session_id="other")
@@ -164,23 +159,17 @@ class TestSessionProgress:
             if what == "failed":
                 add_event(conn, vol.volume_id, "VERIFY_FAIL", location="Home")
             elif what:
-                add_event(conn, vol.volume_id, "VERIFY_FAIL",
-                          detail="ISO verify: /tmp/x.iso")
-        as_older(conn, 12)
-        conn.execute("UPDATE burn_sessions SET status = ? "
-                     "WHERE session_id = 's1'", (stored,))
+                add_event(conn, vol.volume_id, "CONDITION_CHECK",
+                          detail=iso_check_detail(False, "ECC", "x.iso"))
         conn.commit()
-        for _ in ("as it is", "upgraded"):
-            assert get_session(conn, "s1").status == shown
-            assert {s.session_id: s.status for s in list_sessions(conn)} == {
-                "s1": shown, "other": "STAGED"}
-            assert [s.session_id for s in list_sessions(conn, shown)
-                    if s.session_id == "s1"] == ["s1"]
-            for other in {"STAGED", "PARTIAL", "COMPLETE",
-                          "CLEANED"} - {shown}:
-                assert "s1" not in [s.session_id
-                                    for s in list_sessions(conn, other)]
-            migrate(conn)
+        assert get_session(conn, "s1").status == shown
+        assert {s.session_id: s.status for s in list_sessions(conn)} == {
+            "s1": shown, "other": "STAGED"}
+        assert [s.session_id for s in list_sessions(conn, shown)
+                if s.session_id == "s1"] == ["s1"]
+        for other in {"STAGED", "PARTIAL", "COMPLETE", "CLEANED"} - {shown}:
+            assert "s1" not in [s.session_id
+                                for s in list_sessions(conn, other)]
         assert {r[0] for r in conn.execute(
             "SELECT status FROM burn_sessions")} == {"STAGED"}
 
@@ -200,8 +189,7 @@ class TestSessionProgress:
             p.relative_to(src).as_posix() for p in src.rglob("*.py")
             if re.search(r"UPDATE\s+burn_sessions\s+SET\s+status",
                          p.read_text(encoding="utf-8")))
-        # The v13 upgrade turns the old statuses into STAGED, once.
-        assert writers == ["db/migrate_v13.py", "db/sessions.py"]
+        assert writers == ["db/sessions.py"]
 
 
 class TestSessionVolumes:

@@ -27,7 +27,7 @@ pytestmark = [
 ]
 
 # The shape of a schema-v3 master catalog: below the oldest schema this
-# build migrates (v5, #822).  Its volume_copies has no last_verified_at.
+# build opens (#822).  Its volume_copies has no last_verified_at.
 _V3_DDL = """
 CREATE TABLE schema_version (version INTEGER NOT NULL,
                              applied_at DATETIME DEFAULT CURRENT_TIMESTAMP);
@@ -96,10 +96,10 @@ _SWEEP: list[tuple[list[str], str]] = [
      "lcsas catalog rebuild"),
     (["--catalog", "ROOT/damaged.db", "volume", "impact", "X"],
      "lcsas catalog rebuild"),
-    # A master below the oldest schema this build migrates.
-    (["--catalog", "ROOT/v3.db", "status"], "schema is v3"),
-    (["--catalog", "ROOT/v3.db", "repo", "list"], "schema is v3"),
-    (["--catalog", "ROOT/v3.db", "session", "list"], "schema is v3"),
+    # A master below the oldest schema this build opens.
+    (["--catalog", "ROOT/v3.db", "status"], "is schema v3"),
+    (["--catalog", "ROOT/v3.db", "repo", "list"], "is schema v3"),
+    (["--catalog", "ROOT/v3.db", "session", "list"], "is schema v3"),
     # `session abort nosuch` already words it; burn now does too.
     (["burn", "--session", "nosuch", "--dry-run"],
      "Session 'nosuch' not found"),
@@ -199,7 +199,7 @@ def test_v3_master_is_refused_by_a_read_only_command(
     assert main(["--catalog", str(inst.root / "v3.db"), "status"]) == 1
     err = capsys.readouterr().err
     assert "no such column" not in err
-    assert "This LCSAS build migrates catalogs from schema v5 on" in err
+    assert "This LCSAS opens catalogs made by LCSAS v1.0.0-rc18 or newer" in err
 
 
 def test_location_refusals_change_nothing(

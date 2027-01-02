@@ -288,11 +288,7 @@ lcsas meta verify /media/$USER/LCSAS_META
 It reads every file in the disc's two lists of hashes, the `restore.sh`
 and `restore.bat` an heir starts with, `keyshare/` and `metadata/` included,
 and ends with `Meta disc verify PASSED` when every file matches. Any other
-ending means the disc is damaged or incomplete: burn a new META disc. A
-META disc built by LCSAS v1.0.0-rc11 to rc13 has no list of hashes at its
-root: it still passes, with a warning that the files outside `recovery/`
-were not checked. One built by an earlier LCSAS fails with `ABSENT` lines,
-because it lacks files a META disc now holds.
+ending means the disc is damaged or incomplete: burn a new META disc.
 
 ### Every year: the drill
 
@@ -1397,54 +1393,15 @@ When a release changes the catalog's format, the first command that
 writes the catalog (a cron `lcsas scan` too) upgrades it, and an older
 LCSAS can no longer open it. Before it changes anything it saves the
 catalog as it was beside it, for example
-`~/lcsas/catalog.db.v10-before-upgrade`, and says so. An older LCSAS can
+`~/lcsas/catalog.db.v13-before-upgrade`, and says so. An older LCSAS can
 still open that copy; keep it until the new release has run for a while.
 
-Since v1.0.0-rc16, `lcsas stage`, `lcsas consolidate --execute` and
+`lcsas stage`, `lcsas consolidate --execute` and
 `lcsas meta build` refuse to run while a `password_file` is inside a
 mirror (in its `keys/` folder, say), because they copy from the mirrors
 onto every disc; `lcsas config check` names each such file. Move the
 file out of the mirror and change `password_file` to its new place.
-`lcsas scan` and `lcsas restore` still run (#1200). If a password file
-was in a mirror and a session staged by an earlier release still waits
-to be burned, its discs may carry that file: abort it with
-`lcsas session abort ID` and stage it again before you burn.
-
-If you move up from v1.0.0-rc7 or older while a burn session waits to
-be burned, that LCSAS recorded the `[defaults]` location on every volume
-it staged, even with `lcsas stage --for-location`, so the location its
-discs are for is not known (#1204). If you staged it without
-`--for-location`, it is the `[defaults]` location. `lcsas status` shows
-those volumes `(for a location not known)`. Name the location when you
-burn them:
-
-```bash
-lcsas burn --session ID --location <location>
-```
-
-A burn receipt names its location itself, so
-`lcsas catalog import-receipts` records those discs where the receipt
-says. Until then, `lcsas stage --for-location` and
-`lcsas stage --collection` refuse to stage the session's packs again,
-and `lcsas burn` without `--location` refuses to burn it. Both say what
-to do first, as `lcsas status` does for those volumes:
-
-- a disc of it was burned but is not recorded: record each disc with
-  `lcsas verify <label> --disc --location <where it is kept>`, or import
-  its receipt;
-- its stage did not finish: `lcsas session abort ID`;
-- the session waits to be burned: burn it as above, import its
-  receipts, or, only when no disc of it was burned, discard it with
-  `lcsas session abort ID`;
-- it was staged before a password was split: discard it with
-  `lcsas session abort ID` and stage again, as for any session staged
-  before a split (when a volume of it already has a disc at the same
-  location, the message names the abort with
-  `--allow-incomplete-location`: type the command as it is printed, then
-  stage and burn at once);
-- its ISO images are gone: import the receipts of discs burned on
-  another computer; otherwise `lcsas catalog reconcile --fix` deletes
-  the volumes.
+`lcsas scan` and `lcsas restore` still run (#1200).
 
 Then build, check and make the ISO image, as in step 12 of the
 getting-started page. `make fetch-recovery` downloads the pinned tools

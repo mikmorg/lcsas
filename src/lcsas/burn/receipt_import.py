@@ -604,10 +604,9 @@ class ReceiptImport:
 
         # #669: the first disc belongs where the volume was staged for.
         # A VERIFIED volume taking a disc elsewhere is the multi-copy
-        # path and is not checked.  Older volumes may have no location,
-        # and one staged by rc7 or older no known one (#1204): the
-        # receipt names it.  The same checks guard burn and verify (db/first_disc.py).
-        if (staged_elsewhere(conn, vol, location)
+        # path and is not checked.  The same checks guard burn and verify
+        # (db/first_disc.py).
+        if (staged_elsewhere(vol, location)
                 and not opts.allow_other_location):
             logger.error(
                 f"Receipt '{receipt_file}': '{label}' was staged for "

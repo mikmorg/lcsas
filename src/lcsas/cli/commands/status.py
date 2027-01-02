@@ -18,7 +18,6 @@ from lcsas.burn.next_step import (
     reburn_hint,
     replacement_hint,
     stageable_pack_count,
-    staged_for_unknown_burn_text,
 )
 from lcsas.cli.common import (
     _load_config_opt,
@@ -38,7 +37,6 @@ from lcsas.config.restage import (
 from lcsas.constants import PACK_WAIT_DAYS, SESSION_CLEANED, SESSION_PARTIAL
 from lcsas.db.disc_failures import UNKNOWN_LOCATION, ReburnNeed
 from lcsas.db.disc_failures import reburn_needs as _reburn_needs
-from lcsas.db.first_disc import staged_for_unknown_ids
 from lcsas.log import get_logger, log_to_stderr
 from lcsas.utils.sizes import size_text
 from lcsas.utils.timestamps import days_since_oldest
@@ -176,7 +174,7 @@ def _print_media_batch(conn: sqlite3.Connection, media_batch: str) -> int:
         f"{len(in_service)} in service:"
     )
     for label, d in discs:
-        word = disc_status_word(conn, d)
+        word = disc_status_word(d)
         verified = (d.last_verified_at or "never")[:10]
         logger.info(f"  {label:<25} {d.location:<15} {word:<11} "
                     f"last verified {verified}")
@@ -468,7 +466,7 @@ VOLUMES_LISTED = 30
 def _log_volumes(
     volumes: list[Volume], *, lost_ids: Collection[int],
     to_replace: Collection[int],
-    disc_locations: dict[int, list[str]], unknown_ids: Collection[int],
+    disc_locations: dict[int, list[str]],
     failed_labels: Collection[str], list_all: bool, command: str,
 ) -> None:
     """``status``'s volume table: a line for each volume, up to
@@ -489,10 +487,7 @@ def _log_volumes(
     def line(v: Volume) -> str:
         shown = volume_display_status(v, lost_ids)
         where = _where(disc_locations.get(v.volume_id, []))
-        if not where and v.volume_id in unknown_ids:
-            # #1204: rc7 or older recorded the [defaults] location.
-            where = "(for a location not known)"
-        elif not where:
+        if not where:
             where = (f"(for {v.location})" if v.status in ("STAGING", "BURNING")
                      else "(no disc in service)")
         return f"  {v.label:<25} {v.media_type:<10} {shown:<10} {where}"
@@ -564,7 +559,6 @@ def _status_json(
     split_drift: list[SplitDrift] | None = None,
     unregistered: list[UnregisteredTable] | None = None,
     unchecked: list[UnregisteredTable] | None = None,
-    staged_for_unknown: set[int] | None = None,
     lost_discs: Collection[LostDisc] = (),
     packs_to_stage: int = 0,
     estate_card_out_of_date: str | None = None,
@@ -625,11 +619,6 @@ def _status_json(
     ``checked`` false when the time bound ran out before the table was
     probed; ``reason`` the clause the text output gives).
 
-    ``staged_for`` is null, and the label is in ``staged_for_unknown``,
-    for a volume waiting for its first disc that LCSAS v1.0.0-rc7 or
-    older staged: those recorded the ``[defaults]`` location whatever
-    ``--for-location`` named (#1204), so it is waiting for no location.
-
     ``packs_to_stage`` is how many packs are on no disc and on no staged
     volume, as the text's "Next:" line counts them, and
     ``estate_card_out_of_date`` the text's sentence about the printed
@@ -655,11 +644,7 @@ def _status_json(
     for locs in disc_locations.values():
         for name in locs:
             at(name)["discs"] += 1
-    # #1204: a volume staged by rc7 or older is for no known location.
-    unknown = staged_for_unknown or set()
     for v in waiting:
-        if v.volume_id in unknown:
-            continue
         row = conn.execute(
             "SELECT sv.session_id FROM session_volumes sv "
             "JOIN burn_sessions bs USING (session_id) "
@@ -697,12 +682,10 @@ def _status_json(
                 "status": shown_status[v.volume_id],
                 "discs_at": disc_locations.get(v.volume_id, []),
                 "staged_for": (v.location if v.status in ("STAGING", "BURNING")
-                               and v.volume_id not in unknown else None),
+                               else None),
             }
             for v in volumes
         ],
-        "staged_for_unknown": sorted(v.label for v in volumes
-                                     if v.volume_id in unknown),
         "locations": locations,
         "waiting": [v.label for v in waiting],
         "incomplete": {"labels": incomplete, "sessions": incomplete_sessions},
@@ -728,8 +711,7 @@ def _status_json(
              "changed_on": o.changed_at[:10]}
             for o in old_password
         ],
-        # #1009: the meta discs in service; null on a catalog older than
-        # schema v11, which cannot record them.
+        # #1009: the meta discs in service.
         "meta_discs": meta_discs,
         # #1144: the "staged before the password ... was split" warning.
         "staged_before_split": _staged_before_split(split_late or []),
@@ -1398,15 +1380,11 @@ def _cmd_status(args: argparse.Namespace) -> int:
         # question), once, and only where no other line gives it: a
         # needs-re-burn line (its sessions) or the INCOMPLETE and
         # killed-stage warnings (a stage that did not finish, of their
-        # sessions).  A session staged by rc7 or
-        # older (#1204) keeps its text, which names the location the
-        # burn needs: its plan at no location refuses volumes a burn at
-        # the right location would skip.
+        # sessions).
         stage_warned = {*incomplete_sessions, *killed_ids}
 
         def _gives_its_fix(plan: BurnPlan) -> bool:
-            return plan.refused and not (plan.split_refused
-                                         or plan.location_unknown)
+            return plan.refused and not plan.split_refused
 
         refused_fixes = list(dict.fromkeys(
             r.fix for plan, _ in burn_cmds
@@ -1417,17 +1395,8 @@ def _cmd_status(args: argparse.Namespace) -> int:
         ))
         burn_cmds = [(plan, labels) for plan, labels in burn_cmds
                      if not (plan.split_refused or _gives_its_fix(plan))]
-        # #1204: sessions staged by rc7 or older, whose location is not
-        # known.  After the #1150 filter: a session a split refuses gets
-        # its split warning, never this text.
-        unknown_texts = [
-            staged_for_unknown_burn_text(conn, plan.session_id, labels,
-                                         _typed_globals(args))
-            for plan, labels in burn_cmds if plan.location_unknown
-        ]
         single_disc_burn = _single_disc_burn(single.labels, anywhere)
         waiting_off_disc = off_disc_clause(conn, waiting) if waiting else ""
-        unknown_ids = staged_for_unknown_ids(conn)
         incomplete_off_disc = (off_disc_clause(conn, incomplete)
                                if incomplete else "")
         to_stage = stageable_pack_count(conn, failed_burns=False)
@@ -1456,7 +1425,6 @@ def _cmd_status(args: argparse.Namespace) -> int:
             for u in retired_unburned]
         # #1009: how many meta discs are in service, and where.
         from lcsas.db.meta_discs import (
-            has_meta_discs_table,
             list_meta_discs,
             meta_disc_summary,
             meta_disc_warnings,
@@ -1472,11 +1440,10 @@ def _cmd_status(args: argparse.Namespace) -> int:
         from lcsas import __version__
 
         meta_warnings = meta_disc_warnings(conn, __version__)
-        meta_json = ([{"disc_number": m.id, "location": m.location,
-                       "burn_date": m.burn_date,
-                       "lcsas_version": m.lcsas_version}
-                      for m in list_meta_discs(conn, statuses=("ACTIVE",))]
-                     if has_meta_discs_table(conn) else None)
+        meta_json = [{"disc_number": m.id, "location": m.location,
+                      "burn_date": m.burn_date,
+                      "lcsas_version": m.lcsas_version}
+                     for m in list_meta_discs(conn, statuses=("ACTIVE",))]
         if getattr(args, "json", False):
             doc = _status_json(
                 conn,
@@ -1506,7 +1473,6 @@ def _cmd_status(args: argparse.Namespace) -> int:
                 split_drift=split_drift,
                 unregistered=unregistered,
                 unchecked=unchecked,
-                staged_for_unknown=unknown_ids,
                 lost_discs=lost.discs,
                 packs_to_stage=to_stage,
                 estate_card_out_of_date=card_line,
@@ -1529,7 +1495,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
     _log_volumes(
         volumes, lost_ids=lost_ids, to_replace=to_replace,
         disc_locations=disc_locations,
-        unknown_ids=unknown_ids, failed_labels=failed_labels,
+        failed_labels=failed_labels,
         list_all=getattr(args, "volumes", False),
         command=f"lcsas{_typed_globals(args)} status --volumes",
     )
@@ -1539,7 +1505,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
         logger.info("META discs: none recorded. After burning one, record "
                     "it with 'lcsas meta record --location <where it is "
                     "kept>'.")
-    elif meta_line is not None:
+    else:
         logger.info(f"META discs: {meta_line}")
     for line in meta_warnings:
         logger.warning(line)
@@ -1612,8 +1578,6 @@ def _cmd_status(args: argparse.Namespace) -> int:
             )
         for fix in refused_fixes:  # the O1 S5 question
             logger.warning("WARNING: %s", fix)
-        for text in unknown_texts:  # #1204
-            logger.warning("WARNING: %s.", text)
     for late in split_late:  # #1009
         logger.warning("WARNING: %s", late.fix)
     if ghost_labels:

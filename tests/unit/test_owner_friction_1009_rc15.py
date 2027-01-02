@@ -30,7 +30,7 @@ from lcsas.burn.next_step import RefusalKind, burn_plans
 from lcsas.cli.main import main
 from lcsas.db.connection import get_connection
 from lcsas.db.schema import create_all
-from tests.unit.split_rows import upgrade_split_rows, write_split_row
+from tests.unit.split_rows import write_split_row
 from tests.unit.test_burn_keeps_status import _setup
 from tests.unit.test_consolidate_execute import (  # noqa: F401 (fixture)
     _consolidate,
@@ -50,13 +50,10 @@ def one(tmp_path, monkeypatch):
     env["conn"].close()
 
 
-def _split(env: dict, *, when: str, by_name: bool = False) -> None:
+def _split(env: dict, *, when: str) -> None:
     conn = env["conn"]
-    repo_id, name = conn.execute(
-        "SELECT repo_id, name FROM repositories").fetchone()
-    write_split_row(conn, name if by_name else repo_id, 2, 3, 12345,
-                    split_at=when)
-    assert upgrade_split_rows(conn) == []
+    (repo_id,) = conn.execute("SELECT repo_id FROM repositories").fetchone()
+    write_split_row(conn, repo_id, 2, 3, 12345, split_at=when)
 
 
 def _created(env: dict) -> str:
@@ -98,11 +95,6 @@ def test_the_times_compare_as_times_not_text(one):
         (created[:10] + " 23:59:59", one["session_id"]))
     _split(one, when=created[:10] + "T01:00:00.000+00:00")
     assert _staged_before_split(one) == []
-
-
-def test_a_record_keyed_by_name_counts(one):
-    _split(one, when="2999-01-01T00:00:00.000+00:00", by_name=True)
-    assert len(_staged_before_split(one)) == 1
 
 
 def test_status_and_dry_run_warn_and_name_the_remedy(one, caplog):

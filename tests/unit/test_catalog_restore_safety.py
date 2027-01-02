@@ -51,16 +51,17 @@ from lcsas.db.connection import get_connection
 from lcsas.db.label_mark import next_label_seq, raise_label_high_water
 from lcsas.db.locations import ensure_location
 from lcsas.db.repos import register_repo
-from lcsas.db.schema import CURRENT_SCHEMA_VERSION, ensure_schema
+from lcsas.db.schema import ensure_schema
 from lcsas.db.volume_copies import add_volume_copy
 from lcsas.db.volumes import create_volume
 from lcsas.exceptions import CatalogError
+from tests.unit.next_schema import NEXT, use_next_schema
 from tests.unit.test_session_pipeline import _make_config
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 GUIDE = REPO_ROOT / "docs" / "guides" / "occasional-tasks.md"
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "catalogs"
-V10_CATALOG = FIXTURES / "schema-v10" / "catalog.db.gz"
+V13_CATALOG = FIXTURES / "schema-v13" / "catalog.db.gz"
 
 
 def _label(n: int) -> str:
@@ -472,10 +473,12 @@ def test_damaged_catalog_hint_moves_its_files_aside(tmp_path: Path):
 # ---------------------------------------------------------------------------
 
 
-def _v10(tmp_path: Path) -> Path:
+@pytest.fixture
+def older(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A v13 catalog, for an LCSAS whose schema is the one after it."""
     db = tmp_path / "catalog.db"
-    with gzip.open(V10_CATALOG, "rb") as f:
-        db.write_bytes(f.read())
+    db.write_bytes(gzip.decompress(V13_CATALOG.read_bytes()))
+    use_next_schema(monkeypatch)
     return db
 
 
@@ -487,13 +490,13 @@ def _upgrade(db: Path) -> int:
         conn.close()
 
 
-def test_upgrade_saves_the_catalog_first(tmp_path: Path):
-    db = _v10(tmp_path)
+def test_upgrade_saves_the_catalog_first(tmp_path: Path, older: Path):
+    db = older
     before = _labels(db)
-    assert _upgrade(db) == CURRENT_SCHEMA_VERSION
-    saved = tmp_path / "catalog.db.v10-before-upgrade"
-    assert _version(saved) == 10
-    assert _version(db) == CURRENT_SCHEMA_VERSION
+    assert _upgrade(db) == NEXT
+    saved = tmp_path / "catalog.db.v13-before-upgrade"
+    assert _version(saved) == 13
+    assert _version(db) == NEXT
     assert _labels(saved) == before
     assert stat.S_IMODE(saved.stat().st_mode) == 0o600
     conn = sqlite3.connect(saved)
@@ -505,21 +508,21 @@ def test_upgrade_saves_the_catalog_first(tmp_path: Path):
     assert not list(tmp_path.glob(".catalog.db*"))
 
 
-def test_an_earlier_copy_is_never_replaced(tmp_path: Path):
-    db = _v10(tmp_path)
-    first = tmp_path / "catalog.db.v10-before-upgrade"
+def test_an_earlier_copy_is_never_replaced(tmp_path: Path, older: Path):
+    db = older
+    first = tmp_path / "catalog.db.v13-before-upgrade"
     first.write_bytes(b"an earlier attempt")
     _upgrade(db)
     assert first.read_bytes() == b"an earlier attempt"
-    assert _version(tmp_path / "catalog.db.v10-before-upgrade.2") == 10
+    assert _version(tmp_path / "catalog.db.v13-before-upgrade.2") == 13
 
 
 def test_a_migration_that_keeps_failing_keeps_one_copy(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, older: Path, monkeypatch: pytest.MonkeyPatch,
 ):
     """An hourly cron on a migration that fails each time: one copy, and
     a new one only once the catalog changed."""
-    db = _v10(tmp_path)
+    db = older
 
     def _fails(conn: sqlite3.Connection) -> None:
         raise RuntimeError("migration failed")
@@ -529,7 +532,7 @@ def test_a_migration_that_keeps_failing_keeps_one_copy(
         with pytest.raises(RuntimeError):
             _upgrade(db)
     assert sorted(p.name for p in tmp_path.glob("*before-upgrade*")) == [
-        "catalog.db.v10-before-upgrade"]
+        "catalog.db.v13-before-upgrade"]
     conn = sqlite3.connect(db)
     conn.execute("UPDATE volumes SET used_bytes = used_bytes + 1")
     conn.commit()
@@ -537,59 +540,41 @@ def test_a_migration_that_keeps_failing_keeps_one_copy(
     with pytest.raises(RuntimeError):
         _upgrade(db)
     assert sorted(p.name for p in tmp_path.glob("*before-upgrade*")) == [
-        "catalog.db.v10-before-upgrade", "catalog.db.v10-before-upgrade.2"]
+        "catalog.db.v13-before-upgrade", "catalog.db.v13-before-upgrade.2"]
 
 
 def test_no_upgrade_when_the_copy_fails(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, older: Path, monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ):
-    db = _v10(tmp_path)
+    db = older
 
     def _no_room(src: sqlite3.Connection, dest: Path) -> tuple[int, int]:
         raise OSError(28, "No space left on device")
 
     monkeypatch.setattr("lcsas.db.backup.copy_catalog", _no_room,
                         raising=False)
-    with pytest.raises(CatalogBackupError, match="still v10"):
+    with pytest.raises(CatalogBackupError, match="still v13"):
         _upgrade(db)
-    assert _version(db) == 10
+    assert _version(db) == 13
     caplog.clear()
     assert main(["--catalog", str(db), "meta", "record", "--location",
                  "Home_Shelf"]) == 1
     assert (f"Could not save a copy of the catalog at {db} before upgrading "
-            f"it from schema v10 to v{CURRENT_SCHEMA_VERSION}") in caplog.text
+            f"it from schema v13 to v{NEXT}") in caplog.text
     assert "Upgrading the catalog" not in caplog.text
-    assert _version(db) == 10
+    assert _version(db) == 13
     assert not list(tmp_path.glob("*before-upgrade*"))
 
 
-def test_a_read_neither_upgrades_nor_copies(tmp_path: Path):
+def test_a_read_neither_upgrades_nor_copies(tmp_path: Path, older: Path):
     """``volume impact`` reads (#1214): it used to upgrade the catalog
     without the lock."""
-    db = _v10(tmp_path)
+    db = older
     label = sorted(_labels(db))[0]
     assert main(["--catalog", str(db), "volume", "impact", label]) == 0
     assert main(["--catalog", str(db), "status"]) == 0
-    assert _version(db) == 10
-    assert not list(tmp_path.glob("*before-upgrade*"))
-
-
-def test_a_catalog_too_old_to_upgrade_gets_no_copy(tmp_path: Path):
-    """Guards against a stray copy (passes on the old code too)."""
-    from lcsas.db.schema import SchemaVersionError
-    from tests.unit.test_db_schema import V4_HISTORICAL_DDL
-
-    db = tmp_path / "catalog.db"
-    conn = sqlite3.connect(db)
-    conn.executescript(V4_HISTORICAL_DDL)
-    conn.close()
-    conn = sqlite3.connect(db)
-    try:
-        with pytest.raises(SchemaVersionError):
-            ensure_schema(conn)
-    finally:
-        conn.close()
+    assert _version(db) == 13
     assert not list(tmp_path.glob("*before-upgrade*"))
 
 

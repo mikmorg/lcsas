@@ -6,9 +6,6 @@ burned with ``lcsas burn-iso``, which never opens a catalog, so the owner
 records it with ``lcsas meta record --location NAME``.  Its fate is
 recorded with the same ``lcsas disc`` and ``lcsas location move``
 commands as a data disc's, with ``LCSAS_META`` for the label.
-
-Schema v11 holds them in ``meta_discs``.  A catalog older than v11 has
-no such table: the read paths here then see no meta disc.
 """
 
 from __future__ import annotations
@@ -23,14 +20,6 @@ from lcsas.utils.timestamps import utc_now
 #: The label of every meta disc: its ISO volume ID, and what the owner
 #: writes on it (docs/guides/getting-started.md, step 12).
 META_LABEL = "LCSAS_META"
-
-
-def has_meta_discs_table(conn: sqlite3.Connection) -> bool:
-    """True on a catalog of schema v11 or later."""
-    return conn.execute(
-        "SELECT 1 FROM sqlite_master WHERE type = 'table' "
-        "AND name = 'meta_discs'"
-    ).fetchone() is not None
 
 
 def _row(row: sqlite3.Row) -> MetaDisc:
@@ -53,8 +42,6 @@ def list_meta_discs(
 ) -> list[MetaDisc]:
     """Meta discs recorded (at *location*, with one of *statuses*), by
     location, then in service first, then newest first."""
-    if not has_meta_discs_table(conn):
-        return []
     sql = "SELECT * FROM meta_discs WHERE 1"
     params: list[object] = []
     if location is not None:
@@ -204,12 +191,9 @@ def move_meta_disc(
     conn.commit()
 
 
-def meta_disc_summary(conn: sqlite3.Connection) -> str | None:
+def meta_disc_summary(conn: sqlite3.Connection) -> str:
     """``2 (Home_Shelf, Offsite_Safe)``: how many meta discs are in
-    service and where, for ``lcsas status``; None when the catalog has
-    no meta disc table (older than v11)."""
-    if not has_meta_discs_table(conn):
-        return None
+    service and where, for ``lcsas status``."""
     kept = list_meta_discs(conn, statuses=("ACTIVE",))
     if not kept:
         return "none recorded"
@@ -242,13 +226,11 @@ def meta_disc_warnings(conn: sqlite3.Connection, version: str) -> list[str]:
       this release's: record it again.  Either way one ``meta record``
       by the release in use ends it.
 
-    Empty when the catalog has no META disc table or records none in
-    service: ``status`` then asks for the first record instead.
+    Empty when the catalog records none in service: ``status`` then asks
+    for the first record instead.
     """
     from lcsas.db.repos import locations_keeping_discs
 
-    if not has_meta_discs_table(conn):
-        return []
     kept = list_meta_discs(conn, statuses=("ACTIVE",))
     if not kept:
         return []

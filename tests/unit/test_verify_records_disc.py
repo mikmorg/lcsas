@@ -12,14 +12,11 @@ so onto every later disc (#1202).
 Now a disc check names the disc it read (``volume_events.disc_id``) and
 where it is kept; an ISO image check is a ``CONDITION_CHECK`` naming the
 ISO by its file name; ``status`` and ``disc deprecate`` take a check that
-names its disc as that disc's result alone.  Catalogs older than v12,
-which a read-only command does not migrate, are read as before.
+names its disc as that disc's result alone.
 """
 
 from __future__ import annotations
 
-import gzip
-import sqlite3
 from pathlib import Path
 from typing import Any
 
@@ -32,7 +29,7 @@ from lcsas.db.locations import ensure_location
 from lcsas.db.packs import register_pack
 from lcsas.db.queries import get_unarchived_or_missing_at_location
 from lcsas.db.repos import register_repo
-from lcsas.db.schema import CURRENT_SCHEMA_VERSION, create_all, ensure_schema
+from lcsas.db.schema import create_all
 from lcsas.db.sessions import add_session_volume, create_session
 from lcsas.db.volume_copies import (
     add_volume_copy,
@@ -42,12 +39,9 @@ from lcsas.db.volume_copies import (
 from lcsas.db.volume_events import (
     add_event,
     get_events_for_volume,
-    has_disc_column,
-    iso_check_detail,
 )
 from lcsas.db.volume_packs import bulk_link_packs
 from lcsas.db.volumes import create_volume
-from tests.unit.older_catalog import as_older
 
 LABEL = "LCSAS_BD25_2026_0001"
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "catalogs"
@@ -239,15 +233,6 @@ def test_a_failed_iso_check_keeps_the_staged_packs_held(
     assert not released()
     # No ISO is kept below: only a failed disc releases the packs then.
     (tmp_path / "staging" / f"{LABEL}.iso").unlink()
-    assert not released()
-
-    conn = get_connection(db)
-    try:
-        # What 'verify --iso' recorded before schema v12.
-        add_event(conn, vid, "VERIFY_FAIL",
-                  detail=f"ISO verify: {tmp_path}/staging/{LABEL}.iso")
-    finally:
-        conn.close()
     assert not released()
 
     conn = get_connection(db)
@@ -587,136 +572,6 @@ def test_mark_failed_names_the_disc(tmp_path: Path, caplog) -> None:
             f"in service at Home.  Give the --location of the disc that "
             f"failed.  Nothing was recorded.") in caplog.text
     assert _checks(db, vid) == [("VERIFY_FAIL", "Home", 1)]
-
-
-# ---------------------------------------------------------------------
-# Catalogs older than v12
-# ---------------------------------------------------------------------
-
-
-def _as_v11(db: Path) -> None:
-    """*db* as schema v11 left it: no volume_events.disc_id."""
-    conn = sqlite3.connect(db)
-    try:
-        as_older(conn, 11)
-    finally:
-        conn.close()
-
-
-def test_events_of_a_v11_catalog_are_read_as_before(tmp_path: Path) -> None:
-    """A read-only command does not migrate: status and disc deprecate's
-    check read a v11 catalog's events by location; an old ISO check
-    (no location, ``ISO verify:``) is still no disc check."""
-    db, vid = _catalog(tmp_path)
-    _as_v11(db)
-    conn = get_connection(db)
-    try:
-        assert not has_disc_column(conn)
-        add_event(conn, vid, "VERIFY_FAIL", location="Home",
-                  detail="Batch disc verify", disc_id=1,
-                  event_date="2026-02-01T00:00:00+00:00")
-        add_event(conn, vid, "VERIFY_PASS",
-                  detail=f"ISO verify: {tmp_path}/{LABEL}.iso",
-                  event_date="2026-03-01T00:00:00+00:00")
-        assert [e.disc_id for e in get_events_for_volume(conn, vid)] == [
-            None, None]
-        assert _reburn_needs(conn) == [ReburnNeed(LABEL, "Home", True)]
-        [disc] = get_copies_for_volume(conn, vid)
-        assert why_disc_not_passed(conn, disc) == "its last check failed"
-        # Before v12 'verify LABEL' recorded no location: it counts for
-        # the one place the volume has discs.
-        add_event(conn, vid, "VERIFY_PASS", detail="Disc verify",
-                  event_date="2026-04-01T00:00:00+00:00")
-        assert _reburn_needs(conn) == []
-    finally:
-        conn.close()
-
-
-def test_v11_to_v12_adds_the_column_and_keeps_the_events(
-    tmp_path: Path,
-) -> None:
-    """The v12 step adds ``volume_events.disc_id`` (no rebuild), keeps
-    every event, and saves the catalog first; the migrated table has the
-    shape of a new one."""
-    db, vid = _catalog(tmp_path)
-    _as_v11(db)
-    conn = get_connection(db)
-    try:
-        add_event(conn, vid, "VERIFY_PASS", location="Home",
-                  detail="Batch disc verify")
-        before = [tuple(r) for r in conn.execute(
-            "SELECT * FROM volume_events ORDER BY event_id")]
-        assert ensure_schema(conn) == CURRENT_SCHEMA_VERSION
-        after = [tuple(r) for r in conn.execute(
-            "SELECT * FROM volume_events ORDER BY event_id")]
-        # disc_id, and what v13 adds: from_status, to_status, from_location.
-        assert after == [(*row, None, None, None, None) for row in before]
-        assert [r[0] for r in conn.execute(
-            "SELECT version FROM schema_version ORDER BY version")] == [
-            11, 12, 13]
-        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
-
-        def shape(c: sqlite3.Connection) -> list[tuple[Any, ...]]:
-            return [tuple(r)[1:6] for r in c.execute(
-                "PRAGMA table_info(volume_events)")]
-
-        fresh = get_connection(tmp_path / "fresh.db")
-        try:
-            create_all(fresh)
-            assert shape(conn) == shape(fresh)
-        finally:
-            fresh.close()
-    finally:
-        conn.close()
-    assert (tmp_path / "catalog.db.v11-before-upgrade").exists()
-
-
-def test_the_kept_v10_catalog_migrates_to_v12(tmp_path: Path) -> None:
-    db = tmp_path / "catalog.db"
-    with gzip.open(FIXTURES / "schema-v10" / "catalog.db.gz", "rb") as f:
-        db.write_bytes(f.read())
-    conn = get_connection(db)
-    try:
-        assert ensure_schema(conn) == CURRENT_SCHEMA_VERSION
-        assert has_disc_column(conn)
-    finally:
-        conn.close()
-
-
-# ---------------------------------------------------------------------
-# #1202: a disc catalog names no ISO path of this computer
-# ---------------------------------------------------------------------
-
-
-def test_the_disc_catalog_cuts_old_iso_paths_to_file_names(
-    tmp_path: Path,
-) -> None:
-    from lcsas.staging.metadata import _blank_disc_columns
-
-    db, vid = _catalog(tmp_path)
-    conn = get_connection(db)
-    try:
-        for detail in (f"ISO verify: /home/owner/staging/{LABEL}.iso",
-                       f"Batch ISO verify: /srv/st/{LABEL}.iso",
-                       f"Batch SHA-256 verify: C:\\st\\{LABEL}.iso",
-                       iso_check_detail(True, "ECC", f"{LABEL}.iso")):
-            add_event(conn, vid, "VERIFY_PASS" if "verify:" in detail
-                      else "CONDITION_CHECK", detail=detail)
-    finally:
-        conn.close()
-    _blank_disc_columns(db)
-    conn = get_connection(db)
-    try:
-        details = [str(r[0]) for r in conn.execute(
-            "SELECT detail FROM volume_events ORDER BY event_id")]
-    finally:
-        conn.close()
-    assert details == [
-        f"ISO verify: {LABEL}.iso",
-        f"Batch ISO verify: {LABEL}.iso",
-        f"Batch SHA-256 verify: {LABEL}.iso",
-        f"ISO image check passed (ECC): {LABEL}.iso; no disc was read",
-    ]
 
 
 @pytest.mark.parametrize("batch", [False, True])

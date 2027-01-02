@@ -9,10 +9,8 @@ from typing import Any, NamedTuple
 from lcsas.constants import (
     CAUSE_LAST_DISC_LOST,
     DISPLAY_STATUS_LOST,
-    STATUS_DEPRECATED,
 )
 from lcsas.db.models import Pack, Volume
-from lcsas.db.old_catalogs import keeps_facts_in_notes, note_facts
 from lcsas.db.pack_copies import (
     DISCS_IN_SERVICE,
     DURABLE_SQL,
@@ -41,40 +39,23 @@ _SQLITE_BATCH = 900
 #       CONSOLIDATING: a catalog from before BURN-10, or status/disc
 #       drift), or
 #   (b) it is DEPRECATED because its last in-service disc went
-#       (_deprecated_by_loss_sql).
+#       (_DEPRECATED_BY_LOSS).
 # Zero disc records is a legacy volume that counts by status alone, so
 # it is never lost; nor is a DESTROYED or never-burned STAGING/BURNING one.
 #
-# Deprecated by loss = volumes.deprecated_cause says so (schema v13, ADR
-# 0003 as amended), written with the status by lcsas.db.lifecycle.  A
-# volume deprecated by consolidation has another cause, so it stays
-# DEPRECATED even after its discs are later recorded deprecated or
-# destroyed.  In an older catalog the newest note of its deprecation says
-# it (old_catalogs.note_facts).
+# Deprecated by loss = volumes.deprecated_cause says so (ADR 0003 as
+# amended), written with the status by lcsas.db.lifecycle.  A volume
+# deprecated by consolidation has another cause, so it stays DEPRECATED
+# even after its discs are later recorded deprecated or destroyed.
+_DEPRECATED_BY_LOSS = f"(v.deprecated_cause = '{CAUSE_LAST_DISC_LOST}')"
 
-
-def _deprecated_by_loss_sql(
-    conn: sqlite3.Connection, volume_id: int | None = None,
-) -> str:
-    """Boolean SQL over a ``volumes`` row ``v``: deprecated because its last
-    in-service disc went.  *volume_id*, when only that row is asked for."""
-    if keeps_facts_in_notes(conn):
-        ids = ",".join(str(n) for n in sorted(
-            note_facts(conn, volume_id).deprecated_by_loss))
-        return (f"(v.status = '{STATUS_DEPRECATED}' "
-                f"AND v.volume_id IN ({ids}))")
-    return f"(v.deprecated_cause = '{CAUSE_LAST_DISC_LOST}')"
-
-
-def _lost_volume_sql(conn: sqlite3.Connection) -> str:
-    """Boolean SQL over a ``volumes`` row ``v``: a lost volume."""
-    return f"""(
+_LOST_VOLUME = f"""(
     EXISTS (SELECT 1 FROM volume_copies lc
             WHERE lc.volume_id = v.volume_id)
     AND NOT EXISTS (SELECT 1 FROM volume_copies lc
                     WHERE lc.volume_id = v.volume_id
                       AND lc.status = 'ACTIVE')
-    AND (v.status IN {DURABLE_SQL} OR {_deprecated_by_loss_sql(conn)})
+    AND (v.status IN {DURABLE_SQL} OR {_DEPRECATED_BY_LOSS})
 )"""
 
 
@@ -86,7 +67,7 @@ def deprecated_by_loss(conn: sqlite3.Connection, volume_id: int) -> bool:
     recorded again (#726)."""
     row = conn.execute(
         f"SELECT 1 FROM volumes v WHERE v.volume_id = ? "
-        f"AND {_deprecated_by_loss_sql(conn, volume_id)}",
+        f"AND {_DEPRECATED_BY_LOSS}",
         (volume_id,),
     ).fetchone()
     return row is not None
@@ -96,12 +77,12 @@ def get_lost_volume_ids(conn: sqlite3.Connection) -> frozenset[int]:
     """Return the ids of every lost volume (Q33, ADR 0003).
 
     A lost volume is a burned volume with no disc left in service.  The
-    catalog has no LOST status: see ``_lost_volume_sql`` for how one is
+    catalog has no LOST status: see ``_LOST_VOLUME`` for how one is
     told apart from a volume deprecated by consolidation.  One query for
     the whole catalog, so list displays avoid a query per volume.
     """
     rows = conn.execute(
-        f"SELECT v.volume_id FROM volumes v WHERE {_lost_volume_sql(conn)}"
+        f"SELECT v.volume_id FROM volumes v WHERE {_LOST_VOLUME}"
     ).fetchall()
     return frozenset(int(r[0]) for r in rows)
 
@@ -850,17 +831,11 @@ def get_unarchived_or_missing_at_location(
     holds them while its ISO is in the staging area, to be burned again
     (#728, #1216); once the ISO is gone its packs are staged again
     (BURN-05, #483).  A failed check of its ISO image is no disc failure
-    and keeps holding them (#1183; since schema v12 such a check is a
-    CONDITION_CHECK, before it was a VERIFY_FAIL with an ``ISO verify:``
-    detail).  Without *failed_hold*, no volume with a failed disc holds
-    anything: what the location lacks whatever is still planned of it
-    (:func:`~lcsas.db.disc_failures.reburn_needs`).  A volume staged
-    by LCSAS v1.0.0-rc7 or older is staged for no known location (#1204),
-    so it holds nothing back here; ``stage`` then refuses its packs
-    (``_refuse_staged_for_unknown``).
+    and keeps holding them (#1183): it is a CONDITION_CHECK.
+    Without *failed_hold*, no volume with a failed disc holds anything:
+    what the location lacks whatever is still planned of it
+    (:func:`~lcsas.db.disc_failures.reburn_needs`).
     """
-    from lcsas.db.first_disc import STAGED_FOR_UNKNOWN_SQL
-
     rows = conn.execute(
         f"""SELECT p.* FROM packs p
            WHERE p.is_pruned = 0
@@ -872,7 +847,6 @@ def get_unarchived_or_missing_at_location(
                  WHERE v.location = ?
                    AND {holds_its_packs_sql(
                        conn, "v", failed_too=failed_hold)}
-                   AND NOT {STAGED_FOR_UNKNOWN_SQL}
              )
            ORDER BY julianday(p.created_at), p.pack_id""",
         (location, location),
@@ -885,8 +859,6 @@ def _waiting_for_location_sql(
 ) -> tuple[str, list[str]]:
     """The FROM and WHERE of the never-burned volumes ``v`` staged for
     *location* and their packs ``p`` that it lacks, and the parameters."""
-    from lcsas.db.first_disc import STAGED_FOR_UNKNOWN_SQL
-
     repo_sql, repo_args = "", []
     if repo_ids is not None:
         repo_sql = f" AND p.repo_id IN ({','.join('?' * len(repo_ids))})"
@@ -896,7 +868,6 @@ def _waiting_for_location_sql(
            JOIN packs p ON p.pack_id = vp.pack_id
            WHERE v.location = ?
              AND {holds_its_packs_sql(conn, "v")}
-             AND NOT {STAGED_FOR_UNKNOWN_SQL}
              AND p.is_pruned = 0
              AND NOT {HELD_AT_LOCATION}{repo_sql}""", [
         location, location, *repo_args]

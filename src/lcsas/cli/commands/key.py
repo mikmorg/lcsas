@@ -504,7 +504,6 @@ def _check_split_repo_registered(
     """
     from lcsas.config.table_join import Reads, TableJoin, TableRefusedError
     from lcsas.db.password_state import password_states
-    from lcsas.db.schema import WedgedMigrationError
     from lcsas.exceptions import (
         CatalogError,
         CatalogLockTimeout,
@@ -525,8 +524,8 @@ def _check_split_repo_registered(
                          if repo is not None else None)
     except CatalogLockTimeout:
         raise  # main() names the holder; nothing was written
-    except (CatalogUnreadableError, WedgedMigrationError) as e:
-        # The file is there, damaged or half migrated: not missing.
+    except CatalogUnreadableError as e:
+        # The file is there, damaged: not missing.
         raise InputError(_unopenable_catalog(db_path, e)) from None
     except CatalogError:  # no file, or never initialised
         # An unmounted drive looks the same as a new archive here, so the

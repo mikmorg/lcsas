@@ -199,6 +199,10 @@ of a note's words could change what a volume is.
    changed. One module, `src/lcsas/db/old_catalogs.py`, reads them there, by
    the rules of decision 2. The upgrade fills the columns with the same
    reader, so a volume that was lost before it is lost after it.
+
+   Since #1356 LCSAS opens no catalog older than v13 (v1.0.0-rc18), so this
+   module, the upgrade to v13 and the reading of the words that marked an
+   old ISO image check are gone. No code reads a fact from a note now.
 5. When a note and the catalog's rows disagree, the upgrade keeps the answer
    that calls no disc in service and no pack archived on doubt, and says
    which row it was.

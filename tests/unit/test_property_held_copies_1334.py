@@ -102,8 +102,7 @@ def _catalog(rnd: random.Random) -> sqlite3.Connection:
             conn.execute(
                 "INSERT INTO volume_events (volume_id, event_type, location, "
                 "detail) VALUES (?, 'VERIFY_FAIL', ?, ?)",
-                (vid, *rnd.choice(((PLACES[0], ""), (None, ""),
-                                   (None, "ISO verify: /x.iso")))))
+                (vid, rnd.choice((PLACES[0], None)), ""))
     return conn
 
 
@@ -174,8 +173,7 @@ def test_held_at_a_location_as_before(rnd: random.Random) -> None:
 # check holds nothing back, as before.
 _OLD_WAITS = """v.status IN ('STAGING', 'BURNING') AND NOT EXISTS (
     SELECT 1 FROM volume_events e
-    WHERE e.volume_id = v.volume_id AND e.event_type = 'VERIFY_FAIL'
-      AND NOT (e.location IS NULL AND e.detail LIKE 'ISO verify:%'))"""
+    WHERE e.volume_id = v.volume_id AND e.event_type = 'VERIFY_FAIL')"""
 
 
 @examples(100)

@@ -123,8 +123,6 @@ door (the wrapped keys) to attack offline at leisure.
   mirror path again from the config.
   An ISO image check (`lcsas verify LABEL --iso`, `verify --all --iso`)
   names the ISO in its volume event by its file name only (#1202).
-  Before schema v12 it wrote the ISO's full path there (`ISO verify:
-  <path>`); the disc catalog cuts such a path to its file name.
 
   **Discs staged by an LCSAS older than v1.0.0-rc12** still carry those
   three paths in their disc catalog, in plaintext; discs staged before

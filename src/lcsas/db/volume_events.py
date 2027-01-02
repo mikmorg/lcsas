@@ -2,18 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import sqlite3
 from datetime import datetime, timedelta
 from typing import NamedTuple
 
 from lcsas.db.models import VolumeEvent
-from lcsas.db.old_catalogs import (
-    columns,
-    keeps_facts_in_notes,
-    note_facts,
-    parse_move,
-)
 from lcsas.utils.timestamps import parse_utc, utc_now
 
 _logger = logging.getLogger(__name__)
@@ -26,12 +21,7 @@ _clock_warned = False
 
 
 def _row_to_event(row: sqlite3.Row) -> VolumeEvent:
-    # disc_id is absent on catalogs older than v12 (a read-only command
-    # never migrates, #1096).
-    try:
-        disc_id = row["disc_id"]
-    except (IndexError, KeyError):
-        disc_id = None
+    disc_id = row["disc_id"]
     return VolumeEvent(
         event_id=row["event_id"],
         volume_id=row["volume_id"],
@@ -43,18 +33,11 @@ def _row_to_event(row: sqlite3.Row) -> VolumeEvent:
     )
 
 
-def has_disc_column(conn: sqlite3.Connection, schema: str = "main") -> bool:
-    """True when the catalog's volume_events has ``disc_id`` (schema v12,
-    #1183).  A read-only command (``status``, ``volume impact``) runs on
-    an older catalog as it is, so every reader of the column asks first."""
-    return "disc_id" in columns(conn, "volume_events", schema)
-
-
 # Valid event types — must match the CHECK constraint in schema.py.
 # ECC_REPAIR is written by no command and read by none: it stays valid so
 # a catalog that holds it is still read (dropping it would rebuild the
-# table).  CONDITION_CHECK is an ISO image check (``verify --iso``) since
-# schema v12 (#1183); it is never a disc's verify result.
+# table).  CONDITION_CHECK is an ISO image check (``verify --iso``,
+# #1183); it is never a disc's verify result.
 VALID_EVENT_TYPES = frozenset({
     "VERIFY_PASS",
     "VERIFY_FAIL",
@@ -121,13 +104,10 @@ def newest_doubt(conn: sqlite3.Connection, volume_id: int) -> datetime | None:
     """The date of the newest thing recorded of the volume that a passed
     disc check has to be later than to count: a failed check, or a disc put
     back in service (:func:`~lcsas.db.volume_copies.why_disc_not_passed`)."""
-    if keeps_facts_in_notes(conn):
-        back = list(note_facts(conn, volume_id).reinstated_at.values())
-    else:
-        back = [str(r[0]) for r in conn.execute(
-            "SELECT reinstated_at FROM volume_copies "
-            "WHERE volume_id = ? AND reinstated_at IS NOT NULL",
-            (volume_id,))]
+    back = [str(r[0]) for r in conn.execute(
+        "SELECT reinstated_at FROM volume_copies "
+        "WHERE volume_id = ? AND reinstated_at IS NOT NULL",
+        (volume_id,))]
     failed = conn.execute(
         """SELECT event_date FROM volume_events
            WHERE volume_id = ?
@@ -187,15 +167,13 @@ def add_event(
         date) is rewritten; one that does not parse is kept as given.
     disc_id:
         The disc number of the disc the event is about, when one is
-        known (schema v12, #1183).  Given wherever the disc is known: a
-        disc check, a disc's fate note, a move.  Not written on a
-        catalog older than v12 (a unit-test fixture; every command that
-        writes migrates the catalog first).
+        known (#1183).  Given wherever the disc is known: a disc check, a
+        disc's fate note, a move.
     status_change:
         The statuses the volume went from and to, on the NOTE of a status
-        change (schema v13).  Only ``db/lifecycle.py`` gives it.
+        change.  Only ``db/lifecycle.py`` gives it.
     from_location:
-        Where the disc was before, on a LOCATION_MOVE (schema v13).
+        Where the disc was before, on a LOCATION_MOVE.
     """
     if event_type not in VALID_EVENT_TYPES:
         raise ValueError(
@@ -212,7 +190,7 @@ def add_event(
     values: dict[str, object] = {
         "volume_id": volume_id, "event_type": event_type,
         "event_date": event_date, "location": location, "detail": detail}
-    if disc_id is not None and has_disc_column(conn):
+    if disc_id is not None:
         values["disc_id"] = disc_id
     if status_change is not None:
         values["from_status"], values["to_status"] = status_change
@@ -234,7 +212,7 @@ class DiscMove(NamedTuple):
     from_location: str
     #: The name it had when the disc was moved.
     named_then: str
-    #: None for a move from before discs had numbers (schema v11).
+    #: None when the move names no disc.
     disc_id: int | None
 
 
@@ -242,24 +220,27 @@ def moves_of_volume(
     conn: sqlite3.Connection, volume_id: int,
 ) -> list[DiscMove]:
     """Every move of a disc of the volume on record, the oldest first."""
-    have = columns(conn, "volume_events")
-    disc = "disc_id" if "disc_id" in have else "NULL"
-    came = "from_location" if "from_location" in have else "NULL"
-    found = []
-    for date, detail, disc_id, from_location in conn.execute(
-        f"""SELECT event_date, detail, {disc}, {came} FROM volume_events
-            WHERE volume_id = ? AND event_type = 'LOCATION_MOVE'
-            ORDER BY julianday(event_date), event_id""", (volume_id,),
-    ):
-        said = parse_move(detail)
-        then = said.from_location if said is not None else from_location
-        if then is None:
-            continue
-        found.append(DiscMove(
-            str(date), str(from_location or then), str(then),
-            disc_id if disc_id is not None
-            else said.disc_number if said is not None else None))
-    return found
+    return [
+        DiscMove(str(date), str(from_location),
+                 _named_then(detail) or str(from_location), disc_id)
+        for date, detail, disc_id, from_location in conn.execute(
+            """SELECT event_date, detail, disc_id, from_location
+               FROM volume_events
+               WHERE volume_id = ? AND event_type = 'LOCATION_MOVE'
+                 AND from_location IS NOT NULL
+               ORDER BY julianday(event_date), event_id""", (volume_id,))
+    ]
+
+
+def _named_then(detail: str | None) -> str | None:
+    """The name a LOCATION_MOVE's detail gives the place the disc came
+    from, or None."""
+    try:
+        move = json.loads(detail or "")
+    except ValueError:
+        return None
+    name = move.get("from_location") if isinstance(move, dict) else None
+    return str(name) if name else None
 
 
 def name_the_disc(
@@ -268,11 +249,10 @@ def name_the_disc(
     """Name the disc of an event written before its disc was recorded: a
     burn's or a receipt's read-back, written before the disc row that
     its pass makes (#1183).  Shares the caller's transaction."""
-    if has_disc_column(conn):
-        conn.execute(
-            "UPDATE volume_events SET disc_id = ? WHERE event_id = ?",
-            (disc_id, event_id),
-        )
+    conn.execute(
+        "UPDATE volume_events SET disc_id = ? WHERE event_id = ?",
+        (disc_id, event_id),
+    )
 
 
 # ---------------------------------------------------------------------
@@ -280,25 +260,9 @@ def name_the_disc(
 # ---------------------------------------------------------------------
 #
 # A check of an ISO image in the staging area (``verify --iso``, ``verify
-# --all --iso``) says nothing about a disc (#906, #1005).  Since schema
-# v12 it is a CONDITION_CHECK event, whose detail says whether it passed
-# and names the ISO file by its name only (#1202: the events go onto
-# every disc).  Before v12 it was a VERIFY_PASS or VERIFY_FAIL with no
-# location and one of these details, the full path after it; the readers
-# of disc results leave those out.
-
-#: The details an ISO image check wrote before schema v12.
-LEGACY_ISO_CHECK_DETAILS = ("ISO verify:", "Batch ISO verify:",
-                            "Batch SHA-256 verify:")
-
-
-def legacy_iso_check_sql(alias: str) -> str:
-    """SQL true for an event of *alias* that is an ISO image check
-    written before schema v12 (:data:`LEGACY_ISO_CHECK_DETAILS`)."""
-    likes = " OR ".join(
-        f"COALESCE({alias}.detail, '') LIKE '{d}%'"
-        for d in LEGACY_ISO_CHECK_DETAILS)
-    return f"({alias}.location IS NULL AND ({likes}))"
+# --all --iso``) says nothing about a disc (#906, #1005).  It is a
+# CONDITION_CHECK event, whose detail says whether it passed and names the
+# ISO file by its name only (#1202: the events go onto every disc).
 
 
 def failed_replacement_sql(alias: str) -> str:
@@ -316,12 +280,6 @@ def failed_replacement_sql(alias: str) -> str:
         f"AND r.location IS {alias}.location "
         f"AND julianday(r.event_date) = julianday({alias}.event_date)))"
     )
-
-
-def is_legacy_iso_check(location: str | None, detail: str | None) -> bool:
-    """Python twin of :func:`legacy_iso_check_sql`."""
-    return location is None and (detail or "").startswith(
-        LEGACY_ISO_CHECK_DETAILS)
 
 
 def iso_check_detail(passed: bool, how: str, iso_name: str) -> str:

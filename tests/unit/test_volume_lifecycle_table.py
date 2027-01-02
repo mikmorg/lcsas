@@ -412,7 +412,7 @@ def seed(env: Env, start: Start) -> None:
 
 def _add_event(env: Env, event_type: str, location: str | None,
                detail: str) -> None:
-    from tests.unit.older_catalog import add_history
+    from tests.unit.past_events import add_history
 
     add_history(env.conn, env.volume_id, event_type, location, detail,
                 event_date=_ts(_HOUR_AGO))

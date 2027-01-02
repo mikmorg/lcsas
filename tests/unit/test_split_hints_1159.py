@@ -37,7 +37,6 @@ from lcsas.db.volume_copies import (
 )
 from lcsas.db.volume_iso import volume_iso
 from lcsas.db.volumes import get_volume_by_label
-from tests.unit.older_catalog import as_older
 from tests.unit.test_burn_keeps_status import _burn, _setup
 from tests.unit.test_owner_leftovers_1144 import AFTER, BEFORE, _split
 from tests.unit.tiny_media import tiny_pack_size
@@ -335,12 +334,9 @@ def _status(env: dict, caplog: pytest.LogCaptureFixture) -> list[str]:
 def _picker_and_status(
     env: dict, caplog: pytest.LogCaptureFixture, fix: str,
 ) -> None:
-    """The picker and status each give *fix*, status once, also for a
-    session an older LCSAS stored as PARTIAL (#1216)."""
+    """The picker and status each give *fix*, status once, and
+    no PARTIAL (#1216)."""
     assert _picker(env, caplog) == [KEPT_HEADER, f"  {fix}"]
-    as_older(env["conn"], 12)
-    env["conn"].execute("UPDATE burn_sessions SET status = 'PARTIAL'")
-    env["conn"].commit()
     lines = _status(env, caplog)
     assert lines.count(f"WARNING: {fix}") == 1
     assert not [m for m in lines if "PARTIAL" in m]

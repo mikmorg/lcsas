@@ -1,5 +1,5 @@
 {
-  "about": "A schema v12 disc catalog kept for good (#1334): the readers, the migration and catalog rebuild stay tested on a v12 catalog after v1.0's catalog is made again at its tag. Never remade. It is schema-v10's catalog, migrated by the last LCSAS of schema v12 and given 13 made-up volumes by that LCSAS's own code, one for each history schema v13 keeps in columns instead of note text ('volumes' says which). Its set's metadata is schema-v10/repo. answers.json is what that LCSAS answered for it.",
+  "about": "A schema v13 disc catalog kept for good (#1356): the readers and catalog rebuild stay tested on a v13 catalog after v1.0's catalog is made again at its tag. Never remade. It holds two volumes of a real scratch install and 13 made-up ones, one for each history a catalog keeps in columns ('volumes' says which), as LCSAS v1.0.0-rc18 stores them. Its set's metadata is schema-v13/repo. answers.json is what LCSAS answers for it.",
   "disc": {
     "label": "LCSAS_TEST_TINY_2026_0002",
     "uuid": "6e10cb3c-3042-43d2-ad2c-9feba0ace1a5"
@@ -21,8 +21,8 @@
     "LCSAS_TEST_TINY_2026_0014",
     "LCSAS_TEST_TINY_2026_0015"
   ],
-  "made_by_commit": "a0b21236",
-  "repo_base": "schema-v10/repo",
+  "made_by_commit": "1d86e58c41cfbde719ea1633d82c9de01beda883",
+  "repo_base": "schema-v13/repo",
   "repo_id": "391696d0-15f9-4819-9e8e-6143adb18d5c",
   "snapshots": [
     "0507dcc99c0239b2ce2cd0777a1f4fb457c281de4f3dd4c27f264891f0ec4a1f",
