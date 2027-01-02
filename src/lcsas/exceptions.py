@@ -100,3 +100,9 @@ class CatalogLockTimeout(LcsasError):  # noqa: N818 - "Timeout" reads as the err
     retry; the message names the holder so the owner knows what to wait
     on (and not to kill it — it may be mid-burn).
     """
+
+
+class MirrorsLockTimeout(CatalogLockTimeout):
+    """Timed out waiting for a backup job to release the mirrors lock
+    (:mod:`lcsas.packs.mirrors_lock`).  Exit code 75 too: run it again
+    later."""

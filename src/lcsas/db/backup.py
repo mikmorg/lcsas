@@ -51,7 +51,7 @@ def _check_dest(db_path: Path, dest: Path, *, force: bool) -> None:
             "Nothing was written."
         )
     # Before the --overwrite check: --overwrite must never replace these.
-    if target in {Path(str(catalog) + side) for side in ("-wal", "-shm", ".lock")}:
+    if target in {Path(str(catalog) + side) for side in ("-wal", "-shm", ".lock", ".mirrors.lock")}:
         raise CatalogBackupError(
             f"{dest} is a file the catalog uses. Give the backup another "
             "name. Nothing was written."

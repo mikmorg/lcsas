@@ -89,7 +89,9 @@ src/lcsas/
 
 ## Usage Guide
 
-An archive is run with one cycle, usually once a month: `rustic backup`
+LCSAS is a layer on top of rustic: rustic makes the backups, run by you or by
+a job of your own, and LCSAS puts them on discs. An archive is run with one
+cycle, usually once a month: `rustic backup`
 writes the changed data to a mirror on local disk, `lcsas scan` records it,
 `lcsas stage` makes ISO images with error correction, `lcsas burn` writes them
 once for each location, and `lcsas status` says what is on which disc and what
@@ -101,6 +103,7 @@ to do next. The commands, in order, are in the owner's guides:
 | run it from the Docker image, or upgrade | [docker-install.md](docs/guides/docker-install.md) |
 | install it from Debian packages | [debian-packages.md](docs/guides/debian-packages.md) |
 | keep two collections on two disc types, burned on another computer | [two-media-routine.md](docs/guides/two-media-routine.md) |
+| let your own job run rustic, every night for example, and copy the mirror elsewhere | [your-own-backup-job.md](docs/guides/your-own-backup-job.md) |
 | check discs, restore files, add a location, replace a disc, change a password | [occasional-tasks.md](docs/guides/occasional-tasks.md) |
 | prepare your heirs, and decide who keeps the password | [ESTATE_PLANNING.md](docs/ESTATE_PLANNING.md) |
 
@@ -351,7 +354,9 @@ Two wrappers ship alongside it — symlink them onto `PATH`:
 
 A third script, `docker/lcsas-backup`, makes one snapshot of each repository
 from the `sources` in the config, then scans; it stops when a folder is
-missing and exits 1 when rustic left a file out. A fourth,
+missing and exits 1 when rustic left a file out. It is a convenience: a
+[backup job of your own](docs/guides/your-own-backup-job.md) that runs rustic
+with other options does as well. A fourth,
 `docker/lcsas-stage-all`, runs `lcsas stage --collection NAME`
 for each collection named in `LCSAS_STAGE_ORDER`, in that order: the one whose
 location takes everything last, so that the highest-numbered disc lists every
@@ -368,8 +373,8 @@ lcsas stage --media-type CD700
 
 Both mount `LCSAS_ROOT` (default `/srv/lcsas`) as a **single** bind mount, because
 staging hardlinks packs out of the mirror and falls back to a full copy on
-`EXDEV` — two separate mounts read as two devices and silently copy every
-volume in full. They also run as the invoking user, with that user's other
+`EXDEV` — two separate mounts read as two devices and copy every
+volume in full (`stage` warns of it). They also run as the invoking user, with that user's other
 groups (`--group-add`), so nothing is left root-owned and a file readable only
 through a group is not left out of a backup, and pin the container cwd to `LCSAS_ROOT` so relative paths
 resolve somewhere predictable. Override with `LCSAS_IMAGE`, `LCSAS_ROOT`,

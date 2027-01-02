@@ -18,6 +18,7 @@
 #   LCSAS_ROOT    rw mount: mirror + staging area      (default: /srv/lcsas)
 #   LCSAS_CONFIG  TOML config                          (default: $LCSAS_ROOT/lcsas.toml)
 #   LCSAS_EXTRA   space-separated extra read-write mounts, e.g. a restore target
+#   LCSAS_LOCK_TIMEOUT  seconds to wait for a lock, then exit 75 (default: wait)
 #
 # An absolute path argument outside LCSAS_ROOT and LCSAS_EXTRA is refused: a file
 # written there would vanish with the container.
@@ -27,7 +28,7 @@
 # CLI looks for its config by default, so it would otherwise find no config.
 #
 # LCSAS_ROOT is a single mount on purpose.  staging/builder.py hardlinks packs
-# out of the mirror, and utils/fs.py silently falls back to a full copy on
+# out of the mirror, and utils/fs.py falls back to a full copy on
 # EXDEV — mounting the mirror and the staging area separately makes the container
 # see two devices and copy every volume in full.  Keep both under one root.
 #
@@ -42,7 +43,7 @@ CONFIG="${LCSAS_CONFIG:-$ROOT/lcsas.toml}"
 case "$CONFIG" in /*) ;; *) CONFIG="$ROOT/$CONFIG" ;; esac  # the container starts in $ROOT
 
 if [ "$#" -eq 0 ]; then
-    sed -n '3,33p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '3,34p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
 fi
 
@@ -89,6 +90,12 @@ done
 # and a date LCSAS prints for you (a card's) can be a day off.
 if [ -e /etc/localtime ]; then
     args+=( -v /etc/localtime:/etc/localtime:ro )
+fi
+
+# How long a command waits for a lock (a cron job sets it) is for LCSAS,
+# in the container, to read.
+if [ -n "${LCSAS_LOCK_TIMEOUT:-}" ]; then
+    args+=( -e LCSAS_LOCK_TIMEOUT )
 fi
 
 for path in ${LCSAS_EXTRA:-}; do

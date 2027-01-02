@@ -326,7 +326,7 @@ def cmd_stage(args: argparse.Namespace) -> int:
 
     # No signal handler here: Ctrl-C raises KeyboardInterrupt, which
     # stage() already catches to delete a half-built volume (#699).
-    with _open_catalog(args, config) as conn:
+    with _open_catalog(args, config, reads_mirrors=not args.clean) as conn:
         dry_run = getattr(args, "dry_run", False)
         if args.clean:
             from lcsas.burn.clean import SessionCleaner

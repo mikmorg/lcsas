@@ -38,7 +38,8 @@ password_hints      = "EDIT ME: for example, Ask my sister Ann"
 mirror_path   = "/home/YOU/lcsas/mirror/family"
 # The file that holds its password, readable by you only.
 password_file = "/home/YOU/lcsas/passwords/family.txt"
-# A note for you: the folders backed up into this repository.
+# A note for you, and optional: the folders you back up into this
+# repository.  LCSAS runs no backup.
 sources       = ["/home/YOU/Documents"]
 # Only if you split the password into share cards:
 # split           = true

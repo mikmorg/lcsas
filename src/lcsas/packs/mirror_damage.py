@@ -32,7 +32,7 @@ from lcsas.restore.restic_fallback import (
     repository_files,
     try_keys_with_file,
 )
-from lcsas.staging.builder import CorruptPacksError
+from lcsas.staging.builder import UNFINISHED_BACKUP_HINT, CorruptPacksError
 
 
 class MirrorDamageError(StagingError):
@@ -138,12 +138,16 @@ class CorruptMirrorPacksError(CorruptPacksError, StagingError):
             where = (f"on disc(s) {', '.join(labels)}" if labels
                      else "on no disc")
             lines.append(f"  {sha}  (data/{sha[:2]}/{sha}, {where})")
+        lines.append(f"{UNFINISHED_BACKUP_HINT} If they are still listed "
+                     f"then, they are damaged:")
+        lines.append("If you keep a remote copy of the repository (a cloud "
+                     "bucket, another disk), copy these files back from it.")
         if any(discs.values()):
             lines.append("Copy a pack that is on a disc back from it over the "
                          "file in the mirror (the path shown, on both).")
         if not all(discs.values()):
-            lines.append("For a pack on no disc the mirror's own backup is "
-                         "the only good copy. Without one, move the file out "
+            lines.append("For a pack on no disc a remote copy is the only "
+                         "good one. Without one, move the file out "
                          "of the mirror (keep it), run 'rustic repair index', "
                          "and back up again with 'rustic backup --force': "
                          "what your files still hold is stored again.")
@@ -182,8 +186,9 @@ def damage_message(
                  else "on no disc")
         lines.append(f"  {sha}  (data/{sha[:2]}/{sha}, {where})")
     lines.append(
-        "Copy each one back from a disc into the mirror's data/ folder "
-        "(the path shown), then run 'rustic check', or repair the mirror; "
+        "Copy each one back into the mirror's data/ folder (the path "
+        "shown), from a remote copy of the repository or from a disc, then "
+        "run 'rustic check', or repair the mirror; "
         f"until then new backups of '{repo_name}' may be incomplete."
     )
     return "\n".join(lines)

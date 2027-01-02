@@ -563,8 +563,10 @@ and restored by the other without conversion.
 
 ### Decision
 
-**Rustic is the primary tool** for all LCSAS write-path operations (backup,
-prune, forget). On the *restore* side the durable path is **not** rustic:
+**Rustic is the primary tool** for the write path (backup, prune, forget).
+LCSAS does not run it there: the owner or the owner's backup job does, and
+LCSAS starts at `lcsas scan`
+([your-own-backup-job.md](guides/your-own-backup-job.md)). On the *restore* side the durable path is **not** rustic:
 the META disc's cascade leads with our in-house C89 `lcsas-restore`
 (tier 1), falls back to the pinned upstream `rustic-static` (tier 2), and
 finally to bundled CPython + `python_reader.py` (tier 3). See

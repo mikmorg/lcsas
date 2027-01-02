@@ -319,8 +319,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--lock-timeout", type=float, default=None,
-        help="Seconds to wait for the catalog lock before failing with exit "
-             "code 75 (default: wait forever). Overrides LCSAS_LOCK_TIMEOUT.",
+        help="Seconds to wait for the catalog lock, and for a backup job that "
+             "holds the mirrors lock, before failing with exit code 75 "
+             "(default: wait forever). Overrides LCSAS_LOCK_TIMEOUT.",
     )
 
     subparsers = parser.add_subparsers(dest="command", help="Available commands")

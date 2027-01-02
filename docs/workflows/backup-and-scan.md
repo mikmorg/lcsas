@@ -5,7 +5,8 @@ Source data first lands in a managed **Rustic repository** on local/NAS disk
 (the mirror) by way of `rustic backup`. LCSAS itself does not invoke
 `rustic backup` for production data; it expects the owner (or an external
 cron job / pre-existing backup script) to drive Rustic directly so that pack
-files appear under `<mirror_path>/data/`. Once packs exist on disk,
+files appear under `<mirror_path>/data/`. What such a job must do is in
+[your-own-backup-job.md](../guides/your-own-backup-job.md). Once packs exist on disk,
 `lcsas scan` walks the mirror, diffs the result against the SQLite catalog,
 registers new packs, persists snapshot metadata, and optionally reconciles
 packs that `rustic prune` has removed from the mirror.
@@ -85,6 +86,21 @@ ECC, and burn.
   `SubprocessRusticRunner` (impl) · `snapshots` · `restore`.
 - `src/lcsas/rustic/types.py`: `SnapshotInfo`.
 - `src/lcsas/packs/scanner.py`: `_PACK_NAME_RE` (pack-name regex).
+
+### The mirrors lock
+
+`lcsas scan`, `stage` (not `--clean`) and `consolidate --execute` hold a
+shared `flock` on `<catalog>.mirrors.lock` while they run
+(`reading_mirrors`, `src/lcsas/packs/mirrors_lock.py`). A backup job holds it
+exclusively while rustic writes: `docker/lcsas-backup` does, and any other job
+can with `flock <catalog>.mirrors.lock rustic ...`. A scan then never
+registers a pack that is half written, and no prune deletes an index file a
+stage still needs. The lock is advisory: with a job that takes none, the checks
+in [stage-and-burn.md](stage-and-burn.md) remain.
+
+It is taken before the catalog lock, and the job takes this one only, so the
+two cannot wait for each other. `--lock-timeout` and `LCSAS_LOCK_TIMEOUT`
+bound the wait for each; exit code 75 when one runs out.
 
 ### One snapshot per backup
 

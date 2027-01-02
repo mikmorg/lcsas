@@ -47,9 +47,50 @@ def test_link_refusals_fall_back_to_a_copy(tmp_path: Path, code: int) -> None:
     dst = tmp_path / "out" / "dst"
     with patch("lcsas.utils.fs.os.link",
                side_effect=OSError(code, os.strerror(code))):
-        hardlink_or_copy(src, dst)
+        assert hardlink_or_copy(src, dst) == code
     assert dst.read_bytes() == b"pack"
     assert dst.stat().st_ino != src.stat().st_ino
+
+
+def test_a_link_is_no_copy(tmp_path: Path) -> None:
+    src = tmp_path / "src"
+    src.write_bytes(b"pack")
+    assert hardlink_or_copy(src, tmp_path / "dst") is None
+
+
+@pytest.mark.parametrize(("code", "why"), [
+    (errno.EXDEV, "not on one file system"),
+    (errno.EPERM, "belong to another user"),
+    (errno.EMLINK, "the link was refused"),
+])
+def test_a_copy_is_said_once_for_a_stage(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, code: int, why: str,
+) -> None:
+    """A mirror the backup job writes as root was copied in full, volume
+    after volume, without a word."""
+    pack, data = _one_pack(tmp_path)
+    said: set[int] = set()
+    with caplog.at_level(logging.WARNING, logger="lcsas"), \
+         patch("lcsas.utils.fs.os.link",
+               side_effect=OSError(code, os.strerror(code))):
+        for volume in ("one", "two"):
+            builder = StagingBuilder(tmp_path / volume, copies_said=said)
+            builder.initialize()
+            assert builder.stage_packs([pack], data) == 1
+    lines = [r.getMessage() for r in caplog.records
+             if "Packs are copied from the mirror" in r.getMessage()]
+    assert len(lines) == 1 and why in lines[0]
+
+
+def test_linked_packs_say_nothing(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    pack, data = _one_pack(tmp_path)
+    builder = StagingBuilder(tmp_path / "staging")
+    builder.initialize()
+    with caplog.at_level(logging.WARNING, logger="lcsas"):
+        builder.stage_packs([pack], data)
+    assert caplog.text == ""
 
 
 # ---------------------------------------------------------------------

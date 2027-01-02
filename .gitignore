@@ -43,6 +43,7 @@ Thumbs.db
 # Ruff
 .ruff_cache/
 *.db.lock
+*.db.mirrors.lock
 *.db-shm
 *.db-wal
 lcsas-test
