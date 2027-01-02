@@ -1557,8 +1557,8 @@ restore_file_node(const char *repo_path,
  * a link or a special file is never removed (it may hold anything);
  * that item is reported instead.  A symlink is never followed: one at
  * a file's or a folder's path is removed and the real item made in
- * its place, so no data is written through it.  On Windows a reparse
- * point (symlink, junction, mount point) is reported, not removed.  A
+ * its place, so no data is written through it.  On Windows a symlink,
+ * junction or mount point is reported, not removed.  A
  * regular file where the snapshot has a file is left to the caller
  * (the resume check, then an overwrite).
  *

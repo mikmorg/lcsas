@@ -3079,6 +3079,40 @@ static void test_1219_no_memory_is_listed(void)
 #endif
 }
 
+/* ── #1354: the Windows rules that can be checked anywhere ──────── */
+
+static void test_1354_windows_paths(void)
+{
+    /* Where mkdir can start, and which reparse points are links.  Both
+     * are used on Windows only; they are checked here. */
+    static const struct { const char *path; size_t start; } starts[] = {
+        { "", 1 }, { "a", 1 }, { "a\\b", 1 }, { "/a/b", 1 }, { "\\a\\b", 1 },
+        { "C:", 2 }, { "C:a", 2 }, { "C:\\a", 3 }, { "C:/a", 3 },
+        { "\\\\nas\\photos\\restored", 13 },
+        { "//nas/photos/restored", 13 },
+        { "\\\\nas\\photos", 12 }, { "\\\\nas\\photos\\", 13 },
+        { "\\\\nas", 5 }
+    };
+    size_t k;
+    for (k = 0; k < sizeof starts / sizeof starts[0]; k++) {
+        size_t got = lcsas_win_path_start(starts[k].path);
+        if (got != starts[k].start) {
+            fprintf(stderr, "FAIL 1354_paths: %s: %lu\n", starts[k].path,
+                    (unsigned long)got);
+            fails++;
+        }
+    }
+    /* A symlink, a junction, not known; then OneDrive's folders. */
+    if (!lcsas_reparse_is_link(0xA000000CUL)
+            || !lcsas_reparse_is_link(0xA0000003UL)
+            || !lcsas_reparse_is_link(0UL)
+            || lcsas_reparse_is_link(0x9000001AUL)
+            || lcsas_reparse_is_link(0x9000601AUL)) {
+        fprintf(stderr, "FAIL 1354_paths: link or not\n");
+        fails++;
+    }
+}
+
 int main(void)
 {
     test_path_too_long();
@@ -3144,6 +3178,7 @@ int main(void)
     test_1219_inode_of_two_files();
     test_1219_too_big_is_listed();
     test_1219_no_memory_is_listed();
+    test_1354_windows_paths();
     if (fails) {
         fprintf(stderr, "test_tree: %d FAIL\n", fails);
         return 1;

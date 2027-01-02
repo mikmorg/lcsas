@@ -155,6 +155,30 @@ lcsas_create_file(const char *path, unsigned int mode)
     return fd;
 }
 
+/* Issue #1354 -- see lcsas_io.h. */
+int
+lcsas_reparse_is_link(unsigned long tag)
+{
+    return tag == 0 || (tag & 0x20000000UL) != 0;
+}
+
+/* Issue #1354 -- see lcsas_io.h. */
+size_t
+lcsas_win_path_start(const char *p)
+{
+    size_t i = 2;
+    int part;
+#define WIN_SEP(c) ((c) == '/' || (c) == '\\')
+    if (p[0] != '\0' && p[1] == ':') return WIN_SEP(p[2]) ? 3 : 2;
+    if (!WIN_SEP(p[0]) || !WIN_SEP(p[1])) return 1;
+    for (part = 0; part < 2; part++) {      /* the server, the share */
+        while (p[i] != '\0' && !WIN_SEP(p[i])) i++;
+        if (p[i] != '\0') i++;
+    }
+#undef WIN_SEP
+    return i;
+}
+
 int
 lcsas_entry_kind(const char *path)
 {
@@ -162,9 +186,21 @@ lcsas_entry_kind(const char *path)
     /* #619: the wide call, so a UTF-8 name is not read as ANSI. */
     wchar_t *w = lcsas_w_path(path);
     DWORD a = w ? GetFileAttributesW(w) : INVALID_FILE_ATTRIBUTES;
+    unsigned long tag = 0;
+    if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_REPARSE_POINT)) {
+        /* #1354: what kind of reparse point; 0 when it cannot be told. */
+        WIN32_FIND_DATAW found;
+        HANDLE h = FindFirstFileW(w, &found);
+        if (h != INVALID_HANDLE_VALUE) {
+            if (found.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)
+                tag = (unsigned long)found.dwReserved0;
+            FindClose(h);
+        }
+    }
     free(w);
     if (a == INVALID_FILE_ATTRIBUTES) return LCSAS_ENTRY_NONE;
-    if (a & FILE_ATTRIBUTE_REPARSE_POINT) return LCSAS_ENTRY_LINK;
+    if ((a & FILE_ATTRIBUTE_REPARSE_POINT) && lcsas_reparse_is_link(tag))
+        return LCSAS_ENTRY_LINK;
     if (a & FILE_ATTRIBUTE_DIRECTORY) return LCSAS_ENTRY_DIR;
     return LCSAS_ENTRY_FILE;
 #else
@@ -192,7 +228,8 @@ lcsas_mkdir_p(const char *path)
     tmp[len] = '\0';
 
     /* Walk forwards, calling mkdir() at each separator.  On Windows
-     * '\' separates too and a leading drive is skipped (posix_compat.h). */
+     * '\' separates too and a leading drive or \\server\share is
+     * skipped (posix_compat.h). */
     for (i = LCSAS_PATH_START(tmp); i <= len; i++) {
         if (LCSAS_IS_SEP(tmp[i]) || tmp[i] == '\0') {
             char saved = tmp[i];
@@ -200,9 +237,12 @@ lcsas_mkdir_p(const char *path)
 #ifdef _WIN32
             {
                 /* An existing folder: nothing to make.  MSVCRT's mkdir
-                 * on a drive root fails with EACCES, not EEXIST. */
+                 * on a drive root fails with EACCES, not EEXIST.  Its
+                 * stat may fail on the root of a share (#1354), which
+                 * the second look finds. */
                 struct stat st;
-                if (stat(tmp, &st) == 0 && S_ISDIR(st.st_mode)) {
+                if ((stat(tmp, &st) == 0 && S_ISDIR(st.st_mode))
+                        || lcsas_entry_kind(tmp) == LCSAS_ENTRY_DIR) {
                     tmp[i] = saved;
                     continue;
                 }
