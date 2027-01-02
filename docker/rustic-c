@@ -36,7 +36,7 @@
 # one, pass --cache-dir with a folder under LCSAS_ROOT.
 #
 # LCSAS_ROOT is a single mount on purpose.  staging/builder.py hardlinks packs
-# out of the mirror, and utils/fs.py silently falls back to a full copy on
+# out of the mirror, and utils/fs.py falls back to a full copy on
 # EXDEV — mounting the mirror and the staging area separately makes the container
 # see two devices and copy every volume in full.  Keep both under one root.
 

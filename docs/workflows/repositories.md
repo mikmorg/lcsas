@@ -503,8 +503,8 @@ separate archives.
    `--password-file <repo's file>`. (`SubprocessRusticRunner._run` in
    `src/lcsas/rustic/wrapper.py`)
 2. Packs on the mirror are already rustic-encrypted when LCSAS picks
-   them up and are content-addressed by ciphertext hash; LCSAS never
-   decrypts. (`scan_mirror_packs` in `src/lcsas/packs/scanner.py`)
+   them up and are content-addressed by ciphertext hash; LCSAS copies
+   them as they are, and decrypts only to check them before a stage. (`scan_mirror_packs` in `src/lcsas/packs/scanner.py`)
 3. The catalog scopes every `packs` and `snapshots` row by `repo_id`,
    so `get_unarchived_packs(repo_id=...)` and restore planning are
    scoped to one repository. (`get_unarchived_packs` in `src/lcsas/db/queries.py`,

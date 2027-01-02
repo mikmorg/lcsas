@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import sqlite3
+from dataclasses import dataclass
+from datetime import datetime
 
 from lcsas.db.models import Snapshot
-from lcsas.utils.timestamps import utc_now
+from lcsas.utils.timestamps import days_since_oldest, parse_utc, utc_now
 
 # #733: the snapshot columns that a disc catalog does not carry, each
 # with the blank value it gets there (the column's own "none" value).
@@ -155,6 +157,40 @@ def _newest_disc_time(conn: sqlite3.Connection) -> float | None:
         """
     ).fetchone()
     return float(row[0]) if row is not None and row[0] is not None else None
+
+
+@dataclass(frozen=True)
+class NewestBackup:
+    """The newest snapshot of one repository, as the last scan saw it."""
+
+    repo_id: str
+    name: str
+    #: rustic's own time text, or None when no snapshot is recorded.
+    taken_at: str | None
+
+    def age_days(self, now: datetime | None = None) -> int | None:
+        """Whole days since it was taken; None when that is not known."""
+        return days_since_oldest([self.taken_at], now)
+
+
+def newest_backups(conn: sqlite3.Connection) -> list[NewestBackup]:
+    """The newest snapshot in the mirror of each active repository.
+
+    LCSAS does not run backups, so a backup job that stopped shows here
+    only: no scan fails when nothing new arrives.
+    """
+    from lcsas.db.repos import REPO_STATUS_ACTIVE, list_repos
+
+    found = []
+    for repo in list_repos(conn):
+        if repo.status != REPO_STATUS_ACTIVE:
+            continue
+        # By time, oldest first; one whose time cannot be read is last.
+        there = [s for s in list_snapshots(conn, repo.repo_id)
+                 if parse_utc(s.timestamp) is not None]
+        found.append(NewestBackup(
+            repo.repo_id, repo.name, there[-1].timestamp if there else None))
+    return found
 
 
 def newest_snapshot_gone(

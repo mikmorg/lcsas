@@ -45,6 +45,9 @@ Task-oriented walkthroughs for running an archive and restoring from it:
 - [guides/two-media-routine.md](guides/two-media-routine.md) — for an owner
   with two collections on two media types, burned on another computer: the
   monthly cycle, reading discs back, the test restore.
+- [guides/your-own-backup-job.md](guides/your-own-backup-job.md) — for an
+  owner whose own job runs rustic, every night for example: the rules it must
+  keep, a script, files to leave out, pruning, a remote copy of the mirror.
 - [guides/occasional-tasks.md](guides/occasional-tasks.md) — for an owner,
   afterwards: the monthly and yearly checks, a new repository or location,
   a damaged or lost disc, a password change, a lost master catalog, a lost

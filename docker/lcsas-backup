@@ -9,6 +9,10 @@
 # each [repos.NAME] table it runs ONE 'rustic-c backup' with every folder
 # of its 'sources', and then one 'lcsas scan'.
 #
+# It is the simple way, not the only one.  LCSAS starts at 'lcsas scan':
+# a backup job of your own that runs rustic itself, with its own excludes
+# and rights, does as well: see docs/guides/your-own-backup-job.md.
+#
 #   lcsas-backup                  every repository in the config
 #   lcsas-backup documents        only the repositories you name
 #
@@ -33,15 +37,20 @@
 #   LCSAS_IMAGE   container image                      (default: lcsas:host-a)
 #   LCSAS_ROOT    rw mount: mirror + staging area      (default: /srv/lcsas)
 #   LCSAS_CONFIG  TOML config                          (default: $LCSAS_ROOT/lcsas.toml)
+#   LCSAS_LOCK_TIMEOUT  seconds to wait for a lock     (default: no limit)
 #   LCSAS_SRC is not needed: each backup mounts the folders it reads.
+#
+# While it backs up it holds the mirrors lock (the catalog's path plus
+# ".mirrors.lock"), so no stage or scan reads a mirror it is writing.
 #
 # It runs the 'rustic-c' and the 'lcsas' on PATH: the wrappers beside this
 # script.
 #
 # Exit code: 0 when every file was backed up and the scan found nothing
 # wrong; 1 when a folder is not there, a backup failed or a file was left
-# out; 2 for an argument that names no repository; else the exit code of
-# 'lcsas scan' (75: run 'lcsas scan' again).
+# out; 2 for an argument that names no repository; 75 when a stage still
+# held the lock after LCSAS_LOCK_TIMEOUT (nothing was backed up); else the
+# exit code of 'lcsas scan' (75: run 'lcsas scan' again).
 
 set -euo pipefail
 
@@ -52,7 +61,7 @@ case "$CONFIG" in /*) ;; *) CONFIG="$ROOT/$CONFIG" ;; esac  # as docker/lcsas
 
 case "${1:-}" in
     -h|--help)
-        sed -n '3,45p' "$0" | sed 's/^# \{0,1\}//'
+        sed -n '3,53p' "$0" | sed 's/^# \{0,1\}//'
         exit 0
         ;;
     -*)
@@ -83,9 +92,9 @@ trap 'rm -rf "$work"' EXIT
 
 # The config is read by the image's own LCSAS, so this computer needs no
 # Python, and a mistake in it is reported as 'lcsas' reports it.  Only the
-# config file is mounted.  For each repository: its name, its mirror, its
-# password file, the number of its folders and the folders, each ended by
-# a NUL.
+# config file is mounted.  First the catalog; then for each repository: its
+# name, its mirror, its password file, the number of its folders and the
+# folders, each ended by a NUL.
 args=( --rm -u "$(id -u):$(id -g)" -v "$CONFIG:$CONFIG:ro" )
 primary_group="$(id -g)"
 for group in $(id -G); do
@@ -99,6 +108,7 @@ try:
     config = load_config(Path(sys.argv[1]))
 except (OSError, ValueError) as exc:
     sys.exit(f"lcsas-backup: {sys.argv[1]}: {exc}")
+sys.stdout.write(f"{config.db_path}\0")
 for name, repo in config.repositories.items():
     folders = list(dict.fromkeys(repo.sources))
     for word in (name, repo.mirror_path, repo.password_file or "",
@@ -108,7 +118,8 @@ for name, repo in config.repositories.items():
 mapfile -d '' -t words < "$work/config"
 
 names=() mirrors=() password_files=() firsts=() counts=()
-i=0
+catalog="${words[0]}"
+i=1
 while [ "$i" -lt "${#words[@]}" ]; do
     names+=( "${words[$i]}" )
     mirrors+=( "${words[$((i + 1))]}" )
@@ -181,6 +192,25 @@ if [ "$problems" -ne 0 ]; then
     exit 1
 fi
 
+# A stage reads the mirrors for hours, and rustic takes no lock: wait until
+# it is done.  Opened for reading: that is enough for flock, and another
+# user may have made the file.
+lock="$catalog.mirrors.lock"
+[ -e "$lock" ] || { : >> "$lock"; } 2>/dev/null || true
+if ! command -v flock >/dev/null 2>&1; then
+    echo "lcsas-backup: no flock on this computer: do not stage while this runs." >&2
+elif ! { exec 9< "$lock"; } 2>/dev/null; then
+    echo "lcsas-backup: cannot open $lock: do not stage while this runs." >&2
+elif ! flock -n -x 9; then
+    echo "lcsas-backup: waiting for the mirrors lock: a stage or a scan is" \
+         "reading the mirrors ($lock)." >&2
+    flock -x ${LCSAS_LOCK_TIMEOUT:+-w "$LCSAS_LOCK_TIMEOUT"} 9 || {
+        echo "lcsas-backup: still locked after $LCSAS_LOCK_TIMEOUT seconds." \
+             "Nothing was backed up; run it again later." >&2
+        exit 75
+    }
+fi
+
 summary=()
 bad=0
 for n in "${chosen[@]}"; do
@@ -207,6 +237,8 @@ for n in "${chosen[@]}"; do
     echo
 done
 
+# The scan takes the lock itself, so let it go first.
+{ exec 9<&-; } 2>/dev/null || true
 echo "=== lcsas scan ==="
 scan_rc=0
 lcsas scan < /dev/null || scan_rc=$?

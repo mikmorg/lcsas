@@ -422,6 +422,10 @@ and the command still ends as if all went well. Make the file readable
 for the user who runs the backup, or leave it out of the backup on
 purpose, and back up again.
 
+LCSAS has no part in this command: it starts at the scan below. Later you
+can let a job of your own run rustic every night, with files left out as you
+like: [your-own-backup-job.md](your-own-backup-job.md).
+
 **Scan.** This finds the new backup files in the mirror and records them in
 the master catalog:
 
@@ -451,11 +455,12 @@ larger than the packs in it, because error-correction data is added up to
 a standard size: about 0.7, 4.7, 8.5 or 24 GB on a 25 GB disc. The last disc of a stage is made however full it is. To wait
 instead until a disc is nearly full, use `lcsas stage --min-fill 90`: it
 leaves a last volume that is less than 90% full for the next time.
-rustic takes no lock, so nothing stops a backup or a prune while `stage`
-runs. If you run them from cron, schedule `rustic forget --prune` so that
-it never overlaps `lcsas stage`. Each disc carries the index and snapshot
-files the mirror held when `stage` began, so a backup made during a stage
-goes on a later disc. What `stage` catches:
+rustic takes no lock, so do not back up or prune while `stage` runs. A
+job that runs rustic for you can wait for the stage, and the stage for it,
+when it holds the mirrors lock
+([how](your-own-backup-job.md#the-rules)). Each disc carries the index and
+snapshot files the mirror held when `stage` began, so a backup made during a
+stage goes on a later disc. What `stage` catches when a job takes no lock:
 
 - a prune that deletes one of those index files before a volume is
   staged: that volume is refused, and the volumes staged before it are

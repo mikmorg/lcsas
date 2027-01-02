@@ -36,8 +36,12 @@ def ensure_dir(path: Path) -> Path:
 LINK_FALLBACK_ERRNOS = frozenset({errno.EXDEV, errno.EPERM, errno.EMLINK})
 
 
-def hardlink_or_copy(src: Path, dst: Path) -> None:
+def hardlink_or_copy(src: Path, dst: Path) -> int | None:
     """Create a hardlink from src to dst, or copy when a link is refused.
+
+    Returns None for a link, and the errno of the refused link for a
+    copy: the caller says so, as a copy takes time and the file's full
+    size.
 
     Creates parent directories of dst if needed.  The copy fallback runs
     on :data:`LINK_FALLBACK_ERRNOS` only; any other OSError (no space,
@@ -57,6 +61,8 @@ def hardlink_or_copy(src: Path, dst: Path) -> None:
         _logger.debug("hardlink refused (%s), copying %s -> %s",
                       exc.strerror, src, dst)
         shutil.copy2(str(src), str(dst))
+        return exc.errno
+    return None
 
 
 def dir_size_bytes(path: Path) -> int:

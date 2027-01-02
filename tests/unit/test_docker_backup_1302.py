@@ -227,3 +227,57 @@ def test_the_guides_install_and_use_it() -> None:
     routine = (REPO / "docs" / "guides" / "two-media-routine.md").read_text()
     step = routine.split("### 1. Back up", 1)[1].split("### 2.", 1)[0]
     assert "```bash\nlcsas-backup\n```" in step
+
+
+# -- the mirrors lock ---------------------------------------------------------
+
+_LOCKED = """#!/bin/sh
+state=free
+flock -n -s "$STUB_LOCK" true || state=held
+echo "$(basename "$0") $1: $state" >> "$STUB_LOG"
+"""
+
+
+def test_the_lock_is_held_for_the_backups_and_not_for_the_scan(root: Path) -> None:
+    """A scan inside the lock would wait for it for ever."""
+    lock = root / "catalog.db.mirrors.lock"
+    bin_dir, log = root.parent / "bin", root.parent / "ran.log"
+    bin_dir.mkdir()
+    for name, text in (("docker", _DOCKER), ("rustic-c", _LOCKED),
+                       ("lcsas", _LOCKED)):
+        (bin_dir / name).write_text(text)
+        (bin_dir / name).chmod(0o755)
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}",
+           "STUB_LOG": str(log), "STUB_LOCK": str(lock),
+           "LCSAS_ROOT": str(root)}
+    for name in ("LCSAS_CONFIG", "LCSAS_IMAGE", "LCSAS_LOCK_TIMEOUT"):
+        env.pop(name, None)
+    result = subprocess.run(["bash", str(SCRIPT)], env=env, timeout=60,
+                            capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
+    assert log.read_text().splitlines() == [
+        "rustic-c backup: held", "rustic-c backup: held", "lcsas scan: free"]
+
+
+def test_it_waits_for_a_stage_and_gives_up_with_75(
+    root: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from lcsas.packs.mirrors_lock import reading_mirrors
+
+    monkeypatch.setenv("LCSAS_LOCK_TIMEOUT", "0.2")
+    with reading_mirrors(root / "catalog.db"):
+        result, ran = _run(root)
+    assert result.returncode == 75 and ran == []
+    assert "waiting for the mirrors lock" in result.stderr
+    assert "Nothing was backed up" in result.stderr
+    result, ran = _run(root)
+    assert result.returncode == 0 and ran[-1] == "lcsas scan"
+
+
+def test_a_lock_file_of_another_user_is_enough_to_read(root: Path) -> None:
+    lock = root / "catalog.db.mirrors.lock"
+    lock.touch()
+    lock.chmod(0o444)
+    result, _ran = _run(root)
+    assert result.returncode == 0
+    assert "cannot open" not in result.stderr

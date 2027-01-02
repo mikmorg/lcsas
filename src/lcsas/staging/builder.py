@@ -101,6 +101,36 @@ class StagedSizeMismatchError(MissingPacksError, StagingError):
         self.missing = [d.split(":", 1)[0] for d in details]
 
 
+#: Said before any repair advice for a pack whose content is not its
+#: pack ID's: rustic writes a pack under its final name, so one a backup
+#: has not finished looks the same as a damaged one.
+UNFINISHED_BACKUP_HINT = (
+    "If a backup was running, they may only be unfinished: wait until it "
+    "has ended, run 'lcsas scan', then 'lcsas stage' again."
+)
+
+
+def _copied_text(code: int) -> str:
+    """Why packs are copied into the staging area, and the way out."""
+    if code == errno.EXDEV:
+        why = ("the mirror and the staging area are not on one file system "
+               "(another mount of the same disk, such as a bind mount or a "
+               "Docker volume, counts as another)")
+        fix = ("put the staging area (paths.staging) on the mirror's file "
+               "system")
+    elif code == errno.EPERM:
+        why = ("the pack files belong to another user (the kernel's "
+               "protected_hardlinks)")
+        fix = ("have the backup job write the mirror as the user who runs "
+               "LCSAS, and give that user the files that are there (chown)")
+    else:
+        why = f"the link was refused: {os.strerror(code)}"
+        fix = "remove old staging folders ('lcsas stage --clean')"
+    return (f"Packs are copied from the mirror into the staging area, not "
+            f"linked: {why}. Each volume then takes its full size once more "
+            f"while it is staged, and more time. To have them linked, {fix}.")
+
+
 class CorruptPacksError(Exception):
     """Raised when a staged pack's bytes do not hash to its pack ID (its filename).
 
@@ -115,10 +145,11 @@ class CorruptPacksError(Exception):
             f"{len(corrupt)} pack(s) on the mirror are CORRUPT (content does "
             f"not match the pack ID in the filename): {shorts}"
             + ("..." if len(corrupt) > 5 else "")
-            + ". The mirror holds the only live copy — do NOT delete it. "
-            "Run 'rustic check --read-data' on the repository and re-replicate "
-            "the mirror, then re-run 'lcsas stage'. "
-            "Nothing was written to the catalog."
+            + f". {UNFINISHED_BACKUP_HINT} If they are still corrupt then, do "
+            "NOT delete them: the mirror may hold the only copy. If you keep "
+            "a remote copy of the repository, copy the files back from it. "
+            "Then run 'rustic check --read-data' on the repository and "
+            "'lcsas stage' again. Nothing was written to the catalog."
         )
         self.corrupt = corrupt
 
@@ -173,8 +204,13 @@ class StagingBuilder:
         └── volume_info.json       # Self-describing volume metadata
     """
 
-    def __init__(self, staging_root: Path) -> None:
+    def __init__(
+        self, staging_root: Path, *, copies_said: set[int] | None = None,
+    ) -> None:
+        """*copies_said*: the errnos of refused links already warned of,
+        shared by the volumes of one stage so each is said once."""
         self._root = staging_root
+        self._copies_said = set() if copies_said is None else copies_said
         self._data_dir = staging_root / "data"
         # Bytes hashed by every stage_packs call so far: the progress line
         # counts the whole volume, not one repository (#968).
@@ -213,8 +249,8 @@ class StagingBuilder:
 
         Every staged pack is fully read and its SHA-256 checked against
         its pack ID (the filename).  The dst is a hardlink to the
-        mirror inode, so this checks the actual mirror bytes — the only
-        live copy — before they are replicated to every disc (BURN-02).
+        mirror inode, so this checks the actual mirror bytes before they
+        are replicated to every disc (BURN-02).
 
         Args:
             packs: List of Pack objects to stage.
@@ -299,7 +335,7 @@ class StagingBuilder:
                     # Fall through to re-stage from source
 
             try:
-                hardlink_or_copy(src, dst)
+                refused = hardlink_or_copy(src, dst)
             except OSError as exc:
                 _logger.error(
                     "Failed to stage pack %s (%s -> %s): %s",
@@ -307,6 +343,9 @@ class StagingBuilder:
                 )
                 failed.append((short, exc))
                 continue
+            if refused is not None and refused not in self._copies_said:
+                self._copies_said.add(refused)
+                _logger.warning("WARNING: %s", _copied_text(refused))
 
             # Check content: dst is a hardlink to the mirror inode, so this
             # reads and checks the actual mirror bytes.

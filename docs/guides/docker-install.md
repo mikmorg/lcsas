@@ -84,7 +84,10 @@ install -m 0755 ./lcsas ./rustic-c ./lcsas-backup ./lcsas-stage-all ~/bin/
 The wrappers run the image called `lcsas:host-a`; that name always points
 at the release in use. They do not run until the folder of step 3 exists.
 `lcsas-backup` backs up every repository and scans
-([the routine, step 1](two-media-routine.md#1-back-up-on-the-server)).
+([the routine, step 1](two-media-routine.md#1-back-up-on-the-server)). It has
+no options. To leave files out, to read other users' files or to copy the
+mirrors elsewhere, run rustic from a job of your own instead
+([your-own-backup-job.md](your-own-backup-job.md)).
 `lcsas-stage-all` stages your collections in the order you set once
 ([the routine, step 3](two-media-routine.md#3-stage-each-collection-on-the-server)).
 
@@ -136,6 +139,7 @@ The wrappers read these variables, when they are set:
 | `LCSAS_EXTRA` | more folders `lcsas` may read and write, separated by spaces | none |
 | `LCSAS_SRC` | the folders `rustic-c` may back up (read only), separated by spaces | `/srv/data` |
 | `LCSAS_HOSTNAME` | the computer name in each backup | the server's name |
+| `LCSAS_LOCK_TIMEOUT` | how many seconds a command waits for a lock before it stops with exit code 75 | no limit |
 | `LCSAS_STAGE_ORDER` | the collections `lcsas-stage-all` stages, in this order, separated by spaces: the one whose location takes everything last | none: it must be set |
 
 `lcsas-backup` takes the folders to back up from `sources` in the config
@@ -206,7 +210,8 @@ repos        = ["documents", "photos"]
 ```
 
 `sources` names every folder that belongs to a repository. `lcsas-backup`
-backs up what it says, in one snapshot.
+backs up what it says, in one snapshot. With a backup job of your own it is a
+note.
 
 Replace each `EDIT ME` text, then:
 
@@ -551,9 +556,9 @@ Exit codes, for scripts and cron jobs (`lcsas --help` ends with the list):
   to date` when it runs an older image.
 - New: `lcsas-backup` makes one snapshot of each repository, from the
   `sources` in the config, and scans
-  ([the routine, step 1](two-media-routine.md#1-back-up-on-the-server)). It
-  can take the place of a backup script of your own. Check first that each
-  `[repos.NAME]` table lists every folder your script backs up.
+  ([the routine, step 1](two-media-routine.md#1-back-up-on-the-server)). You
+  need not change to it: a backup script of your own does as well, by
+  [these rules](your-own-backup-job.md#the-rules).
 - A wrong command line exits 2 where some exited 1: a command with no
   subcommand (`lcsas repo`), options that do not go together, a missing
   option or label, and a value out of range.
@@ -582,3 +587,19 @@ scripts and cron jobs:
 - `lcsas-stage-all` still prints what each stage says, its errors too, on
   stdout.
 
+### After v1.0.0-rc18: a backup job of your own
+
+- New page: [your-own-backup-job.md](your-own-backup-job.md). LCSAS starts at
+  `lcsas scan`; a job of yours may run rustic with every option it has.
+- `lcsas scan`, `stage` and `consolidate --execute` now hold the **mirrors
+  lock**, `catalog.db.mirrors.lock` beside the catalog, while they read the
+  mirrors, and `lcsas-backup` while it backs up. Put `flock` with that file
+  before rustic in your own script, **but not around `lcsas scan`**: the scan
+  would wait for ever. A script that takes no lock works as before.
+- `LCSAS_LOCK_TIMEOUT` now reaches the container. Copy `docker/lcsas`,
+  `lcsas-backup` and `lcsas-stage-all` of this release together with its
+  image.
+- `stage` warns when packs are copied into the staging area and not linked,
+  with the reason. It copied without a word before.
+- `lcsas status` says when the newest backup of each repository was taken;
+  `status --json` has it as `newest_backups`.

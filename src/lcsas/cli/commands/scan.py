@@ -43,7 +43,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
         return 1
     if not _validate_config_or_exit(config, skip_staging=True):
         return 1
-    with _open_catalog(args, config) as conn:
+    with _open_catalog(args, config, reads_mirrors=True) as conn:
         # Config key → catalog repo_id, filled as each repository resolves.
         repos_db: dict[str, str] = {}
         repo_filter = set(args.repo) if args.repo else None

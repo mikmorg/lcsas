@@ -34,6 +34,11 @@
 # the collection's minimum fill: --partial stages it) or staged only the
 # first volumes of a --max-volumes round.
 #
+# Each stage holds the mirrors lock while it reads the mirrors, so a backup
+# job that takes that lock waits, and a stage waits for the job
+# (docs/guides/your-own-backup-job.md).  LCSAS_LOCK_TIMEOUT, in seconds,
+# ends the wait with exit code 75.
+#
 # Use it with the LCSAS release it came with: before v1.0.0-rc18 a stage
 # with nothing new exited 1, which this script calls NOT up to date.
 #
@@ -50,7 +55,7 @@ LCSAS="${LCSAS_CMD:-lcsas}"
 
 case "${1:-}" in
     -h|--help)
-        sed -n '3,45p' "$0" | sed 's/^# \{0,1\}//'
+        sed -n '3,50p' "$0" | sed 's/^# \{0,1\}//'
         exit 0
         ;;
 esac

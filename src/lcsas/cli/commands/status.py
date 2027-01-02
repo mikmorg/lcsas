@@ -56,6 +56,7 @@ if TYPE_CHECKING:
         SplitDate,
     )
     from lcsas.db.queries import RetiredUnburned
+    from lcsas.db.snapshots import NewestBackup
     from lcsas.db.volume_copies import LostDisc
 
 logger = get_logger()
@@ -568,6 +569,7 @@ def _status_json(
     packs_to_stage: int = 0,
     estate_card_out_of_date: str | None = None,
     retired_unburned: Collection[RetiredUnburned] = (),
+    newest: Collection[NewestBackup] = (),
 ) -> dict[str, Any]:
     """The ``lcsas status --json`` document (#701).
 
@@ -632,6 +634,11 @@ def _status_json(
     volume, as the text's "Next:" line counts them, and
     ``estate_card_out_of_date`` the text's sentence about the printed
     estate card, or null (#1227).
+
+    ``newest_backups`` has one entry per active repository: when its
+    newest snapshot was taken and how many days ago, both null when no
+    snapshot is recorded.  As of the last ``lcsas scan``: a script that
+    watches a backup job reads ``age_days``.
     """
     from lcsas.db.locations import list_locations
 
@@ -754,7 +761,29 @@ def _status_json(
             for u in retired_unburned
         ],
         "estate_card_out_of_date": estate_card_out_of_date,
+        "newest_backups": [
+            {"repository": b.name, "taken_at": b.taken_at,
+             "age_days": b.age_days()}
+            for b in newest
+        ],
     }
+
+
+def _newest_backups_line(newest: Collection[NewestBackup]) -> str | None:
+    """The text's line on the newest backup of each repository, or None
+    when there is no active repository."""
+    if not newest:
+        return None
+    parts = []
+    for b in newest:
+        days = b.age_days()
+        if b.taken_at is None or days is None:
+            parts.append(f"{b.name} none recorded")
+            continue
+        ago = ("today" if days == 0
+               else f"{days} day{'s' if days != 1 else ''} ago")
+        parts.append(f"{b.name} {b.taken_at[:10]} ({ago})")
+    return f"Newest backup at the last scan: {', '.join(parts)}"
 
 
 def _staged_before_split(
@@ -1433,6 +1462,10 @@ def _cmd_status(args: argparse.Namespace) -> int:
             meta_disc_warnings,
         )
 
+        # LCSAS runs no backup: a job that stopped shows here only.
+        from lcsas.db.snapshots import newest_backups
+
+        newest = newest_backups(conn)
         meta_line = meta_disc_summary(conn)
         # #1318: a location with data discs and no META disc; a META
         # disc of another release than this one.
@@ -1478,6 +1511,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
                 packs_to_stage=to_stage,
                 estate_card_out_of_date=card_line,
                 retired_unburned=retired_unburned,
+                newest=newest,
             )
 
     if getattr(args, "json", False):
@@ -1489,6 +1523,9 @@ def _cmd_status(args: argparse.Namespace) -> int:
                f"{summary['staged']} staged (NOT yet on disc), "
                f"{summary['unarchived']} unarchived, "
                f"{summary['pruned']} pruned")
+    newest_line = _newest_backups_line(newest)
+    if newest_line is not None:
+        logger.info(newest_line)
     _log_volumes(
         volumes, lost_ids=lost_ids, to_replace=to_replace,
         disc_locations=disc_locations,

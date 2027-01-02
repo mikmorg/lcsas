@@ -183,6 +183,23 @@ The owner's live on-disk copy of a repository: backups write to it, and discs
 are burned from it.
 _Avoid_: hot tier, Tier 0
 
+**Backup job**:
+The owner's program that runs rustic on the mirrors, by hand or on a schedule,
+with rustic's own options. It is not part of LCSAS, which starts at `lcsas
+scan`; `docker/lcsas-backup` is a ready one.
+_Avoid_: backup wrapper, LCSAS backup
+
+**Remote copy**:
+A file-by-file copy of a mirror at another place, such as a cloud bucket, made
+by the backup job. A lost or damaged mirror is put back from it. LCSAS never
+reads it, and it is not registered.
+_Avoid_: second mirror, offsite (an offsite location holds discs)
+
+**Mirrors lock**:
+The file `<catalog>.mirrors.lock`. A backup job holds it alone while rustic
+writes; `scan` and `stage` hold it together while they read the mirrors. Not
+the catalog lock, which keeps two LCSAS commands apart.
+
 **Snapshot**:
 One backup's point-in-time record of a repository's files. An heir restores a
 snapshot, usually the latest.

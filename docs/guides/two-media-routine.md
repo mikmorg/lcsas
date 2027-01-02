@@ -27,6 +27,11 @@ type it.
 
 ### 1. Back up, on the server
 
+When a job of your own backs up and scans every night
+([your-own-backup-job.md](your-own-backup-job.md)), there is nothing to type
+here: see in `lcsas status` that the newest backup of each repository is as
+new as it should be, and go on with step 3. Else:
+
 ```bash
 lcsas-backup
 ```
@@ -66,7 +71,7 @@ lcsas scan
 lcsas status
 ```
 
-`lcsas-backup` has scanned already; after a backup by hand, this is the
+`lcsas-backup`, or your own job, has scanned already; after a backup by hand, this is the
 scan. It must exit without an error. Exit code 75 means that part of a
 mirror could not be read: mount it and scan again.
 

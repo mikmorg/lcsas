@@ -8,7 +8,7 @@ import argparse
 import os
 import sqlite3
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
@@ -391,8 +391,14 @@ def _open_catalog(
     *,
     mode: _CatalogMode = "write",
     db_path: Path | None = None,
+    reads_mirrors: bool = False,
 ) -> Iterator[sqlite3.Connection]:
     """Open the catalog a command addresses; close it (and the lock) on exit.
+
+    *reads_mirrors*: hold the mirrors lock too (shared), taken before the
+    catalog lock, so that no backup job that takes it writes meanwhile
+    (:mod:`lcsas.packs.mirrors_lock`).  For the modes that take the
+    catalog lock; ``--lock-timeout`` bounds each wait.
 
     The path is *db_path* when the handler already has it, else
     :func:`_resolve_db_path` of *args* and *config*.  Only ``create``
@@ -436,7 +442,13 @@ def _open_catalog(
             _open_existing_catalog(db_path).close()
         elif str(db_path) != ":memory:" and not Path(db_path).exists():
             logger.warning(_EMPTY_CATALOG_NOTE)
-        with locked_connection(db_path, timeout=_resolve_lock_timeout(args)) as conn:
+        timeout = _resolve_lock_timeout(args)
+        from lcsas.packs.mirrors_lock import reading_mirrors
+        with (
+            reading_mirrors(db_path, timeout=timeout) if reads_mirrors
+            else nullcontext(),
+            locked_connection(db_path, timeout=timeout) as conn,
+        ):
             ensure_schema(conn)
             yield conn
         return

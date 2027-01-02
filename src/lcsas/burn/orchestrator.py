@@ -625,6 +625,8 @@ class BurnOrchestrator:
         # location.  Every disc of the session says so.
         self._snapshot_times: dict[str, dict[str, str]] = {}
         self._said_zstd_is_slow = False  # #1225
+        # Why packs were copied, not linked, into staging: said once.
+        self._copies_said: set[int] = set()
         self._left_off: dict[str, tuple[NewerLeftOff, str]] = {}
         # #1177: set by stage(): each mirror's index file names, taken
         # just before the snapshot check.  Only these index files are
@@ -729,7 +731,7 @@ class BurnOrchestrator:
             BurnManifest describing the staged volume.
         """
         # 1. Build staging directory
-        builder = StagingBuilder(staging_root)
+        builder = StagingBuilder(staging_root, copies_said=self._copies_said)
         builder.initialize()
 
         join = self._join()

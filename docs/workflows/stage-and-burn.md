@@ -569,9 +569,11 @@ There is no override.  Staging a second location while the first
 location's session waits is not refused: that session holds every pack
 itself.  The same holds for collections that each hold every repository.
 
-**A backup or prune during a stage (#1177).**  rustic takes no lock, so
-nothing stops a scheduled `rustic backup` or `rustic forget --prune`
-while `lcsas stage` runs, and a stage of several BD volumes runs for
+**A backup or prune during a stage (#1177).**  rustic takes no lock. A
+backup job that holds the
+[mirrors lock](backup-and-scan.md#the-mirrors-lock) waits for the stage. For
+one that does not, nothing stops a scheduled `rustic backup` or `rustic
+forget --prune` while `lcsas stage` runs, and a stage of several BD volumes runs for
 hours. A prune writes the index again (new index files, the old ones
 deleted, in two steps), and a disc whose index does not match the
 snapshot check could point a snapshot it carries at packs on no disc.
@@ -598,7 +600,8 @@ So:
 
 The next step of both refusals is `lcsas scan` (it records the packs the
 prune deleted, which `stage` would otherwise refuse as lost), then
-`lcsas stage`. Schedule prunes so that they never run during a stage.
+`lcsas stage`. Run a prune under the mirrors lock, so that it never runs
+during a stage.
 
 A repository with no `password_file` cannot be checked, so the stage is
 refused. With `--allow-unverified-repo-format` every snapshot file the

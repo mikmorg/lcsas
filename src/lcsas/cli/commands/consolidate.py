@@ -83,7 +83,8 @@ def cmd_consolidate(args: argparse.Namespace) -> int:
              else getattr(args, "location", None))
     # The next steps repeat it.
     for_it = f" --collection {collection.name}" if collection else ""
-    with _open_catalog(args, config) as conn:
+    # Only --execute reads the mirrors: it stages.
+    with _open_catalog(args, config, reads_mirrors=args.execute) as conn:
         # #1009: the configured media type, as stage uses, not a fixed
         # MDISC100 the plan showed whatever the config said.
         target = args.target_media

@@ -100,7 +100,9 @@ into that repository, as a list of strings. **To LCSAS it is a note.**
 No `lcsas` command runs backups; you run `rustic backup` yourself (see
 [backup-and-scan.md](backup-and-scan.md)). With the Docker image,
 `docker/lcsas-backup` reads the list and backs up every folder in it, in
-one snapshot. LCSAS shows the list in `lcsas repo list`, so one file
+one snapshot; with a
+[backup job of your own](../guides/your-own-backup-job.md) nothing reads it.
+LCSAS shows the list in `lcsas repo list`, so one file
 describes each repository fully. It is never written to a disc.
 
 Every command loads the config, so every command refuses one in which a
@@ -560,7 +562,8 @@ output of plain `lcsas status` is unchanged.
   "unchecked_tables": [],
   "packs_to_stage": 6,
   "retired_packs_on_no_disc": [],
-  "estate_card_out_of_date": null
+  "estate_card_out_of_date": null,
+  "newest_backups": [{"age_days": 1, "repository": "family", "taken_at": "2026-11-11T02:00:04.123456789+01:00"}]
 }
 ```
 
@@ -707,6 +710,12 @@ output of plain `lcsas status` is unchanged.
   when none was printed since the first burn (#1044). Print the card
   again with `lcsas estate card`. It is null too when `status` reads no
   config: half of the card comes from it.
+- `newest_backups` has an entry for each active repository: when its newest
+  backup was taken (`taken_at`) and how many whole days ago (`age_days`), as
+  the last `lcsas scan` recorded it. Both are null when the catalog has no
+  snapshot of it. A script that watches a
+  [backup job](../guides/your-own-backup-job.md#see-that-the-job-still-runs)
+  reads it: LCSAS runs no backup, so nothing else shows that one stopped.
 - `format` is 1. It changes only when a field changes meaning or is
   removed. New fields can appear without a change.
 

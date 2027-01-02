@@ -68,6 +68,9 @@ lcsas stage --clean --session latest
 lcsas status
 ```
 
+When a job of yours runs rustic ([your-own-backup-job.md](your-own-backup-job.md)),
+the cycle starts at `lcsas scan`.
+
 Name every folder of a repository in one `rustic backup` command. An heir
 gets the newest backup by default, so with one command for each folder they
 would get only the last folder
@@ -330,21 +333,28 @@ burn receipts. The commands are in
 
 `rustic backup` and `lcsas scan` can run every night without you. A stage
 and a burn need someone who puts discs in.
+[your-own-backup-job.md](your-own-backup-job.md) has the rules for such a job
+and a script to start from: what rustic leaves out without an error, the
+lock, pruning, a copy in the cloud.
 
 - `lcsas scan` exits with 0 when all is well, with 75 when it should be
   run again later ([below](#lcsas-scan-exits-75)), and with 1 when you must
   look at it now.
 - `--lock-timeout 600`, before `scan`, makes it give up with 75 after ten
-  minutes when another `lcsas` command holds the catalog. Without it, the
-  job waits.
+  minutes when another `lcsas` command holds the catalog, or a backup holds
+  the mirrors lock. Without it, the job waits. `LCSAS_LOCK_TIMEOUT=600` in
+  the crontab does the same for every command.
 - `lcsas status --json` prints the state of the archive for a script: how
-  much waits to be staged or burned, and how many discs are overdue. The fields
+  old the newest backup is, how much waits to be staged or burned, and how
+  many discs are overdue. The fields
   are in [collections.md](../workflows/collections.md#status---json).
 - Cron does not read your profile. Give the full path of each program, or
   set `PATH` in the crontab, and `LCSAS_CONFIG` if your config is not in the
   usual place.
-- Schedule `rustic forget --prune` so that it never runs while a stage may
-  ([why](getting-started.md#11-the-cycle-back-up-stage-burn)).
+- Hold the mirrors lock for a backup and for a `rustic forget --prune`, so
+  that neither runs while a stage does
+  ([the rules](your-own-backup-job.md#the-rules)). `lcsas-backup` does so
+  itself.
 
 With the Docker image, [docker-install.md](docker-install.md) has the
 scripts for it.
@@ -1045,8 +1055,10 @@ later: `lcsas catalog import-receipts`. Go on with step 3.
 ## The mirror of a repository is lost
 
 The folder `~/lcsas/mirror/family` is gone or its disk has failed, and the
-catalog is still there. If you have another copy of the mirror, put it back at
-the same path and run `lcsas scan`; you are done.
+catalog is still there. If you have another copy of the mirror, such as the
+[remote copy](your-own-backup-job.md#a-remote-copy-of-the-mirror) your backup
+job makes, put it back at the same path, as the user who runs LCSAS, and run
+`lcsas scan`; you are done.
 
 **Never run `rustic init` at that path.** It makes a different repository
 with new keys. LCSAS may take it for the old one: new discs would then carry
@@ -1551,31 +1563,35 @@ and `stage` refuses when the lost file holds a tree of a snapshot, or
 when it would have to stage the lost file.
 
 The message lists each lost pack with its path and the discs that hold
-it.  To repair, mount one of those discs and copy each file back:
+it.  If you keep a remote copy of the mirror, copy each file back from there.
+Else mount one of those discs and copy each file back:
 
     cp /mnt/disc/data/98/98f010e8...  <mirror>/data/98/98f010e8...
     rustic -r <mirror> --password-file <password file> check
     lcsas scan
 
 `rustic check` must report no missing pack, and `lcsas scan` then runs
-clean.  A pack that is on no disc cannot be copied back; repair the
-mirror from its own backup, or let rustic rebuild what it can
+clean.  A pack that is on no disc comes back only from a remote copy of the
+mirror. Without one, let rustic rebuild what it can
 (`rustic repair index`, then a new backup) and expect the snapshots
 that needed the pack to be incomplete.
 
 ### `Mirror of '<set>' is damaged: N pack file(s) are CORRUPT ...`
 
 A pack file is in the
-mirror, but its content no longer matches its name: a disk fault, or a
-copy cut short.  `stage` reads every pack before it burns it, so the
+mirror, but its content does not match its name: a disk fault, a
+copy cut short, or a backup that had not finished writing it.  **If a backup
+was running, wait until it has ended, run `lcsas scan`, and stage again.** When
+the message comes back, the file is damaged.  (A backup job that holds the
+[mirrors lock](your-own-backup-job.md#the-rules) never causes this.)  `stage` reads every pack before it burns it, so the
 damage does not reach a disc; a pack that is on discs already is not read
 again until something stages it.  The message lists each pack with the
 discs that hold a good copy.
 
+- **You keep a remote copy of the mirror:** copy the file back from there.
 - **On a disc:** mount that disc and copy the file back over the bad one,
   as for a missing pack above.
-- **On no disc:** take the file from the mirror's own backup.  Without
-  one, move it out of the mirror (keep it: part of it may be readable),
+- **On no disc, and no remote copy:** move it out of the mirror (keep it: part of it may be readable),
   run `rustic repair index`, then back up again with `rustic backup
   --force` (it reads every file again); what your files still hold is
   stored again, and older snapshots that needed the pack stay
