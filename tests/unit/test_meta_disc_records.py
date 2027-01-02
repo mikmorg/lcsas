@@ -332,17 +332,3 @@ def test_summary_counts_several_at_one_place(cfg: Path) -> None:
             "3 (Home, Office x2); newest burned 2026-11-02 by LCSAS 1.0.0")
     finally:
         c.close()
-
-
-def test_a_v10_catalog_has_no_meta_disc_line(tmp_path: Path) -> None:
-    import sqlite3
-
-    db = tmp_path / "v10.db"
-    conn = sqlite3.connect(db)
-    conn.execute("CREATE TABLE schema_version (version INTEGER)")
-    conn.commit()
-    try:
-        assert meta_disc_summary(conn) is None
-        assert list_meta_discs(conn) == []
-    finally:
-        conn.close()

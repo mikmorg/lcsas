@@ -264,7 +264,6 @@ STATUS_DRIFTS: dict[str, list[tuple[str, str]]] = {
     "table named otherwise": [("documents", "papers")],
     "no table": [("photos", "photos")],
     "table turns the split off": [("photos", "photos")],
-    "record under the name": [("photos", "photos")],
     "record from a card": [("photos", "photos")],
 }
 

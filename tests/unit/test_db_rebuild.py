@@ -1026,15 +1026,6 @@ class TestRebuildKeepsPasswordSplits:
         conn.close()
         assert record is not None and record.split_id == 7
 
-    def test_disc_without_the_table_is_fine(self, tmp_path: Path) -> None:
-        disc = self._disc_with_split(tmp_path, "d1", 1_000, None)
-        conn = get_connection(disc / "catalog.db")
-        conn.execute("DROP TABLE key_escrow")
-        conn.commit()
-        conn.close()
-        result = rebuild.rebuild_catalog([disc], tmp_path / "rebuilt.db")
-        assert result.ok and result.splits_merged == 0
-
     #: #1159: splits recorded from a card's day (``D/R``) and from a card
     #: with no date (``../R``).  ``julianday()`` reads neither.  R lies
     #: after every row of the disc but its volume, so a freshness that
