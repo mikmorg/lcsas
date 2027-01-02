@@ -4,8 +4,8 @@ Each test runs, or reads the order of, the lines an owner types:
 
 * the first install calls ``lcsas`` only after the folder the wrapper
   insists on exists;
-* going back to the old release leaves the catalog under the name the old
-  config gives it, also across the rename of ``archive.db``;
+* going back to the old release puts the old config back, and the saved
+  catalog when the upgrade changed its format;
 * the lost-mirror steps print the repository's folder when the disc holds
   one repository only, count the backups the chosen disc lists before
   anything is built from it, and gather from another location's discs
@@ -60,45 +60,32 @@ def test_install_makes_the_root_folder_before_it_runs_a_wrapper() -> None:
 
 
 @pytest.mark.parametrize("format_changed", [True, False])
-@pytest.mark.parametrize(
-    ("key", "old_name"), [("catalog", "catalog.db"), ("database", "archive.db")]
-)
-def test_going_back_puts_the_catalog_where_the_old_config_looks(
-    tmp_path: Path, key: str, old_name: str, format_changed: bool
+def test_going_back_puts_the_old_config_and_catalog_back(
+    tmp_path: Path, format_changed: bool
 ) -> None:
     root = tmp_path / "lcsas"
     (root / "backup").mkdir(parents=True)
-    old_config = f'[paths]\n{key} = "{root}/{old_name}"\n'
-    (root / "backup" / "lcsas-before-1.0.1.toml").write_text(old_config)
-    (root / "lcsas.toml").write_text(f'[paths]\ncatalog = "{root}/catalog.db"\n')
+    (root / "backup" / "lcsas-before-1.0.1.toml").write_text("old config")
+    (root / "lcsas.toml").write_text("new config")
     (root / "catalog.db").write_text("current")
     (root / "catalog.db-wal").write_text("current wal")
     if format_changed:
-        (root / "catalog.db.v12-before-upgrade").write_text("saved")
+        (root / "catalog.db.v13-before-upgrade").write_text("saved")
 
     section = _section(
         DOCKER_GUIDE, "## Go back to the old release\n", "## What changed in"
     )
     blocks = [b.replace("/srv/lcsas", str(root)) for b in _blocks(section)]
-    assert len(blocks) == 4
-    switch, changed, unchanged, _check = blocks
+    assert len(blocks) == 3
+    switch, changed, _check = blocks
 
-    printed = _sh(re.sub(r"^docker .*\n", "", switch, flags=re.M))
-    assert (root / "lcsas.toml").read_text() == old_config
-    match = re.search(r'"(.+)"', printed)
-    assert match, "the page's grep did not print the old catalog path"
-    looked_for = Path(match.group(1))
-
+    _sh(re.sub(r"^docker .*\n", "", switch, flags=re.M))
+    assert (root / "lcsas.toml").read_text() == "old config"
     if format_changed:
-        script, n = re.subn(r"^OLD=.*$", f"OLD='{looked_for}'", changed, flags=re.M)
-        assert n == 1
-        _sh(script)
-    elif looked_for.name == "archive.db":
-        _sh(unchanged)
-
-    assert looked_for.read_text() == ("saved" if format_changed else "current")
-    wal = Path(f"{looked_for}-wal")
-    assert wal.exists() is not format_changed
+        _sh(changed)
+    assert (root / "catalog.db").read_text() == (
+        "saved" if format_changed else "current")
+    assert (root / "catalog.db-wal").exists() is not format_changed
 
 
 def test_lost_mirror_names_the_folder_of_the_only_repository(tmp_path: Path) -> None:

@@ -1071,8 +1071,7 @@ Session statuses. The catalog stores only `STAGED` (`create_session`) and
 `CLEANED` (`update_session_status`). The other two are worked out from the
 session's volumes each time a session is read (`src/lcsas/db/sessions.py`,
 #1216), so an imported receipt, a second burn or a `catalog rebuild`
-changes the word by itself. A `PARTIAL` or `COMPLETE` that v1.0.0-rc17 or
-older stored counts as `STAGED`.
+changes the word by itself.
 
 - **`STAGED`** — no volume of it was burned yet, and no disc of one
   failed.

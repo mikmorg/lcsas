@@ -81,8 +81,8 @@ airgapped machines, and split-machine "stage here, burn there" pipelines.
    when the whole stage has finished, just before `session.json`, so an
    ISO without it cannot be checked and may be one of a stage that was
    killed, whose disc would list backups with packs on no disc.
-   `--allow-no-staged-file` burns it all the same (an ISO staged by a
-   release before v1.0.0-rc17, or one LCSAS did not stage) and warns
+   `--allow-no-staged-file` burns it all the same (one
+   LCSAS did not stage) and warns
    that the copy cannot be checked. `--verify-only` and a META ISO need
    no such file.
    If `--emit-receipt` is requested and no location is known, refuse the

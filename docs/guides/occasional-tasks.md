@@ -288,11 +288,7 @@ lcsas meta verify /media/$USER/LCSAS_META
 It reads every file in the disc's two lists of hashes, the `restore.sh`
 and `restore.bat` an heir starts with, `keyshare/` and `metadata/` included,
 and ends with `Meta disc verify PASSED` when every file matches. Any other
-ending means the disc is damaged or incomplete: burn a new META disc. A
-META disc built by LCSAS v1.0.0-rc11 to rc13 has no list of hashes at its
-root: it still passes, with a warning that the files outside `recovery/`
-were not checked. One built by an earlier LCSAS fails with `ABSENT` lines,
-because it lacks files a META disc now holds.
+ending means the disc is damaged or incomplete: burn a new META disc.
 
 ### Every year: the drill
 
@@ -1400,15 +1396,12 @@ catalog as it was beside it, for example
 `~/lcsas/catalog.db.v13-before-upgrade`, and says so. An older LCSAS can
 still open that copy; keep it until the new release has run for a while.
 
-Since v1.0.0-rc16, `lcsas stage`, `lcsas consolidate --execute` and
+`lcsas stage`, `lcsas consolidate --execute` and
 `lcsas meta build` refuse to run while a `password_file` is inside a
 mirror (in its `keys/` folder, say), because they copy from the mirrors
 onto every disc; `lcsas config check` names each such file. Move the
 file out of the mirror and change `password_file` to its new place.
-`lcsas scan` and `lcsas restore` still run (#1200). If a password file
-was in a mirror and a session staged by an earlier release still waits
-to be burned, its discs may carry that file: abort it with
-`lcsas session abort ID` and stage it again before you burn.
+`lcsas scan` and `lcsas restore` still run (#1200).
 
 Then build, check and make the ISO image, as in step 12 of the
 getting-started page. `make fetch-recovery` downloads the pinned tools

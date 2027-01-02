@@ -32,15 +32,14 @@ tags must be fetched).  .github/workflows/old-release.yml runs it, and
 weekly.yml calls that every Monday.  With the gate open, a missing tag,
 rustic or wine fails rather than skips.
 
-``RELEASES`` lists the release tags this runs: the newest ones, for
-which the script's owner commands and config keys are the same as
-today's.  Add each new release tag, newest first, and name the newest
-in old-release.yml's two ``--require`` (its ``--min-passed`` is two
-tests per tag; test_old_release_workflow.py checks both).  rc15 renamed
-commands and flags (#1009, ADR 0005), but none the script uses: it runs
-``init``, ``repo add``, ``scan`` and ``stage`` with no flag but the
-global ``--config``, and writes config keys rc11 named (#934), so one
-script drives every listed release.  There was no rc14 tag.
+``RELEASES`` lists the release tags this runs: every one from v1.0.0-rc18,
+the oldest supported release (#1356).  Add each new release tag, newest
+first, and name the newest in old-release.yml's two ``--require`` (its
+``--min-passed`` is two tests per tag; test_old_release_workflow.py checks
+both).  One script drives every listed release: it runs ``init``, ``repo
+add``, ``scan`` and ``stage`` with no flag but the global ``--config``.  A
+release that renames one of them, or a config key it writes, needs a change
+there.
 """
 
 from __future__ import annotations
@@ -69,9 +68,9 @@ from tests.recovery_hardening.test_restore_bat_wine_smoke import _map_drive
 ROOT = Path(__file__).resolve().parents[2]
 BUILDER = ROOT / "tests" / "fixtures" / "old_release" / "build_archive.py"
 
-#: Release tags whose archive HEAD must restore: the newest first.
-RELEASES = ["v1.0.0-rc17", "v1.0.0-rc16", "v1.0.0-rc15", "v1.0.0-rc13",
-            "v1.0.0-rc12"]
+#: Release tags whose archive HEAD must restore, the newest first: every
+#: one from v1.0.0-rc18, the oldest supported release (#1356).
+RELEASES = ["v1.0.0-rc18"]
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("LCSAS_OLD_RELEASE") != "1",
