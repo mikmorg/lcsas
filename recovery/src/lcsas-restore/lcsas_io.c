@@ -815,6 +815,39 @@ lcsas_w_utf8_argv(int *argc, char ***argv)
 }
 #endif  /* _WIN32 */
 
+/* Issue #1354 -- see lcsas_io.h. */
+int
+lcsas_flush_fd(int fd)
+{
+#ifdef _WIN32
+    /* Not _commit: it says EBADF whatever went wrong. */
+    DWORD err;
+    HANDLE h = (HANDLE)_get_osfhandle(fd);
+    if (h == INVALID_HANDLE_VALUE) { errno = EBADF; return -1; }
+    if (FlushFileBuffers(h)) return 0;
+    err = GetLastError();
+    if (err == ERROR_INVALID_FUNCTION || err == ERROR_NOT_SUPPORTED
+            || err == ERROR_CALL_NOT_IMPLEMENTED
+            || err == ERROR_INVALID_PARAMETER)
+        return 0;
+    errno = (err == ERROR_DISK_FULL || err == ERROR_HANDLE_DISK_FULL)
+            ? ENOSPC : EIO;
+    return -1;
+#else
+    int rc;
+    do { rc = fsync(fd); } while (rc != 0 && errno == EINTR);
+#ifdef __APPLE__
+    /* fsync on macOS leaves the data in the drive's own memory;
+     * F_FULLFSYNC (51) writes that out too, where the drive can. */
+    if (rc == 0) (void)fcntl(fd, 51);
+#endif
+    if (rc != 0 && (errno == EINVAL || errno == ENOSYS || errno == ENOTSUP
+                    || errno == EOPNOTSUPP))
+        rc = 0;
+    return rc;
+#endif
+}
+
 #include <stdio.h>    /* rename (POSIX; Windows has it from posix_compat.h) */
 
 /* Issue #909 -- see lcsas_io.h. */

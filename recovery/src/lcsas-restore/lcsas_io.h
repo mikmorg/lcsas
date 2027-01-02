@@ -38,6 +38,15 @@ int lcsas_pread_exact(int fd, void *buf, size_t len, long long off);
 int lcsas_write_exact(int fd, const void *buf, size_t len);
 
 /*
+ * Issue #1354 -- wait until what was written to fd is on the disk, so
+ * that a power cut cannot take it away.  A file system that cannot do
+ * this (some network and virtual ones) counts as success: nothing more
+ * can be done there.  Returns 0, or -1 with errno set: a late ENOSPC or
+ * EDQUOT, or EIO for a disk that fails.
+ */
+int lcsas_flush_fd(int fd);
+
+/*
  * Create (or overwrite) a regular file for writing.  On POSIX the
  * file is created 0600 and `mode` is ignored: the caller applies the
  * node's final mode after the content is written (#655), so a file

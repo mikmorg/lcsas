@@ -117,9 +117,8 @@
 #  define lseek(fd, off, w)  _lseeki64((fd), (off), (w))
 #  define symlink(t, l)      (errno = EPERM, -1)
 #  define chmod(p, m)        ((void)(p), (void)(m), 0)
-#  ifndef fsync
-#    define fsync(fd)        _commit(fd)
-#  endif
+#  undef  fileno
+#  define fileno(f)          _fileno(f)
 
 #else  /* POSIX */
 

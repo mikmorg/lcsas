@@ -596,39 +596,31 @@ decode_node_mtime(const char *src, const lcsas_json_tok *toks,
 /* Write a blob to fd, lseek-ing past zero runs >= 4 KiB to leave
  * holes instead of materialising zeros.  Threshold matches
  * btrfs/ext4 default block size: smaller runs aren't worth the
- * extra syscall + potential fragmentation. */
+ * extra syscall + potential fragmentation.
+ *
+ * #1354: everything before a hole goes out in one write, the shorter
+ * runs of zeros in it too.  A photo or a video has a zero about every
+ * 256 bytes, and each one used to cost two writes. */
 #ifndef _WIN32
 static int
 write_blob_sparse(int fd, const unsigned char *buf, size_t len)
 {
     const size_t HOLE_MIN = 4096;
+    size_t start = 0;           /* buf[start, i) is still to be written */
     size_t i = 0;
-    while (i < len) {
-        size_t zstart = i;
-        size_t zend;
-        size_t zlen;
-        /* Find the next zero. */
-        while (zstart < len && buf[zstart] != 0) zstart++;
-        /* Write the non-zero prefix [i, zstart). */
-        if (zstart > i) {
-            if (lcsas_write_exact(fd, buf + i, zstart - i) != 0)
+    while (start < len) {
+        size_t zeros = 0;       /* the run of zeros at buf[i] */
+        while (i < len && buf[i] != 0) i++;
+        while (i + zeros < len && buf[i + zeros] == 0) zeros++;
+        if (zeros == 0 || zeros >= HOLE_MIN) {
+            /* The end of the blob, or a hole. */
+            if (lcsas_write_exact(fd, buf + start, i - start) != 0
+                    || (zeros > 0
+                        && lseek(fd, (off_t)zeros, SEEK_CUR) == (off_t)-1))
                 return -1;
+            start = i + zeros;
         }
-        if (zstart >= len) return 0;
-        /* Measure the zero run. */
-        zend = zstart;
-        while (zend < len && buf[zend] == 0) zend++;
-        zlen = zend - zstart;
-        if (zlen >= HOLE_MIN) {
-            /* Long zero run — seek past it, leaving a hole. */
-            if (lseek(fd, (off_t)zlen, SEEK_CUR) == (off_t)-1)
-                return -1;
-        } else {
-            /* Short zero run — fragmenting it isn't worth it. */
-            if (lcsas_write_exact(fd, buf + zstart, zlen) != 0)
-                return -1;
-        }
-        i = zend;
+        i += zeros;
     }
     return 0;
 }
@@ -1050,15 +1042,36 @@ partial_path(const char *target_path)
                        g_partial + dl);
 }
 
+/* #1354: a power cut (or a target disk pulled out) can leave a file
+ * with its right name, size and date, and zeros or old data in it: the
+ * data was still in the computer's memory.  A resume, which goes by the
+ * size and the date, would keep that file.  So:
+ *
+ *   - a file of FLUSH_MIN bytes or more is flushed to the disk before it
+ *     gets its name.  A resume can trust such a file without reading it;
+ *   - a smaller one is not.  One flush takes a USB hard disk some tens
+ *     of milliseconds, which adds up to hours with hundreds of thousands
+ *     of small files.  A resume reads such a file instead, and keeps it
+ *     only when its data is the backup's (the ids of its blobs are their
+ *     SHA-256; no disc is needed for that).
+ *
+ * The choice goes by the bytes written, which are the size the resume
+ * finds.  The Python reader (tier 3) has to follow the same rule. */
+#define FLUSH_MIN (1024L * 1024L)
+
 /* #1219: how many bytes the content of a file node has: the lengths of
  * its blobs, from the index.  -1 when the node has no content array, or
  * a blob of it is not in the index (or its entry is no use).  A file
  * that grew or shrank while it was backed up has another number in its
- * "size": what is restored is its content, as in tier 3. */
+ * "size": what is restored is its content, as in tier 3.
+ *
+ * #1354: with `fd` >= 0, also -1 unless the file open there has that
+ * content from its start: each blob's bytes must hash to its id. */
 static long long
 content_length(const char *src, const lcsas_json_tok *toks, long ntoks,
-               long node_idx, const lcsas_blob_index *ix)
+               long node_idx, const lcsas_blob_index *ix, int fd)
 {
+    static unsigned char buf[64 * 1024];   /* not on the walk's stack */
     long content_idx = lcsas_json_obj_get(src, toks, node_idx, "content");
     long long sum = 0;
     long t;
@@ -1067,6 +1080,7 @@ content_length(const char *src, const lcsas_json_tok *toks, long ntoks,
     for (t = content_idx + 1; t < ntoks; t++) {
         unsigned char id[32];
         const lcsas_blob_loc *loc;
+        long long len;
         if (toks[t].start >= toks[content_idx].end) break;
         if (toks[t].parent != content_idx) continue;
         if (toks[t].type != LCSAS_JSON_STRING || toks[t].size != 64
@@ -1075,15 +1089,43 @@ content_length(const char *src, const lcsas_json_tok *toks, long ntoks,
         loc = lcsas_blob_index_find(ix, id);
         if (!loc) return -1;
         if (loc->uncompressed_length > 0) {
-            sum += loc->uncompressed_length;
+            len = loc->uncompressed_length;
         } else {
             /* Stored as it is: 32 bytes of the entry's length are the
              * IV and the MAC. */
             if (loc->length < 32) return -1;
-            sum += loc->length - 32;
+            len = loc->length - 32;
         }
+        if (fd >= 0) {
+            unsigned char got[LCSAS_SHA256_DIGEST_SIZE];
+            lcsas_sha256_ctx hash;
+            long long off = 0;
+            lcsas_sha256_init(&hash);
+            while (off < len) {
+                size_t n = len - off < (long long)sizeof buf
+                           ? (size_t)(len - off) : sizeof buf;
+                if (lcsas_pread_exact(fd, buf, n, sum + off) != 0) return -1;
+                lcsas_sha256_update(&hash, buf, n);
+                off += (long long)n;
+            }
+            lcsas_sha256_final(&hash, got);
+            if (memcmp(got, id, sizeof got) != 0) return -1;
+        }
+        sum += len;
     }
     return sum;
+}
+
+/* #221: 1 when `err` says that the target disk is full, which stops the
+ * walk; says so, and leaves `err` in errno. */
+static int
+target_is_full(const char *target_path, int err)
+{
+    if (err != ENOSPC && err != EDQUOT) return 0;
+    fprintf(stderr, "ERROR: target directory out of space: %s (%s)\n",
+            target_path, strerror(err));
+    errno = err;
+    return 1;
 }
 
 /* Restore one file node to `target_path`.  The content is written to
@@ -1117,6 +1159,8 @@ restore_file_node(const char *repo_path,
     long blob_count;
     long found = 0;
     int rc = 0;
+    int late = 0;               /* #1354: an error of the flush or close */
+    unsigned long long written = 0;
     unsigned int final_posix_mode = 0644;
     char *partial = g_partial;
     char *reason = g_reason;
@@ -1141,8 +1185,8 @@ restore_file_node(const char *repo_path,
     /* Issue #92 — idempotent resume: skip files that are already fully
      * restored.  We compare the on-disk file size against the length of
      * the node's content (#1219: content_length; its "size" when that
-     * is not known).  If they match we assume the file is intact and
-     * return early, as rustic (tier 2) does by default.
+     * is not known), and its date.  If they match, and a small file's
+     * data too (#1354: FLUSH_MIN), the file is kept.
      *
      * lcsas_create_file() opens with O_TRUNC, so the check MUST come
      * before that call or we would clobber the file unconditionally.
@@ -1161,7 +1205,7 @@ restore_file_node(const char *repo_path,
                 int same = 0;
                 /* The size a finished file has. */
                 long long full = content_length(src, toks, ntoks,
-                                                node_idx, ix);
+                                                node_idx, ix, -1);
                 if (full < 0) full = expected_size;
                 /* #784: lstat -- a symlink at the path is never taken
                  * for this file (the walk has removed one already). */
@@ -1196,6 +1240,14 @@ restore_file_node(const char *repo_path,
                             if (d >= 2 || d <= -2) same = 0;
                         }
                     }
+                }
+                if (same && full > 0 && full < FLUSH_MIN) {
+                    /* #1354: a small file was not flushed: read it. */
+                    int kept_fd = open(target_path, O_RDONLY | O_BINARY);
+                    same = kept_fd >= 0
+                        && content_length(src, toks, ntoks, node_idx, ix,
+                                          kept_fd) >= 0;
+                    if (kept_fd >= 0) close(kept_fd);
                 }
                 if (same) {
                     int pk = lcsas_entry_kind(partial);
@@ -1325,14 +1377,7 @@ restore_file_node(const char *repo_path,
          * heir knows the target filesystem ran out of room
          * rather than seeing a generic "file restore failed". */
         int saved_errno = errno;
-        if (saved_errno == ENOSPC || saved_errno == EDQUOT) {
-            fprintf(stderr,
-                    "ERROR: target directory out of space: "
-                    "%s (%s)\n",
-                    target_path, strerror(saved_errno));
-            errno = saved_errno;
-            return LCSAS_TREE_DISK_FULL;
-        }
+        if (target_is_full(target_path, saved_errno)) return LCSAS_TREE_DISK_FULL;
         /* #1059, #1187: any other error lists the file (the partial
          * file's path is too long, the folder may not be written to, an
          * antivirus holds it); the walk goes on. */
@@ -1429,6 +1474,7 @@ restore_file_node(const char *repo_path,
                 }
             }
             lcsas_progress_tick(progress, (unsigned long long)blob_len);
+            written += (unsigned long long)blob_len;
             free(blob);
         }
         if (toks[t].start >= toks[content_idx].end) break;
@@ -1460,19 +1506,11 @@ restore_file_node(const char *repo_path,
                 || fstat(fd, &fst) != 0
                 || fst.st_size != end) {
             int saved_errno = errno;
-            if (saved_errno == ENOSPC || saved_errno == EDQUOT) {
-                fprintf(stderr,
-                        "ERROR: target directory out of space: "
-                        "%s (%s)\n",
-                        target_path, strerror(saved_errno));
-                errno = saved_errno;
-                rc = LCSAS_TREE_DISK_FULL;
-            } else {
-                why = lcsas_target_error_reason(saved_errno, 1);
-                strcpy(reason, why ? why
-                       : "the file could not be written in full");
-                rc = TREE_ITEM_LISTED;
-            }
+            why = lcsas_target_error_reason(saved_errno, 1);
+            strcpy(reason, why ? why
+                   : "the file could not be written in full");
+            rc = target_is_full(target_path, saved_errno)
+                 ? LCSAS_TREE_DISK_FULL : TREE_ITEM_LISTED;
         }
     }
     /* Issue #201 — re-apply mode (incl. setuid/setgid/sticky) AFTER
@@ -1512,8 +1550,18 @@ restore_file_node(const char *repo_path,
     }
 #endif
 
+    /* #1354: a large file is on the disk before it gets its name (see
+     * FLUSH_MIN).  A disk or a share may say only now, or at the close,
+     * that the data could not be stored: that is a failed write. */
+    if (rc == 0 && written >= (unsigned long long)FLUSH_MIN
+            && lcsas_flush_fd(fd) != 0) late = errno;
     /* Windows will not rename or remove an open file: close first. */
-    close(fd);
+    if (close(fd) != 0 && rc == 0 && late == 0 && errno != EINTR) late = errno;
+    if (late != 0) {
+        target_fail_reason(late, 1, FILE_NOT_WRITTEN, reason);
+        rc = target_is_full(target_path, late)
+             ? LCSAS_TREE_DISK_FULL : TREE_ITEM_LISTED;
+    }
     if (rc == 0) {
         if (lcsas_replace_file(partial, target_path, final_posix_mode) != 0) {
             int saved_errno = errno;
