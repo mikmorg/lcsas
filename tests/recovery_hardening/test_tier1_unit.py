@@ -920,15 +920,15 @@ def test_fixture_refused_names_exit_nonzero(tmp_path: Path) -> None:
 
 def test_fixture_trailing_zeros_restored_correctly(tmp_path: Path) -> None:
     """Issue #264: trailing_zeros.bin in the fixture (0xff*64 + 0x00*8192)
-    exercises write_blob_sparse tree.c:263 — the loop-exit `return 0`
-    that only fires when the buffer ENDS with a zero run.
+    exercises write_blob_sparse (tree.c) with a buffer that ENDS with a
+    zero run: the hole is the last thing in the file.
 
     Verifies:
       1. The file is restored at all (no crash, rc=0).
       2. Its content matches the original (first 64 bytes 0xff, rest 0x00).
       3. Its logical size matches (8256 bytes).
 
-    This deterministically covers tree.c:263 on every coverage-c run,
+    This deterministically covers that case on every coverage-c run,
     eliminating the non-deterministic fault-inject side-effect that
     caused 50% failures in `make audit-gate THRESHOLD=95` (issue #264).
     """

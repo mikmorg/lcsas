@@ -140,7 +140,7 @@ def main() -> int:
             cache_dir = build / "fault_inject_cache"
             # Add three lcsas-restore invocations covering different
             # branches: list-snapshots (small), full restore (heavy),
-            # full restore w/ cache (drain_disc + cache_bytes_used).
+            # full restore w/ cache (drain_disc).
             targets.append(("lcsas-restore --list-snapshots", [
                 str(restore),
                 "--repo", str(fixture),
