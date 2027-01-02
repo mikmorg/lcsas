@@ -9,11 +9,6 @@ from lcsas.utils.timestamps import utc_now
 
 
 def _row_to_volume(row: sqlite3.Row) -> Volume:
-    # verified_at may be absent on catalogs from schema v2
-    try:
-        verified_at = row["verified_at"]
-    except (IndexError, KeyError):
-        verified_at = None
     return Volume(
         volume_id=row["volume_id"],
         label=row["label"],
@@ -25,7 +20,7 @@ def _row_to_volume(row: sqlite3.Row) -> Volume:
         status=row["status"],
         created_at=row["created_at"],
         closed_at=row["closed_at"],
-        verified_at=verified_at,
+        verified_at=row["verified_at"],
     )
 
 

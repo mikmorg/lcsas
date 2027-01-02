@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import shutil
-import sqlite3
 import subprocess
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -931,82 +930,6 @@ class TestFailedVerifyParity:
             )
 
 
-class TestReburnVerifyFailOnV5Catalog:
-    """FMA-02: a catalog still on schema v5 (v4-era volume_events CHECK,
-    no VERIFY_FAIL_REBURN) crashed with IntegrityError exactly when a bad
-    re-burn needed recording.  Opening it through ensure_schema migrates
-    it so the event lands cleanly."""
-
-    def test_reburn_verify_fail_on_v5_catalog(self, tmp_path):
-        from lcsas.db.schema import (
-            CURRENT_SCHEMA_VERSION,
-            ensure_schema,
-            get_schema_version,
-        )
-        from lcsas.db.sessions import get_session_volumes
-        from lcsas.db.volume_events import get_events_for_volume
-        from tests.unit.test_db_schema import seed_v5_catalog
-
-        config = _make_config(tmp_path)
-        conn = get_memory_connection()
-        seed_v5_catalog(conn)
-        assert get_schema_version(conn) == 5
-
-        # Prove the fixture bites: the v5 CHECK rejects the event type
-        # (this is today's production crash without auto-migration).
-        conn.execute(
-            "INSERT INTO volumes (label, uuid, media_type, capacity_bytes) "
-            "VALUES ('PROBE', 'probe-uuid', 'BD25', 1)"
-        )
-        with pytest.raises(sqlite3.IntegrityError):
-            conn.execute(
-                "INSERT INTO volume_events (volume_id, event_type) "
-                "SELECT volume_id, 'VERIFY_FAIL_REBURN' FROM volumes "
-                "WHERE label = 'PROBE'"
-            )
-        conn.rollback()
-
-        ensure_schema(conn)
-        assert get_schema_version(conn) == CURRENT_SCHEMA_VERSION
-
-        _seed_db_and_mirror(conn, config)
-        xorriso = MagicMock()
-
-        def _fake_create_iso(source_dir, output_iso, volume_label, **kwargs):
-            Path(output_iso).parent.mkdir(parents=True, exist_ok=True)
-            Path(output_iso).write_bytes(b"fake-iso-data")
-            return Path(output_iso)
-
-        xorriso.create_iso.side_effect = _fake_create_iso
-        _wire_drive_identity(xorriso)
-
-        def fake_device_reader(device: str, length_bytes: int) -> str:
-            return hashlib.sha256(b"fake-iso-data"[:length_bytes]).hexdigest()
-
-        orch = BurnOrchestrator(config, conn, xorriso, MagicMock(),
-                                device_reader=fake_device_reader,
-                                prompt=NullOperatorPrompt())
-
-        session_id = orch.stage().session_id
-        vols = get_session_volumes(conn, session_id)
-        volume_id = vols[0].volume_id
-        update_status(conn, volume_id, "VERIFIED", force=True)
-
-        # Re-burn whose post-burn verify fails.
-        orch._device_reader = _unreadable_disc  # #1081
-        xorriso.burn_iso.return_value = None
-        receipts = orch.burn_session(
-            session_ref=session_id,
-            location="Remote_Archive",
-            skip_burn=False,
-        )
-
-        # The unhappy path records cleanly on the migrated catalog.
-        events = get_events_for_volume(conn, volume_id)
-        assert "VERIFY_FAIL_REBURN" in {e.event_type for e in events}
-        assert any(not r.verify_passed for r in receipts)
-
-
 # =========================================================================
 # KEY-08: password-split drift abort + override
 # =========================================================================
@@ -1140,9 +1063,7 @@ def uuid_orch_env(tmp_path):
 
 
 class TestEscrowDriftUuidRepo:
-    """#571: splits are found by the packs' catalog repo_id (a UUID), and a
-    record that an earlier build left under the repository's name still
-    counts once the catalog is upgraded (#1220)."""
+    """#571: splits are found by the packs' catalog repo_id (a UUID)."""
 
     _split_orch = staticmethod(TestEscrowDrift._split_orch)
 
@@ -1164,46 +1085,6 @@ class TestEscrowDriftUuidRepo:
         text = self._start_here(manifest)
         assert "YOUR PASSWORD IS SPLIT INTO 5 SHARE CARDS" in text
         assert "You need ANY 3 of them." in text
-
-    def test_legacy_name_keyed_record_passes_preflight(self, uuid_orch_env):
-        from tests.unit.split_rows import upgrade_split_rows, write_split_row
-
-        env = uuid_orch_env
-        write_split_row(env["conn"], "family", 3, 5, 777)  # pre-#571 shape
-        assert upgrade_split_rows(env["conn"]) == []
-        orch = self._split_orch(env, key_split=True, k=3, n=5)
-        manifest = _stage_one(orch)  # must not raise
-        assert manifest.volume_id > 0
-
-    def test_legacy_name_keyed_record_reaches_disc_text(self, uuid_orch_env):
-        """Config says 2-of-5; the legacy record says 3-of-4; with the drift
-        override the disc text still follows the record."""
-        from tests.unit.split_rows import upgrade_split_rows, write_split_row
-
-        env = uuid_orch_env
-        write_split_row(env["conn"], "family", 3, 4, 777)
-        assert upgrade_split_rows(env["conn"]) == []
-        orch = self._split_orch(env, key_split=True, k=2, n=5,
-                                allow_drift=True)
-        text = self._start_here(_stage_one(orch))
-        assert "YOUR PASSWORD IS SPLIT INTO 4 SHARE CARDS" in text
-        assert "You need ANY 3 of them." in text
-        assert "any 2" not in text.lower()
-
-    def test_legacy_record_with_config_false_aborts(self, uuid_orch_env):
-        from lcsas.db.password_state import SplitDriftError
-        from tests.unit.split_rows import upgrade_split_rows, write_split_row
-
-        env = uuid_orch_env
-        write_split_row(env["conn"], "family", 3, 5, 12345)
-        assert upgrade_split_rows(env["conn"]) == []
-        orch = self._split_orch(env, key_split=False)
-        with pytest.raises(SplitDriftError) as ei:
-            _stage_one(orch)
-        msg = str(ei.value)
-        assert "password split drift for repository 'family':" in msg
-        assert "split=false" in msg
-        assert "3-of-5" in msg
 
     def test_drift_message_names_repository_not_uuid(self, uuid_orch_env):
         from lcsas.db.password_state import SplitDriftError

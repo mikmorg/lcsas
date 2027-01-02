@@ -50,13 +50,12 @@ class Repository:
     mirror_path: str
     encryption_key_id: str
     created_at: str
-    # 'active' | 'retired' (schema v10).  'retired' means the mirror is
+    # 'active' | 'retired'.  'retired' means the mirror is
     # gone for good, not merely unmounted — see lcsas.db.repos.
-    # Catalogs older than v10 have no column and read back as 'active'.
     status: str = "active"
-    # When a changed key file was recorded (schema v13, #1302): volumes
+    # When a changed key file was recorded (#1302): volumes
     # made before it may open only with the old password.  None: no change is on
-    # record, or an older catalog.
+    # record.
     key_changed_at: str | None = None
 
 
@@ -97,9 +96,8 @@ class VolumeCopy:
     media_serial: str
     # The ISO the disc was burned from: the volume's (db/volume_iso.py).
     iso_size_bytes: int | None = None
-    # Schema v11 (#969): the disc's name across catalogs, and whether a
-    # DESTROYED disc is lost rather than destroyed.  "" / False when read
-    # from an older catalog (lost is then told by the fate NOTE).
+    # #969: the disc's name across catalogs, and whether a DESTROYED disc is
+    # lost rather than destroyed.
     uuid: str = ""
     lost: bool = False
 
@@ -112,7 +110,7 @@ class VolumeCopy:
 
 @dataclass(frozen=True)
 class MetaDisc:
-    """One burned meta disc and where it is kept (schema v11, #1009)."""
+    """One burned meta disc and where it is kept (#1009)."""
 
     id: int
     location: str
@@ -143,8 +141,7 @@ class SessionVolume:
     iso_path: str
     iso_sha256: str | None
     # The volume's ISO (db/volume_iso.py): the hash is None while its stage
-    # is not finished; the size is None when an LCSAS before schema v7
-    # staged it.
+    # is not finished; the size is None when it is not known.
     iso_size_bytes: int | None = None
 
 

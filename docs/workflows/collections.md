@@ -620,11 +620,10 @@ output of plain `lcsas status` is unchanged.
   the mirror opens with either; the catalog does not say which discs those
   are.) It ends when a volume
   staged after the change is burned for that location. It is empty for a
-  change recorded before schema v13, which has no date.
+  change the catalog has no date for.
 - `meta_discs` lists the META discs in service that `lcsas meta record`
   recorded (schema v11, #1009), each with its `disc_number`, `location`,
-  `burn_date` and the `lcsas_version` that recorded it. It is null on a
-  catalog older than v11 (one `status` reads without migrating).
+  `burn_date` and the `lcsas_version` that recorded it.
 - `lost_discs` lists each disc recorded as lost (`lcsas disc destroy
   --lost`) and not put back in service, as `{"label": LABEL, "location":
   LOCATION, "disc_number": N}` (#1009). Two lost discs of one volume at
@@ -658,8 +657,7 @@ output of plain `lcsas status` is unchanged.
   gives the same sentence on a `WARNING:` line. The discs and the
   estate card state the split the catalog records, so fix lcsas.toml
   (or record or clear the split, as the sentence says) before the next
-  stage. A retired repository is never listed, and a catalog older than
-  schema v9 (which records no split) lists none.
+  stage. A retired repository is never listed.
 - `unregistered_tables` lists each `[repos.<name>]` table that no
   catalog repository is joined to by its mirror path, its name or its
   catalog ID, as `{"table": NAME, "mirror_path": PATH, "scan_first":

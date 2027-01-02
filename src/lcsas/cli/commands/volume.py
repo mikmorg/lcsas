@@ -190,7 +190,7 @@ def cmd_volume_show(args: argparse.Namespace) -> int:
                         f"{'BURNED':<10}  {'LAST READ':<10}  MEDIA BATCH")
             for d in discs:
                 logger.info(
-                    f"  {d.number:>5}  {disc_status_word(conn, d):<11} "
+                    f"  {d.number:>5}  {disc_status_word(d):<11} "
                     f"{d.location:<20} {(d.burn_date or '')[:10]:<10}  "
                     f"{(d.last_verified_at or 'never')[:10]:<10}  "
                     f"{d.media_serial or '-'}"

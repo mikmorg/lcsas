@@ -43,10 +43,6 @@ def _progress_sql(alias: str) -> str:
     - PARTIAL: a volume of it was never burned (STAGING or BURNING), and
       another one was, or a disc of one of those failed its check.
     - STAGED: else.
-
-    A catalog older than schema v13 may store PARTIAL or COMPLETE: they
-    count as STAGED.  They were written at the end of a burn or an import,
-    and went stale when a receipt, a rebuild or a second burn came after.
     """
     from lcsas.db.pack_copies import disc_failed_sql
 
@@ -82,18 +78,12 @@ def _row_to_session(row: sqlite3.Row) -> BurnSession:
 
 
 def _row_to_session_volume(row: sqlite3.Row) -> SessionVolume:
-    # iso_size_bytes is absent on catalogs burned before schema v7
-    # (disc catalogs are frozen forever).
-    try:
-        iso_size_bytes = row["iso_size_bytes"]
-    except (IndexError, KeyError):
-        iso_size_bytes = None
     return SessionVolume(
         session_id=row["session_id"],
         volume_id=row["volume_id"],
         iso_path=row["iso_path"],
         iso_sha256=row["iso_sha256"],
-        iso_size_bytes=iso_size_bytes,
+        iso_size_bytes=row["iso_size_bytes"],
     )
 
 
@@ -272,7 +262,7 @@ def get_session_volumes(
 ) -> list[SessionVolume]:
     """Get all volumes in a session."""
     rows = conn.execute(
-        f"SELECT sv.*{iso_columns_sql(conn, 'sv')} FROM session_volumes sv "
+        f"SELECT sv.*{iso_columns_sql('sv')} FROM session_volumes sv "
         "WHERE sv.session_id = ? ORDER BY sv.volume_id",
         (session_id,),
     ).fetchall()

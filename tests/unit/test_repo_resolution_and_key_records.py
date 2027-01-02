@@ -26,7 +26,6 @@ from lcsas.db.repos import list_repos, register_repo
 from lcsas.db.schema import create_all
 from tests.unit.split_rows import (
     read_split_row,
-    upgrade_split_rows,
     write_split_row,
 )
 from tests.unit.test_cli_key import PASSWORD, _make_key_file, _write_pw_file
@@ -309,23 +308,6 @@ def test_unsplit_asks_first(tmp_path, monkeypatch):
 
     conn = get_connection(db)
     assert password_states(conn).record_for(repo_id) is not None
-    conn.close()
-
-
-def test_unsplit_clears_a_record_made_under_the_name(tmp_path):
-    """Builds before #571 recorded the split under the repository name;
-    the upgrade to schema v13 puts it under the repo_id (#1220)."""
-    cfg, db, repo_id = _renamed_setup(tmp_path)
-    conn = get_connection(db)
-    write_split_row(conn, "photos", 2, 3, 1)
-    assert upgrade_split_rows(conn) == []
-    conn.close()
-
-    assert main(["--config", str(cfg), "password", "unsplit", "--repo", "photos",
-                 "--yes"]) == 0
-
-    conn = get_connection(db)
-    assert password_states(conn).record_for(repo_id) is None
     conn.close()
 
 

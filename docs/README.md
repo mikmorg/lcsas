@@ -68,8 +68,6 @@ Task-oriented walkthroughs for running an archive and restoring from it:
   the discs — password and data stay physically apart).
 - [REMOTE_COPY_CARD.txt](REMOTE_COPY_CARD.txt) — printable template of the
   card for restoring one backup set from its copy in an S3 bucket.
-- [RUNBOOK_migration_recovery.md](RUNBOOK_migration_recovery.md) — runbook for
-  repairing a catalog wedged by an interrupted schema migration.
 
 ## Workflows
 

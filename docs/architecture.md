@@ -111,16 +111,12 @@ the parts a restore reads, which never change, are in
 > What a status means (why a volume is deprecated, whether its burn is
 > unknown, its consolidation, when a disc was retired or put back) is stored
 > in columns, not read from the text of an event (schema v13, #1334, [ADR 0003](adr/0003-lost-volumes-are-not-a-schema-state.md)).
-> The catalog of a disc burned before is never changed, so
-> `src/lcsas/db/old_catalogs.py` reads those facts from the texts for
-> it, and for the upgrade.
+> This LCSAS opens catalogs of schema v13 on, the schema of v1.0.0-rc18.
 
 > The `key_escrow` table records *that* a repository's password was split into
 > a K-of-N SLIP-0039 set (and when) — it never stores the shares or the
-> password itself. A record belongs to a repository by its `repo_id`;
-> until v12 it could be kept under the repository's name (#1220). A record
-> the upgrade could put to no repository stays under the name, and nothing
-> uses it: that is why the column has no foreign key. Share words live only on the printed share cards. See the
+> password itself. A record belongs to a repository by its `repo_id`
+> (#1220). Share words live only on the printed share cards. See the
 > share format spec ([docs/SHARE_FORMAT.md](SHARE_FORMAT.md))
 > and the `keyshare/` package. `lcsas password unsplit --repo R` removes the
 > record when a split is abandoned (#681).

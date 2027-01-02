@@ -38,7 +38,6 @@ from lcsas.db.sessions import add_session_volume, create_session
 from lcsas.db.volume_packs import bulk_link_packs, get_pack_ids_for_volume
 from lcsas.db.volumes import create_volume, list_volumes
 from lcsas.iso.xorriso import MediaStatus
-from tests.unit.older_catalog import as_older
 from tests.unit.test_session_pipeline import (
     _make_config,
     _seed_packs,
@@ -151,25 +150,6 @@ def test_step_is_restage_once_the_iso_is_gone(staged, tmp_path, monkeypatch,
     assert "lcsas burn --session" not in out
     assert "catalog reconcile" not in out
     assert "PARTIAL" not in out
-
-
-def test_a_stored_partial_gives_the_waiting_line_alone(staged, capsys):
-    """A session an older LCSAS stored as PARTIAL, with no failed disc (a
-    burn stopped by an error): its volume waits to be burned, and
-    nothing says that a burn failed (#1216)."""
-    cfg, db, _iso = staged
-    conn = get_connection(db)
-    try:
-        as_older(conn, 12)
-        conn.execute("UPDATE burn_sessions SET status = 'PARTIAL'")
-        conn.commit()
-    finally:
-        conn.close()
-
-    out = _status(cfg, capsys)
-    assert "PARTIAL" not in out
-    assert "failed verification" not in out
-    assert out.count(BURN_STEP) == 1
 
 
 def test_scan_counts_the_packs_once_the_iso_is_gone(

@@ -31,7 +31,7 @@ from lcsas.db.volume_copies import (
     touch_last_verified,
     why_disc_not_passed,
 )
-from lcsas.db.volume_events import add_event
+from lcsas.db.volume_events import add_event, iso_check_detail
 from lcsas.db.volume_packs import bulk_link_packs
 from lcsas.db.volumes import create_volume
 from lcsas.exceptions import DeprecationRefusedError, LcsasError
@@ -286,16 +286,12 @@ def test_a_failed_disc_check_with_no_location_counts(tmp_path):
         conn.close()
 
 
-@pytest.mark.parametrize("detail", [
-    "ISO verify: /staging/NEW_0.iso",
-    "Batch ISO verify: /staging/NEW_0.iso",
-    "Batch SHA-256 verify: /staging/NEW_0.iso",
-])
-def test_an_iso_image_check_says_nothing_about_the_disc(tmp_path, detail):
+def test_an_iso_image_check_says_nothing_about_the_disc(tmp_path):
     db, sources, new = _archive(tmp_path)
     conn = get_connection(str(db))
     try:
-        add_event(conn, new, "VERIFY_FAIL", detail=detail,
+        add_event(conn, new, "CONDITION_CHECK",
+                  detail=iso_check_detail(False, "ECC", "NEW_0.iso"),
                   event_date=_FAILED)
         [disc] = get_copies_for_volume(conn, new)
         assert disc_has_passed(conn, disc)

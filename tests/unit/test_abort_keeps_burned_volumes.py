@@ -32,12 +32,12 @@ from lcsas.db.lifecycle import VolumeLifecycle
 from lcsas.db.packs import register_pack
 from lcsas.db.queries import get_unarchived_packs
 from lcsas.db.repos import register_repo
-from lcsas.db.schema import create_all, migrate
+from lcsas.db.schema import create_all
 from lcsas.db.sessions import get_session
 from lcsas.db.volume_events import add_event, iso_check_detail
 from lcsas.db.volume_packs import get_pack_ids_for_volume
 from lcsas.db.volumes import get_volume_by_label
-from tests.unit.older_catalog import as_older
+from tests.unit.past_events import add_history
 from tests.unit.tiny_media import tiny_pack_size
 from tests.unit.volume_status import force_status
 
@@ -283,17 +283,14 @@ def test_abort_refuses_staging_volume_with_passed_receipt(staged):
     assert get_volume_by_label(conn, manifest.volume_label) is not None
 
 
-@pytest.mark.parametrize("setup", ["none", "iso_verify", "iso_check",
-                                   "failed_burn", "failed_receipt"])
+@pytest.mark.parametrize("setup", ["none", "iso_check", "failed_burn",
+                                   "failed_receipt"])
 def test_abort_still_deletes_never_burned_and_failed_volumes(staged, setup):
-    """No good disc recorded: an ISO verify (no location; a
-    CONDITION_CHECK since schema v12, #1183), a failed post-burn verify
+    """No good disc recorded: an ISO image check (#1183), a failed post-burn verify
     (#483) and a failed receipt are not evidence."""
     orch, conn, result, manifest = staged
     vid = manifest.volume_id
-    if setup == "iso_verify":
-        add_event(conn, vid, "VERIFY_PASS", detail="ISO verify: x.iso")
-    elif setup == "iso_check":
+    if setup == "iso_check":
         add_event(conn, vid, "CONDITION_CHECK",
                   detail=iso_check_detail(True, "ECC", "x.iso"))
     elif setup == "failed_burn":
@@ -318,9 +315,7 @@ def test_abort_still_deletes_never_burned_and_failed_volumes(staged, setup):
 # The notes update_status() wrote in rc1 to rc9 (the rc7 install among
 # them): "Status changed: {current} → {status}", unchanged since it was
 # added (d24dcbf).  BURNED → BURNING was allowed from BURN-05 (4c74bde,
-# before rc1) until #810 (rc10).  Written as literals into a schema v12
-# catalog, whose history is in note text only, and migrated: the rules
-# read the columns the migration fills from them (schema v13, #1334).
+# before rc1) until #810 (rc10).
 _RC7_NOTES_BURNED_THEN_BURNING = (
     "Status changed: STAGING → BURNING",
     "Status changed: BURNING → BURNED",
@@ -425,15 +420,12 @@ def _note(detail: str) -> tuple[str, str | None, str]:
 
 def _old_history(conn, volume_id: int, status: str,
                  events: tuple[tuple[str, str | None, str], ...]) -> None:
-    """Give the volume *status* and *events* (oldest first, each through
-    add_event with its own timestamp) in a catalog an older LCSAS left,
-    then upgrade it, as the first command that writes does."""
-    as_older(conn, 12)
+    """Give the volume *status* and *events* (oldest first, each
+    with its own timestamp)."""
     force_status(conn, volume_id, status)
     for event_type, location, detail in events:
-        add_event(conn, volume_id, event_type, location=location,
-                  detail=detail)
-    migrate(conn)
+        add_history(conn, volume_id, event_type, location=location,
+                    detail=detail)
 
 
 _KEPT = {

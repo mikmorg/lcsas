@@ -194,11 +194,10 @@ def list_locations(conn: sqlite3.Connection) -> list[Location]:
 
 def _repoint(conn: sqlite3.Connection, old: str, new: str) -> int:
     """Make every row that names location *old* name *new*, the place a
-    disc was moved from included (schema v13, #1334: that was only in the
-    event's text, and a disc's checks there no longer counted after a
-    rename).  Returns the number of rows; in the caller's transaction."""
+    disc was moved from included (#1334).  Returns the number of rows; in
+    the caller's transaction."""
     rows = 0
-    for table in _location_tables(conn):
+    for table in _LOCATION_TABLES:
         rows += conn.execute(
             f"UPDATE {table} SET location = ? WHERE location = ?",
             (new, old),
@@ -208,27 +207,20 @@ def _repoint(conn: sqlite3.Connection, old: str, new: str) -> int:
     return rows
 
 
-def _location_tables(conn: sqlite3.Connection) -> tuple[str, ...]:
-    """The tables whose ``location`` column names a location: disc
-    records, audit events, volumes, and (schema v11) meta discs."""
-    from lcsas.db.meta_discs import has_meta_discs_table
-
-    tables = ("volume_copies", "volume_events", "volumes")
-    return (*tables, "meta_discs") if has_meta_discs_table(conn) else tables
+#: The tables whose ``location`` column names a location: disc records,
+#: audit events, volumes, and meta discs.
+_LOCATION_TABLES = ("volume_copies", "volume_events", "volumes", "meta_discs")
 
 
 def location_references(conn: sqlite3.Connection, name: str) -> dict[str, int]:
     """Rows that name location *name*: disc records (data and meta
     discs) and audit events."""
-    from lcsas.db.meta_discs import has_meta_discs_table
-
     discs = conn.execute(
         "SELECT COUNT(*) FROM volume_copies WHERE location = ?", (name,)
     ).fetchone()[0]
-    if has_meta_discs_table(conn):
-        discs += conn.execute(
-            "SELECT COUNT(*) FROM meta_discs WHERE location = ?", (name,)
-        ).fetchone()[0]
+    discs += conn.execute(
+        "SELECT COUNT(*) FROM meta_discs WHERE location = ?", (name,)
+    ).fetchone()[0]
     return {
         "discs": discs,
         "events": conn.execute(
@@ -316,7 +308,7 @@ def merge_location(conn: sqlite3.Connection, old: str, into: str) -> int:
 
     Every disc record (data and meta discs), audit event and volume that
     names *old* names *into* instead, in one transaction, and *old* is
-    removed.  Since schema v11 a location may hold any number of discs
+    removed.  A location may hold any number of discs
     of one volume, so discs of the same volumes at both places are kept
     side by side, each with its own disc number.  Each disc in service
     that moves gets a LOCATION_MOVE event, as ``location move`` writes.

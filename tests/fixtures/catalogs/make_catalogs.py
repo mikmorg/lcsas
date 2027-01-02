@@ -32,8 +32,7 @@ backup set and the snapshots.
 
 ``--next`` makes the synthetic next-version catalogs from a release's
 one: what a next version may do and every older reader must live
-with.  Each is the release catalog, migrated to this LCSAS's schema (a
-next version has all its columns), with a row 14 appended to
+with.  Each is the release catalog with a row 14 appended to
 ``schema_version`` and one change; a CHECK is widened the way a real
 migration would (the table's DDL changed, the rows kept).
 
@@ -41,23 +40,17 @@ The catalogs are gzipped, with no file time: a disc catalog is mostly
 empty pages.  ``--next`` remakes the same bytes from the same release
 catalog; ``--release`` makes a new install each time (new ids, packs
 and times), so a release's catalog is made once, at its tag, and kept.
-The next version is the one after this LCSAS's schema (v13 since #1334):
-when a v14 is real, the row 14 here (``NEXT_ROW``) and the version the
-test expects of the next-version catalogs become 15, and ``--next`` is
-run again.  The v1.0 catalog
-is v10, made before schema v11; a v11 catalog is tested by migrating
-it (test_catalogs_across_releases.py).
+The next version is the one after this LCSAS's schema, v13: when a v14
+is real, the row 14 here (``NEXT_ROW``) and the version the test expects of
+the next-version catalogs become 15, ``--next`` is run again, and the
+release catalog is migrated first (a next version has all the columns of
+this one).
 
-``schema-v10/`` is not made here and never remade: a copy of the v1.0
-catalog as it was before schema v11, with its own copy of the set's
-metadata (``--release`` replaces ``repo/``), kept so a v10 catalog stays
-tested once v1.0's catalog is made again at its tag.  When that happens,
-the ``""`` and ``migrated`` rows of the test's ``KINDS`` get the schema
-version it has then.
-
-``schema-v12/`` is not made here and never remade either (#1334): the last
-schema whose history was in note text.  Its ``catalog.json`` says what is
-in it.
+The v1.0 catalog is provisional until v1.0.0 is tagged: a v13 catalog made
+by v1.0.0-rc18's code.  ``schema-v13/`` is not made here and never remade:
+with its own copy of the set's metadata (``--release`` replaces ``repo/``), it
+keeps a v13 catalog tested whatever schema a later release writes.  Its
+``catalog.json`` says what is in it.
 """
 from __future__ import annotations
 
@@ -78,22 +71,12 @@ if TYPE_CHECKING:
 HERE = Path(__file__).resolve().parent
 
 #: name -> (what it is, SQL run on a copy of the release catalog).  Each
-#: is first migrated and gets the row 14 (``NEXT_ROW``) but the
-#: ``migrated`` one.
+#: first gets the row 14 (``NEXT_ROW``).
 #: Every time a next-version change writes is given, so ``--next`` remakes
 #: the same bytes from the same release catalog.
 NEXT_ROW = ("INSERT INTO schema_version (version, applied_at) "
             "VALUES (14, '2030-01-01 00:00:00');")
 NEXT: dict[str, tuple[str, str]] = {
-    "migrated": (
-        "this release's catalog as a master migrated from v5 leaves it: "
-        "a row for each version it went through, oldest first",
-        "DELETE FROM schema_version;"
-        "INSERT INTO schema_version (version, applied_at) VALUES "
-        "(5, '2026-03-01 00:00:00'), (6, '2026-04-01 00:00:00'), "
-        "(7, '2026-05-01 00:00:00'), (8, '2026-06-01 00:00:00'), "
-        "(9, '2026-07-01 00:00:00'), (10, '2026-08-01 00:00:00');",
-    ),
     "next-row": ("a row 14 appended, nothing else", ""),
     "next-columns": (
         "extra nullable columns on volumes and packs, with values",
@@ -250,26 +233,6 @@ def make_release(release: str, work: Path) -> None:
     }, indent=2) + "\n")
 
 
-def _migrate(db: Path) -> None:
-    """This LCSAS's schema, with fixed times and disc uuids, so the bytes
-    are the same each time."""
-    from lcsas.db.connection import get_connection
-    from lcsas.db.schema import migrate
-
-    conn = get_connection(db)
-    try:
-        migrate(conn)
-        conn.execute("UPDATE schema_version SET applied_at = "
-                     "'2029-01-01 00:00:00'")
-        conn.execute("UPDATE volume_copies SET uuid = printf('%032x', id)")
-        conn.commit()
-        conn.execute("PRAGMA journal_mode = DELETE")
-        # The free pages keep rows of the migration's own times.
-        conn.execute("VACUUM")
-    finally:
-        conn.close()
-
-
 def make_next(release: str, work: Path) -> None:
     src = work / "release.db"
     with gzip.open(HERE / f"{release}.db.gz", "rb") as f:
@@ -277,9 +240,7 @@ def make_next(release: str, work: Path) -> None:
     for name, (_what, script) in NEXT.items():
         db = work / f"{name}.db"
         shutil.copy(src, db)
-        if name != "migrated":
-            _migrate(db)
-        _apply(db, script if name == "migrated" else NEXT_ROW + "\n" + script)
+        _apply(db, NEXT_ROW + "\n" + script)
         _gzip_to(db, HERE / f"{release}-{name}.db.gz")
 
 

@@ -919,40 +919,6 @@ class TestSplitRecordedUnderRepoId:
         assert "Unexpected error" not in msg
         assert not out.exists()
 
-    def test_resplit_replaces_a_record_made_under_the_name(
-        self, tmp_path: Path
-    ) -> None:
-        from lcsas.db.connection import locked_connection
-        from tests.unit.split_rows import (
-            read_split_row,
-            upgrade_split_rows,
-            write_split_row,
-        )
-
-        cfg = _config_file(tmp_path, split_threshold=3, split_shares=4)
-        db = tmp_path / "catalog.db"
-        with locked_connection(db) as conn:
-            write_split_row(conn, "alpha", 2, 5, 1)  # as builds before #571 did
-            assert upgrade_split_rows(conn) == []
-        # #1211: a recorded split, so the new split asks first: --yes.
-        assert main([
-            "--config", str(cfg),
-            "password", "split", "--repo", "alpha", "--output", str(tmp_path / "s"),
-            "--yes",
-        ]) == 0
-        with locked_connection(db) as conn:
-            (repo_id,) = [
-                r["repo_id"] for r in conn.execute(
-                    "SELECT repo_id FROM repositories WHERE name = 'alpha'"
-                )
-            ]
-            rec = read_split_row(conn, repo_id)
-            legacy = read_split_row(conn, "alpha")
-            rows = conn.execute("SELECT COUNT(*) FROM key_escrow").fetchone()[0]
-        assert rec is not None and (rec.k, rec.n) == (3, 4)
-        assert legacy is None
-        assert rows == 1
-
 
 # --------------------------------------------------------------------------
 # Split error branches.

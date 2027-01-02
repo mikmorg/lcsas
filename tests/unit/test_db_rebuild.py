@@ -8,7 +8,6 @@ from pathlib import Path
 from lcsas.db import rebuild, schema
 from lcsas.db.connection import get_connection
 from lcsas.restore.planner import RestorePlanner
-from tests.unit.older_catalog import as_older
 from tests.unit.test_db_volume_packs import assert_a_pack_is_on_a_volume_once
 
 # Shared fixtures for the recency-aware merge tests (FMA-06).
@@ -652,7 +651,7 @@ class TestRebuildMerge:
 class TestRebuildPreservesRepoStatus:
     """#437 follow-up: `catalog rebuild` must not resurrect a retired repo.
 
-    Disc catalogs are complete v10 snapshots and carry
+    A disc catalog is a complete snapshot and carries
     `repositories.status`. If the merge dropped the column, every retired
     repo would come back as 'active' (the table default) and the next
     `lcsas meta build` would hard-fail on a repo the operator had already
@@ -660,14 +659,12 @@ class TestRebuildPreservesRepoStatus:
     """
 
     @staticmethod
-    def _source_with_repo(path, *, status=None, with_status_col=True):
+    def _source_with_repo(path, *, status=None):
         conn = get_connection(path)
         schema.create_all(conn)
-        if not with_status_col:
-            as_older(conn, 9)
         cols = "repo_id, name, mirror_path"
         vals = ["ghost", "Ghost", "/mnt/gone"]
-        if with_status_col and status is not None:
+        if status is not None:
             cols += ", status"
             vals.append(status)
         conn.execute(
@@ -697,15 +694,6 @@ class TestRebuildPreservesRepoStatus:
         self._source_with_repo(source_db, status="active")
 
         _result, output = merged(tmp_path, source_db.parent)
-        assert self._ghost_status(output) == "active"
-
-    def test_pre_v10_disc_catalog_merges_as_active(self, tmp_path):
-        """A v≤9 disc has no `status` column at all — probe, don't raise."""
-        source_db = _disc_catalog(tmp_path, "disc")
-        self._source_with_repo(source_db, with_status_col=False)
-
-        result, output = merged(tmp_path, source_db.parent)
-        assert result.repositories_merged == 1
         assert self._ghost_status(output) == "active"
 
     def test_freshest_disc_owns_the_status(self, tmp_path):
@@ -1253,17 +1241,6 @@ class TestRebuildCarriesEventDiscs:
         assert self._event_discs(output) == [
             ("Post-burn 1", "disc-1"), ("Post-burn 2", "disc-2")]
 
-    def test_an_event_from_a_catalog_older_than_v12_names_no_disc(
-        self, tmp_path: Path,
-    ) -> None:
-        disc = self._disc_with_checked_disc(tmp_path, "d1", FRESH_MTIME, 1)
-        conn = get_connection(disc / "catalog.db")
-        as_older(conn, 11)
-        conn.close()
-        result, output = merged(tmp_path, disc)
-        assert result.ok, result.errors
-        assert self._event_discs(output) == [("Post-burn 1", None)]
-
 
 def test_repo_remove_drops_its_split_record(tmp_path: Path, capsys) -> None:
     """#573: `repo remove` no longer leaves the split record behind."""
@@ -1401,8 +1378,7 @@ class TestRebuildDamagedDisc:
 
 def test_known_values_are_the_schema_checks() -> None:
     """#963: the values rebuild accepts from a disc are exactly those the
-    schema's CHECK constraints allow, and what an older schema's allowed
-    and its migrated copy no longer has, so a value only a newer LCSAS
+    schema's CHECK constraints allow, so a value only a newer LCSAS
     knows refuses its disc instead of dropping its row."""
     import re
 
@@ -1416,8 +1392,6 @@ def test_known_values_are_the_schema_checks() -> None:
         "meta_discs": schema.SQL_CREATE_META_DISCS,
         "repositories": schema.SQL_CREATE_REPOSITORIES,
     }
-    # Only an older catalog stores these (schema v13).
-    older = {"burn_sessions": {"PARTIAL", "COMPLETE"}}
     seen = set()
     for table, column, known in rebuild._KNOWN_VALUES:
         seen.add(table)
@@ -1425,7 +1399,7 @@ def test_known_values_are_the_schema_checks() -> None:
         assert m, (table, column)
         values = set(re.findall(r"'([^']+)'", m.group(1)))
         # deprecated_cause may be NULL.
-        assert values | older.get(table, set()) == known - {None}, table
+        assert values == known - {None}, table
         assert (None in known) is (column == "deprecated_cause")
         if table == "repositories":
             assert values == set(REPO_STATUSES)

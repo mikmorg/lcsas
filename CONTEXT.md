@@ -407,8 +407,7 @@ _Avoid_: key file
 **Split**:
 Dividing a password into N shares, any K of which rebuild it. The catalog
 records only that a split happened, with its K and N; it holds no share. The
-catalog's record of a split (its K, N and date) is the split record. A catalog
-from before schema v9 cannot hold one.
+catalog's record of a split (its K, N and date) is the split record.
 _Avoid_: key escrow, escrow
 
 **Split date**:

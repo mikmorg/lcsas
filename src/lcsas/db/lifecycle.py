@@ -15,7 +15,7 @@ caller's transaction, as the calls they replace did.
 A lost volume is DEPRECATED with the cause ``last-disc-lost``; there is no
 LOST status (ADR 0003).  The cause, the burn session a volume is
 consolidated into and "burn state unknown" are columns written with the
-status, in one UPDATE (:func:`_write_status`, schema v13, #1334).  The notes
+status, in one UPDATE (:func:`_write_status`, #1334).  The notes
 say the same for people; nothing reads their text.
 """
 
@@ -41,7 +41,6 @@ from lcsas.constants import (
     STATUS_VERIFIED,
 )
 from lcsas.db.models import Volume
-from lcsas.db.old_catalogs import keeps_facts_in_notes, note_facts
 from lcsas.db.pack_copies import STAYING_SQL
 from lcsas.db.volume_events import add_event
 from lcsas.db.volumes import (
@@ -192,8 +191,6 @@ def _status_changes(
 ) -> list[tuple[str, str]]:
     """Every status change recorded for the volume, ``(from, to)``, the
     oldest first."""
-    if keeps_facts_in_notes(conn):
-        return note_facts(conn, volume_id).changes_of.get(volume_id, [])
     return [(str(r[0]), str(r[1])) for r in conn.execute(
         """SELECT from_status, to_status FROM volume_events
            WHERE volume_id = ? AND to_status IS NOT NULL
@@ -373,17 +370,11 @@ def _rebuild_burn_unknown(conn: sqlite3.Connection, volume_id: int) -> bool:
     and ``catalog reconcile --fix`` never delete such a volume unless
     the owner confirms it was never burned (``--never-burned``).
     """
-    if keeps_facts_in_notes(conn):
-        marked = volume_id in note_facts(conn, volume_id).burn_unknown
-    else:
-        marked = conn.execute(
-            "SELECT 1 FROM volumes WHERE volume_id = ? AND burn_unknown = 1",
-            (volume_id,)).fetchone() is not None
     return (
-        marked
-        and conn.execute(
+        conn.execute(
             """SELECT 1 FROM volumes v
                WHERE v.volume_id = ?
+                 AND v.burn_unknown = 1
                  AND v.status IN ('STAGING', 'BURNING')
                  AND NOT EXISTS (SELECT 1 FROM volume_copies vc
                                  WHERE vc.volume_id = v.volume_id)""",

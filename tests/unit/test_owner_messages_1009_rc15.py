@@ -24,7 +24,6 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from lcsas.cli.main import main
-from tests.unit.older_catalog import as_older
 from tests.unit.test_burn_keeps_status import _burn, _setup
 
 
@@ -394,9 +393,6 @@ def _session_catalog(tmp_path: Path) -> sqlite3.Connection:
                                 uuid=generate_uuid(), media_type="TEST_TINY",
                                 capacity_bytes=1, status=status)
             add_session_volume(conn, sid, vol.volume_id, "")
-    as_older(conn, 12)
-    conn.execute("UPDATE burn_sessions SET status = 'PARTIAL' "
-                 "WHERE session_id = 'failed'")
     conn.commit()
     return conn
 
@@ -416,7 +412,6 @@ def test_rebuild_completes_a_session_every_volume_of_which_was_burned(
         "read": "COMPLETE",
         # One volume's disc not read: it may never have been burned.
         "half": "PARTIAL",
-        # Stored PARTIAL by an older LCSAS after a disc failed; its
-        # volume was burned again since.
+        # Burned again after a disc of it failed.
         "failed": "COMPLETE",
     }

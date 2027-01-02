@@ -9,7 +9,6 @@ from dataclasses import dataclass, field
 from lcsas.config.media import MediaType
 from lcsas.db.lifecycle import VolumeLifecycle
 from lcsas.db.models import Pack
-from lcsas.db.old_catalogs import keeps_facts_in_notes, note_facts
 from lcsas.db.queries import get_packs_on_volumes
 from lcsas.db.sessions import update_session_status
 from lcsas.db.volumes import get_volume_by_id
@@ -47,12 +46,6 @@ def consolidation_sources(
     volume whose newest consolidation is this one: after an undone one it
     may be a source of another session (#1215 review).
     """
-    if keeps_facts_in_notes(conn):
-        of = note_facts(conn).consolidation_session
-        return [(int(r[0]), str(r[1])) for r in conn.execute(
-            "SELECT volume_id, label FROM volumes "
-            "WHERE status = 'CONSOLIDATING' ORDER BY label").fetchall()
-            if of.get(int(r[0])) == session_id]
     return [(int(r[0]), str(r[1])) for r in conn.execute(
         "SELECT volume_id, label FROM volumes WHERE status = 'CONSOLIDATING' "
         "AND consolidation_session = ? ORDER BY label", (session_id,))]

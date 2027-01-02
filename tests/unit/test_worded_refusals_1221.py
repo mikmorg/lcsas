@@ -99,24 +99,24 @@ def test_a_folder_as_the_catalog(tmp_path, capsys) -> None:
     assert "[paths] catalog must name the catalog file" in _refusal(capsys)
 
 
-def test_a_wedged_catalog_is_not_a_missing_one(
+def test_an_unreadable_catalog_is_not_a_missing_one(
         tmp_path, monkeypatch, capsys) -> None:
-    from lcsas.db.schema import WedgedMigrationError
+    from lcsas.exceptions import CatalogUnreadableError
 
     (tmp_path / "pw").write_text("synthetic\n")
     cfg = _config(tmp_path, tail='[repos.a]\nmirror_path = "mirror"\n'
                                  f'password_file = "{tmp_path / "pw"}"')
     assert main(["--config", str(cfg), "init"]) == 0
 
-    def _wedged(*_a: object, **_k: object) -> None:
-        raise WedgedMigrationError("leftover table(s): volumes_old")
-    monkeypatch.setattr("lcsas.cli.commands.key._open_catalog", _wedged)
+    def _unreadable(*_a: object, **_k: object) -> None:
+        raise CatalogUnreadableError("the catalog cannot be read: disk I/O")
+    monkeypatch.setattr("lcsas.cli.commands.key._open_catalog", _unreadable)
     capsys.readouterr()
     assert main(["--config", str(cfg), "password", "split", "--repo", "a",
                  "--allow-unchecked-password", "-k", "2", "-n", "3",
                  "--output", str(tmp_path / "cards")]) == 1
     err = _refusal(capsys)
-    assert "leftover table(s): volumes_old" in err
+    assert "the catalog cannot be read: disk I/O" in err
     assert "No catalog at" not in err
     assert not (tmp_path / "cards").exists()
 

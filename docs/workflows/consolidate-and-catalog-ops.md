@@ -784,11 +784,11 @@ run into a new file, rebuilds the master.
          `discs_skipped`.
       2. Bring a catalog older than the current schema to it first, in a
          private copy (a folder `.lcsas-rebuild-*` beside the output,
-         deleted at the end): what the upgrade reads from old notes is
-         then in the columns of every source alike (schema v13, #1334).
-         The disc is never changed.  A row that would stop the upgrade is
-         left out and said; a catalog older than schema v5 is refused for
-         that disc.  Then call `_merge_one_disc(...)`
+         deleted at the end), so that every source has the same columns
+         (#1334).  The disc is never changed.  A catalog older than
+         schema v13 (v1.0.0-rc18) is refused: that disc is not merged, the
+         message says to read a newer one, and the others are merged.
+         Then call `_merge_one_disc(...)`
          (`src/lcsas/db/rebuild.py`) on a copy of the merge state, kept
          only if the disc commits.  This
          ATTACHes the source catalog read-only and immutable and runs
@@ -799,10 +799,9 @@ run into a new file, rebuilds the master.
          **ID-translated** via `uuid`/`sha256` joins because
          auto-increment IDs differ between catalogs), plus the audit tables
          `volume_events`, `burn_sessions`, and `session_volumes`.
-         A disc (`volume_copies`, and `meta_discs`) from a v11 disc
-         catalog is one disc by its own `uuid`, and keeps its disc
-         number when the number is free; one from a v10 catalog is
-         keyed on `(volume, location)` as v10 kept it (#969).
+         A disc (`volume_copies`, and `meta_discs`) is one
+         disc by its own `uuid`, and keeps its disc number when the
+         number is free (#969).
          Because discs are merged newest-first, the row already there
          is the freshest catalog's for each natural key.  No row is
          dropped by a constraint (the old `INSERT OR IGNORE` dropped a
@@ -928,13 +927,12 @@ run into a new file, rebuilds the master.
   label line, the refusals' hints and RESTORE.txt give these steps
   (`ONE_DRIVE_STEPS`).  The rebuild itself is single-threaded
   (`src/lcsas/db/rebuild.py`).
-- **Multi-copy** — each disc is merged by its `uuid` (schema v11;
-  `(volume_id, location)` for a v10 disc catalog), so merging discs
+- **Multi-copy** — each disc is merged by its `uuid` (schema v11), so merging discs
   from multiple locations coalesces all known discs of each volume,
   two discs at one location included.  A volume event's disc
   (`volume_events.disc_id`, schema v12) follows its disc by that
-  `uuid`, as a disc may get another number in the rebuilt catalog; an
-  event from a catalog older than v12 names no disc (#1183).
+  `uuid`, as a disc may get another number in the rebuilt catalog
+  (#1183).
 - **Storage stage** — the discs → the master catalog.  The output is a
   fresh master catalog usable to drive future scan/burn/restore.
 
@@ -1102,8 +1100,7 @@ reconcile --fix` delete it.  `burn --session` burns a `BURNED` volume
 without changing its status, then makes it `VERIFIED` when the new disc
 passes.  A failed verify returns a never-burned volume to `STAGING`
 (#483).)  The CHECK constraint in the schema enumerates
-the legal statuses (`src/lcsas/db/schema.py`).  The `CONSOLIDATING`
-status was added by the v4→v5 migration in the same module.  The
+the legal statuses (`src/lcsas/db/schema.py`).  The
 volume-wide `DESTROYED` status left the graph (#907): no command wrote
 it.  It stays in the CHECK constraint, with no migration, because the
 tier-1 reader filters on it (`TIER1_REQUIRED_VOLUME_STATUS`) and an old

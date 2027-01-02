@@ -22,10 +22,9 @@ from lcsas.db.volume_copies import add_volume_copy, destroy_copy
 from lcsas.db.volume_events import add_event
 from lcsas.db.volumes import create_volume
 
-#: The v10 disc catalog kept for good: no disc_id on events (v12), and no
-#: uuid or lost on discs (v11).
-V10 = (Path(__file__).resolve().parents[1] / "fixtures" / "catalogs"
-       / "schema-v10" / "catalog.db.gz")
+#: The v13 catalog kept for good.
+V13 = (Path(__file__).resolve().parents[1] / "fixtures" / "catalogs"
+       / "schema-v13" / "catalog.db.gz")
 
 
 @pytest.fixture
@@ -128,27 +127,14 @@ def test_a_label_of_no_volume(catalog, capsys, label, said) -> None:
     assert said in " ".join(lines)
 
 
-def test_a_catalog_of_an_older_release(tmp_path, capsys) -> None:
-    """A disc's own catalog may be older than v11 and v12.  It is read as
-    it is, never migrated."""
-    db = tmp_path / "catalog.db"
-    db.write_bytes(gzip.decompress(V10.read_bytes()))
-    rc, lines = _show(db, "LCSAS_TEST_TINY_2026_0001", capsys)
-    assert rc == 0
-    flat = [" ".join(line.split()) for line in lines]
-    assert "1 in service Home_Shelf 2026-11-23 never -" in flat
-    assert ("2026-11-23 18:25 NOTE: Status changed: BURNING \u2192 VERIFIED"
-            in flat)
-
-
 @pytest.fixture
 def mounted(tmp_path: Path):
-    """The v10 disc catalog as on a mounted disc: neither the file nor its
+    """A disc catalog as on a mounted disc: neither the file nor its
     folder can be written."""
     disc = tmp_path / "disc"
     disc.mkdir()
     db = disc / "catalog.db"
-    db.write_bytes(gzip.decompress(V10.read_bytes()))
+    db.write_bytes(gzip.decompress(V13.read_bytes()))
     db.chmod(0o444)
     disc.chmod(0o555)
     if os.access(db, os.W_OK):

@@ -224,13 +224,10 @@ catalog ID (the UUID from `lcsas repo list`) (#581).
    (`TableJoin.activation_doubt`), before the status changes.
    (`cmd_repo_retire` in `src/lcsas/cli/commands/repo.py`)
 2. The handler opens a `locked_connection` and runs `ensure_schema`
-   first, so a pre-v10 catalog (no `status` column) migrates in place
-   rather than failing the `UPDATE`.
+   first, as every command that writes does.
    (`_cmd_repo_set_status` in `src/lcsas/cli/commands/repo.py`)
 3. `set_repo_status()` validates the value against `REPO_STATUSES` in
-   Python — the column carries no SQL `CHECK`, because SQLite cannot
-   retro-apply one through `ALTER TABLE ADD COLUMN` and a migrated
-   catalog would silently lack it.
+   Python; the column's `CHECK` has the same two.
    (`set_repo_status` in `src/lcsas/db/repos.py`)
 4. `lcsas repo activate <repo>` reverses it. Re-running either verb
    on a repository already in that state is a no-op that exits 0.
@@ -319,14 +316,12 @@ not `estate` — retirement narrows exactly one gate and nothing more.
 - Existing:
   - `tests/unit/test_cli_repo_retirement.py`
   - `tests/unit/test_db_repos.py::TestRepoStatus`
-  - `tests/unit/test_db_schema.py::TestMigrateV9ToV10`
 
 **Source refs:**
 
 - CLI parser: `build_parser()` (`repo retire` / `repo activate`) in `src/lcsas/cli/parser.py`
 - Handlers: `cmd_repo_retire`, `cmd_repo_activate` in `src/lcsas/cli/commands/repo.py`
 - Catalog write: `set_repo_status` in `src/lcsas/db/repos.py`
-- Migration: `migrate()` v9 → v10 in `src/lcsas/db/schema.py`
 
 ---
 

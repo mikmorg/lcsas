@@ -455,7 +455,7 @@ def _reinstate(
         logger.error("%s. Nothing was recorded.", str(exc).rstrip("."))
         return 1
     if not getattr(args, "yes", False):
-        was = disc_status_word(conn, disc)
+        was = disc_status_word(disc)
         lost_volume = ""
         if volume_id in get_lost_volume_ids(conn):
             lost_volume = (

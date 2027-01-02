@@ -11,7 +11,7 @@ from lcsas.db.models import Repository
 from lcsas.exceptions import InputError
 from lcsas.utils.timestamps import utc_now
 
-# Valid values for ``repositories.status`` (schema v10).
+# Valid values for ``repositories.status``.
 #
 #   active   — the repository is live; its mirror is expected to be
 #              reachable and `lcsas meta build` requires its Rustic keys to
@@ -21,37 +21,21 @@ from lcsas.utils.timestamps import utc_now
 #              it, #962), but the owner
 #              has said so explicitly, so the meta-build key gate skips it.
 #
-# Enforced here rather than by a SQL CHECK: SQLite cannot retro-apply a
-# CHECK via ALTER TABLE ADD COLUMN, so a constraint in the CREATE would
-# exist on fresh v10 catalogs and be silently absent on migrated ones.
+# The CHECK on the column (db/schema.py) has the same two.
 REPO_STATUS_ACTIVE = "active"
 REPO_STATUS_RETIRED = "retired"
 REPO_STATUSES: tuple[str, ...] = (REPO_STATUS_ACTIVE, REPO_STATUS_RETIRED)
 
 
 def _row_to_repo(row: sqlite3.Row) -> Repository:
-    # created_at may be absent on catalogs from schema v2
-    try:
-        created_at = row["created_at"]
-    except (IndexError, KeyError):
-        created_at = ""
-    # status is absent on catalogs older than v10 (including read-only
-    # disc catalogs, which are never migrated in place) — those
-    # repositories pre-date retirement and are therefore active.
-    try:
-        status = row["status"]
-    except (IndexError, KeyError):
-        status = REPO_STATUS_ACTIVE
     return Repository(
         repo_id=row["repo_id"],
         name=row["name"],
         mirror_path=row["mirror_path"],
         encryption_key_id=row["encryption_key_id"],
-        created_at=created_at,
-        status=status or REPO_STATUS_ACTIVE,
-        # Absent on catalogs older than v13.
-        key_changed_at=(row["key_changed_at"]
-                        if "key_changed_at" in row.keys() else None),  # noqa: SIM118
+        created_at=row["created_at"],
+        status=row["status"],
+        key_changed_at=row["key_changed_at"],
     )
 
 

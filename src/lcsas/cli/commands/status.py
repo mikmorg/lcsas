@@ -174,7 +174,7 @@ def _print_media_batch(conn: sqlite3.Connection, media_batch: str) -> int:
         f"{len(in_service)} in service:"
     )
     for label, d in discs:
-        word = disc_status_word(conn, d)
+        word = disc_status_word(d)
         verified = (d.last_verified_at or "never")[:10]
         logger.info(f"  {label:<25} {d.location:<15} {word:<11} "
                     f"last verified {verified}")
@@ -711,8 +711,7 @@ def _status_json(
              "changed_on": o.changed_at[:10]}
             for o in old_password
         ],
-        # #1009: the meta discs in service; null on a catalog older than
-        # schema v11, which cannot record them.
+        # #1009: the meta discs in service.
         "meta_discs": meta_discs,
         # #1144: the "staged before the password ... was split" warning.
         "staged_before_split": _staged_before_split(split_late or []),
@@ -1426,7 +1425,6 @@ def _cmd_status(args: argparse.Namespace) -> int:
             for u in retired_unburned]
         # #1009: how many meta discs are in service, and where.
         from lcsas.db.meta_discs import (
-            has_meta_discs_table,
             list_meta_discs,
             meta_disc_summary,
             meta_disc_warnings,
@@ -1442,11 +1440,10 @@ def _cmd_status(args: argparse.Namespace) -> int:
         from lcsas import __version__
 
         meta_warnings = meta_disc_warnings(conn, __version__)
-        meta_json = ([{"disc_number": m.id, "location": m.location,
-                       "burn_date": m.burn_date,
-                       "lcsas_version": m.lcsas_version}
-                      for m in list_meta_discs(conn, statuses=("ACTIVE",))]
-                     if has_meta_discs_table(conn) else None)
+        meta_json = [{"disc_number": m.id, "location": m.location,
+                      "burn_date": m.burn_date,
+                      "lcsas_version": m.lcsas_version}
+                     for m in list_meta_discs(conn, statuses=("ACTIVE",))]
         if getattr(args, "json", False):
             doc = _status_json(
                 conn,
@@ -1508,7 +1505,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
         logger.info("META discs: none recorded. After burning one, record "
                     "it with 'lcsas meta record --location <where it is "
                     "kept>'.")
-    elif meta_line is not None:
+    else:
         logger.info(f"META discs: {meta_line}")
     for line in meta_warnings:
         logger.warning(line)

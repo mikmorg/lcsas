@@ -125,7 +125,7 @@ one place that decides it
 2. `_verify_all` pulls all `BURNED` + `VERIFIED` volumes (optionally filtered by `--location` via `volume_copies`).
 3. Pick the ECC tool once with `select_ecc_runner()`, for the volumes with no recorded hash.
 4. For each candidate, look up the ISO path of its newest burn session (`get_staged_iso_path`); if missing/gone, report and point at `lcsas verify --all`.
-5. Check the image as step 10 above, append a `CONDITION_CHECK` event (`ISO image check passed (batch, SHA-256): <ISO file name>; no disc was read`, or `FAILED`, or `batch, ECC`). Before schema v12 this was a `VERIFY_PASS` / `VERIFY_FAIL` with no location and the ISO's full path (`"Batch ISO verify: <path>"` / `"Batch SHA-256 verify: <path>"`); such old events still count as no disc's check (#1183), and a disc catalog cuts their path to the file name (#1202).
+5. Check the image as step 10 above, append a `CONDITION_CHECK` event (`ISO image check passed (batch, SHA-256): <ISO file name>; no disc was read`, or `FAILED`, or `batch, ECC`).
 6. A pass changes no status: a `BURNED` volume stays `BURNED` until a disc of it is read back (#906).
 7. Print a summary line: passed / failed / skipped.  The last line then says that no disc was read (#1005): `Checked the ISO images in the staging area. No disc was read. To read the discs back: lcsas verify --all` (with the `--location` given, if any); when every volume was skipped it starts at `No disc was read.`
 8. Exit `1` if any volume failed *or* if every candidate was skipped; `0` otherwise.
@@ -425,7 +425,7 @@ There is no query for one event type across all volumes; use sqlite3 (`SELECT * 
 **Variant axes that apply:**
 - **Media type:** Events are media-agnostic.
 - **Multi-repository:** Events are tied to a `volume_id`, not a repository. A single event "covers" every repository whose packs are on that volume.
-- **Multi-copy:** `volume_events.disc_id` (schema v12, #1183) names *which* disc an event applies to, and `volume_events.location` where it was (e.g. "VERIFY_PASS at SafeDeposit_NYC"). `status` and `disc deprecate` take a check that names its disc as that disc's result alone: a pass of another disc, or a check of the ISO image, does not clear it. A check that names no disc (one written before v12) counts for its location. (See `tests/unit/test_db_volume_events.py::TestAddEvent::test_with_location`.)
+- **Multi-copy:** `volume_events.disc_id` (schema v12, #1183) names *which* disc an event applies to, and `volume_events.location` where it was (e.g. "VERIFY_PASS at SafeDeposit_NYC"). `status` and `disc deprecate` take a check that names its disc as that disc's result alone: a pass of another disc, or a check of the ISO image, does not clear it. A check that names no disc counts for its location. (See `tests/unit/test_db_volume_events.py::TestAddEvent::test_with_location`.)
 - **ECC:** `ECC_REPAIR` stays a valid event type (an older catalog may hold it, and the schema's `CHECK` keeps it) but no command writes it: an ECC check of an ISO image is a `CONDITION_CHECK`, and nothing repairs a disc in place.
 - **Storage stage:** None; catalog-only.
 

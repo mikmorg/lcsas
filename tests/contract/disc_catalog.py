@@ -46,11 +46,9 @@ class Vol:
     ``disc`` is the status of its disc record (``volume_copies``),
     ``None`` for a volume with no disc recorded.  ``lost`` makes the
     volume lost the way ``lcsas disc destroy --lost`` of its last disc
-    does (ADR 0003): DEPRECATED, the disc DESTROYED (and lost, in a v11
-    catalog), the cause ``last-disc-lost`` (schema v13; the
-    ``auto-deprecated:`` note says it before).  ``more_discs`` are the
-    statuses of more discs of the volume at the same location, which
-    only a schema v11 catalog can record (#969).
+    does (ADR 0003): DEPRECATED, the disc DESTROYED and lost, the
+    cause ``last-disc-lost``.  ``more_discs`` are the statuses of more
+    discs of the volume at the same location (#969).
     """
 
     label: str
@@ -64,10 +62,8 @@ class Vol:
 def write_catalog(path: Path, packs: Sequence[str], vols: Sequence[Vol],
                   *, knows_pack: bool = True, repo_id: str = "repo-1",
                   mark: int = 0,
-                  extra: Sequence[tuple[str, str]] = (),
-                  schema_version: int | None = None) -> None:
-    """A catalog of this LCSAS's schema, or with ``schema_version=10`` or
-    ``12`` of that one (the readers must read each), with *vols*
+                  extra: Sequence[tuple[str, str]] = ()) -> None:
+    """A catalog of this LCSAS's schema, with *vols*
     (volume_id 1, 2, ... in order) each holding every pack in *packs* (but
     a ``holds=False`` one).  With ``knows_pack=False`` the catalog has the
     volumes but no record of those packs (they hold an unrelated one
@@ -76,17 +72,12 @@ def write_catalog(path: Path, packs: Sequence[str], vols: Sequence[Vol],
     *mark* is the label mark (``PRAGMA user_version``).  *extra* packs,
     as (id, backup set), are held by the same volumes (#1043: a pack of
     another set that an older disc's catalog has too)."""
-    from lcsas.constants import AUTO_DEPRECATED_NOTE_PREFIX
     from lcsas.db import schema
     from lcsas.db.queries import get_lost_volume_ids
-    from tests.unit.older_catalog import as_older
 
     conn = sqlite3.connect(path)
     try:
         schema.create_all(conn)
-        current = schema_version in (None, schema.CURRENT_SCHEMA_VERSION)
-        if not current:
-            as_older(conn, int(schema_version or 0))
         conn.execute("INSERT INTO repositories (repo_id, name, mirror_path) "
                      "VALUES (?, 'one', '/srv/one')", (repo_id,))
         conn.execute("INSERT OR IGNORE INTO locations (name) "
@@ -112,7 +103,7 @@ def write_catalog(path: Path, packs: Sequence[str], vols: Sequence[Vol],
                     "burn_date) VALUES (?, 'Home_Shelf', ?, '2026-01-01')",
                     (n, disc),
                 )
-                if vol.lost and schema_version != 10:
+                if vol.lost:
                     conn.execute("UPDATE volume_copies SET lost = 1 "
                                  "WHERE volume_id = ?", (n,))
             for k, more in enumerate(vol.more_discs, start=2):
@@ -121,15 +112,9 @@ def write_catalog(path: Path, packs: Sequence[str], vols: Sequence[Vol],
                     "burn_date) VALUES (?, 'Home_Shelf', ?, ?)",
                     (n, more, f"2026-01-{k:02d}"),
                 )
-            if vol.lost and current:
+            if vol.lost:
                 conn.execute("UPDATE volumes SET deprecated_cause = "
                              "'last-disc-lost' WHERE volume_id = ?", (n,))
-            if vol.lost:
-                conn.execute(
-                    "INSERT INTO volume_events (volume_id, event_type, detail) "
-                    "VALUES (?, 'NOTE', ?)",
-                    (n, AUTO_DEPRECATED_NOTE_PREFIX + " last in-service disc"),
-                )
             conn.executemany(
                 "INSERT INTO volume_packs (volume_id, pack_id) VALUES (?, ?)",
                 [(n, pid) for pid in pack_ids] if vol.holds else [],

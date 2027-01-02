@@ -1323,8 +1323,8 @@ def _volume_steps(
 
 
 def _verify_failed(conn: sqlite3.Connection, volume_id: int) -> bool:
-    """Whether a disc of *volume_id* failed verification (BURN-05; not an
-    ISO check of before schema v12), its ISO kept or not."""
+    """Whether a disc of *volume_id* failed verification (BURN-05), its
+    ISO kept or not."""
     from lcsas.db.pack_copies import disc_failed_sql
 
     return conn.execute(
@@ -1559,14 +1559,12 @@ def _failed_at(conn: sqlite3.Connection, label: str) -> str | None:
     its check was burned for (the location the volume was staged for when
     the event names none); None when no disc of it failed."""
     from lcsas.db.pack_copies import disc_failed_sql
-    from lcsas.db.volume_events import legacy_iso_check_sql
 
     row = conn.execute(
         f"""SELECT COALESCE((
                 SELECT e.location FROM volume_events e
                 WHERE e.volume_id = v.volume_id
                   AND e.event_type = 'VERIFY_FAIL'
-                  AND NOT {legacy_iso_check_sql("e")}
                 ORDER BY julianday(e.event_date) DESC, e.event_id DESC
                 LIMIT 1), v.location)
             FROM volumes v

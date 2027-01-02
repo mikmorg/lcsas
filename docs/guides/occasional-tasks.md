@@ -1397,7 +1397,7 @@ When a release changes the catalog's format, the first command that
 writes the catalog (a cron `lcsas scan` too) upgrades it, and an older
 LCSAS can no longer open it. Before it changes anything it saves the
 catalog as it was beside it, for example
-`~/lcsas/catalog.db.v10-before-upgrade`, and says so. An older LCSAS can
+`~/lcsas/catalog.db.v13-before-upgrade`, and says so. An older LCSAS can
 still open that copy; keep it until the new release has run for a while.
 
 Since v1.0.0-rc16, `lcsas stage`, `lcsas consolidate --execute` and

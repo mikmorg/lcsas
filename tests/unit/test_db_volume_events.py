@@ -147,16 +147,8 @@ class TestEventDiscs:
         assert get_event(memory_db, move.event_id).disc_id == disc.id
 
     def test_iso_checks(self):
-        """#1183, #1202: what an ISO image check records, and the ISO
-        checks written before schema v12."""
-        from lcsas.db.volume_events import (
-            is_legacy_iso_check,
-            iso_check_detail,
-        )
+        """#1183, #1202: what an ISO image check records."""
+        from lcsas.db.volume_events import iso_check_detail
 
         assert iso_check_detail(False, "SHA-256", "V.iso") == (
             "ISO image check FAILED (SHA-256): V.iso; no disc was read")
-        assert is_legacy_iso_check(None, "ISO verify: /st/V.iso")
-        assert is_legacy_iso_check(None, "Batch SHA-256 verify: /st/V.iso")
-        assert not is_legacy_iso_check("Home", "ISO verify: /st/V.iso")
-        assert not is_legacy_iso_check(None, "Disc verify")

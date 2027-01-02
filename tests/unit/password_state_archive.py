@@ -32,7 +32,6 @@ from lcsas.db.locations import create_location
 from lcsas.db.packs import register_pack
 from lcsas.db.repos import register_repo, set_repo_status
 from lcsas.db.schema import create_all
-from tests.unit.split_rows import upgrade_split_rows
 from tests.unit.unverified_stage import STAGE
 
 #: Catalog IDs whose order (photos, videos, documents) is not the order
@@ -61,17 +60,14 @@ class Repo:
     *table* is the body of its ``[repos.<key>]`` table after the mirror
     path, or None for no table; *key* is that table's name (the catalog
     name unless given).  *record* is ``(K, N, split ID)`` of its recorded
-    split, written at *split_at* under its catalog ID, or with
-    *name_keyed* under its catalog name, as a build before v1.0.0-rc3 did
-    (#571), and then upgraded to schema v13 (#1220).  *packs* new pack files wait
-    in its mirror.
+    split, written at *split_at* under its catalog ID.  *packs* new pack
+    files wait in its mirror.
     """
 
     name: str
     table: str | None = ""
     record: tuple[int, int, int] | None = None
     split_at: str = SPLIT_AT
-    name_keyed: bool = False
     packs: int = 1
     key: str | None = None
     repo_id: str | None = None
@@ -201,13 +197,8 @@ def archive(
     conn.close()
     for repo in repos:
         if repo.record is not None:
-            write_split(db, repo.name if repo.name_keyed
-                        else (repo.repo_id or IDS[repo.name]),
+            write_split(db, repo.repo_id or IDS[repo.name],
                         repo.record, repo.split_at)
-    if any(repo.name_keyed for repo in repos):
-        conn = sqlite3.connect(db)
-        assert upgrade_split_rows(conn) == []
-        conn.close()
     owner = ('[survivability]\narchive_owner = "Example Person"\n'
              'password_hints = "In the fire safe, top shelf"\n'
              if survivability else "")

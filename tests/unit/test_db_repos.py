@@ -201,31 +201,3 @@ class TestRepoStatus:
         register_repo(memory_db, "r_y", "Y", "/y")
         set_repo_status(memory_db, "r_x", "retired")
         assert get_repo(memory_db, "r_y").status == "active"
-
-    def test_v9_catalog_row_reads_back_active(self):
-        """A pre-v10 catalog has no `status` column at all — on-disc
-        holographic catalogs are never migrated in place, so the row→model
-        mapping must default rather than raise."""
-        import sqlite3 as _sqlite3
-
-        conn = _sqlite3.connect(":memory:")
-        conn.row_factory = _sqlite3.Row
-        conn.execute(
-            """CREATE TABLE repositories (
-                repo_id          TEXT PRIMARY KEY,
-                name             TEXT NOT NULL,
-                mirror_path      TEXT NOT NULL,
-                encryption_key_id TEXT NOT NULL DEFAULT '',
-                created_at       DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
-            )"""
-        )
-        conn.execute(
-            "INSERT INTO repositories (repo_id, name, mirror_path) "
-            "VALUES ('old', 'Old', '/mnt/old')"
-        )
-        conn.commit()
-
-        repo = get_repo(conn, "old")
-        assert repo.status == "active"
-        assert [r.status for r in list_repos(conn)] == ["active"]
-        conn.close()

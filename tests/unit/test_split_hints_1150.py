@@ -26,7 +26,6 @@ from lcsas.burn.next_step import ANY_LOCATION, burn_plans
 from lcsas.burn.orchestrator import WaitingSessionGapError
 from lcsas.cli.main import main
 from lcsas.db.sessions import create_session
-from tests.unit.older_catalog import as_older
 from tests.unit.test_burn_keeps_status import _burn, _setup
 from tests.unit.test_owner_leftovers_1144 import AFTER, _split
 from tests.unit.tiny_media import tiny_pack_size
@@ -88,16 +87,12 @@ def two(tmp_path, monkeypatch):
     conn.close()
 
 
-# -- 1. status: a session stored PARTIAL -------------------------------------
+# -- 1. status: a session whose volume is burned ------------------------------
 
-def test_a_stored_partial_asks_for_no_burn(burned, caplog):
-    """#1216: a PARTIAL an older LCSAS left stored made status say that a
-    burn failed, for a session whose volume is burned.  The split's fix
-    is said once, in its own warning."""
+def test_a_burned_session_asks_for_no_burn(burned, caplog):
+    """#1216: status says nothing of a failed burn for a session whose
+    volume is burned.  The split's fix is said once, in its own warning."""
     sid = burned["session_id"]
-    as_older(burned["conn"], 12)
-    burned["conn"].execute("UPDATE burn_sessions SET status = 'PARTIAL'")
-    burned["conn"].commit()
     before = _status(burned, caplog)
     assert "PARTIAL" not in before
     assert f"lcsas burn --session {sid}" not in before

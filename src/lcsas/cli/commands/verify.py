@@ -615,7 +615,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
                         conn, vol.volume_id, stamp_location,
                         ("DEPRECATED", "DESTROYED"))
                     was = ", ".join(sorted(
-                        {disc_status_word(conn, d) for d in out}))
+                        {disc_status_word(d) for d in out}))
                     logger.error(
                         f"No disc of {vol.label} is in service at "
                         f"{stamp_location}: the disc there is recorded as "
