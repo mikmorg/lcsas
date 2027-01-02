@@ -1338,8 +1338,11 @@ long rs03_verify_map(rs03_io *io, const rs03_layout *L,
      * it finds any one such sector.  A sector it calls good is then
      * wrong only if more of them than the spare roots can place are
      * damaged, and the decoder still finds a codeword.  Nothing is
-     * written on this verdict: fix checks every position it writes
-     * against the CRCs (rs03_repair). */
+     * written on this verdict: fix takes the marked sectors as erasures
+     * and checks every position it writes against the CRCs
+     * (rs03_repair).  When it has repaired the CRC sector it verifies
+     * and repairs again (#1354), so the marks kept here for want of
+     * roots do not stay. */
     for (p0 = 0; p0 < spl; p0 += k) {
         int any = 0;
         report(RS03_STAGE_DAMAGE, p0, spl);
