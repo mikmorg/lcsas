@@ -293,7 +293,6 @@ TOUCHES: dict[bool, dict[str, set[str]]] = {
         "read_range": {"cache", "sibling", "catalog"},
         "copy_checked": {"cache", "sibling", "first_copy"},
         "free_bytes": {"cache"},
-        "tree_bytes": {"cache"},
         "make_dirs": {"cache"},
     },
 }

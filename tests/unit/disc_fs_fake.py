@@ -37,7 +37,7 @@ from lcsas.restore._disc_search import _DiscFs
 METHODS = (
     "is_file", "is_dir", "listdir", "stat", "readable", "realpath",
     "abspath", "read_range", "open_catalog", "copy_checked", "free_bytes",
-    "tree_bytes", "make_dirs", "scratch_dir", "write_file", "remove_tree",
+    "make_dirs", "scratch_dir", "write_file", "remove_tree",
 )
 ANY = "*"
 
@@ -235,11 +235,6 @@ class FakeDiscFs(_DiscFs):
     def _disk_usage(self, path: Path) -> tuple[int, int]:
         self._check("free_bytes", path)
         return 1 << 40, 1 << 41
-
-    def _tree_bytes(self, path: Path) -> int:
-        self._check("tree_bytes", path)
-        k = self.key(path)
-        return sum(len(v) for p, v in self.files.items() if self._under(p, k))
 
     def _makedirs(self, path: Path) -> None:
         self._check("make_dirs", path)

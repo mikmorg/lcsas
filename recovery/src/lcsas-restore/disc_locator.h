@@ -16,8 +16,10 @@
 #include <stddef.h>
 #include <stdio.h>
 
-/* #949: how many skipped disc labels a run remembers. */
-#define LCSAS_SKIPPED_MAX 64
+/* #949: how many skipped disc labels a run remembers.  #1354: 64 was
+ * too few for a large archive kept at two locations: each answer names
+ * the discs of both. */
+#define LCSAS_SKIPPED_MAX 1024
 
 /* #1072: how many copies of one pack a blob read may set aside. */
 #define LCSAS_REJECTED_MAX 8
@@ -142,9 +144,10 @@ typedef struct lcsas_disc_locator {
      * name (SHA-256) and the one warning for that was printed. */
     int pack_mismatch_warned;
 
-    /* Discs the drain gave up on for this run (#786): one that did not
-     * fit in the cache, whose copy stopped partway, or (#950) another
-     * archive's.  Their packs are read from the disc, if ever.  Every
+    /* Discs the drain gave up on (#786): for this run one that did not
+     * fit in the cache or (#950) another archive's; until it is put in
+     * again or ENTER is pressed, one whose copy stopped partway (#1354).
+     * Their packs are read from the disc, if ever.  Every
      * catalog considered (#788, #950), with what was found (taken,
      * ranked below, damaged or empty, another archive's), so the same
      * file is not copied, checked or warned about again on each
@@ -152,6 +155,11 @@ typedef struct lcsas_disc_locator {
      * tests.  Locator-owned; freed in lcsas_disc_locator_free(). */
     struct lcsas_disc_memo *drain_skips;
     size_t n_drain_skips;
+    /* #1354: the copies in the pack cache that did not serve a blob (a
+     * power cut can damage them): each is copied again, once, when a
+     * disc that has the pack is in a drive. */
+    struct lcsas_disc_memo *bad_copies;
+    size_t n_bad_copies;
     struct lcsas_disc_memo *seen_catalogs;
     size_t n_seen_catalogs;
     unsigned long catalog_evaluations;
@@ -189,8 +197,8 @@ typedef struct lcsas_disc_locator {
      * disc that holds it is not here; one whose discs were all skipped
      * is "pack not found" at once, as in a run with no terminal, so
      * the reader is asked at most once per disc.  Fixed size, no
-     * allocation: past LCSAS_SKIPPED_MAX a skipped label is not
-     * remembered (its disc may be asked for again). */
+     * allocation: LCSAS_SKIPPED_MAX labels, more than an archive has
+     * discs (past it a disc may be asked for again). */
     char   skipped_labels[LCSAS_SKIPPED_MAX][64];
     size_t n_skipped;
     /* #949: 's' at a prompt that named no disc (no usable catalog):

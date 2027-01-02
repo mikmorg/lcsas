@@ -580,6 +580,28 @@ class TestDiscsInTheBox1008:
         assert ("(still not found -- the disc in the drive is DISC_A_0001; "
                 "check the disc label and try again)") in err
 
+    def test_the_right_disc_with_an_unreadable_pack_1354(
+        self, tmp_path: Path,
+    ) -> None:
+        # The disc the box asks for is in, but the pack is not found on
+        # it: no word about the label (tier 1's words).
+        a = _labelled(tmp_path / "A", "DISC_A_0001")
+        cat = tmp_path / "catalog.db"
+        write_catalog(cat, ["deadbeef" * 8],
+                      (Vol("DISC_A_0001"), Vol("DISC_B_0002")))
+        answers = iter(["\n", "q\n"])
+        search, out = _search(tmp_path, [a], interactive=True,
+                              catalog_path=cat,
+                              prompt_in=lambda: next(answers))
+        with pytest.raises(RestoreAbortedError):
+            search.read_pack_range("deadbeef" * 8, 0, 1)
+        said = "".join(out)
+        assert ("(still not found -- disc DISC_A_0001 is in the drive, but "
+                "the data of this file cannot be read from it: clean the disc "
+                "and press ENTER, try another disc that has it, or type 's')\n"
+                ) in said
+        assert "check the disc label" not in said
+
     def test_no_disc_at_all(self, tmp_path: Path) -> None:
         err = self._wrong_disc(tmp_path, [tmp_path / "gone"])
         assert err.count("|   (no disc found)") == 2
@@ -890,3 +912,124 @@ class TestUnreadableCopy1134:
         assert said.count(
             f"[lcsas-restore] auto-discovered catalog at {disc}/catalog.db"
         ) == 1
+
+
+# ── #1354: copies in the pack cache ───────────────────────────────
+
+
+_PACK_1354 = hashlib.sha256(_GOOD_1072).hexdigest()
+
+
+def _disc_1354(root: Path, data: bytes) -> Path:
+    pack = root / "data" / _PACK_1354[:2] / _PACK_1354
+    pack.parent.mkdir(parents=True)
+    pack.write_bytes(data)
+    return pack
+
+
+def _read_1354(search: DiscSearch) -> bytes:
+    return search.read_blob(_PACK_1354, 0, 8, _check_1072, (_DamagedError,))
+
+
+class _CountingFs(ds._DiscFs):
+    """Counts the copies made, and fails them while ``broken``."""
+
+    def __init__(self, broken: bool = False) -> None:
+        super().__init__()
+        self.copies = 0
+        self.broken = broken
+
+    def _copy(self, src: Path, dst: Path, pack_id: str, tick: object) -> bool:
+        self.copies += 1
+        if self.broken:
+            raise OSError(errno.EIO, "Input/output error")
+        return super()._copy(src, dst, pack_id, tick)  # type: ignore[arg-type]
+
+
+class TestPackCache1354:
+    def test_a_bad_copy_is_copied_again_from_its_disc(
+        self, tmp_path: Path,
+    ) -> None:
+        # What a power cut can leave: a pack in the cache with wrong
+        # bytes.  Its disc is in the drive: read there, and copied again.
+        good = _disc_1354(tmp_path / "disc", _GOOD_1072)
+        cached = _disc_1354(tmp_path / "cache", _BAD_1072)
+        fs = _CountingFs()
+        search, out = _search(tmp_path, [tmp_path / "disc"],
+                              pack_cache=tmp_path / "cache", fs=fs)
+        search.set_index_packs([_PACK_1354])
+        assert _read_1354(search) == _GOOD_1072[:8]
+        assert cached.read_bytes() == _GOOD_1072
+        assert f"read from another copy at {good}." in "".join(out)
+        good.unlink()       # the next blob comes from the cache
+        assert _read_1354(search) == _GOOD_1072[:8]
+        assert fs.copies == 1
+
+    def test_a_bad_copy_stays_when_its_disc_is_not_there(
+        self, tmp_path: Path,
+    ) -> None:
+        # The rest of it may be good.
+        cached = _disc_1354(tmp_path / "cache", _BAD_1072)
+        search, _ = _search(tmp_path, pack_cache=tmp_path / "cache")
+        search.set_index_packs([_PACK_1354])
+        with pytest.raises(_DamagedError):
+            _read_1354(search)
+        assert cached.read_bytes() == _BAD_1072
+
+    def test_enter_copies_a_pack_that_could_not_be_copied(
+        self, tmp_path: Path,
+    ) -> None:
+        # The disc was not copied in full; the reader cleans it and
+        # presses ENTER (for another pack): it is copied now.
+        _disc_1354(tmp_path / "disc", _GOOD_1072)
+        fs = _CountingFs(broken=True)
+
+        def clean() -> str:
+            fs.broken = False
+            return next(answers)
+
+        answers = iter(["\n", "q\n"])
+        search, _ = _search(tmp_path, [tmp_path / "disc"], interactive=True,
+                            pack_cache=tmp_path / "cache", fs=fs,
+                            prompt_in=clean)
+        search.set_index_packs([_PACK_1354])
+        for _ in range(3):
+            assert _read_1354(search) == _GOOD_1072[:8]
+        assert fs.copies == 1       # not once for each blob
+        with pytest.raises(RestoreAbortedError):
+            search.read_pack_range("20" * 32, 0, 8)
+        assert fs.copies == 2
+        cached = tmp_path / "cache" / "data" / _PACK_1354[:2] / _PACK_1354
+        assert cached.read_bytes() == _GOOD_1072
+
+    @pytest.mark.parametrize("err", [errno.EIO, errno.ENOSPC])
+    def test_a_copy_the_disk_did_not_take_is_not_kept(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, err: int,
+    ) -> None:
+        src = _disc_1354(tmp_path / "disc", _GOOD_1072)
+        dst = tmp_path / "cache" / "data" / _PACK_1354[:2] / _PACK_1354
+
+        def fsync(_fd: int) -> None:
+            assert not dst.exists()     # flushed before it gets its name
+            raise OSError(err, "no")
+
+        monkeypatch.setattr(ds.os, "fsync", fsync)
+        outcome, exc = ds._DiscFs().copy_checked(
+            src, dst, _PACK_1354, lambda _n: None)
+        assert outcome != "ok" and exc is not None
+        assert not dst.exists()
+        assert list(dst.parent.iterdir()) == []
+
+    def test_a_file_system_without_a_flush_is_fine(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        src = _disc_1354(tmp_path / "disc", _GOOD_1072)
+        dst = tmp_path / "cache" / "data" / _PACK_1354[:2] / _PACK_1354
+
+        def fsync(_fd: int) -> None:
+            raise OSError(errno.EINVAL, "no")
+
+        monkeypatch.setattr(ds.os, "fsync", fsync)
+        assert ds._DiscFs().copy_checked(
+            src, dst, _PACK_1354, lambda _n: None) == ("ok", None)
+        assert dst.read_bytes() == _GOOD_1072
