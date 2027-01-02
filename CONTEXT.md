@@ -191,9 +191,16 @@ _Avoid_: backup wrapper, LCSAS backup
 
 **Remote copy**:
 A file-by-file copy of a mirror at another place, such as a cloud bucket, made
-by the backup job. A lost or damaged mirror is put back from it. LCSAS never
-reads it, and it is not registered.
+by the backup job. A lost or damaged mirror is put back from it, and an heir
+can restore from it with restic and the remote copy card. LCSAS never reads
+it, and it is not registered.
 _Avoid_: second mirror, offsite (an offsite location holds discs)
+
+**Remote copy card**:
+The printed card an heir restores one backup set with from its remote copy: the
+address, a key that can only read, and the commands. It never holds the
+password, and is never kept with it.
+_Avoid_: cloud card, S3 card
 
 **Mirrors lock**:
 The file `<catalog>.mirrors.lock`. A backup job holds it alone while rustic
